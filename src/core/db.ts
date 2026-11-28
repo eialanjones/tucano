@@ -725,12 +725,12 @@ const COLUMNS: [string, string, string][] = [
   ['messages', 'send_mode', 'TEXT'],
   // An agent whose replies go one at a time (Agent.oneAtATime): 1; unset, as many as the app runs.
   ['agents', 'one_at_a_time', 'INTEGER'],
+  // What a conversation with the Tuca is about, in a few words: the person has several, one per request.
+  ['conversations', 'title', 'TEXT'],
   // An agent that puts tasks straight on its person's board (Agent.createsTasks): 1; unset, it only suggests them.
   ['agents', 'creates_tasks', 'INTEGER'],
   // The agent that put a task straight on the list (Task.createdBy, `criar_tarefa`).
   ['tasks', 'created_by', 'TEXT'],
-  // What a conversation with the Tuca is about, in a few words: the person has several, one per request.
-  ['conversations', 'title', 'TEXT'],
   // What became of an approved call: 'done', 'error' or 'not_run' (src/shared/types.ts).
   ['approvals', 'result', 'TEXT'],
   // The picture a connector wears: a small image as a data URL (src/renderer/src/connector-icon.ts).

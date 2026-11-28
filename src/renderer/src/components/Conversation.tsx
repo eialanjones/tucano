@@ -10,8 +10,8 @@ import Markdown, { type ExtraProps } from 'react-markdown'
 import { safeUrl } from '../links'
 import { remarkLocalPaths } from '../../../shared/path-text'
 import { remarkMentions, splitMentions } from '../../../shared/mention-text'
-import { saidAt } from '../../../shared/types'
-import { CUT, canContinue } from '../../../shared/run-progress'
+import { saidAt, type Run } from '../../../shared/types'
+import { CUT, WORKLESS_LABELS, canContinue } from '../../../shared/run-progress'
 import { localLinkFor } from './LocalLink'
 import remarkGfm from 'remark-gfm'
 import { KeepInWiki, WikiChip, WikiLink, wikiLinks } from './Wiki'
@@ -22,6 +22,7 @@ import { canEditChannel,
   agentById,
   approvalsIn,
   askerIn,
+  threadAsksIn,
   messagesIn,
   attachedTo,
   conversationIndex,
@@ -65,6 +66,7 @@ import { canEditChannel,
   countedTokens,
   sendMessage,
   updateSettings,
+  toast,
   typing,
   setTab,
   stopRun,
@@ -93,7 +95,8 @@ import { canEditChannel,
   confirmQuestion,
   personById,
   teamMode,
-  type Person
+  type Person,
+  type State
 } from '../store'
 import { askWay } from './OrgSectors'
 import { AttachButton, AttachedList, DropOverlay, pastedFiles, touchScreen, uploadsOf, useAttachments, useFileDrop, type Attached } from './Attachments'
@@ -534,6 +537,39 @@ const NO_ATTACHED: Artifact[] = []
 // `replies`: in a timeline with threads, the replies to this message (none yet: empty).
 // `ask`: on a routine's run, the message the routine posted: a chip by the name that opens it (`askReplies`: its thread).
 // Memoized because each word an agent streams redraws the list: only the row that changed should pay for it.
+// A step that came back and finished, beyond the row that closes a cut reply: evidence that the words
+// after it are an answer, not narration from a reply stopped while it was still thinking.
+const answered = (run: Run): boolean =>
+  (run.steps ?? []).some((s) => s.status === 'done' && s.kind !== 'steer' && !WORKLESS_LABELS.includes(s.label))
+
+// The glyph is for a finished reply, and for a stopped one whose words came after work came back.
+export const canCopyMarkdown = (message: Message): boolean =>
+  message.author.kind === 'agent' && !!message.text.trim() && (message.run?.status === 'done' || (message.run?.status === 'stopped' && answered(message.run)))
+
+// The reply as it was written, not as the screen drew it: its own Markdown, on the clipboard, for a
+// note, a doc or another window. It sits at the head of a finished reply's footer, before its numbers.
+export function CopyMarkdown({ text }: { text: string }): ReactNode {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current) }, [])
+  const copy = (): void => {
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        setCopied(true)
+        if (timer.current) window.clearTimeout(timer.current)
+        timer.current = window.setTimeout(() => setCopied(false), 1600)
+      })
+      .catch(() => toast(L('Não deu pra copiar a resposta.', 'Could not copy the reply.')))
+  }
+  const label = L('Copiar como Markdown', 'Copy as Markdown')
+  return (
+    <button type="button" className={`msg__copy${copied ? ' is-copied' : ''}`} title={label} aria-label={label} onPointerDown={(e) => e.preventDefault()} onClick={copy}>
+      <Icon name={copied ? 'check' : 'copy'} size={16} />
+    </button>
+  )
+}
+
 // `plain`: as a thread's own heading, where a request reads whole.
 const MessageRow = memo(function MessageRow({ message, grouped, replies, plain, ask, askReplies }: { message: Message; grouped: boolean; replies?: Message[]; plain?: boolean; ask?: Message; askReplies?: Message[] }): ReactNode {
   const me = useStore((s) => s.me)
@@ -561,7 +597,9 @@ const MessageRow = memo(function MessageRow({ message, grouped, replies, plain, 
   const quiet = message.author.kind === 'agent' && !!message.run?.delegations?.length && message.run.status === 'done' && questionsOf(message.run).length === 0
   // Each request once: a reply saved before follow-ups stopped being listed again may hold one twice.
   const handedTo = (message.run?.delegations ?? []).filter((d, i, all) => all.findIndex((x) => x.id === d.id) === i)
-  const hasFooter = !!message.run?.receipt || (message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && !message.run.delegation)
+  const copyable = canCopyMarkdown(message)
+  const stoppedAnswer = message.author.kind === 'agent' && message.run?.status === 'stopped' && !!message.text.trim() && answered(message.run)
+  const hasFooter = stoppedAnswer || !!message.run?.receipt || (message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && !message.run.delegation)
   const resumable = !!message.run && (message.run.status === 'paused' || (CUT.includes(message.run.status) && canContinue(message.run)))
   const retryable = !!message.run && (['failed', 'stopped', 'interrupted'].includes(message.run.status) || (message.run.status === 'limit_reached' && (!agent || !overMonthlyLimit(agent.used, agent.limit))))
 
@@ -737,6 +775,7 @@ const MessageRow = memo(function MessageRow({ message, grouped, replies, plain, 
             {retryable && <TryAgain messageId={message.id} />}
             {hasFooter && (
               <>
+                {copyable && <CopyMarkdown text={message.text} />}
                 {message.run?.receipt && <ReceiptLine receipt={message.run.receipt} />}
                 {message.run?.status === 'done' && message.text.trim() && !message.run.wikiChanges?.length && (!message.run.delegation || message.run.receipt) && <KeepInWiki messageId={message.id} />}
               </>
@@ -1765,6 +1804,14 @@ export function RunSteps({ message }: { message: Message }): ReactNode {
   const now = useNow(working)
   // Just finished: the pulse turns into a green check for a moment, then the chevron is back.
   const justDone = useJustEnded(working, 1600) && run.status === 'done'
+  // The line beside the steps is a handle. In a long run the toggle is scrolled away above, and the
+  // line is where the eye already is, so a double-click on it folds the steps from there. Then the
+  // block, now one line, is brought into view: otherwise folding looks like the steps vanishing.
+  const box = useRef<HTMLDivElement>(null)
+  const fold = (): void => {
+    setOpen(false)
+    requestAnimationFrame(() => box.current?.scrollIntoView({ block: 'nearest' }))
+  }
 
   if (run.steps.length === 0 && !working) return null
   const total = run.steps.reduce((acc, st) => acc + (st.ms ?? 0), 0)
@@ -1773,7 +1820,7 @@ export function RunSteps({ message }: { message: Message }): ReactNode {
 
   return (
     <>
-      <div className={`steps ${open ? 'is-open' : ''} ${working ? 'is-working' : ''}`}>
+      <div ref={box} className={`steps ${open ? 'is-open' : ''} ${working ? 'is-working' : ''}`}>
         <button className="steps__toggle" onClick={() => setOpen(!open)}>
           {working ? (
             <span className="steps__pulse" />
@@ -1834,11 +1881,25 @@ export function RunSteps({ message }: { message: Message }): ReactNode {
           </div>
         )}
         {open && (
-          <ol className="steps__list">
-            {run.steps.map((st) => (
-              <StepRow key={st.id} step={st} />
-            ))}
-          </ol>
+          <div className="steps__body">
+            {/* One click passes (dragging past the line never folds a run); a double-click folds, and
+                so does Enter or Space, whose click carries no count, since a keyboard has no double-click. */}
+            <button
+              type="button"
+              className="steps__rail"
+              aria-label={L('Recolher os passos', 'Fold the steps')}
+              title={L('Clique duas vezes para recolher os passos', 'Double-click to fold the steps')}
+              onClick={(e) => {
+                if (e.detail === 0) fold()
+              }}
+              onDoubleClick={fold}
+            />
+            <ol className="steps__list">
+              {run.steps.map((st) => (
+                <StepRow key={st.id} step={st} />
+              ))}
+            </ol>
+          </div>
         )}
         <Thought message={message} working={working} />
       </div>
@@ -1942,8 +2003,12 @@ export function Thought({ message, working }: { message: Message; working: boole
         title={open ? L('Recolher o que ele pensou', "Collapse reasoning") : L('Ler o que ele pensou', "Show reasoning")}
         onClick={() => setAsked(!open)}
       >
+        {/* The word alone names the block, in both states: in English it is the same word while it
+            thinks and once it is over, and the Portuguese keeps the pair it already had there. The
+            chevron that opens the block comes after the word, never before it, so the line starts
+            with what it is rather than with a control. */}
+        <span className="thought__label">{L(working ? 'Pensando' : 'Pensou', 'Thinking')}</span>
         <Icon name="chevron" size={11} />
-        <span className="thought__label">{working ? L('Pensando', 'Thinking') : L('Pensou', 'Thought')}</span>
         {!open && <span className="thought__last">{last}</span>}
       </button>
       {open && (
@@ -2165,14 +2230,16 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   const decided = approval.state !== 'pending'
   // A command on the agent's computer: what it does, in words.
   const onComputer = approval.connectorId === COMPUTADOR
-  const kinds = onComputer ? shellActions(String(approval.args['command'] ?? '')) : []
+  // A command on a lent computer goes as one on this computer's: only its kind of action is ever allowed for good.
+  const command = onComputer || approval.tool === 'node_bash'
+  const kinds = command ? shellActions(String(approval.args['command'] ?? '')) : []
   // "Sempre permitir": a connector tool for good, or, for a command or a PR, that kind of action on the agent's page.
   // A WhatsApp send: shown as the message itself. "Always" means that conversation's sends go alone, never for a first contact.
   const whatsapp = approval.connectorId === 'whatsapp'
-  const canAlways = approval.tool !== ACCESS_REQUEST && approval.tool !== 'abrir_pr' && approval.connectorId !== 'navegador' && approval.connectorId !== 'apps' && !runner && !neverAllowedForGood(approval.tool) && (!onComputer || kinds.length > 0) && !(whatsapp && !whatsappCanAlways(approval))
+  const canAlways = approval.tool !== ACCESS_REQUEST && approval.tool !== 'abrir_pr' && approval.connectorId !== 'navegador' && approval.connectorId !== 'apps' && !runner && !neverAllowedForGood(approval.tool) && (!command || kinds.length > 0) && !(whatsapp && !whatsappCanAlways(approval))
   const alwaysTitle = whatsapp
     ? L(`Daqui pra frente ${agent?.name ?? 'o agente'} envia sozinho nesta conversa, sem pedir. Dá pra mudar em Configurações › Celular.`, `From now on ${agent?.name ?? 'the agent'} sends on its own in this conversation, without asking. You can change it in Settings › Phone.`)
-    : onComputer
+    : command
     ? L(`Daqui pra frente ${agent?.name ?? 'o agente'} faz sozinho: ${kinds.map((k) => kindLabel(k).toLowerCase()).join(', ')}. Dá pra mudar na página dele.`, `From now on ${agent?.name ?? 'the agent'} does it alone: ${kinds.map((k) => kindLabel(k).toLowerCase()).join(', ')}. You can change it on its page.`)
     : L(`Daqui pra frente ${agent?.name ?? 'o agente'} usa “${toolWords(approval.tool)}” no ${approval.connectorName} sem pedir, em qualquer chamada, mesmo depois de ler algo de fora. Dá pra tirar na página dele.`, `Allow ${agent?.name ?? 'the agent'} to use “${toolWords(approval.tool)}” in ${approval.connectorName} without approval on any call, even after reading external content. Revoke this on its page.`)
   const face = approvalFace(approval)
@@ -2564,7 +2631,8 @@ export function useDictation(insert: (text: string) => void, setNote: (note: str
   return [state, { press, release, stop, cancel, startedAt: () => startedAt.current }]
 }
 
-export function VoiceButton({ controls, state }: { controls: DictationControls; state: DictationState }): ReactNode {
+// `clock={false}`: where the button sits inside a field, the time goes elsewhere (the decisions card's footer).
+export function VoiceButton({ controls, state, clock = true }: { controls: DictationControls; state: DictationState; clock?: boolean }): ReactNode {
   const platform = useStore((s) => s.platform)
   const hidden = useStore((s) => !!s.settings.voice?.hidden)
   const status = useVoice()
@@ -2619,13 +2687,13 @@ export function VoiceButton({ controls, state }: { controls: DictationControls; 
       >
         <Icon name="mic" size={15} />
       </button>
-      {on && <RecordingClock since={controls.startedAt()} />}
+      {on && clock && <RecordingClock since={controls.startedAt()} />}
     </span>
   )
 }
 
 // While it records: for how long, and how to end it.
-function RecordingClock({ since }: { since: number }): ReactNode {
+export function RecordingClock({ since }: { since: number }): ReactNode {
   const [, tick] = useState(0)
   useEffect(() => {
     const t = setInterval(() => tick((n) => n + 1), 500)
@@ -2674,13 +2742,25 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const waiting = useStore((s) => approvalsIn(s, conversationId, threadId))
   // With a team, only a question my message would answer (mine, or one I may answer) asks me here.
   // The message itself, not just the name: the strip above the field needs what was asked.
+  const mayAnswer = (s: State, q: Message): boolean => !(teamMode(s) && q.run?.askedTo && !s.inbox.questions.some((x) => x.id === q.id && x.confirm !== 'pending'))
   const asked = useStore((s) => {
     const q = askerIn(s, conversationId, threadId)
-    if (q && teamMode(s) && q.run?.askedTo && !s.inbox.questions.some((x) => x.id === q.id && x.confirm !== 'pending')) return undefined
-    return q
+    return q && mayAnswer(s, q) ? q : undefined
   })
   const askerId = asked?.author.kind === 'agent' ? asked.author.id : undefined
   const asker = useStore((s) => (askerId ? agentById(s, askerId)?.name : undefined))
+  // In the channel, a question left in one of its threads (but not in the thread already open beside
+  // it, which shows its own): the oldest one, and how many there are. Only the strip points at it;
+  // what's typed here still goes to the channel.
+  const inThreads = useStore((s) => {
+    if (threadId) return undefined
+    const open = s.panel?.kind === 'thread' ? s.panel.id : undefined
+    const qs = threadAsksIn(s, conversationId).filter((q) => q.threadId !== open && mayAnswer(s, q))
+    const first = qs[0]
+    return first ? { q: first, n: qs.length } : undefined
+  })
+  const threadAsker = useStore((s) => (inThreads?.q.author.kind === 'agent' ? agentById(s, inThreads.q.author.id)?.name : undefined))
+  const strip = asked ? { q: asked, who: asker, n: 1 } : inThreads && { q: inThreads.q, who: threadAsker, n: inThreads.n }
 
   // What's typed but not sent, per conversation, so leaving a channel and coming
   // back keeps it (like a draft). In memory: closing the app drops the drafts.
@@ -2895,7 +2975,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
       )}
       {notice}
       {/* Only where it can take you to the card: the intro's short chats have it in plain sight. */}
-      {asked && onJump && <AskStrip asked={asked} who={asker} onOpen={() => onJump(asked.id, asked.threadId)} />}
+      {strip && onJump && <AskStrip asked={strip.q} who={strip.who} inThread={!asked} more={strip.n - 1} onOpen={() => onJump(strip.q.id, strip.q.threadId)} />}
       <div className="composer">
         <AttachedList items={images} onRemove={(i) => setImages(images.filter((_, j) => j !== i))} />
         <div className="composer__field">
