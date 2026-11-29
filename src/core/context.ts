@@ -6,7 +6,7 @@
 // and the live context again only when it changed.
 import { L, lang, locale } from '../shared/lang'
 import { MENTION } from '../shared/mention-text'
-import { ACCESS_REQUEST, CODE_SPANS, describeSchedule, PROJECTS_DIR, type Agent, type AgentApp, type Conversation, type Memory, type Message, type Person, type Routine, type Settings, type Skill } from '../shared/types'
+import { ACCESS_REQUEST, CODE_SPANS, describeSchedule, PROJECTS_DIR, proposalsOf, type Agent, type AgentApp, type Conversation, type Memory, type Message, type Person, type Routine, type Settings, type Skill } from '../shared/types'
 import type { ToolDef } from './gateway'
 import { describeQuestions, hasOpenSteps, isNextSteps, questionsOf } from '../shared/questions'
 import { osOf, shellCommand, systemName } from './platform'
@@ -62,10 +62,15 @@ export interface GitHubAccess {
 export function systemPrompt(opts: PromptOpts): string {
   const { agent, settings, conversation, peers, canRemember, hasComputer, computerOff, macFolder, web, browser, browserLogins, apps, routines, suggests, creates, skills, connectors, builderGuide, people } = opts
   const me = settings.workspaceName || L('o usuário', 'the user')
+  // A closed channel and a conversation between two people say who reads them: an agent that takes everyone
+  // in the Tucano as present tells someone who is there that they "aren't in this conversation", or the reverse.
+  const here = conversation.kind !== 'dm' && conversation.people ? conversation.people.map((x) => people?.find((p) => p.id === x.id)?.name).filter(Boolean).join(', ') : ''
   const where =
     conversation.kind === 'dm'
       ? L(`Você está numa conversa direta (DM) com ${me}.`, `You're in a direct conversation (DM) with ${me}.`)
-      : `${L(`Você está no canal #${conversation.name}.`, `You're in the #${conversation.name} channel.`)}${peers.length ? ` ${L('Outros agentes aqui', 'Other agents here')}: ${peers.map((p) => `${p.name} (@${p.handle}${p.role ? `, ${p.role}` : ''})`).join('; ')}.` : ''}`
+      : conversation.pair && here
+        ? L(`Você foi chamado numa conversa entre duas pessoas, ${here}. Só as duas leem o que se escreve aqui.`, `You were called into a conversation between two people, ${here}. Only the two of them read what is written here.`)
+      : `${L(`Você está no canal #${conversation.name}.`, `You're in the #${conversation.name} channel.`)}${here ? ` ${L(`É um canal fechado: só estas pessoas leem o que se escreve aqui: ${here}.`, `It is a closed channel: only these people read what is written here: ${here}.`)}` : ''}${peers.length ? ` ${L('Outros agentes aqui', 'Other agents here')}: ${peers.map((p) => `${p.name} (@${p.handle}${p.role ? `, ${p.role}` : ''})`).join('; ')}.` : ''}`
 
   return [
     L(
@@ -534,6 +539,21 @@ export function transcriptBlocks(opts: TranscriptOpts): { blocks: string[]; bloc
     return L(`(próximos passos que você propôs num card: ${steps})`, `(next steps you proposed on a card: ${steps})`)
   }
 
+  // The cards an agent proposed and how each stands now: one the person set aside isn't still waiting.
+  const cardsLine = (m: Message): string | false => {
+    if (m.author.kind !== 'agent') return false
+    const state = (st: string | undefined): string =>
+      st === 'applied' || st === 'created' ? L('aplicado', 'applied') : st === 'dismissed' ? L('a pessoa deixou de lado, não insista', 'the person set it aside, don’t insist') : st === 'undone' ? L('desfeito pela pessoa', 'undone by the person') : L('esperando a pessoa', 'waiting for the person')
+    const cards = [
+      ...(m.run?.agentDraft ? [`${L('agente novo', 'new agent')} ${m.run.agentDraft.name} (${state(m.run.agentDraft.state)})`] : []),
+      ...proposalsOf(m.run).map((p) => {
+        const what = p.kind === 'agent' ? L(`mudar ${agents.find((a) => a.id === p.agentId)?.name ?? 'um agente'}`, `change ${agents.find((a) => a.id === p.agentId)?.name ?? 'an agent'}`) : p.kind === 'routine' ? L(`rotina ${p.routine.name}`, `routine ${p.routine.name}`) : p.kind === 'channel' ? `#${p.name}` : L('um time', 'a team')
+        return `${what} (${state(p.state)})`
+      })
+    ]
+    return cards.length > 0 && L(`(cards que você propôs: ${cards.join('; ')})`, `(cards you proposed: ${cards.join('; ')})`)
+  }
+
   // A question asked with ask_user is part of what the agent said.
   const body = (m: Message): string =>
     [
@@ -543,7 +563,8 @@ export function transcriptBlocks(opts: TranscriptOpts): { blocks: string[]; bloc
       ...(videos?.get(m.id) ?? []).map((n) => L(`[vídeo anexado: ${n}]`, `[attached video: ${n}]`)),
       questionsOf(m.run).some(isNextSteps) && nextStepsLine(m),
       questionsOf(m.run).length > 0 && !questionsOf(m.run).some(isNextSteps) && L(`(pergunta enviada a ${m.run?.askedTo ? personName(m.run.askedTo) : me} pela ferramenta ask_user: ${describeQuestions(questionsOf(m.run))})`, `(question sent to ${m.run?.askedTo ? personName(m.run.askedTo) : me} with the ask_user tool: ${describeQuestions(questionsOf(m.run))})`),
-      m.run?.cancelled && !questionsOf(m.run).some(isNextSteps) && L('(a pergunta foi cancelada: ninguém respondeu, siga sem a resposta)', '(the question was cancelled: no one answered, go on without the answer)')
+      m.run?.cancelled && !questionsOf(m.run).some(isNextSteps) && L('(a pergunta foi cancelada: ninguém respondeu, siga sem a resposta)', '(the question was cancelled: no one answered, go on without the answer)'),
+      cardsLine(m)
     ]
       .filter(Boolean)
       .join('\n\n')
