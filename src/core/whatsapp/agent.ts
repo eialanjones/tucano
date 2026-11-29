@@ -20,6 +20,7 @@ export interface ToolOutcome {
   isError?: boolean
   outside?: boolean // it read other people's text
   image?: { data: string; mimeType: string } // base64: what an image message looks like, shown to the agent after the text
+  images?: { data: string; mimeType: string }[] // the same, for what is more than one picture (frames of a video)
   step: { label: string; detail: string }
   // Present when the action waits for a person: nothing was done.
   approval?: { args: Record<string, unknown>; why: string; detail: string; highRisk?: boolean }
@@ -51,6 +52,7 @@ export interface Host {
   media: WhatsAppMedia // the files of messages
   artifact(id: string): { path: string; name: string } | undefined // a file of a conversation, by id
   speech(data: Buffer): Promise<string | undefined> // an audio's words, when dictation and ffmpeg are there
+  video?: VideoLook // what a video shows and says; undefined: videos can't be opened here
   dial(agentId: string, args: Record<string, unknown>, dry?: boolean): Promise<{ ok: boolean; text: string }> // the calls service places an approved call; `dry` only says whether it could
 }
 
@@ -59,6 +61,14 @@ interface Target {
   name: string
   kind: 'contact' | 'group'
   phone?: string
+}
+
+// A video of a message, looked at by the app's video service (src/core/video.ts). `id` names the video, the same on
+// every call; `file` is where it is on disk. `warm` starts preparing it and returns at once; `look` answers the agent:
+// the frame sheet and what is said, the frames of a stretch (de, ate) or an answer to a question (pergunta).
+export interface VideoLook {
+  warm(id: string, file: string): void
+  look(id: string, file: string, name: string, args: { de?: unknown; ate?: unknown; pergunta?: unknown }): Promise<{ text: string; isError?: boolean; images: { data: string; mimeType: string }[] }>
 }
 
 export const generic = (): string => L('Algo deu errado com o WhatsApp. Nada foi enviado. Tente de novo em instantes.', 'Something went wrong with WhatsApp. Nothing was sent. Try again in a moment.')

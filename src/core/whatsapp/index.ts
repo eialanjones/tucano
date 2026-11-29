@@ -29,8 +29,8 @@ import type { ToolDef } from '../gateway'
 import * as cloud from './cloud'
 import { QrDriver, type QrStatus } from './qr'
 import { WhatsAppStore, type NumberRow } from './store'
-import { AgentTools, generic, type Runtime, type ToolCtx, type ToolOutcome } from './agent'
-import { fold, tools as toolDefs } from './tools'
+import { AgentTools, generic, type Runtime, type ToolCtx, type ToolOutcome, type VideoLook } from './agent'
+import { field, fold, tools as toolDefs } from './tools'
 import { Arrivals, type Inbound } from './inbound'
 import { WhatsAppMedia } from './media'
 
@@ -51,6 +51,7 @@ export interface WhatsAppDeps {
   wake(agentId: string, inbound: Inbound): void
   artifact(id: string): { path: string; name: string } | undefined // a file of a conversation: where it is on disk
   transcribe?: (wav: Buffer) => Promise<string | undefined> // the words of a 16 kHz WAV; undefined: dictation isn't set up
+  video?: VideoLook // what a video of a message shows and says; undefined: videos can't be opened here
   publicUrl?: string // a server on https only: what makes the official API possible
   log?(text: string): void
   callPermission?(numberId: string, chat: string, reply: { accepted: boolean; until?: number }): void // a person's answer to "may we call you"
@@ -59,15 +60,6 @@ export interface WhatsAppDeps {
 }
 
 const gone = (): UserError => new UserError(L('Esse número de WhatsApp não existe mais.', 'That WhatsApp number no longer exists.'))
-
-// A field the screen sends, checked: text, trimmed, within its size.
-function field(v: unknown, label: string, max: number, required: boolean): string {
-  if (v !== undefined && typeof v !== 'string') throw new UserError(L(`${label} precisa ser um texto.`, `${label} must be text.`))
-  const t = (v ?? '').trim()
-  if (required && !t) throw new UserError(L(`Escreva ${label.toLowerCase()}.`, `Write ${label.toLowerCase()}.`))
-  if (t.length > max) throw new UserError(L(`${label} passa de ${max} caracteres. Encurte um pouco.`, `${label} is over ${max} characters. Shorten it a little.`))
-  return t
-}
 
 export class WhatsApp {
   private db?: WhatsAppStore
@@ -91,6 +83,7 @@ export class WhatsApp {
       agents: () => this.deps.agents(),
       media: this.media,
       ...(transcribe ? { transcribe } : {}),
+      ...(deps.video ? { video: deps.video } : {}),
       withPause: (id, c) => this.withPause(id, c),
       wake: (agentId, inbound) => this.deps.wake(agentId, inbound),
       changed: () => this.changed(),
@@ -108,6 +101,7 @@ export class WhatsApp {
       media: this.media,
       artifact: (id) => this.deps.artifact(id),
       speech: (data) => this.arrivals.speech(data),
+      ...(deps.video ? { video: deps.video } : {}),
       dial: (agentId, args, dry) => (this.deps.dial ? this.deps.dial(agentId, args, dry) : Promise.resolve({ ok: false, text: generic() }))
     })
   }

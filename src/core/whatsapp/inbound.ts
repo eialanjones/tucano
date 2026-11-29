@@ -6,8 +6,9 @@
 import { L } from '../../shared/lang'
 import { accessFor, MEDIA_IN_MAX, type WhatsAppChat, type WhatsAppMessage } from '../../shared/whatsapp'
 import { MAX_AUDIO_BASE64 } from '../transcribe'
-import type { Runtime } from './agent'
-import { toWav, type WhatsAppMedia } from './media'
+import { isVideoName } from '../../shared/video'
+import type { Runtime, VideoLook } from './agent'
+import { toWav, videoId, type WhatsAppMedia } from './media'
 import { jidPhone, type QrChange, type QrMessage } from './qr'
 import type { NumberRow, StoredMessage, WhatsAppStore } from './store'
 import { REACTION_PREFIX, snippet } from './tools'
@@ -139,6 +140,7 @@ export interface ArrivalsHost {
   agents(): { id: string; name: string; archived?: boolean }[]
   media: WhatsAppMedia
   transcribe?: (wav: Buffer) => Promise<string | undefined> // undefined: dictation isn't set up
+  video?: Pick<VideoLook, 'warm'> // prepares a video ahead, for whoever reads it now
   withPause(numberId: string, c: WhatsAppChat): WhatsAppChat
   wake(agentId: string, inbound: Inbound): void
   changed(): void
@@ -276,6 +278,8 @@ export class Arrivals {
         await this.h.media.remove([rel])
         return undefined
       }
+      // A video someone reads now is prepared ahead, so whatsapp_midia finds it ready; otherwise on demand.
+      if (speak && this.h.video && (media.kind === 'video' || (media.kind === 'document' && isVideoName(rel)))) this.h.video.warm(videoId(rel), await this.h.media.locate(rel))
       if (!speak || media.kind !== 'audio') return undefined // no one reads it now: its words are made on demand (whatsapp_midia)
       const said = await this.speech(data)
       if (!said) return undefined

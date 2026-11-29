@@ -37,7 +37,7 @@ export function VideoSettings(): ReactNode {
                 <div>
                   <strong>{L('O Gemini assiste seus vídeos', 'Gemini watches your videos')}</strong> <span className="muted">· {L('de até 1 GB', 'up to 1 GB')}</span>
                 </div>
-                <div className="muted small">{L('Os vídeos anexados são enviados ao Google e ficam lá por até 48 horas.', 'Attached videos are sent to Google and stay there for up to 48 hours.')}</div>
+                <div className="muted small">{L('Os vídeos anexados, e os que chegam pelo WhatsApp e um agente abre, são enviados ao Google e ficam lá por até 48 horas.', 'Attached videos, and those that arrive on WhatsApp and an agent opens, are sent to Google and stay there for up to 48 hours.')}</div>
               </div>
               {admin && (
                 <button className="btn btn--sm btn--ghost" disabled={busy} onClick={() => save(null)}>
@@ -78,7 +78,7 @@ export function VideoSettings(): ReactNode {
                 <label className="field">
                   <span className="field__label">{L('Vídeos maiores: conecte o Gemini', 'Bigger videos: connect Gemini')}</span>
                   {/* Said before the key is pasted: where the videos go is the first thing to know, not a footnote. */}
-                  <span className="hint hint--warn">{L('Com o Gemini, seus vídeos saem deste computador e vão para o Google.', 'With Gemini, your videos leave this computer and go to Google.')}</span>
+                  <span className="hint hint--warn">{L('Com o Gemini, seus vídeos (também os que chegam pelo WhatsApp) saem deste computador e vão para o Google.', 'With Gemini, your videos (also those that arrive on WhatsApp) leave this computer and go to Google.')}</span>
                   <div className="row">
                     <input className="grow" type="password" autoComplete="off" spellCheck={false} value={key} placeholder={L('Cole a chave aqui', 'Paste the key here')} onChange={(e) => setKey(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && key.trim() && !busy && save(key)} />
                     <button className="btn" disabled={busy || !key.trim()} onClick={() => save(key)}>

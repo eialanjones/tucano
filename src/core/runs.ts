@@ -3191,8 +3191,9 @@ ${note}`,
           msg.run = { ...msg.run!, steps: [...close(out.isError ? 'error' : 'done', shown), thinking()] }
           stepStarted = Date.now()
           save()
-          // An image of a message goes in as an image (like ver_imagem), with its words after it.
-          if (out.image) return clip({ content: [{ type: 'image', data: out.image.data, mimeType: out.image.mimeType }, { type: 'text', text: out.text }] })
+          // An image of a message goes in as an image (like ver_imagem), with its words after it; so do the frames of a video.
+          const pictures = [...(out.image ? [out.image] : []), ...(out.images ?? [])]
+          if (pictures.length) return clip({ content: [...pictures.map((p) => ({ type: 'image' as const, data: p.data, mimeType: p.mimeType })), { type: 'text', text: out.text }], ...(out.isError ? { isError: true } : {}) })
           return clip(textResult(out.text, !!out.isError))
         }
 

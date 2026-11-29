@@ -36,10 +36,11 @@ export function verVideo(opts: { gemini: boolean }): ToolDef {
 }
 
 // The block the agent reads about a video, pure: from its index, or why there is none.
-export function indexText(name: string, index: VideoIndex | undefined): string {
+// `tool` is the tool the agent looks again with: ver_video, or whatsapp_midia for a video of a WhatsApp message.
+export function indexText(name: string, index: VideoIndex | undefined, tool = VER_VIDEO_NAME): string {
   const status = index?.status
   if (!index || !status || status.phase === 'failed') return L(`[vídeo anexado: ${name}. Não deu pra preparar esse vídeo]`, `[attached video: ${name}. This video couldn't be prepared]`)
-  if (status.phase !== 'ready') return L(`[vídeo anexado: ${name}. Ainda está sendo preparado: veja com ver_video daqui a pouco]`, `[attached video: ${name}. It is still being prepared: look with ver_video in a little while]`)
+  if (status.phase !== 'ready') return L(`[vídeo anexado: ${name}. Ainda está sendo preparado: veja com ${tool} daqui a pouco]`, `[attached video: ${name}. It is still being prepared: look with ${tool} in a little while]`)
   const length = status.duration > 0 ? L(`, ${stamp(status.duration)} de duração`, `, ${stamp(status.duration)} long`) : ''
   const lines: string[] = [L(`[vídeo anexado: ${name}${length}]`, `[attached video: ${name}${length}]`)]
   if (index.description) lines.push(L('O que o Gemini viu nele:', 'What Gemini saw in it:'), index.description.trim())
@@ -50,14 +51,14 @@ export function indexText(name: string, index: VideoIndex | undefined): string {
   lines.push(L('Uma gravação pode terminar no meio de uma ação: o último quadro não prova que algo travou.', "A recording may end in the middle of an action: its last frame is no proof that something froze."))
   const look = [
     index.sheet && L('A imagem junto é uma folha com quadros do vídeo, cada um com seu horário.', 'The image with it is a sheet of frames from the video, each with its time.'),
-    index.frames.length > 0 && L('Pra ver um trecho de perto, use ver_video com de e ate (segundos).', 'To see a stretch up close, use ver_video with de and ate (seconds).'),
-    index.gemini && L('Pra perguntar algo sobre o vídeo, use ver_video com pergunta.', 'To ask something about the video, use ver_video with pergunta.')
+    index.frames.length > 0 && L(`Pra ver um trecho de perto, use ${tool} com de e ate (segundos).`, `To see a stretch up close, use ${tool} with de and ate (seconds).`),
+    index.gemini && L(`Pra perguntar algo sobre o vídeo, use ${tool} com pergunta.`, `To ask something about the video, use ${tool} with pergunta.`)
   ].filter(Boolean)
   lines.push(...(look as string[]))
   const tail = L(`[fim de ${name}]`, `[end of ${name}]`)
   const text = lines.join('\n')
   if (text.length <= INDEX_MAX) return `${text}\n${tail}`
-  return `${text.slice(0, INDEX_MAX)}\n${L(`[o resto não coube aqui: veja com ver_video, de e ate]`, `[the rest didn't fit here: see it with ver_video, de and ate]`)}\n${tail}`
+  return `${text.slice(0, INDEX_MAX)}\n${L(`[o resto não coube aqui: veja com ${tool}, de e ate]`, `[the rest didn't fit here: see it with ${tool}, de and ate]`)}\n${tail}`
 }
 
 // The step a call leaves on the reply.
@@ -90,13 +91,13 @@ export function videoTurn(video: VideoService, videos: Artifact[], unanswered: S
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined)
 
 // ver_video's answer, and the step it leaves (none when the video wasn't found).
-export async function videoCall(video: VideoService, videos: Artifact[], args: Record<string, unknown>): Promise<{ result: CallToolResult; step?: Omit<Step, 'id'> }> {
+export async function videoCall(video: VideoService, videos: Pick<Artifact, 'id' | 'name'>[], args: Record<string, unknown>, tool = VER_VIDEO_NAME): Promise<{ result: CallToolResult; step?: Omit<Step, 'id'> }> {
   const nome = typeof args['nome'] === 'string' ? args['nome'].trim().replace(/^\[?(?:vídeo anexado|video anexado|attached video):\s*/i, '').replace(/\]$/, '') : ''
   const found = nome ? (videos.findLast((a) => a.name === nome) ?? videos.findLast((a) => a.name.toLowerCase() === nome.toLowerCase())) : videos.at(-1)
   if (!found)
     return { result: textResult(L(`Não achei o vídeo "${nome}" nesta conversa. Use o nome como aparece em [vídeo anexado: nome]: ${videos.map((a) => a.name).join(', ')}.`, `I couldn't find the video "${nome}" in this conversation. Use the name as in [attached video: name]: ${videos.map((a) => a.name).join(', ')}.`), true) }
   const index = video.index(found.id)
-  if (index?.status.phase !== 'ready') return { result: textResult(indexText(found.name, index), true) }
+  if (index?.status.phase !== 'ready') return { result: textResult(indexText(found.name, index, tool), true) }
   const de = num(args['de'])
   const ate = num(args['ate'])
   const stretch = de !== undefined || ate !== undefined ? { from: de ?? Math.max(0, (ate ?? 0) - STRETCH_S), to: ate !== undefined && ate > (de ?? 0) ? ate : (de ?? 0) + STRETCH_S } : undefined
@@ -135,5 +136,5 @@ export async function videoCall(video: VideoService, videos: Artifact[], args: R
 
   const sheet = video.sheet(found.id)
   const image = sheet ? await readFile(sheet.path).then((b) => b.toString('base64'), () => undefined) : undefined
-  return { result: { content: [...(image ? [{ type: 'image' as const, data: image, mimeType: 'image/jpeg' }] : []), { type: 'text', text: indexText(found.name, index) }] }, step: videoStep(found.name, undefined) }
+  return { result: { content: [...(image ? [{ type: 'image' as const, data: image, mimeType: 'image/jpeg' }] : []), { type: 'text', text: indexText(found.name, index, tool) }] }, step: videoStep(found.name, undefined) }
 }

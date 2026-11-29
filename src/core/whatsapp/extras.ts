@@ -10,11 +10,12 @@ import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { MAX_IMAGE_BYTES } from '../../shared/types'
 import { MAX_WIKI_FILE } from '../../shared/rpc-shapes'
+import { isVideoName } from '../../shared/video'
 import { accessFor, dayStart, EDIT_WINDOW_MS, MAX_TEXT, MEDIA_OUT_MAX, phoneDigits, REACTIONS_PER_DAY, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage } from '../../shared/whatsapp'
 import { extractFile } from '../wiki-extract'
 import type { Host, ToolOutcome } from './agent'
 import * as cloud from './cloud'
-import { kindOf, mimeOfFile } from './media'
+import { kindOf, mimeOfFile, videoId } from './media'
 import type { QrDriver } from './qr'
 import { edit, groupPeople, history, markRead as qrMarkRead, react as qrReact, remove, type MsgKey, type Outgoing } from './qr-actions'
 import type { NumberRow, StoredMessage } from './store'
@@ -135,6 +136,13 @@ export class Extras {
     if (!m.file) {
       if (m.agentId) return done(L(`Essa ${kinds[m.media]} foi enviada por você mesmo: ela está entre os seus arquivos.`, `That ${kinds[m.media]} was sent by you: it is among your own files.`))
       return done(L(`O arquivo (${about}) não foi guardado: era grande demais, ou não deu para baixar do WhatsApp (ele pode ter expirado no celular de quem enviou).`, `The file (${about}) was not kept: it was too big, or it couldn't be downloaded from WhatsApp (it may have expired on the sender's phone).`))
+    }
+    // A video (also one sent as a document) is opened from the disk by the video service: a sheet of its frames and
+    // what is said, the frames of a stretch, or an answer about it. Its name came from outside: no brackets, one line.
+    if (this.h.video && (m.media === 'video' || (m.media === 'document' && isVideoName(m.file)))) {
+      const seen = await this.h.video.look(videoId(m.file), await this.h.media.locate(m.file), name.replace(/[[\]\r\n]+/g, ' ').trim().slice(0, 120) || kinds.video, { de: args['de'], ate: args['ate'], pergunta: args['pergunta'] })
+      const said = L(`Vídeo de ${m.sender ?? chat.name}: ${m.text}\n${seen.text}`, `Video from ${m.sender ?? chat.name}: ${m.text}\n${seen.text}`)
+      return done(said, { ...(seen.isError ? { isError: true } : {}), ...(seen.images.length ? { images: seen.images } : {}) })
     }
     const data = await this.h.media.read(m.file)
     if (m.media === 'image') {

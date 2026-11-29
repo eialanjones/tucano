@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { constants, existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { copyFile, lstat, mkdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, sep } from 'node:path'
+import { basename, join, sep } from 'node:path'
 import { L, lang } from '../shared/lang'
 import type { CoreEvent } from '../shared/rpc'
 import { MAX_FILE_BYTES, type Artifact, type Message, type Person, type VoiceStatus } from '../shared/types'
@@ -64,6 +64,7 @@ class Refused extends Error {
 export class VideoService {
   private building = new Map<string, Promise<void>>()
   private ticked = new Map<string, number>()
+  private loose = new Map<string, { file: string; size: number }>() // videos that are no attachment (a WhatsApp message's): where each one is
 
   constructor(private deps: VideoDeps) {
     // A preparation the app was in the middle of when it closed will never finish: the card offers
@@ -139,7 +140,7 @@ export class VideoService {
     const status = idx.status
     const again = status.phase === 'failed' || (status.phase === 'ready' && status.noVoice === true)
     // A refused video was never copied, so there is nothing to prepare again; the card still gets its status back.
-    if (again && existsSync(join(this.dir(id), a.name))) void this.build(id)
+    if (again && existsSync(this.file(id, a))) void this.build(id)
     else this.write(id, idx)
   }
 
@@ -173,7 +174,7 @@ export class VideoService {
     const end = Math.max(start + 0.5, duration > 0 ? Math.min(to, duration) : to)
     const out = join(this.dir(id), `zoom-${randomBytes(6).toString('hex')}`)
     try {
-      const page = await this.deps.local.zoom(join(this.dir(id), a.name), out, start, end, 3)
+      const page = await this.deps.local.zoom(this.file(id, a), out, start, end, 3)
       if (page.error) throw new Error(L('Não consegui abrir esse trecho do vídeo.', "I couldn't open that stretch of the video."))
       return page.frames.slice(0, 3).map((f) => ({ at: f.at, data: readFileSync(join(out, f.file)).toString('base64') }))
     } finally {
@@ -194,22 +195,66 @@ export class VideoService {
         return await askVideo(key, stored, question, range, lang())
       } catch (e) {
         // Google can forget a file before its time is up: the stored reference is tried once more, uploaded again.
-        if (!existsSync(join(this.dir(id), a.name))) throw e
+        if (!existsSync(this.file(id, a))) throw e
       }
     }
     if (a.size > MAX_VIDEO_GEMINI) throw new Error(L('Esse vídeo é grande demais para o Gemini.', 'That video is too big for Gemini.'))
-    const ref = await uploadVideo(key, join(this.dir(id), a.name), videoMime(a.name))
+    const ref = await uploadVideo(key, this.file(id, a), videoMime(a.name))
     this.write(id, { ...(this.read(id) ?? idx), gemini: ref }, false)
     return askVideo(key, ref, question, range, lang())
   }
 
+  // A video that is no attachment (it came in a WhatsApp message): prepared where it is, with its index
+  // in a folder beside the file, no artifact row and no card. `id` is the caller's name for it, the
+  // same on every call. Resolves with the index once it is ready or failed, or with what there is
+  // after `waitMs` (the preparation goes on); undefined when the file can't be read. Never rejects.
+  async outside(id: string, file: string, waitMs = 0): Promise<VideoIndex | undefined> {
+    try {
+      const s = await stat(file).catch(() => undefined)
+      if (!s?.isFile() || s.size === 0) {
+        // The file went (its message was deleted, or the number's folder was trimmed): nothing of it stays.
+        this.loose.delete(id)
+        rmSync(`${file}.video`, { recursive: true, force: true })
+        return undefined
+      }
+      this.loose.set(id, { file, size: s.size })
+      await mkdir(this.dir(id), { recursive: true, mode: 0o700 })
+      const had = this.read(id)?.status
+      // Ready stays ready, unless it was prepared before the voice model arrived and can be heard now.
+      if (had?.phase === 'ready' && !(had.noVoice && (await this.deps.voice()).ready)) return this.read(id)
+      // Anything else on disk is a failure or a preparation a restart cut short: it runs again (or joins the one running).
+      // A file that went while it was prepared leaves no folder behind.
+      const job = this.build(id).then(() => {
+        if (!existsSync(file)) rmSync(`${file}.video`, { recursive: true, force: true })
+      })
+      if (waitMs > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        await Promise.race([job, new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)).unref?.())])
+        clearTimeout(timer)
+      }
+      return this.read(id)
+    } catch {
+      return undefined
+    }
+  }
+
   private attached(id: string): Artifact | undefined {
+    const out = this.loose.get(id)
+    if (out) {
+      const name = basename(out.file)
+      return { id, agentId: '', conversationId: '', messageId: '', kind: 'video', name, title: name, source: 'whatsapp', size: out.size, createdAt: 0 }
+    }
     const a = this.deps.db.artifact(id)
     return a && a.kind === 'video' && a.agentId === '' ? a : undefined
   }
 
   private dir(id: string): string {
-    return join(this.deps.dataDir, 'artifacts', id)
+    const out = this.loose.get(id)
+    return out ? `${out.file}.video` : join(this.deps.dataDir, 'artifacts', id)
+  }
+
+  private file(id: string, a: Artifact): string {
+    return this.loose.get(id)?.file ?? join(this.dir(id), a.name)
   }
 
   // Into the store, and only from where each kind of upload may come from. Returns the size.
@@ -284,7 +329,7 @@ export class VideoService {
     const a = this.attached(id)
     if (!a) return
     const dir = this.dir(id)
-    const file = join(dir, a.name)
+    const file = this.file(id, a)
     const size = statSync(file).size
     const key = await this.deps.secrets.get(VIDEO_SECRET)
     const local = this.deps.local
