@@ -20,6 +20,7 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 > - **Corrigido:** no Leve, em **Hoje**, a linha do **agora** saía do cartão conforme o dia passava (à noite ficava inteira do lado de fora). Agora ela anda em cima da linha do dia, junto com as horas.
 > - **Mudou:** no Leve, os blocos das barras de **A semana** (e das semanas em O que foi feito) ficaram **retos**, sem cantos arredondados: empilhados, os cantos redondos cansavam a vista.
 > - **Mudou:** no Leve, **Pedidos ao Tuca**, **Conversas**, **O que foi feito** e **Arquivos** têm a mesma largura do **Início**, com menos espaço sobrando dos lados: o título e o conteúdo ficam no mesmo lugar ao trocar de página, em vez de pular pra esquerda e pra direita.
+> - **Corrigido:** no Leve, ao abrir um arquivo de texto em **Arquivos**, aparecia uma caixa escura de cantos retos dentro do cartão arredondado. Agora o cartão é a própria folha: o texto fica direto nele, sem a moldura quadrada.
 
 ### Added
 
@@ -48,6 +49,7 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 ### Fixed
 
 - **Leve's day line: "now" stays on the track.** The marker was placed as a share of the whole row (face and gap included) and then pushed 31px further, so it ran ahead of the hours as the day went and, from 8pm on, sat outside the card. It is now placed along the track itself, the same way the hours under it are.
+- **Leve: a file being read is one rounded card.** A text, Markdown or table file opened from Files showed the viewer's own box, darker and with square corners, inside the rounded card: a frame in a frame, the only square one on the page. The card is now the sheet, and the text sits right on it.
 - **An approval decided in a channel with several people goes on for whoever asked.** Once the ok was given, the agent's next reply took whoever had written last in the channel as the person it worked for: a question it asked went to them, what it asked an ok for next carried their name, and it read with their access. It now goes on for the person who asked. A routine's approval is unchanged.
 - **An agent says whose ok it waits for.** With several people, an agent that asked for an approval was told the person it works for would decide, and ended its reply with "after your ok" to someone who could not give it. It is now told when the ok belongs to whoever looks after it, says so, and, once someone else decides, tells the result to the person who asked. The same for a request for access to a connector.
 - **Signing OpenCode in to a provider on a server.** OpenCode 2 lists its free models with no sign-in at all, so Tucano took it as signed in: Settings › Models showed no **Sign in**, and a sign-in started anyway ended its terminal within seconds, before the provider could be picked or its key pasted. OpenCode (and Pi, Cline, Hermes, which sign in to providers too) now has **Add a provider**, and that sign-in ends when a new model shows up or the CLI finishes on its own. A model of a provider OpenCode has no sign-in for ("Model unavailable: opencode-go/…") now says so and offers the sign-in.
