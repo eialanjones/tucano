@@ -3,9 +3,9 @@ import { openSigned, verifyLocalUrl } from '../core/local-paths'
 import { localResponse, localType } from './local-file'
 import { readInstall } from '../core/feedback'
 import { downloadsFolder } from '../core/downloads'
-import { app, BrowserWindow, clipboard, session, type MediaAccessPermissionRequest, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, Menu, MessageChannelMain, nativeImage, nativeTheme, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, shell, Tray, utilityProcess, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, session, type MediaAccessPermissionRequest, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, Menu, MessageChannelMain, nativeImage, type NativeImage, nativeTheme, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, shell, Tray, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { copyFile } from 'node:fs/promises'
 import { basename, dirname, join, normalize, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -18,6 +18,7 @@ import { closeVideoPage, openVideoPage } from './video-page'
 import { Servers } from './servers'
 import { thisDevice } from './redeem'
 import { placeOf, serverNote, type DesktopPlaces } from '../shared/servers'
+import { artifactImagePath, fileNameFor, freeName, imageBytesOf, mimeOfImage } from './image-bytes'
 import { bundleOf, moveFromAgentDesk, type Moved } from './migrate'
 import { Updates } from './updates'
 import { Workspaces } from './workspaces'
@@ -194,6 +195,7 @@ type CoreRequest =
   | { type: 'doc-file-result'; id: string; data: { path: string } | null }
   | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean }
   | { type: 'login_item'; open: boolean }
+  | { type: 'dock'; hide: boolean }
   | { type: 'busy'; busy: boolean }
   | { type: 'lang'; lang: Lang }
   | { type: 'screenshot'; id: string; url: string; width: number; height: number; fullPage: boolean }
@@ -275,25 +277,66 @@ function openAtLogin(open: boolean): void {
 // On Linux and Windows, closing the window keeps the app running (routines, triggers,
 // Telegram), as the Dock does on a Mac; the tray icon brings it back or quits it. A desktop
 // without a tray (plain GNOME) reopens it from the app menu: a second launch shows it.
+// A Mac gets the icon in the menu bar too: with a Tucano on a server, it's the shortest way
+// to put that server's channels on screen without going through the Dock.
 let tray: Tray | null = null
 let quitting = false
 let toldStillOpen = false
-function setTray(): void {
-  if (process.platform === 'darwin') return
+function trayIcon(): NativeImage {
+  const icon = nativeImage.createFromPath(resource('tray.png'))
+  // The menu bar is 18 pt tall: drawn at twice that, so it stays sharp on a Retina screen.
+  if (process.platform === 'darwin') return nativeImage.createFromBuffer(icon.resize({ width: 36, height: 36 }).toPNG(), { scaleFactor: 2 })
   // Windows draws tray icons at 16 px (scaled up on a high-DPI screen); Linux panels at 22.
   const size = process.platform === 'win32' ? 16 : 22
-  tray ??= new Tray(nativeImage.createFromPath(resource('tray.png')).resize({ width: size, height: size }))
+  return icon.resize({ width: size, height: size })
+}
+function setTray(): void {
+  tray ??= new Tray(trayIcon())
   tray.setToolTip(NAME)
   tray.removeAllListeners('click')
-  tray.on('click', () => showWindow())
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: L(`Abrir o ${NAME}`, `Open ${NAME}`), click: () => showWindow() },
-      ...(servers.list().length ? [{ type: 'separator' as const }, ...servers.windowsMenu()] : []),
-      { type: 'separator' },
-      { label: L(`Encerrar o ${NAME}`, `Quit ${NAME}`), click: () => app.quit() }
-    ])
-  )
+  tray.removeAllListeners('right-click')
+  tray.on('click', toggleWindow)
+  // A Mac's menu bar icon would open its menu on any click: there, a click shows or hides the
+  // window, and the menu waits for a right-click (or a Control-click), made then, so it's current.
+  if (process.platform !== 'darwin') return tray.setContextMenu(trayMenu())
+  tray.on('right-click', () => tray?.popUpContextMenu(trayMenu()))
+}
+function trayMenu(): Menu {
+  return Menu.buildFromTemplate([
+    { label: L(`Abrir o ${NAME}`, `Open ${NAME}`), click: () => showWindow() },
+    ...(servers.list().length ? [{ type: 'separator' as const }, ...servers.windowsMenu()] : []),
+    ...(process.platform === 'darwin'
+      ? [{ type: 'separator' as const }, { label: L('Mostrar no Dock', 'Show in Dock'), type: 'checkbox' as const, checked: !menuBarOnly, click: (item: Electron.MenuItem) => askMenuBarOnly(!item.checked) }]
+      : []),
+    { type: 'separator' },
+    { label: L(`Encerrar o ${NAME}`, `Quit ${NAME}`), click: () => app.quit() }
+  ])
+}
+// A click in a Mac's menu bar doesn't take the focus from the app in front: the window in front
+// goes away, as a second click on a menu bar icon closes what the first opened. Anywhere else,
+// and on Linux and Windows, it comes back.
+function toggleWindow(): void {
+  const win = mainWindow
+  if (process.platform === 'darwin' && win && !win.isDestroyed() && win.isVisible() && win.isFocused()) return win.hide()
+  showWindow()
+}
+
+// Settings › General › Menu bar: on a Mac, Tucano can live in the menu bar only, out of the Dock
+// (and out of ⌘Tab); the toucan up there brings the window back.
+let menuBarOnly = false
+function setDock(hide: boolean): void {
+  if (process.platform !== 'darwin' || !app.dock) return
+  menuBarOnly = hide
+  if (hide) app.dock.hide()
+  else void app.dock.show()
+}
+// The tray's Show in Dock: the setting is the default workspace's, so its core keeps it and says
+// so back (a 'dock' message), the way the switch in Settings does.
+function askMenuBarOnly(on: boolean): void {
+  const home = registry.list().find((w) => w.isDefault)
+  const core = home && cores.get(home.id)
+  if (core) core.child.postMessage({ type: 'menu-bar-only', on })
+  else setDock(on)
 }
 // Linux shows a notification with the icon it's given (a Mac uses the app's own).
 const noteIcon = (): { icon?: string } => (process.platform === 'linux' ? { icon: resource('icon.png') } : {})
@@ -387,6 +430,8 @@ function handleCore(child: UtilityProcess, msg: CoreRequest, workspace: Workspac
     const n = new Notification({ title: msg.title, body: msg.body, silent: true, ...noteIcon() })
     n.on('click', () => { void switchWorkspace(workspace.id).then(() => showWindow(msg.conversationId, msg.page, msg.threadId)).catch(console.error) })
     n.show()
+  } else if (msg.type === 'dock') {
+    if (workspace.isDefault) setDock(msg.hide)
   } else if (msg.type === 'busy') {
     runtime.busy = msg.busy
     syncBusy()
@@ -808,6 +853,105 @@ ipcMain.handle('image:fromClipboard', async (event) => {
     return { mime, data: Buffer.from(await blob.arrayBuffer()).toString('base64') }
   }
   return null
+})
+
+// A picture right-clicked in a conversation: saved where the person says, or taken to the clipboard.
+// The page names it by the URL it was shown from; the bytes are read here (src/main/image-bytes.ts),
+// so a page never gets to ask for a file of its choosing.
+// A picture a reply links to on this computer, signed for the window by the core (src/core/local-paths).
+const localImagePath = (url: string): string | null => {
+  try {
+    return verifyLocalUrl(localKey, new URL(url))?.path ?? null
+  } catch {
+    return null
+  }
+}
+const imageBytes = (url: unknown): Promise<Buffer | null> =>
+  typeof url === 'string' && url.length <= 8192
+    ? imageBytesOf(url, (u) => artifactImagePath(registry.selected().dataDir, u) ?? localImagePath(u))
+    : Promise.resolve(null)
+
+ipcMain.handle('image:save', async (event, arg: unknown) => {
+  if (!fromApp(event)) return null
+  const { url, title, dir, dialog: wantsDialog } = (arg ?? {}) as { url?: unknown; title?: unknown; dir?: unknown; dialog?: unknown }
+  const bytes = await imageBytes(url)
+  if (!bytes) return { result: 'failed' as const }
+  const name = fileNameFor(typeof title === 'string' ? title : '', String(url))
+  const folder = typeof dir === 'string' ? dir : ''
+  const win = BrowserWindow.fromWebContents(event.sender)
+  // One click, no dialog: into the folder the last picture went to. A folder that has gone is said
+  // out loud (a drive unplugged, a share down) so the page can open the dialog instead of saving
+  // into nowhere, and a name already there gets a number rather than replacing it.
+  if (folder && wantsDialog !== true) {
+    if (!isFolder(folder)) return { result: 'missing_folder' as const, folder }
+    try {
+      const target = join(folder, freeName(name, (candidate) => existsSync(join(folder, candidate))))
+      writeFileSync(target, bytes)
+      return { result: 'saved' as const, path: target, folder }
+    } catch {
+      return { result: 'failed' as const }
+    }
+  }
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
+  const opts = {
+    title: L('Salvar imagem', 'Save image'),
+    // The dialog opens where the last picture went, so choosing another folder is one step from there.
+    defaultPath: folder ? join(folder, name) : join(app.getPath('downloads'), name),
+    buttonLabel: L('Salvar', 'Save'),
+    filters: [{ name: L('Imagem', 'Image'), extensions: [ext] }]
+  }
+  const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)
+  if (r.canceled || !r.filePath) return { result: 'cancelled' as const }
+  try {
+    writeFileSync(r.filePath, bytes)
+    // Where it landed is where the next one goes in one click — a folder made in the dialog too.
+    return { result: 'saved' as const, path: r.filePath, folder: dirname(r.filePath) }
+  } catch {
+    return { result: 'failed' as const }
+  }
+})
+
+function isFolder(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+// "Send to prompt": the picture goes back into the field as an attachment, so the page needs its bytes.
+ipcMain.handle('image:read', async (event, arg: unknown) => {
+  if (!fromApp(event)) return null
+  const { url } = (arg ?? {}) as { url?: unknown }
+  const bytes = await imageBytes(url)
+  const mime = bytes ? mimeOfImage(bytes) : null
+  if (!bytes || !mime) return null
+  return { mime, data: bytes.toString('base64') }
+})
+
+// Where a picture goes in one click before the person has saved one themselves: the folder the system
+// keeps downloads in. The page names it in the menu, so a first save needs no dialog either.
+ipcMain.handle('image:folder', (event) => {
+  if (!fromApp(event)) return null
+  try {
+    return { folder: app.getPath('downloads') }
+  } catch {
+    return null
+  }
+})
+
+ipcMain.handle('image:clipboard', async (event, arg: unknown) => {
+  if (!fromApp(event)) return false
+  const { url } = (arg ?? {}) as { url?: unknown }
+  const bytes = await imageBytes(url)
+  const mime = bytes ? mimeOfImage(bytes) : null
+  if (!bytes || !mime) return false
+  try {
+    await clipboard.write([new ClipboardItem({ [mime]: new Blob([new Uint8Array(bytes)], { type: mime }) })])
+    return true
+  } catch {
+    return false
+  }
 })
 
 function createWindow(): BrowserWindow {

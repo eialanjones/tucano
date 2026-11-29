@@ -14,7 +14,7 @@ export const ownerError = (): string => L('Só o dono do Tucano pode fazer isso.
 
 // What a person may change of the settings without being an admin: how the app looks to them.
 // Each person's own (kept on them, see People.settingsFor); the owner's are the settings themselves.
-export const PERSONAL_SETTINGS: readonly (keyof Settings)[] = ['theme', 'sounds', 'stepsOpen', 'showThinking', 'channelLayout', 'folded', 'sidebarHidden', 'navOrder', 'agentOrder', 'sectorOrder', 'language', 'seenVersion', 'onboarding']
+export const PERSONAL_SETTINGS: readonly (keyof Settings)[] = ['theme', 'sounds', 'stepsOpen', 'showThinking', 'channelLayout', 'folded', 'sidebarHidden', 'navOrder', 'agentOrder', 'sectorOrder', 'language', 'viewMode', 'seenVersion', 'onboarding', 'lastImageFolder']
 export const isPersonalSetting = (k: string): boolean => (PERSONAL_SETTINGS as readonly string[]).includes(k)
 
 export type Action =
@@ -96,6 +96,11 @@ export const NEEDS: Record<Method, Need> = {
   continueJob: 'anyone',
   createChannel: 'anyone',
   renameChannel: 'anyone',
+  setChannelPeople: 'anyone',
+  leaveChannel: 'anyone',
+  passChannel: 'anyone',
+  restoreChannel: 'anyone',
+  openPair: 'anyone',
   setTopic: 'anyone',
   setChannelMembers: 'anyone',
   deleteConversation: 'target', // one's DM; a channel, admins
@@ -240,6 +245,7 @@ export const NEEDS: Record<Method, Need> = {
   setAgentModels: 'admin',
   saveAgent: 'admin',
   archiveAgent: 'admin',
+  setAgentOwner: 'admin',
   deleteAgent: 'admin',
   createFromDraft: 'admin',
   computerAction: 'target', // looking again at its state, anyone who sees the agent; the rest, admins (admitComputer)
@@ -278,6 +284,7 @@ export const NEEDS: Record<Method, Need> = {
   setOwnApp: 'admin',
   authorizeConnector: 'admin',
   finishConnectorAuth: 'admin',
+  linkApps: 'admin',
   harnessMcps: 'admin',
   importHarnessMcp: 'admin',
   updateTool: 'admin',
