@@ -359,6 +359,8 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  /* Room for the scrollbar whether or not the page scrolls, so a long page sits where a short one does. */
+  scrollbar-gutter: stable;
   margin: 10px 10px 10px 0;
   border-radius: 22px;
   background: var(--lv-page);
@@ -1012,7 +1014,6 @@
 .lv-bar__stack span {
   display: block;
   min-height: 4px;
-  border-radius: 5px;
 }
 .lv-bar__day {
   height: 18px;
@@ -1088,8 +1089,10 @@
   position: absolute;
   top: 6px;
   bottom: 20px;
+  /* Along the track, not the whole row: past the face and its gap (32px), short of the track's end (8px). */
+  left: calc(32px + (100% - 40px) * var(--lv-at, 0));
   width: 2px;
-  margin-left: 31px;
+  margin-left: -1px;
   background: var(--lv-go);
   border-radius: 1px;
   z-index: 1;
@@ -1257,7 +1260,6 @@
 .lv-weeks__stack span {
   display: block;
   min-height: 3px;
-  border-radius: 4px;
 }
 .lv-weeks__label {
   font-size: 10.5px;
@@ -3848,6 +3850,12 @@ button.lv-grow-row:hover {
   border-radius: 18px;
   box-shadow: var(--lv-shadow);
   overflow: hidden;
+}
+/* The card is the sheet: what is read sits on it, without the viewer's own square box inside. */
+.lv-doc__paper .side-panel__doc,
+.lv-doc__paper .side-panel__text {
+  padding: 0;
+  background: transparent;
 }
 .lv-answer {
   padding: 18px 20px;
