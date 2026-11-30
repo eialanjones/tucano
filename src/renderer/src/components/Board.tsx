@@ -12,8 +12,8 @@ import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, taskKind, tasksOf, withoutRoutines, type BoardCard, type TaskKind, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
-import { answerDecision, cancelQuestion, continueRun, isTeam, loadGoals, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, type Agent, type Conversation } from '../store'
-import { ApprovalCard, QuestionCard, ReplyText } from './Conversation'
+import { answerDecision, cancelQuestion, continueRun, isTeam, loadGoals, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
+import { ApprovalCard, QuestionCard, ReplyText, StepsLoading } from './Conversation'
 import { Check, DoneTaskCard, Face, OwnCard, StandingCard, Suggestions, TaskPanel } from './BoardTasks'
 import { ArtifactCard } from './Panel'
 import { ago, AgentAvatar, MeAvatar, tokens as tokenWords } from './ui'
@@ -1061,6 +1061,8 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
   const question = q.state === 'question' && q.last ? ctx.inbox.questions.get(q.last.id) : undefined
   const qAgent = ctx.agents.get(q.agentId)
   const steps = stepsOf(c)
+  const briefIds = c.replies.filter((r) => r.run?.brief).map((r) => r.id)
+  const whole = useWholeSteps(briefIds, showSteps && briefIds.length > 0)
   const cost = costOf(c)
   const kids = c.parts.map((p) => ctx.cards.get(p)).filter((k): k is BoardCard => !!k)
   const artifacts = c.replies.flatMap((r) => r.run?.artifactIds ?? [])
@@ -1160,9 +1162,9 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
         {(steps.length > 0 || c.state === 'parts') && showSteps && (
           <>
             <div className="bd-sec">{L('Passos', 'Steps')}</div>
-            <ul className="bd-tl">
-              {steps.map((s) => {
-                const key = `${s.replyId}:${s.id}`
+            {briefIds.length > 0 ? <StepsLoading failed={whole.failed} retry={whole.retry} /> : <ul className="bd-tl">
+              {steps.map((s, i) => {
+                const key = `${s.replyId}:${s.id ?? i}`
                 const more = [s.input, s.output && `→ ${s.output}`, s.detail, s.error].filter(Boolean).join('\n')
                 const isLive = s.status === 'running' && working
                 return (
@@ -1179,7 +1181,7 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
                 )
               })}
               {c.state === 'parts' && <li><span className="pt"><i /></span><span className="lbl" style={{ color: 'var(--text)' }}>{L('Esperando as partes do time', 'Waiting on the team’s parts')}</span><span className="dur" /></li>}
-            </ul>
+            </ul>}
           </>
         )}
 
