@@ -12,7 +12,7 @@ import { AgentAvatar, agentHex, Icon } from '../ui'
 import { scheduleWords } from '../routines-view'
 import { useDone, useNow } from './hooks'
 import { clock, DAY, dayStart } from './leve-data'
-import { addDays, at100, bandsOf, cadence, D0, D1, dayIndex, familyName, markFailures, mondayOf, tally, type Family, type Run } from './routine-tracks'
+import { addDays, cadence, dayIndex, familyName, markFailures, mondayOf, tally, type Family, type Run } from './routine-tracks'
 
 interface Row {
   agent: Agent
@@ -29,14 +29,99 @@ interface Pick {
 
 const failedWords = (n: number): string => L(`${n} ${n === 1 ? 'falhou' : 'falharam'}`, `${n} failed`)
 
-function Strip({ runs, now, today }: { runs: Run[]; now: number; today: boolean }): ReactNode {
+// A day's cell: how many ran of how many. Full when the day is done, an outline while it is still
+// to come, red when something failed, a faint dot when nothing runs. One run alone shows its time.
+function Count({ runs }: { runs: Run[] }): ReactNode {
+  if (!runs.length) return <span className="lv-trk__none" aria-hidden>·</span>
+  const t = tally(runs)
+  const one = runs.length === 1
+  const kind = t.failed ? 'is-failed' : t.later === 0 ? 'is-done' : t.done > 0 ? 'is-part' : 'is-later'
+  const text = t.failed || kind === 'is-part' ? `${t.done}/${t.n}` : kind === 'is-done' ? (one ? '✓' : String(t.n)) : one ? clock(runs[0]!.at) : String(t.n)
   return (
-    <span className="lv-trk__strip">
-      {bandsOf(runs).map((b) => (
-        <span key={b.from} className={`lv-trk__band ${b.n === 1 ? 'is-one' : ''} ${b.failed ? 'is-failed' : ''}`} style={{ left: `${at100(b.from)}%`, width: `${at100(b.to) - at100(b.from)}%`, '--done': b.done / b.n } as CSSProperties} />
-      ))}
-      {today && <span className="lv-trk__now" style={{ left: `${at100(now)}%` }} />}
+    <span className={`lv-trk__count ${kind}`}>
+      {text}
+      {t.failed > 0 && <b aria-hidden> !</b>}
     </span>
+  )
+}
+
+// Today, hour by hour: only the hours with something in them. What repeats within the hour is one
+// chip with a count; the hours long done fold into one line; a failure goes above it all.
+function Today({ runs, agents, now }: { runs: Run[]; agents: Agent[]; now: number }): ReactNode {
+  const [unfolded, setUnfolded] = useState(false)
+  const hourNow = new Date(now).getHours()
+  const hours = new Map<number, Map<string, { agent?: Agent; name: string; runs: Run[] }>>()
+  for (const r of [...runs].sort((a, b) => a.at - b.at)) {
+    const h = new Date(r.at).getHours()
+    const row = hours.get(h) ?? new Map()
+    const key = `${r.routine.agentId}/${familyName(r.routine.name)}`
+    const chip = row.get(key) ?? { agent: agents.find((a) => a.id === r.routine.agentId), name: familyName(r.routine.name), runs: [] }
+    chip.runs.push(r)
+    row.set(key, chip)
+    hours.set(h, row)
+  }
+  const list = [...hours.entries()].sort((a, b) => a[0] - b[0])
+  const failed = runs.filter((r) => r.failed)
+  // Long done and all well: out of the way, in one line.
+  const old = list.filter(([h, row]) => h < hourNow - 3 && [...row.values()].every((c) => c.runs.every((r) => r.past && !r.failed)))
+  const oldCount = old.reduce((n, [, row]) => n + [...row.values()].reduce((m, c) => m + c.runs.length, 0), 0)
+  const shown = unfolded ? list : list.filter((e) => !old.includes(e))
+  const firstLater = shown.findIndex(([, row]) => [...row.values()].some((c) => c.runs.some((r) => !r.past)))
+  if (!runs.length) return null
+  return (
+    <section className="lv-card lv-day" aria-label={L('Hoje, hora a hora', 'Today, hour by hour')}>
+      {failed.map((r) => (
+        <div key={`${r.routine.id}${r.at}`} className="lv-day__bad" role="alert">
+          <span className="lv-day__mark" aria-hidden>!</span>
+          <span className="grow">
+            <strong>{agents.find((a) => a.id === r.routine.agentId)?.name}</strong> · {L(`${familyName(r.routine.name)} das ${clock(r.at)} não terminou`, `${familyName(r.routine.name)} at ${clock(r.at)} did not finish`)}
+          </span>
+          <button className="lv-btn lv-btn--small" onClick={() => navigate({ kind: 'rotina', id: r.routine.id })}>
+            {L('Ver o que houve', 'See what happened')}
+          </button>
+          <button className="lv-btn lv-btn--go lv-btn--small" onClick={() => (runRoutine(r.routine.id), toast(L(`Pedi pra fazer de novo: ${r.routine.name}`, `Asked to do it again: ${r.routine.name}`)))}>
+            {L('Fazer de novo', 'Do it again')}
+          </button>
+        </div>
+      ))}
+      {old.length > 0 && (
+        <button className="lv-day__fold" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
+          <Icon name="chevron" size={11} />
+          {L(`Até as ${old.at(-1)![0] + 1}h: ${oldCount} ${oldCount === 1 ? 'feita' : 'feitas'}, tudo certo`, `Until ${old.at(-1)![0] + 1}h: ${oldCount} done, all well`)}
+        </button>
+      )}
+      {shown.map(([h, row], i) => (
+        <div key={h}>
+          {i === firstLater && (
+            <div className="lv-day__now" aria-hidden>
+              <span>{L('agora', 'now')} · {clock(now)}</span>
+            </div>
+          )}
+          <div className="lv-day__hour">
+            <span className="lv-day__h">{h}h</span>
+            <span className="lv-day__chips">
+              {[...row.values()].map((c) => {
+                const bad = c.runs.some((r) => r.failed)
+                const later = c.runs.some((r) => !r.past)
+                return (
+                  <button
+                    key={c.name + (c.agent?.id ?? '')}
+                    className={`lv-day__chip ${bad ? 'is-failed' : later ? 'is-later' : 'is-done'}`}
+                    style={{ '--c': c.agent ? agentHex(c.agent) : 'var(--lv-ink-3)' } as CSSProperties}
+                    title={`${c.agent?.name ?? ''} · ${c.runs.map((r) => clock(r.at)).join(', ')}`}
+                    onClick={() => navigate({ kind: 'rotina', id: c.runs[0]!.routine.id })}
+                  >
+                    {c.agent && <AgentAvatar agent={c.agent} size={18} still />}
+                    <span>{c.name}</span>
+                    {c.runs.length > 1 ? <b>×{c.runs.length}</b> : later && <span className="lv-day__at">{clock(c.runs[0]!.at)}</span>}
+                  </button>
+                )
+              })}
+            </span>
+          </div>
+        </div>
+      ))}
+    </section>
   )
 }
 
@@ -247,8 +332,7 @@ export function RoutineTracks(): ReactNode {
       const on = pick?.agentId === agent.id && pick.day === i && pick.family === family
       return (
         <button key={d} className={`lv-trk__cell ${i === todayAt ? 'is-today' : ''} ${on ? 'is-on' : ''}`} disabled={!mine.length} aria-label={cellLabel(agent.name, d, mine)} onClick={() => setPick(on ? null : { agentId: agent.id, day: i, family })}>
-          <Strip runs={mine} now={now} today={i === todayAt} />
-          <span className="lv-trk__n">{mine.length || ''}</span>
+          <Count runs={mine} />
         </button>
       )
     })
@@ -259,6 +343,7 @@ export function RoutineTracks(): ReactNode {
     <>
       {shift === 0 && all.length > 0 && (
         <div className="lv-trk__sum">
+          <span className="lv-trk__title">{L('Hoje', 'Today')}, {new Date(now).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric' })}</span>
           <span className="lv-trk__big">
             {today.n ? (
               <>
@@ -293,6 +378,7 @@ export function RoutineTracks(): ReactNode {
           )}
         </div>
       )}
+      {shift === 0 && <Today runs={all.filter((r) => r.day === todayAt)} agents={agents} now={now} />}
       <div className="lv-weekbar">
         <span className="lv-weekbar__range">{range}</span>
         <button className="lv-round" aria-label={L('Semana anterior', 'Previous week')} onClick={() => go(shift - 1)}>
@@ -338,7 +424,7 @@ export function RoutineTracks(): ReactNode {
                       <span className="lv-trk__name">
                         <strong>{row.agent.name}</strong>
                         <span className="lv-muted">
-                          {row.idle ? L('todas pausadas', 'all paused') : `${row.families.length} ${row.families.length === 1 ? L('rotina', 'routine') : L('rotinas', 'routines')} · ${row.runs.length} ${L('na semana', 'this week')}`}
+                          {row.idle ? L('todas pausadas', 'all paused') : `${row.families.length} ${row.families.length === 1 ? L('rotina', 'routine') : L('rotinas', 'routines')}`}
                           {row.failed > 0 && <span className="lv-trk__bad"> · {failedWords(row.failed)}</span>}
                         </span>
                       </span>
@@ -366,10 +452,10 @@ export function RoutineTracks(): ReactNode {
               )
             })}
             <p className="lv-trk__key">
-              <span className="lv-trk__band lv-trk__band--key" style={{ '--done': 1 } as CSSProperties} /> {L('já feito', 'done')}
-              <span className="lv-trk__band lv-trk__band--key" style={{ '--done': 0 } as CSSProperties} /> {L('ainda vem', 'to come')}
-              <span className="lv-trk__band lv-trk__band--key is-failed" style={{ '--done': 1 } as CSSProperties} /> {L('falhou', 'failed')}
-              <span className="lv-muted">{L(`Cada faixa é um dia, das ${D0}h às ${D1}h. Clique num colega pra ver as rotinas dele, ou num dia pra ver os horários.`, `Each strip is a day, ${D0}h to ${D1}h. Click a colleague to see their routines, or a day to see the times.`)}</span>
+              <span className="lv-trk__count is-done">4</span> {L('já feito', 'done')}
+              <span className="lv-trk__count is-later">4</span> {L('ainda vem', 'to come')}
+              <span className="lv-trk__count is-failed">3/4 <b aria-hidden>!</b></span> {L('algo falhou', 'something failed')}
+              <span className="lv-muted">{L('Clique num colega pra ver as rotinas dele, ou num dia pra ver os horários.', 'Click a colleague to see their routines, or a day to see the times.')}</span>
             </p>
           </>
         )}

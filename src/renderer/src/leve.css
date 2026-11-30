@@ -4276,3 +4276,192 @@ button.lv-grow-row:hover {
     display: block;
   }
 }
+
+/* ---------- prototype: Today by the hour, and counts in the week's cells ---------- */
+.lv-trk__title {
+  flex-basis: 100%;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.lv-day {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lv-day__bad {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--lv-bad) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lv-bad) 40%, transparent);
+  font-size: 14px;
+}
+.lv-day__mark {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--lv-bad);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+.lv-day__fold {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin-left: 44px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--lv-ink-2);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+.lv-day__fold:hover {
+  background: var(--lv-fill);
+}
+.lv-day__fold[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.lv-day__hour {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: start;
+  padding: 5px 0;
+}
+.lv-day__h {
+  padding-top: 5px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--lv-ink-3);
+}
+.lv-day__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lv-day__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 11px 0 6px;
+  border: 0;
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--c) 26%, transparent);
+  color: var(--lv-ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.lv-day__chip > span:not(.lv-day__at) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lv-day__chip b {
+  font-weight: 600;
+  color: var(--lv-ink-2);
+}
+.lv-day__chip.is-later {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 60%, transparent);
+}
+.lv-day__chip.is-failed {
+  background: color-mix(in srgb, var(--lv-bad) 22%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--lv-bad);
+}
+.lv-day__at {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--lv-ink-3);
+}
+.lv-day__now {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  color: var(--lv-link);
+  font-size: 12px;
+  font-weight: 600;
+}
+.lv-day__now::before,
+.lv-day__now::after {
+  content: '';
+  height: 2px;
+  border-radius: 1px;
+  background: var(--lv-go);
+}
+.lv-day__now::before {
+  width: 34px;
+}
+.lv-day__now::after {
+  flex: 1;
+}
+.lv-trk__cell {
+  align-items: center;
+}
+.lv-trk__count {
+  min-width: 34px;
+  height: 26px;
+  padding: 0 9px;
+  box-sizing: border-box;
+  border-radius: 13px;
+  display: inline-grid;
+  grid-auto-flow: column;
+  place-items: center;
+  gap: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--lv-ink);
+}
+.lv-trk__count.is-done {
+  background: color-mix(in srgb, var(--c) 34%, transparent);
+}
+.lv-trk__count.is-part {
+  background: color-mix(in srgb, var(--c) 18%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 60%, transparent);
+}
+.lv-trk__count.is-later {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 45%, transparent);
+  color: var(--lv-ink-2);
+  font-weight: 500;
+}
+.lv-trk__count.is-failed {
+  background: color-mix(in srgb, var(--lv-bad) 22%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--lv-bad);
+}
+.lv-trk__key .lv-trk__count {
+  --c: var(--lv-ink-3);
+}
+.lv-trk__none {
+  color: var(--lv-ink-4);
+  font-size: 16px;
+  line-height: 1;
+}
+/* The schedule in full under the routine's name: it wraps, nothing is cut. */
+.lv-trk__fam {
+  height: auto;
+  min-height: 46px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.lv-trk__fam .lv-muted {
+  white-space: normal;
+  overflow: visible;
+}
