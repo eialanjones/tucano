@@ -3908,28 +3908,3 @@ button.lv-grow-row:hover {
 .lv-rule__never {
   color: var(--lv-ink-2);
 }
-
-@media (max-width: 860px) {
-  .lv-trk {
-    --who: 132px;
-    padding-right: 8px;
-  }
-  .lv-trk__cell {
-    margin: 0 1px;
-    padding: 0 3px;
-  }
-  .lv-trk__head span {
-    min-width: 0;
-    overflow: hidden;
-  }
-  .lv-trk__sub .lv-trk__cell {
-    height: 32px;
-  }
-  .lv-trk__name .lv-muted,
-  .lv-trk__n {
-    display: none;
-  }
-  .lv-trk__times {
-    grid-template-columns: 1fr;
-  }
-}
