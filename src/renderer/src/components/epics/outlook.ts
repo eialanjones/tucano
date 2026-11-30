@@ -52,13 +52,16 @@ export function burnOutlook(tasks: Task[], now: number, who: string): Outlook {
   const base: Omit<ChartModel, 'projection' | 'summary'> = { kind: 'left', name: L('Tarefas que faltam', 'Tasks left'), points, marks: [], nowLabel: L(`${last.left} ${last.left === 1 ? 'falta' : 'faltam'}`, `${last.left} left`) }
   const summaryBase = L(`Tarefas que faltam por dia: de ${series[0]!.left} em ${dayLabel(series[0]!.at)} para ${last.left} hoje.`, `Tasks left by day: from ${series[0]!.left} on ${dayLabel(series[0]!.at)} to ${last.left} today.`)
   if (last.left === 0) return { headline: L('Tudo aceito: o trabalho está pronto', 'All accepted: the work is done'), sub: L(`${p.accepted} ${p.accepted === 1 ? 'tarefa aceita' : 'tarefas aceitas'} em ${days} dias.`, `${p.accepted} ${p.accepted === 1 ? 'task' : 'tasks'} accepted in ${days} days.`), chart: { ...base, summary: summaryBase } }
-  const at = forecast(points.map((x) => ({ at: x.at, value: x.value })), 0)
+  // The pace is what gets accepted per day, not the first day against today: an epic is rarely written in one
+  // day, and the tasks added on the way would hide a pace that is there.
+  const elapsed = last.at - series[0]!.at
+  const at = p.accepted > 0 && elapsed > 0 ? last.at + (last.left * elapsed) / p.accepted : undefined
   const weak = days < 4 || p.accepted < 3
   const pace = weak ? L(`Estimativa ainda fraca: ${p.accepted} ${p.accepted === 1 ? 'aceita' : 'aceitas'} em ${days} dias.`, `Weak estimate for now: ${p.accepted} accepted in ${days} days.`) : L(`${p.accepted} aceitas em ${days} dias.`, `${p.accepted} accepted in ${days} days.`)
   if (at === undefined)
     return {
       headline: L('Ainda não dá para dizer quando termina', "It's too early to say when it ends"),
-      sub: p.accepted === 0 ? L('Nenhuma tarefa foi aceita ainda.', 'No task has been accepted yet.') : L('Entram tarefas mais rápido do que são aceitas.', 'Tasks come in faster than they are accepted.'),
+      sub: L('Nenhuma tarefa foi aceita ainda.', 'No task has been accepted yet.'),
       chart: { ...base, summary: summaryBase }
     }
   if (at - last.at > FAR) return { headline: L('Nesse ritmo, vai levar mais de um ano', 'At this pace it takes over a year'), sub: pace, chart: { ...base, summary: summaryBase } }
