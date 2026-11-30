@@ -13,6 +13,8 @@ export function EpicRow({ n, epic, goal, tasks, readings, agent, onOpen }: { n: 
   const p = progressOf(tasks)
   const number = goal.measure.how === 'number'
   const bet = number && epic.bet !== undefined ? L(`A aposta era ${epic.bet >= 0 ? 'subir' : 'cair'} ${fmt(Math.abs(epic.bet))}`, `The bet was to ${epic.bet >= 0 ? 'rise' : 'drop'} ${fmt(Math.abs(epic.bet))}`) : ''
+  // While the epic is open the bet is still on: "bet: rise 4", not "the bet was".
+  const betNow = number && epic.bet !== undefined ? L(`aposta: ${epic.bet >= 0 ? 'subir' : 'cair'} ${fmt(Math.abs(epic.bet))}`, `bet: ${epic.bet >= 0 ? 'rise' : 'drop'} ${fmt(Math.abs(epic.bet))}`) : ''
   const moved = number ? movedAfter(epic, readings) : undefined
   const name = goal.measure.label || L('o número', 'the number')
 
@@ -23,12 +25,12 @@ export function EpicRow({ n, epic, goal, tasks, readings, agent, onOpen }: { n: 
       ? <><span className="ep-bet">{L(`Depois dele, ${name} ${moved >= 0 ? 'subiu' : 'caiu'}`, `After it, ${name} ${moved >= 0 ? 'went up' : 'went down'}`)} <b>{fmt(Math.abs(moved))}</b></span>{bet && <small>{bet}</small>}</>
       : <><span className="ep-bet">{L('Concluído', 'Done')}</span><small>{[L('Ainda sem nova medição', 'No new reading yet'), bet].filter(Boolean).join(' · ')}</small></>
   } else if (!p.total) {
-    middle = <><Bar p={p} unk={1} small /><small>{[L('Ainda sem tarefas', 'No tasks yet'), bet].filter(Boolean).join(' · ')}</small></>
+    middle = <><Bar p={p} unk={1} small /><small>{[L('Ainda sem tarefas', 'No tasks yet'), betNow].filter(Boolean).join(' · ')}</small></>
   } else {
     const parts = [L(`${p.accepted} de ${p.total} aceitas`, `${p.accepted} of ${p.total} accepted`)]
     if (p.doing) parts.push(L(`${p.doing} em andamento`, `${p.doing} in progress`))
     else if (!p.accepted && !p.waiting) parts.push(L('ainda não começou', "hasn't started"))
-    if (bet) parts.push(number && epic.bet !== undefined ? L(`aposta: ${epic.bet >= 0 ? 'subir' : 'cair'} ${fmt(Math.abs(epic.bet))}`, `bet: ${epic.bet >= 0 ? 'rise' : 'drop'} ${fmt(Math.abs(epic.bet))}`) : '')
+    if (betNow) parts.push(betNow)
     middle = <><Bar p={p} small /><small>{parts.filter(Boolean).join(' · ')}</small></>
   }
 
