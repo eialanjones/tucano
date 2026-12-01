@@ -57,7 +57,7 @@ const commandOf = (a: Pick<Approval, 'tool' | 'args'>): string | undefined => {
 }
 
 export function watchState(db: Db, people: People, person: Person): WatchState {
-  const working = new Set(db.messagesWithRun(['working']).filter((m) => m.author.kind === 'agent').map((m) => m.author.id))
+  const working = new Set(db.messagesWithRun(['working']).flatMap((m) => (m.author.kind === 'agent' ? [m.author.id] : [])))
   const agents: WatchAgent[] = agentsFor(db, person, db.agents())
     .filter((a) => !a.archived && !a.deleted)
     .map((a) => ({ id: a.id, name: a.name, handle: a.handle, color: agentHex(a), avatar: avatarOf(a), working: working.has(a.id) }))
