@@ -11,6 +11,12 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 - **A reply that went on by itself can be stopped.** While it works, **not for …** stops it. When the core isn't sure, only you see **Was this for …?** with **Call** and **No**.
 - **The subscriptions' use, a click away in the Mac's menu bar.** A click on the toucan opens a small panel under it: whether Claude and Codex last until they reset or run over the pace, each one's 5-hour session and week against an even pace (the accounts added up when Tucano balances between them, the most used one otherwise), each account on its own under **See each account**, a button to read them all again, what today and the last 30 days would cost on the API with a bar per day, and **Open Tucano**. A right-click still opens the menu. **Settings › General › Use in the menu bar** puts the week's use next to the toucan, with an arrow when it runs over the pace. Linux and Windows keep a click that shows the window.
 
+### Fixed
+
+- **A member who sees a sector now gets answers from every agent in it.** In a direct conversation with any agent of the sector, not only its head, what a member sees is read from the whole team, wherever they write. Where they write to an agent they can't use, a line says so instead of silence.
+
+## [0.3.0] - 2026-11-30
+
 > **Em português:**
 > - **Novo:** o Quadro ganha **objetivos e épicos**. Um objetivo é uma frase com o jeito de saber que chegamos lá (contar tarefas aceitas, um número até a meta, ou uma condição que um agente confere e prova), e pode ter uma rotina que mede sozinha. O épico guarda o porquê, o que é "pronto" e o que fica de fora, e o agente que pega uma tarefa dele lê isso, mais o que a equipe já decidiu. A tarefa de um épico não some ao começar: o agente a **entrega**, outro agente e/ou você revisam, e só o que foi aceito conta. Uma tarefa pode esperar por outra.
 > - **Novo:** dá pra montar e cuidar de **objetivos e épicos conversando com o Tuca**. Na sua conversa com ele, o Tuca lê como os objetivos estão e propõe, em cards que você aplica, um objetivo novo, um épico já com as primeiras tarefas, ou uma mudança num que existe (mostrando o antes e o depois). Esses cards nunca se aplicam sozinhos, e dá pra desfazer.
