@@ -8,7 +8,7 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 
 - **An agent keeps the conversation going without an @.** With more than one person, after you call an agent your next message without an @ may go on with it: in its thread, right after your call in the channel, or as the answer to its question. A classifier decides, and only when an agent could be meant, so what people say to each other stays among them.
 - **The field shows who may reply.** Before you send, **Esc** keeps that message among the people, and a message that starts with a person's name stays with them.
-- **A reply that continued says so.** It shows **kept the conversation going**, with **not for …** to stop it. When the core isn't sure, only you see **Was this for …?** with **Call** and **No**.
+- **A reply that went on by itself can be stopped.** While it works, **not for …** stops it. When the core isn't sure, only you see **Was this for …?** with **Call** and **No**.
 
 > **Em português:**
 > - **Novo:** o Quadro ganha **objetivos e épicos**. Um objetivo é uma frase com o jeito de saber que chegamos lá (contar tarefas aceitas, um número até a meta, ou uma condição que um agente confere e prova), e pode ter uma rotina que mede sozinha. O épico guarda o porquê, o que é "pronto" e o que fica de fora, e o agente que pega uma tarefa dele lê isso, mais o que a equipe já decidiu. A tarefa de um épico não some ao começar: o agente a **entrega**, outro agente e/ou você revisam, e só o que foi aceito conta. Uma tarefa pode esperar por outra.
