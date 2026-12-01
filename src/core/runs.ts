@@ -795,7 +795,7 @@ export class Runner {
       const other = conv.people?.find((p) => p.id !== writer.id && db.person(p.id))
       if (other) this.deps.notify?.(writer.name, snip(typed, 140), conv.id, undefined, thread, [other.id])
     }
-    const may = agentsFor(writer, members) // a restricted member never calls an agent they can't see, by name or through the router
+    const may = agentsFor(db, writer, members) // a restricted member never calls an agent they can't see, by name or through the router
     let responders = mentioned(typed, may).slice(0, MAX_MENTIONS) // what I wrote: an option's label never calls anyone
 
     // Answered for the person it was asked (by an admin, whoever covers for them, the requester past
@@ -905,6 +905,11 @@ export class Runner {
         return
       }
     }
+    // No agent here this person may call: they hear so, never silence.
+    if (responders.length === 0) {
+      this.post(conv.id, replyIn, L('Você não tem acesso a esse agente. Peça a um admin para liberar em Pessoas.', "You don't have access to this agent. Ask an admin to allow it under People."))
+      return
+    }
     // An answer to a question asked on a job: the same job goes on (its brakes count from where they were).
     const jobOn = asked?.run?.job && this.jobOf(asked.run.job)?.state === 'running' ? asked.run.job : undefined
     // What the reply is told beyond the transcript: whose answer it was, and what a leave lets it do.
@@ -934,7 +939,7 @@ export class Runner {
   private followFor(conv: Conversation, writer: Person, threadId: string | undefined, text: string, before = Infinity): FollowCandidate | undefined {
     const { db } = this.deps
     if (conv.kind !== 'channel' || conv.pair || !db.severalPeople()) return undefined
-    const may = agentsFor(writer, this.members(conv))
+    const may = agentsFor(db, writer, this.members(conv))
     if (!may.length) return undefined
     const canAnswer = (q: Message): boolean => {
       const row = db.question(q.id)
@@ -984,7 +989,7 @@ export class Runner {
     if (p === undefined || this.paused || this.mutedFollow(conv.id, mine.threadId, writer.id)) return false
     // Members may have changed while the classifier answered: the agent must still be one this writer may call.
     const now = db.conversation(conv.id)
-    const stillHere = !!now && agentsFor(writer, this.members(now)).some((a) => a.id === agent.id) && !db.agent(agent.id)?.archived
+    const stillHere = !!now && agentsFor(db, writer, this.members(now)).some((a) => a.id === agent.id) && !db.agent(agent.id)?.archived
     if (!stillHere) return false
     if (p >= FOLLOW_RUN_AT) {
       const cap = await this.repliesAtOnce()
@@ -1027,7 +1032,7 @@ export class Runner {
     const person = db.person(by)
     const conv = m ? db.conversation(m.conversationId) : undefined
     if (!m || !person || !conv || conv.kind !== 'channel' || conv.pair || m.author.kind !== 'person' || m.author.id !== by || this.paused) return
-    const agent = agentsFor(person, this.members(conv)).find((a) => a.id === agentId)
+    const agent = agentsFor(db, person, this.members(conv)).find((a) => a.id === agentId)
     if (!agent || agent.archived) return
     const threadId = m.threadId ?? m.id
     // Pressed twice: one reply.
@@ -2045,7 +2050,7 @@ export class Runner {
     // The requests of its own still open. The Tuca is one for everyone: each person's are theirs alone (to
     // see, to cancel, to answer, and to count against the most he may have open).
     const myOpen = (): Delegation[] => db.openDelegations().filter((d) => d.from === agent.id && (!isTuca || d.requestedBy === requester.id))
-    const peers = agentsFor(requester, members).filter((a) => a.id !== agent.id) // a restricted person's reply lists only the peers they see
+    const peers = agentsFor(db, requester, members).filter((a) => a.id !== agent.id) // a restricted person's reply lists only the peers they see
     // What the person this reply is for can see: never someone else's DM (nor what lives in one), nor
     // what a channel held before the Tucano had more people (the owner's: see People.visibleAt).
     const sees = new People(db)
@@ -2132,7 +2137,7 @@ export class Runner {
     // And when this reply is itself such work (in the thread a request opened), whose request it is:
     // what it asks goes up to that one, and what it ends with goes back to where that one asked.
     // The tree no longer fences anyone in: any agent may ask any other (anyoneOf), nearest first.
-    const team = this.deps.gateway ? agentsFor(requester, anyoneOf(db.agents(), agent.id)) : [] // a restricted person's agent hands work only to what they see
+    const team = this.deps.gateway ? agentsFor(db, requester, anyoneOf(db.agents(), agent.id)) : [] // a restricted person's agent hands work only to what they see
     const handed = this.handedIn(msg)
     // Not on work it handed itself, in its DM with whoever asked (seguir_na_dm): there the person reads the
     // reply, and what it asks is asked of them.
@@ -2393,7 +2398,7 @@ export class Runner {
     // The browser too: with several people, here it is the team's profile, and a site where whoever asked signs in
     // with their own account is open only in their own profile, which is used in their DM.
     const ownBrowser = !!browser && db.teamMode() && !profileOf
-    const follows = !!this.deps.gateway && !isTuca && conv.kind !== 'dm' && (ownAccounts.others.length > 0 || ownBrowser) && computerFor === requester.id && agentsFor(requester, db.agents()).some((a) => a.id === agent.id) && !this.chainOf(handed).some((d) => d.private)
+    const follows = !!this.deps.gateway && !isTuca && conv.kind !== 'dm' && (ownAccounts.others.length > 0 || ownBrowser) && computerFor === requester.id && agentsFor(db, requester, db.agents()).some((a) => a.id === agent.id) && !this.chainOf(handed).some((d) => d.private)
     // What it needs of theirs, as the tool says it: a service each person connects, a site they sign in to, or both.
     const ofTheirs = {
       pt: [ownAccounts.others.length ? `de um serviço que é de cada pessoa (${ownAccounts.others.join(', ')})` : '', ownBrowser ? `de um site onde ${settings.workspaceName} entra com a própria conta` : ''].filter(Boolean).join(' ou '),
@@ -2657,7 +2662,7 @@ ${note}`,
         if (name === PEDIR.name && team.length) {
           const ask = parseAsk(args)
           if ('error' in ask) return textResult(ask.error, true)
-          const now = agentsFor(requester, anyoneOf(db.agents(), agent.id)) // as the agents are now: they may have changed mid-turn
+          const now = agentsFor(db, requester, anyoneOf(db.agents(), agent.id)) // as the agents are now: they may have changed mid-turn
           // A follow-up on a request that came back here: the same agent, in the same thread.
           const code = typeof args['continuar'] === 'string' && args['continuar'].trim() ? args['continuar'] : undefined
           const before = code ? byCode(db.delegationsFrom(agent.id, conv.id, this.originThread(msg)), code) : undefined
@@ -2736,7 +2741,7 @@ ${note}`,
           const me = settings.workspaceName
           // As they are now: someone who stopped seeing this agent meanwhile has no conversation with it to go on in.
           const person = db.person(requester.id)
-          if (!person || !agentsFor(person, db.agents()).some((a) => a.id === agent.id)) return textResult(L(`${me} não alcança você no Tucano: não há conversa direta de vocês onde seguir. Diga isso em uma frase e encerre.`, `${me} doesn't reach you in this Tucano: there is no direct conversation of yours to go on in. Say so in one sentence and end.`), true)
+          if (!person || !agentsFor(db, person, db.agents()).some((a) => a.id === agent.id)) return textResult(L(`${me} não alcança você no Tucano: não há conversa direta de vocês onde seguir. Diga isso em uma frase e encerre.`, `${me} doesn't reach you in this Tucano: there is no direct conversation of yours to go on in. Say so in one sentence and end.`), true)
           if (this.paused) return textResult(L('Os agentes estão pausados: nada começa agora.', 'The agents are paused: nothing starts now.'), true)
           if (job.state === 'stopped') return textResult(L('Este trabalho parou nos freios (nada andava): nada começa até alguém clicar em Continuar. Encerre dizendo onde parou.', 'This work stopped on its brakes (nothing was moving): nothing starts until someone clicks Continue. End saying where it stopped.'), true)
           // One at a time from the same place, for the same person: a second would be the same work twice.
@@ -2950,7 +2955,7 @@ ${note}`,
             workspaceState(args['area'], {
               settings: await this.deps.settings(),
               connectors: this.deps.connectors?.list() ?? [],
-              agents: agentsFor(requester, db.agents()).filter((a) => a.kind !== 'tuca'),
+              agents: agentsFor(db, requester, db.agents()).filter((a) => a.kind !== 'tuca'),
               // What the person he's helping sees: never someone else's DM, nor what came from one.
               conversations: db.conversations(requester.id).filter((c) => seen.canSeeConversation(requester, c)),
               routines: db.routines().filter((r) => seen.canSeeFrom(requester, r.conversationId)),
@@ -2975,10 +2980,10 @@ ${note}`,
           const now = await this.deps.settings()
           const usable = (id: string): boolean => { const m = modelInfo(id); return !!m?.id && now.engines[m.engine].loggedIn }
           const r = goalCard
-            ? goalProposalFrom(name, args, { db, owner: requester.id, agents: agentsFor(requester, db.agents()).filter((a) => !a.archived && isTeam(a)) }, proposalsOf(msg.run).flatMap((x) => (x.kind === 'goal' && !x.state && !x.goalId && x.goal.title ? [x.goal.title] : [])))
+            ? goalProposalFrom(name, args, { db, owner: requester.id, agents: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && isTeam(a)) }, proposalsOf(msg.run).flatMap((x) => (x.kind === 'goal' && !x.state && !x.goalId && x.goal.title ? [x.goal.title] : [])))
             : name === PROPOR_TIME.name
               ? teamFrom(args, { usable, fallbackModel: (db.agent(agent.id) ?? agent).modelId, connectors: this.deps.connectors?.list() ?? [], channels: db.conversations().filter((c) => c.kind === 'channel').map((c) => c.name) })
-              : proposalFrom(name, args, { agents: agentsFor(requester, db.agents()).filter((a) => !a.archived && a.kind !== 'tuca'), conversations: db.conversations().filter((c) => (dmOwner(c, db.ownerId()) ?? requester.id) === requester.id), connectors: this.deps.connectors?.list() ?? [], usable, pending: pendingAgents(msg.run), ...(this.deps.dataDir ? { folder: (path: string) => folderToLend(path, this.deps.dataDir!) } : {}), ...(this.deps.machine ? { machine: this.deps.machine } : {}) })
+              : proposalFrom(name, args, { agents: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && a.kind !== 'tuca'), conversations: db.conversations().filter((c) => (dmOwner(c, db.ownerId()) ?? requester.id) === requester.id), connectors: this.deps.connectors?.list() ?? [], usable, pending: pendingAgents(msg.run), ...(this.deps.dataDir ? { folder: (path: string) => folderToLend(path, this.deps.dataDir!) } : {}), ...(this.deps.machine ? { machine: this.deps.machine } : {}) })
           if (!r.proposal) return textResult(r.error!, true)
           // Its cards as they are now: the person may have applied or discarded one meanwhile.
           msg.run = keepDecided(msg.run!, db.message(msg.id)?.run)
@@ -3265,7 +3270,7 @@ ${note}`,
         if (routines && ((name === SUGERIR_TAREFA.name && suggests) || (name === CRIAR_TAREFA.name && creates) || (name === CONCLUIR_TAREFA.name && concludes))) {
           const fresh = db.agent(agent.id) ?? agent
           if (name === CRIAR_TAREFA.name && fresh.createsTasks !== true) return textResult(L('Criar tarefas direto no quadro foi desligado pra você. Use sugerir_tarefa.', 'Creating tasks straight on the board was turned off for you. Use sugerir_tarefa.'), true)
-          const team = (): Agent[] => agentsFor(requester, db.agents()).filter(isTeam)
+          const team = (): Agent[] => agentsFor(db, requester, db.agents()).filter(isTeam)
           const r = name === SUGERIR_TAREFA.name
             ? suggestTask(db, emit, fresh, requester, args, team(), routineOf)
             : name === CRIAR_TAREFA.name
@@ -4106,9 +4111,9 @@ ${note}`,
       github,
       people,
       // The Tuca is told of the team even with no one on it yet: that is when he builds the first colleague.
-      team: team.length || isTuca ? teamSection({ agent, agents: agentsFor(requester, db.agents(), agent.id), conversations: db.conversations().filter((c) => sees.canSeeConversation(requester, c)), connectors: this.deps.connectors?.list() ?? [], open: (isTuca ? myOpen() : db.openDelegations()).filter((d) => !d.private), ended: db.delegationsFrom(agent.id, conv.id, this.originThread(msg)).filter((d) => !d.private), me: settings.workspaceName }) : undefined,
+      team: team.length || isTuca ? teamSection({ agent, agents: agentsFor(db, requester, db.agents(), agent.id), conversations: db.conversations().filter((c) => sees.canSeeConversation(requester, c)), connectors: this.deps.connectors?.list() ?? [], open: (isTuca ? myOpen() : db.openDelegations()).filter((d) => !d.private), ended: db.delegationsFrom(agent.id, conv.id, this.originThread(msg)).filter((d) => !d.private), me: settings.workspaceName }) : undefined,
       builder: proposes
-        ? [builderSection(settings, { models: this.deps.models?.() ?? availableModels(settings), connectors: this.deps.connectors?.list() ?? [], team: agentsFor(requester, db.agents()).filter((a) => !a.archived && a.kind !== 'tuca'), own: agent.modelId }), leaveAsks && leaveSection(leaves, { me: settings.workspaceName, conversationId: conv.id, connectors: this.deps.connectors?.list() ?? [] })].filter(Boolean).join('\n\n')
+        ? [builderSection(settings, { models: this.deps.models?.() ?? availableModels(settings), connectors: this.deps.connectors?.list() ?? [], team: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && a.kind !== 'tuca'), own: agent.modelId }), leaveAsks && leaveSection(leaves, { me: settings.workspaceName, conversationId: conv.id, connectors: this.deps.connectors?.list() ?? [] })].filter(Boolean).join('\n\n')
         : undefined,
       builderGuide: proposes ? [builderGuide({ tuca: helps, me: settings.workspaceName, applyNow: helps && !!this.deps.applyNow && appliesNow(settings), admin: isAdmin(requester), goals: helps && !!this.deliveryDeps() && conv.kind === 'dm' }), helps && helperSection((requester.role === 'owner' ? settings.viewMode : db.prefs(requester.id).viewMode) === 'leve')].filter(Boolean).join('\n\n') : undefined
     }
@@ -4455,7 +4460,7 @@ ${note}`,
         }
         this.callPeople(conv, msg, agent.name)
         // On handed work, naming whoever asked ("@lia, pronto") calls no one: the answer already goes back to them.
-        const next = agentsFor(requester, this.mentions(agent, conv, msg, requester)).filter((a) => a.id !== handedNow?.from)
+        const next = agentsFor(db, requester, this.mentions(agent, conv, msg, requester)).filter((a) => a.id !== handedNow?.from)
         // One more reply on the job: past its brakes (nothing moving, going in circles, hours with nothing new),
         // it stops here and leaves a note; otherwise the turn goes on to whoever was named, or to whoever the
         // router sees has something of theirs to do now, and only then is the work done.
@@ -5312,7 +5317,7 @@ ${note}`,
     const { db, engines } = this.deps
     // With more than one person, an agent acts only when someone calls it with @: none comes in on its own.
     if (this.paused || conv.kind !== 'channel' || conv.proactive === false || job.state !== 'running' || job.chimed.length >= MAX_CHIMES || !msg.text.trim() || this.deps.db.severalPeople()) return false
-    const members = agentsFor(requester, this.members(conv))
+    const members = agentsFor(db, requester, this.members(conv))
     // Not who is already on it: who replied on this job, who was called in, who the message named, and who
     // is replying, queued or waiting to reply here.
     const named = new Set(mentioned(job.text, members).map((a) => a.id))
@@ -5788,7 +5793,7 @@ ${note}`,
   // The agents a reply mentions (none while paused).
   private mentions(agent: Agent, conv: Conversation, msg: Message, requester: Person): Agent[] {
     if (this.paused) return []
-    return mentioned(msg.text, agentsFor(requester, this.members(conv)).filter((a) => a.id !== agent.id)).slice(0, MAX_MENTIONS)
+    return mentioned(msg.text, agentsFor(this.deps.db, requester, this.members(conv)).filter((a) => a.id !== agent.id)).slice(0, MAX_MENTIONS)
   }
 
   // Screens the mentions before waking anyone: "thanks, @bia" doesn't need an answer. If the
@@ -5821,7 +5826,7 @@ ${note}`,
         const who = requesterOf(db, conv, all, msg.threadId)
         const messages = all.filter((m) => sees.visibleAt(who, m))
         const done = await this.withRouterLogins(settings, model, msg.id, (account) =>
-          screenHandoff({ engine: engines[model.engine], model: model.id, reply: msg.text, author: agent, candidates: next, busy: next.filter(isBusy), messages, members: agentsFor(who, this.members(conv)), me: settings.workspaceName, people: promptPeople(db, settings, true), connectors: this.deps.connectors?.list(), cwd, account })
+          screenHandoff({ engine: engines[model.engine], model: model.id, reply: msg.text, author: agent, candidates: next, busy: next.filter(isBusy), messages, members: agentsFor(db, who, this.members(conv)), me: settings.workspaceName, people: promptPeople(db, settings, true), connectors: this.deps.connectors?.list(), cwd, account })
         )
         if (!done) failed(L(`o ${label} não está pronto`, `${label} isn't ready`))
         else {
