@@ -758,8 +758,22 @@ const notifyAll = (title: string, shortText: string, conversationId?: string, fu
   const to = notifyTo(conversationId, more.to)
   toMain({ type: 'notify', title, body: shortText, conversationId, ...more, ...(to ? { to } : {}), sound: settings().sounds !== false })
   void push.send({ title, body: shortText, ...(conversationId ? { conversationId } : {}), ...(more.threadId ? { threadId: more.threadId } : {}), ...(more.kind ? { kind: more.kind } : {}) }, to)
-  if (meta) void apns.send({ title, body: shortText, ...(conversationId ? { conversationId } : {}), meta }, to)
+  if (meta) void apns.send({ title, body: shortText, ...(conversationId ? { conversationId } : {}), meta }, watchReaders(meta, conversationId, to))
   if (!to || to.includes(db.ownerId())) void telegram?.notice(title, fullText ?? shortText)
+}
+// The Apple Watch's pushes reach only who may see the item (the iPhone relay is untouched): an approval, the
+// people who can see it and decide it; a question or finished work, the people who can see its conversation
+// (and, for work, its agent). Unset `to` starts from everyone.
+function watchReaders(meta: NotifyMeta, conversationId: string | undefined, to: string[] | undefined): string[] {
+  const approval = meta.approvalId ? db.approval(meta.approvalId) : undefined
+  return (to ?? db.people().map((p) => p.id)).filter((id) => {
+    const person = db.person(id)
+    if (!person) return false
+    if (meta.approvalId) return !!approval && people.canSeeApproval(person, approval) && people.canDecide(person, approval)
+    if (meta.messageId) return people.canSeeFrom(person, conversationId)
+    if (meta.agentId) return people.canSeeFrom(person, conversationId) && agentsFor(db, person, db.agents()).some((a) => a.id === meta.agentId)
+    return false
+  })
 }
 function notifyTo(conversationId: string | undefined, to: string[] | undefined): string[] | undefined {
   const c = conversationId ? db.conversationOwner(conversationId) : undefined
@@ -4701,7 +4715,8 @@ if (!serverMode) {
 }
 
 function handle(port: MessagePortMain, req: Request): void {
-  const reply = (r: Omit<Extract<Wire, { id: number }>, 'id'>): void => port.postMessage({ id: req.id, ...r } satisfies Wire)
+  // userFacing: the error is a UserError, its words are the person's (the watch app shows them; other errors it doesn't).
+  const reply = (r: Omit<Extract<Wire, { id: number }>, 'id'> & { userFacing?: true }): void => port.postMessage({ id: req.id, ...r } satisfies Wire)
   const fn = api[req.method as Method] as ((p: unknown, ctx: Ctx) => unknown) | undefined
   if (!fn) return reply({ error: `unknown method ${req.method}` })
   if (closing) return reply({ error: L('Este workspace está sendo excluído.', 'This workspace is being deleted.') })
@@ -4719,7 +4734,7 @@ function handle(port: MessagePortMain, req: Request): void {
         console.error(`[core] ${req.method}`, e)
         // The page shows it as it comes: in people's words, the raw text stays in the log above
         // (and for anyone but the owner, no path on this machine).
-        reply({ error: errorFor(e, person.role === 'owner') })
+        reply({ error: errorFor(e, person.role === 'owner'), ...(e instanceof UserError ? { userFacing: true as const } : {}) })
       }
     )
 }

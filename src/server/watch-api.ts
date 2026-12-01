@@ -28,7 +28,8 @@ export interface WatchDeps {
   now?: () => number
 }
 
-type CoreAnswer<T> = { ok: true; result: T } | { ok: false; error: string; closed?: true }
+// userFacing: the core's own words for the person (a UserError there), not a bug's text.
+type CoreAnswer<T> = { ok: true; result: T } | { ok: false; error: string; closed?: true; userFacing?: true }
 
 const json = (res: ServerResponse, status: number, value: unknown): void =>
   void res.writeHead(status, { ...BASE_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(JSON.stringify(value))
@@ -38,16 +39,21 @@ function bytes(req: IncomingMessage, max: number): Promise<Buffer | undefined> {
   return new Promise((resolve) => {
     const chunks: Buffer[] = []
     let size = 0
+    let over = false
     req.on('data', (c: Buffer) => {
+      if (over) return
       size += c.length
       if (size > max) {
+        // Stop reading and let the caller answer 413; the connection is closed once that is sent.
+        over = true
+        req.unpipe?.()
+        req.pause()
         resolve(undefined)
-        req.destroy()
         return
       }
       chunks.push(c)
     })
-    req.on('end', () => resolve(Buffer.concat(chunks)))
+    req.on('end', () => !over && resolve(Buffer.concat(chunks)))
     req.on('error', () => resolve(undefined))
   })
 }
@@ -72,9 +78,9 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
       }
       const port = deps.makePort((msg) => {
         // Events for the person's pages come down this line too: only the answer to this call counts.
-        const m = msg as { id?: unknown; result?: unknown; error?: unknown } | null
+        const m = msg as { id?: unknown; result?: unknown; error?: unknown; userFacing?: unknown } | null
         if (!m || typeof m !== 'object' || m.id !== id) return
-        finish(typeof m.error === 'string' ? { ok: false, error: m.error } : { ok: true, result: m.result as T })
+        finish(typeof m.error === 'string' ? { ok: false, error: m.error, ...(m.userFacing === true ? { userFacing: true as const } : {}) } : { ok: true, result: m.result as T })
       })
       // The core closes it when the person was removed or the key signed out: nothing to answer then.
       port.on('close', () => finish({ ok: false, error: 'closed', closed: true }))
@@ -84,9 +90,14 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
     })
   }
 
-  // The core said no: signed out (401), too slow (504), or its words for the person (400).
-  const failed = (res: ServerResponse, a: { error: string; closed?: true }): void =>
-    a.closed ? void res.writeHead(401, BASE_HEADERS).end() : a.error === 'timeout' ? json(res, 504, { error: 'timeout' }) : json(res, 400, { error: a.error })
+  // The core said no: signed out (401), too slow (504), its words for the person (400), or else a failure (500) whose text stays in the log.
+  const failed = (res: ServerResponse, a: { error: string; closed?: true; userFacing?: true }): void => {
+    if (a.closed) return void res.writeHead(401, BASE_HEADERS).end()
+    if (a.error === 'timeout') return json(res, 504, { error: 'timeout' })
+    if (a.userFacing) return json(res, 400, { error: a.error })
+    console.error('[watch] core', a.error)
+    json(res, 500, { error: 'failed' })
+  }
 
   const readJson = async (req: IncomingMessage): Promise<Record<string, unknown> | undefined> => {
     try {
@@ -131,7 +142,11 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
       return void res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '30' }).end()
     }
     const wav = await bytes(req, MAX_AUDIO)
-    if (!wav) return void res.writeHead(413, BASE_HEADERS).end()
+    if (!wav) {
+      res.writeHead(413, BASE_HEADERS).end()
+      res.on('finish', () => req.destroy()) // the answer is out: now the rest of the clip can go
+      return
+    }
     if (wav.length < 44 || wav.toString('latin1', 0, 4) !== 'RIFF') return void json(res, 400, { error: 'not a wav' })
     let engine: 'openai' | 'local' = 'openai'
     let text = await openai(wav)

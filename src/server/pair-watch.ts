@@ -12,6 +12,10 @@ export const WATCH_LABEL = 'Apple Watch · watchos'
 const CODE_MS = 5 * 60_000
 const KEY_MS = 2 * 60_000 // a key made at the last second still waits for the watch's next poll
 const MAX_LIVE = 200
+const STARTS_PER_IP = 10 // starts per IP in the window
+const STARTS_MS = 10 * 60_000
+const FAILS_ALL = 50 // wrong codes, across every IP, in the window: then every claim waits
+const FAILS_MS = 10 * 60_000
 
 interface Pair {
   short: string
@@ -81,6 +85,31 @@ export class WatchPairs {
 const json = (res: ServerResponse, status: number, value?: unknown): void =>
   void res.writeHead(status, { ...BASE_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(value === undefined ? undefined : JSON.stringify(value))
 
+// Starts per IP: a fixed window of STARTS_MS, so a flood of codes can't fill the waiting list.
+const starts = new Map<string, { count: number; resetAt: number }>()
+function startAllowed(ip: string, t: number): boolean {
+  if (starts.size > 1000) for (const [k, v] of starts) if (t >= v.resetAt) starts.delete(k)
+  const s = starts.get(ip)
+  if (!s || t >= s.resetAt) {
+    starts.set(ip, { count: 1, resetAt: t + STARTS_MS })
+    return true
+  }
+  if (s.count >= STARTS_PER_IP) return false
+  s.count++
+  return true
+}
+
+// Wrong codes from everywhere: once FAILS_ALL land in one window, every claim waits for it to reset.
+const fails = { count: 0, resetAt: 0 }
+const claimsPaused = (t: number): boolean => t < fails.resetAt && fails.count >= FAILS_ALL
+function failedClaim(t: number): void {
+  if (t >= fails.resetAt) {
+    fails.count = 0
+    fails.resetAt = t + FAILS_MS
+  }
+  fails.count++
+}
+
 export interface WatchPairDoor {
   pairs: WatchPairs
   doors: Doors
@@ -92,6 +121,7 @@ export interface WatchPairDoor {
 export function watchPairPublic(door: WatchPairDoor, req: IncomingMessage, res: ServerResponse, url: URL, ip: string): boolean {
   if (url.pathname === '/pair/watch/start' && req.method === 'POST') {
     if (door.doors.blocked('join', ip)) return res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '600' }).end(), true
+    if (!startAllowed(ip, Date.now())) return json(res, 429, { error: 'slow-down' }), true
     const made = door.pairs.start()
     if (!made) return res.writeHead(503, { ...BASE_HEADERS, 'retry-after': '60' }).end(), true
     json(res, 200, made)
@@ -110,6 +140,7 @@ export function watchPairPublic(door: WatchPairDoor, req: IncomingMessage, res: 
 export async function watchPairClaim(door: WatchPairDoor, req: IncomingMessage, res: ServerResponse, ip: string, person: string | null): Promise<void> {
   if (!sameOrigin(req)) return void res.writeHead(403, BASE_HEADERS).end()
   if (door.doors.blocked('join', ip)) return void res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '600' }).end()
+  if (claimsPaused(Date.now())) return void json(res, 429, { error: 'slow-down' })
   let short: unknown
   try {
     short = (JSON.parse(await body(req, 1024)) as { short?: unknown }).short
@@ -119,9 +150,17 @@ export async function watchPairClaim(door: WatchPairDoor, req: IncomingMessage, 
   const pairId = door.pairs.find(typeof short === 'string' ? short.replace(/\s+/g, '') : short)
   if (!pairId) {
     door.doors.fail('join', ip)
+    failedClaim(Date.now())
     return void json(res, 410, { error: 'Esse código não vale mais. Peça outro no relógio. · That code is no longer good. Ask the watch for another.' })
   }
-  const key = await door.mint(person, WATCH_LABEL)
+  let key: string | undefined
+  try {
+    key = await door.mint(person, WATCH_LABEL)
+  } catch (e) {
+    door.pairs.release(pairId) // the code is good again: the person can type it once more
+    console.error('[watch] pair', e instanceof Error ? e.name : 'failed')
+    return void json(res, 500, { error: 'failed' })
+  }
   if (!key) {
     door.pairs.release(pairId)
     return void json(res, 503, { error: 'O Tucano não respondeu. Tente de novo. · Tucano didn’t answer. Try again.' })
