@@ -41,6 +41,7 @@ import { Card, Field } from './Pages'
 import { CopyLink, InviteCard, message } from './Invite'
 import { PersonAccessDialog } from './PersonAccess'
 import { ago, Icon, MeAvatar, time } from './ui'
+import { WatchCard } from './WatchCard'
 
 // Where an action is the admins', a short line says so instead of a button that fails.
 export function AdminOnly({ children }: { children: ReactNode }): ReactNode {
@@ -136,6 +137,7 @@ export function PeoplePane(): ReactNode {
     <>
       <MeCard />
       {windowless() && <PhoneCard />}
+      {windowless() && <WatchCard />}
 
       <Card
         title={L(`Pessoas ${team ? `de ${team}` : 'do Tucano'}`, `People ${team ? `of ${team}` : 'in this Tucano'}`)}

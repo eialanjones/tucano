@@ -5,6 +5,8 @@ import { L, locale } from '../shared/lang'
 import { monthlyCeiling } from '../shared/limits'
 import { friendly, toolLabel } from '../shared/errors'
 import { NODE_APPROVED, NODE_BASH } from './node-server'
+import type { NotifyMeta } from './apns'
+import { approvalKind } from './watch'
 import { nodeOf } from '../shared/node-link'
 import type { CoreEvent } from '../shared/rpc'
 import { ErrorCode, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
@@ -347,7 +349,7 @@ export interface RunnerDeps {
   apps?: Pick<DesktopApps, 'call' | 'approved'> // without it, no agent uses the person's apps
   whatsapp?: Pick<WhatsApp, 'has' | 'tools' | 'call' | 'approved' | 'always' | 'what'> // without it, no agent has WhatsApp
   routines?: Pick<Routines, 'schedule' | 'cancel' | 'forAgent' | 'remove' | 'save'> // without it, agents can't schedule
-  notify?: (title: string, body: string, conversationId?: string, kind?: 'approval' | 'question' | 'done', threadId?: string, to?: string[]) => void // threadId: a click opens that thread too; to: the people it's for (unset: everyone who sees the conversation)
+  notify?: (title: string, body: string, conversationId?: string, kind?: 'approval' | 'question' | 'done', threadId?: string, to?: string[], meta?: NotifyMeta) => void // threadId: a click opens that thread too; to: the people it's for (unset: everyone who sees the conversation); meta: what the Apple Watch app reads (src/core/apns.ts)
   // The classifier that picks who replies, when one is chosen in Settings › Classifiers. `key` and
   // `target` are asked per job: a job with no classifier is off.
   jev?: { key(job?: ClassifierJob): Promise<string | undefined>; target?(job?: ClassifierJob): ClassifierConfig | undefined; fetch?: typeof fetch }
@@ -2112,7 +2114,7 @@ export class Runner {
       return !p || p.id === db.ownerId() ? ownerName : p.name
     }
     const forWhom = (body: string): string => (behalf ? `${body} (${behalf})` : body)
-    const notifyApproval = (title: string, body: string, account?: string): void => this.deps.notify?.(title, forWhom(body), conv.id, 'approval', msg.threadId, approvers(account))
+    const notifyApproval = (title: string, body: string, ap: Approval, account?: string): void => this.deps.notify?.(title, forWhom(body), conv.id, 'approval', msg.threadId, approvers(account), { approvalId: ap.id, kind: approvalKind(ap) })
     // What this reply counts toward: given (a chain, a routine's issue), or an issue named in the message it answers.
     const asked = [...history].reverse().find((m) => m.author.kind === 'person' || m.author.kind === 'routine')
     const work = opts.work ?? opts.existing?.run?.work ?? (asked ? workIn(asked.text) : undefined)
@@ -3349,7 +3351,7 @@ ${note}`,
             emit({ type: 'approval', approval })
             msg.run = { ...msg.run!, approvalId: approval.id }
             addSteps({ id: randomUUID(), label: L('Pediu aprovação', 'Asked for approval'), detail: `${detail} · ${command.length > 120 ? `${command.slice(0, 120)}…` : command}`, ...(note ? { note } : {}), status: 'done' })
-            this.deps.notify?.(title, approval.why || command.slice(0, 120), conv.id, 'approval')
+            this.deps.notify?.(title, approval.why || command.slice(0, 120), conv.id, 'approval', undefined, undefined, { approvalId: approval.id, kind: approvalKind(approval) })
             return textResult(
               L(
                 `Pedido de aprovação criado, com o comando exato. O comando ainda NÃO rodou. Encerre sua resposta agora dizendo em uma frase o que pediu. ${okFrom(approval).pt}, você recebe a saída numa nova mensagem.`,
@@ -3523,7 +3525,7 @@ ${note}`,
             }
             stepStarted = Date.now()
             save()
-            notifyApproval(L(`${agent.name} pede aprovação`, `${agent.name} asks for approval`), `${out.approval.detail}: ${out.approval.why}`, profileOf)
+            notifyApproval(L(`${agent.name} pede aprovação`, `${agent.name} asks for approval`), `${out.approval.detail}: ${out.approval.why}`, approval, profileOf)
             return textResult(
               L(
                 `Pedido de aprovação criado, com o print da tela. O clique ainda NÃO aconteceu. Encerre sua resposta agora dizendo em uma frase o que pediu. ${okFrom(approval).pt}, você recebe o resultado numa nova mensagem.`,
@@ -3602,7 +3604,7 @@ ${note}`,
             msg.run = { ...msg.run!, approvalId: approval.id, steps: andThink(close('done', { label: L('Pediu aprovação', 'Asked for approval'), detail: out.approval.detail, tool: undefined })) }
             stepStarted = Date.now()
             save()
-            notifyApproval(L(`${agent.name} pede aprovação`, `${agent.name} asks for approval`), `${out.approval.detail}: ${out.approval.why}`)
+            notifyApproval(L(`${agent.name} pede aprovação`, `${agent.name} asks for approval`), `${out.approval.detail}: ${out.approval.why}`, approval)
             return textResult(
               L(
                 `Pedido de aprovação criado. A ação ainda NÃO aconteceu. Encerre sua resposta agora dizendo em uma frase o que pediu. ${okFrom(approval).pt}, você recebe o resultado numa nova mensagem.`,
@@ -3670,7 +3672,7 @@ ${note}`,
             msg.run = { ...msg.run!, approvalId: approval.id, steps: [...close('done', { label: L('Pediu aprovação', 'Asked for approval'), detail: out.approval.detail }), thinking()] }
             stepStarted = Date.now()
             save()
-            notifyApproval(L(`${agent.name} pede aprovação`, `${agent.name} asks for approval`), `${out.approval.detail}: ${out.approval.why}`)
+            notifyApproval(L(`${agent.name} pede aprovação`, `${agent.name} asks for approval`), `${out.approval.detail}: ${out.approval.why}`, approval)
             return textResult(
               L(
                 `Pedido de aprovação criado. A ação ainda NÃO aconteceu. Encerre sua resposta agora dizendo em uma frase o que pediu. Quando ${settings.workspaceName} decidir, você recebe o resultado numa nova mensagem.`,
@@ -3722,7 +3724,7 @@ ${note}`,
           emit({ type: 'approval', approval })
           msg.run = { ...msg.run!, approvalId: approval.id }
           addSteps({ id: randomUUID(), label: nome ? L('Pediu uma chave', 'Asked for a key') : L('Pediu um login', 'Asked for a login'), detail: nome || origin!, status: 'done' })
-          notifyApproval(nome ? L(`${agent.name} pede a chave ${nome}`, `${agent.name} asks for the ${nome} key`) : L(`${agent.name} pede o login de ${origin}`, `${agent.name} asks for the login for ${origin}`), approval.why || L('Cole no card da conversa.', 'Paste it in the card in the conversation.'))
+          notifyApproval(nome ? L(`${agent.name} pede a chave ${nome}`, `${agent.name} asks for the ${nome} key`) : L(`${agent.name} pede o login de ${origin}`, `${agent.name} asks for the login for ${origin}`), approval.why || L('Cole no card da conversa.', 'Paste it in the card in the conversation.'), approval)
           return textResult(
             L(
               `Pedido enviado: um card na conversa, onde ${settings.workspaceName} cola ${nome ? 'a chave' : 'o login'} e salva no Cofre. Encerre sua resposta agora dizendo em uma frase o que pediu e por quê, sem pedir que colem na conversa. Se for liberado, você continua numa nova mensagem.`,
@@ -3765,7 +3767,7 @@ ${note}`,
           emit({ type: 'approval', approval })
           msg.run = { ...msg.run!, approvalId: approval.id }
           addSteps({ id: randomUUID(), label: L('Pediu pra ligar a conta', 'Asked to connect the account'), detail: c.name, status: 'done' })
-          notifyApproval(L(`${agent.name} pede pra você ligar a sua conta do ${c.name}`, `${agent.name} asks you to connect your ${c.name} account`), approval.why || L('Ligue no card da conversa.', 'Connect it in the card in the conversation.'), accountOf)
+          notifyApproval(L(`${agent.name} pede pra você ligar a sua conta do ${c.name}`, `${agent.name} asks you to connect your ${c.name} account`), approval.why || L('Ligue no card da conversa.', 'Connect it in the card in the conversation.'), approval, accountOf)
           return textResult(
             L(
               `Pedido enviado: um card nesta conversa, onde ${me} liga a própria conta do ${c.name}. Encerre sua resposta agora dizendo em uma frase o que pediu e por quê, sem pedir senha nem explicar o passo a passo. Assim que a conta ligar, você continua sozinho numa nova mensagem.`,
@@ -3802,7 +3804,7 @@ ${note}`,
           emit({ type: 'approval', approval })
           msg.run = { ...msg.run!, approvalId: approval.id }
           addSteps({ id: randomUUID(), label: L('Pediu acesso', 'Asked for access'), detail: `${c.name} · ${nivel === 'read' ? L('ler', 'read') : L('ler e escrever', 'read and write')}`, status: 'done' })
-          notifyApproval(L(`${agent.name} pede acesso ao ${c.name}`, `${agent.name} asks for access to ${c.name}`), why || (nivel === 'read' ? L('Pra ler.', 'To read.') : L('Pra ler e escrever.', 'To read and write.')))
+          notifyApproval(L(`${agent.name} pede acesso ao ${c.name}`, `${agent.name} asks for access to ${c.name}`), why || (nivel === 'read' ? L('Pra ler.', 'To read.') : L('Pra ler e escrever.', 'To read and write.')), approval)
           return textResult(
             L(
               `Pedido de acesso enviado. Encerre sua resposta agora dizendo em uma frase o que pediu e por quê. ${okWho(approval).pt}Se ${okWho(approval).name} liberar, você continua numa nova mensagem.`,
@@ -3897,7 +3899,7 @@ ${note}`,
           emit({ type: 'approval', approval })
           msg.run = { ...msg.run!, approvalId: approval.id }
           addSteps({ id: randomUUID(), label: L('Pediu aprovação', 'Asked for approval'), detail, ...(judgedNow.why === 'guard' ? { note: guardNote() } : {}), status: 'done' })
-          notifyApproval(L(`${agent.name} pede aprovação`, `${agent.name} asks for approval`), `${toolLabel(current.name)} · ${hit.connector.name}${approval.why ? `: ${approval.why}` : ''}`, hit.account)
+          notifyApproval(L(`${agent.name} pede aprovação`, `${agent.name} asks for approval`), `${toolLabel(current.name)} · ${hit.connector.name}${approval.why ? `: ${approval.why}` : ''}`, approval, hit.account)
           return textResult(
             L(
               `Pedido de aprovação criado. A ação ainda NÃO foi executada. Encerre sua resposta agora dizendo em uma frase o que pediu. ${okFrom(approval).pt}, você recebe o resultado numa nova mensagem.`,
@@ -4456,7 +4458,7 @@ ${note}`,
           if (delegated.length || (answeredUp && !msg.text.trim())) return
           // The job's last reply: the answer. The person hears it once, here.
           this.endJob(job)
-          if (!opts.routine) this.deps.notify?.(L(`${agent.name} terminou`, `${agent.name} is done`), outcome(msg) || L('Respondeu na conversa.', 'Replied in the conversation.'), conv.id, 'done', msg.threadId, [requester.id])
+          if (!opts.routine) this.deps.notify?.(L(`${agent.name} terminou`, `${agent.name} is done`), outcome(msg) || L('Respondeu na conversa.', 'Replied in the conversation.'), conv.id, 'done', msg.threadId, [requester.id], { agentId: agent.id })
         }
         this.callPeople(conv, msg, agent.name)
         // On handed work, naming whoever asked ("@lia, pronto") calls no one: the answer already goes back to them.
@@ -4502,7 +4504,7 @@ ${note}`,
     const retrying = st === 'failed' && !!msg.run?.retryAt
     const short = !goesOn && !retrying && (st === 'failed' || st === 'limit_reached' || st === 'paused' || st === 'stopped') ? this.handedIn(msg) : undefined
     if (short) this.settle(short, st === 'stopped' ? 'cancelled' : 'failed', msg)
-    else if (!opts.routine && !retrying && (st === 'failed' || st === 'limit_reached')) this.deps.notify?.(L(`${agent.name} parou`, `${agent.name} stopped`), outcome(msg), conv.id, 'done', msg.threadId, [requester.id])
+    else if (!opts.routine && !retrying && (st === 'failed' || st === 'limit_reached')) this.deps.notify?.(L(`${agent.name} parou`, `${agent.name} stopped`), outcome(msg), conv.id, 'done', msg.threadId, [requester.id], { agentId: agent.id })
 
     if (goesOn) void this.continue(msg.id, 'cap')
 
@@ -4939,9 +4941,9 @@ ${note}`,
     const to = [q.askedTo, ...db.people().filter((p) => covers(target, p)).map((p) => p.id)]
     const seeing = to.filter((id) => people.canSeeFrom(db.person(id)!, q.conversationId))
     const title = L(`${agentName} te perguntou`, `${agentName} asked you`)
-    if (seeing.length) this.deps.notify?.(title, q.text, q.conversationId, 'question', q.threadId, seeing)
+    if (seeing.length) this.deps.notify?.(title, q.text, q.conversationId, 'question', q.threadId, seeing, { messageId: q.id })
     const apart = to.filter((id) => !seeing.includes(id))
-    if (apart.length) this.deps.notify?.(title, q.text, undefined, 'question', undefined, apart)
+    if (apart.length) this.deps.notify?.(title, q.text, undefined, 'question', undefined, apart, { messageId: q.id })
   }
 
   // The DM's person says whether the agent may ask that other person. Yes: the question goes to
@@ -5006,7 +5008,7 @@ ${note}`,
       const agent = db.agent(q.agentId)?.name ?? L('o agente', 'the agent')
       const text = L(`${target} ainda não respondeu à pergunta de ${agent}: "${q.text}". ${requester?.name ?? ''}, você pode responder no lugar.`, `${target} hasn't answered ${agent}'s question yet: "${q.text}". ${requester?.name ?? ''}, you can answer instead.`)
       this.post(q.conversationId, q.threadId, text)
-      this.deps.notify?.(L(`${target} não respondeu`, `${target} didn't answer`), q.text, q.conversationId, 'question', q.threadId, [q.requestedBy])
+      this.deps.notify?.(L(`${target} não respondeu`, `${target} didn't answer`), q.text, q.conversationId, 'question', q.threadId, [q.requestedBy], { messageId: q.id })
       emit({ type: 'inbox' })
     }
   }
@@ -5590,7 +5592,7 @@ ${note}`,
           this.say(d.from, d.originConversationId, d.originThreadId, state === 'done' ? L(`Pronto. O resultado está na minha conversa com ${name}.`, `Done. The result is in my conversation with ${name}.`) : L(`Não consegui terminar. Os detalhes estão na minha conversa com ${name}.`, `I could not finish. The details are in my conversation with ${name}.`), refOf(d))
         // Not when they stopped it themselves.
         if (agent && person && state !== 'cancelled')
-          this.deps.notify?.(state === 'done' ? L(`${agent.name} terminou`, `${agent.name} is done`) : L(`${agent.name} parou`, `${agent.name} stopped`), (last && outcome(last)) || L('Respondeu na conversa.', 'Replied in the conversation.'), d.conversationId, 'done', workThread(d), [person.id])
+          this.deps.notify?.(state === 'done' ? L(`${agent.name} terminou`, `${agent.name} is done`) : L(`${agent.name} parou`, `${agent.name} stopped`), (last && outcome(last)) || L('Respondeu na conversa.', 'Replied in the conversation.'), d.conversationId, 'done', workThread(d), [person.id], agent ? { agentId: agent.id } : undefined)
       })
       .catch((e) => console.error('[runner] settlePrivate', e))
       .finally(() => {
