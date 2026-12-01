@@ -2713,13 +2713,13 @@ const api: Handlers = {
     return people.pageFor(ctx.person, [root, ...db.recentMessages(root.conversationId, 100_000, rootId)]).map(briefSteps)
   },
 
-  sendMessage: ({ conversationId, text, images, files, videos, threadId, mode, steerTo }, ctx) => {
+  sendMessage: ({ conversationId, text, images, files, videos, threadId, mode, steerTo, quiet }, ctx) => {
     reach(ctx, conversationId)
     if (db.conversationOwner(conversationId)?.archived) throw new Error(L('Este grupo está guardado. Traga ele de volta pra escrever aqui.', 'This group is set aside. Bring it back to write here.'))
     // A video by its path on this computer only from this computer's own window, as with any local file.
     const clips = videoUploads(videos, !serverMode && !ctx.device && ctx.person.role === 'owner')
     // `mode` 'steer': written in a running reply's own pill, for that reply (`steerTo`), not a prompt.
-    bg(runner.send(conversationId, text, images, threadId, ctx.person.id, { ...(files?.length ? { files } : {}), ...(clips.length ? { videos: clips } : {}), ...(mode === 'steer' ? { mode } : {}), ...(steerTo ? { steerTo } : {}) }), 'sendMessage')
+    bg(runner.send(conversationId, text, images, threadId, ctx.person.id, { ...(files?.length ? { files } : {}), ...(clips.length ? { videos: clips } : {}), ...(mode === 'steer' ? { mode } : {}), ...(steerTo ? { steerTo } : {}), ...(quiet ? { quiet: true } : {}) }), 'sendMessage')
   },
 
   typing: ({ conversationId, threadId, opened }, ctx) => {
@@ -2728,6 +2728,10 @@ const api: Handlers = {
   },
 
   stopRun: ({ messageId }, ctx) => (reachMessage(ctx, messageId), runner.stop(messageId)),
+
+  followAccept: ({ messageId, agentId }, ctx) => (reachMessage(ctx, messageId), bg(runner.followAccept(messageId, agentId, ctx.person.id), 'followAccept')),
+
+  followDecline: ({ messageId }, ctx) => (reachMessage(ctx, messageId), runner.followDecline(messageId, ctx.person.id)),
 
   retryRun: ({ messageId, note }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), runner.retry(messageId, note ?? undefined)),
 
