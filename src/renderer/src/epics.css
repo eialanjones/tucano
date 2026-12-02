@@ -299,3 +299,15 @@
 .gp-tasks li::before { content: counter(gp); flex: none; width: 18px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .gp-tasks li > span:first-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 520px) { .gp-facts > div, .proposal-rows > div { grid-template-columns: 1fr; gap: 0; } }
+
+/* The "tidy the Board" card (components/epics/BoardTidy.tsx). */
+.bt { display: grid; gap: 12px; }
+.bt-group { display: grid; gap: 6px; }
+.bt-title { font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--text-3); }
+.bt-item { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--panel); cursor: pointer; }
+.bt-item input { flex: none; margin-top: 3px; }
+.bt-text { flex: 1; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.bt-tag { flex: none; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bt-item.is-kept { cursor: default; }
+.bt-item:has(input:disabled) { cursor: default; }
+.bt-item.is-kept .bt-text > b { text-decoration: line-through; color: var(--text-3); }
