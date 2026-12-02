@@ -12,7 +12,7 @@ import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } f
 import type { VideoUpload, VideoStatus } from './video'
 import type { Epic, Goal, GoalsState, GoalState, Guard, Measure, Reading } from './goals'
 import type { TucaLeave, Schedule, Task, TaskInput, Os, Account, AccountEngine, ActivityEntry, Delegation, Device, Inbox, Agent, BrowserInput, BrowserSessions, Approval, Artifact, ImageUpload, FileUpload, BrowserView, ComputerInfo, Connector, ConnectorInput, ConnectorScope, ConnectorTool, HarnessMcp, Conversation, EngineId, Invite, Memory, Person, PersonAccess, Role, MemoryScope, Message, Step, Routine, RoutineInput, Report, Settings, SetupState, LoginKey, LoginScreen, LocalSkill, Skill, SkillInput, SkillVersion, Trigger, UsageReport, LocalInfo, VoiceModelId, VoiceStatus, ProposalsResult, AgentApp } from './types'
-import type { WatchAnswerResult, WatchDecideResult, WatchState, WatchUsage } from './watch'
+import type { WatchAnswerResult, WatchDecideResult, WatchReply, WatchSkillBody, WatchSkillDecideResult, WatchSkillUndoResult, WatchSpeech, WatchState, WatchUsage } from './watch'
 import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, VaultLoginInput, VaultUse } from './vault'
 
 export interface Snapshot {
@@ -343,6 +343,12 @@ export interface Api {
   watchAnswer(p: { id: string; text: string }): WatchAnswerResult
   watchSay(p: { text: string; agentId?: string }): { conversationId: string; messageId: string } // to the agent's DM with me (the Tuca when none)
   watchHear(p: { audio: string }): Promise<{ text: string }> // a WAV in base64, turned into text on this machine
+  watchReply(p: { id: string }): WatchReply | null // a finished reply cut for the watch; null when it can't be read
+  watchSkill(p: { id: string }): WatchSkillBody // a proposed skill's whole new body (admins)
+  watchSkillDecide(p: { id: string; approve: boolean }): WatchSkillDecideResult // admins; an approved change returns the way back
+  watchSkillUndo(p: { id: string; versionId?: number }): WatchSkillUndoResult // restore that version, or (none) put the new skill away
+  watchSpeech(p: { replyId: string; part: number; own: boolean }): WatchSpeech | null // the text of one part to speak, and the agent's own voice if asked for
+  watchSpeechSample(p: { agentId: string }): WatchSpeech | null // a line in an agent's voice
   watchPush(p: { token: string; env: 'production' | 'sandbox' }): { ok: true } // this watch's APNs token, on its device key
   // Harnesses connected over MCP (src/core/mcp.ts): my keys, a new one (the key is shown once), one gone.
   harnessKeys(): HarnessKey[]
