@@ -31,6 +31,7 @@ import { CONCLUIR_TAREFA, concludeTask, routineTaskLine, CRIAR_TAREFA, createTas
 import { noNewsPhrase, noNewsRun } from '../shared/routine-news'
 import { epicBriefing, goalOfRoutine } from './goals'
 import { ANOTAR_NO_EPICO, GOAL_TOOL_NAMES, noteToEpic, recordMeasure, REGISTRAR_MEDIDA } from './goal-tools'
+import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, pullTask, VER_QUADRO } from './board-sight'
 import { GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
 import { afterAccept, workingTask, reviewedTask, type DeliveryDeps } from './delivery'
 import { DELIVERY_TOOL_NAMES, deliverWork, ENTREGAR_TAREFA, REVISAR_ENTREGA, reviewWork } from './delivery-tools'
@@ -2187,6 +2188,11 @@ export class Runner {
     const docsAsker: Person | null = opts.routine ? (routinePerson(db, routineOf) ?? null) : requester
     const readers = conv.kind === 'dm' ? [] : db.people().filter((p) => sees.canSeeConversation(p, conv))
     const docsRequester: Requester = conv.kind === 'dm' ? docsAsker : readers.length ? readers : null
+    // The board (src/core/board-sight.ts): that of the person the agent works for (a routine's: its person), read only
+    // where no one else reads the reply: their DM, or a conversation only they see.
+    const boardOwner: Person | undefined = (suggests || plans) ? (opts.routine ? routinePerson(db, routineOf) : requester) : undefined
+    const seesBoard = !!boardOwner && (conv.kind === 'dm' ? dmOwner(conv, db.ownerId()) === boardOwner.id : readers.length > 0 && readers.every((p) => p.id === boardOwner.id))
+    const pulls = seesBoard && agent.pullsTasks === true && isTeam(agent)
     const docs = this.deps.gateway && this.deps.docs && this.deps.docs.foldersFor(agent, docsRequester, 'read').length > 0 ? this.deps.docs : undefined
     // Whose own accounts (a connector each person connects for themselves) this reply may use: the person it is
     // for, in a conversation only they read, which is their DM (a routine of their own there counts). In a channel,
@@ -2273,7 +2279,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, NEXT_STEPS.name, ENTREGAR_RESULTADO.name, FAZER_EU.name, ESQUECER.name, ...TASK_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VER_IMAGEM.name, LER_ANEXO.name, VER_VIDEO_NAME, ACCESS_REQUEST, PEDIR_CHAVE, PEDIR_CONTA, SEGUIR_NA_DM, LEMBRAR.name, BUSCAR_THREADS.name, LER_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
+    const taken = new Set<string>([ASK_USER.name, NEXT_STEPS.name, ENTREGAR_RESULTADO.name, FAZER_EU.name, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VER_IMAGEM.name, LER_ANEXO.name, VER_VIDEO_NAME, ACCESS_REQUEST, PEDIR_CHAVE, PEDIR_CONTA, SEGUIR_NA_DM, LEMBRAR.name, BUSCAR_THREADS.name, LER_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     const policy: Policy = policyOf(agent, settings)
@@ -2504,6 +2510,8 @@ ${note}`,
       ...(suggests ? [SUGERIR_TAREFA] : []),
       ...(creates ? [CRIAR_TAREFA] : []),
       ...(concludes ? [CONCLUIR_TAREFA] : []),
+      ...(seesBoard ? [VER_QUADRO, ...(proposes ? [ARRUMAR_QUADRO] : [])] : []),
+      ...(pulls ? [COMECAR_TAREFA] : []),
       ...(measuredGoal ? [REGISTRAR_MEDIDA] : []),
       ...(epicTask ? [ANOTAR_NO_EPICO] : []),
       ...(delivers ? [ENTREGAR_TAREFA] : []),
@@ -2962,11 +2970,25 @@ ${note}`,
           return textResult(goalsReport(db, requester.id))
         }
 
+        if (name === VER_QUADRO.name && seesBoard) {
+          addSteps({ id: randomUUID(), label: L('Olhou o Quadro', 'Looked at the board'), status: 'done' })
+          const r = boardReport(db, boardOwner!.id, db.agent(agent.id) ?? agent, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), args)
+          return textResult(r.reply, r.error)
+        }
+        if (name === COMECAR_TAREFA.name && pulls) {
+          const r = pullTask(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args)
+          if (r.task) addSteps({ id: randomUUID(), label: L('Começou uma tarefa do Quadro', 'Started a board task'), detail: r.task.title, status: 'done' })
+          return textResult(r.reply, r.error)
+        }
+
         const goalCard = plans && GOAL_PROPOSAL_TOOLS().some((t) => t.name === name)
-        if ((name === PROPOR_TIME.name || goalCard || PROPOSAL_TOOLS().some((t) => t.name === name)) && proposes) {
+        const boardCard = name === ARRUMAR_QUADRO.name && seesBoard
+        if ((name === PROPOR_TIME.name || goalCard || boardCard || PROPOSAL_TOOLS().some((t) => t.name === name)) && proposes) {
           const now = await this.deps.settings()
           const usable = (id: string): boolean => { const m = modelInfo(id); return !!m?.id && now.engines[m.engine].loggedIn }
-          const r = goalCard
+          const r = boardCard
+            ? boardProposalFrom(db, boardOwner!.id, args)
+            : goalCard
             ? goalProposalFrom(name, args, { db, owner: requester.id, agents: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && isTeam(a)) }, proposalsOf(msg.run).flatMap((x) => (x.kind === 'goal' && !x.state && !x.goalId && x.goal.title ? [x.goal.title] : [])))
             : name === PROPOR_TIME.name
               ? teamFrom(args, { usable, fallbackModel: (db.agent(agent.id) ?? agent).modelId, connectors: this.deps.connectors?.list() ?? [], channels: db.conversations().filter((c) => c.kind === 'channel').map((c) => c.name) })
@@ -2996,8 +3018,8 @@ ${note}`,
           const draft = msg.run.agentDraft
           if (r.proposal.kind === 'team' && draft && !draft.state && r.proposal.agents.some((a) => a.name.toLowerCase() === draft.name.toLowerCase())) delete msg.run.agentDraft
           const p = r.proposal
-          const what = p.kind === 'agent' ? L(`Propôs mudar ${db.agent(p.agentId)?.name ?? ''}`, `Proposed changing ${db.agent(p.agentId)?.name ?? ''}`) : p.kind === 'routine' ? L('Propôs uma rotina', 'Proposed a routine') : p.kind === 'team' ? L('Propôs um time', 'Proposed a team') : p.kind === 'goal' ? (p.goalId ? L('Propôs mudar um objetivo', 'Proposed changing a goal') : L('Propôs um objetivo', 'Proposed a goal')) : p.kind === 'epic' ? (p.epicId ? L('Propôs mudar um épico', 'Proposed changing an epic') : L('Propôs um épico', 'Proposed an epic')) : L('Propôs um canal', 'Proposed a channel')
-          const detail = p.kind === 'routine' ? p.routine.name : p.kind === 'channel' ? `#${p.name}` : p.kind === 'team' ? p.agents.map((a) => a.name).join(', ') : p.kind === 'goal' ? (p.goal.title ?? db.goal(p.goalId ?? '')?.title ?? '') : p.kind === 'epic' ? (p.epic.title ?? db.epic(p.epicId ?? '')?.title ?? '') : Object.keys(p.changes).join(', ')
+          const what = p.kind === 'agent' ? L(`Propôs mudar ${db.agent(p.agentId)?.name ?? ''}`, `Proposed changing ${db.agent(p.agentId)?.name ?? ''}`) : p.kind === 'routine' ? L('Propôs uma rotina', 'Proposed a routine') : p.kind === 'team' ? L('Propôs um time', 'Proposed a team') : p.kind === 'goal' ? (p.goalId ? L('Propôs mudar um objetivo', 'Proposed changing a goal') : L('Propôs um objetivo', 'Proposed a goal')) : p.kind === 'epic' ? (p.epicId ? L('Propôs mudar um épico', 'Proposed changing an epic') : L('Propôs um épico', 'Proposed an epic')) : p.kind === 'board' ? L('Propôs arrumar o Quadro', 'Proposed tidying the board') : L('Propôs um canal', 'Proposed a channel')
+          const detail = p.kind === 'routine' ? p.routine.name : p.kind === 'channel' ? `#${p.name}` : p.kind === 'team' ? p.agents.map((a) => a.name).join(', ') : p.kind === 'goal' ? (p.goal.title ?? db.goal(p.goalId ?? '')?.title ?? '') : p.kind === 'epic' ? (p.epic.title ?? db.epic(p.epicId ?? '')?.title ?? '') : p.kind === 'board' ? L(`${p.items.length} ${p.items.length === 1 ? 'tarefa' : 'tarefas'}`, `${p.items.length} ${p.items.length === 1 ? 'task' : 'tasks'}`) : Object.keys(p.changes).join(', ')
           addSteps({ id: randomUUID(), label: what, detail, status: 'done' })
           const needs = p.needs?.length ? L(` Ela depende de ${p.needs.join(', ')}, proposto antes nesta resposta: o app cria primeiro.`, ` It depends on ${p.needs.join(', ')}, proposed earlier in this reply: the app makes that first.`) : ''
           const access = p.kind === 'team' ? p.agents.some((a) => Object.keys(a.grants).length) : p.kind === 'agent' && Object.keys(p.changes).some(isAccessChange)
@@ -3005,7 +3027,7 @@ ${note}`,
           // what grants access (connectors, the month's limit) always waits on its card.
           const onlyAccess = p.kind === 'agent' && onlyAccessChanges(p.changes)
           // A goal's or an epic's card always waits for its person's click.
-          const auto = !goalCard && helps && !!this.deps.applyNow && appliesNow(now) && !onlyAccess && (isAdmin(requester) || (p.kind !== 'agent' && p.kind !== 'team'))
+          const auto = !goalCard && !boardCard && helps && !!this.deps.applyNow && appliesNow(now) && !onlyAccess && (isAdmin(requester) || (p.kind !== 'agent' && p.kind !== 'team'))
           return textResult(
             auto
               ? L(
@@ -4017,6 +4039,7 @@ ${note}`,
       routines: routines?.forAgent(agent.id).filter((r) => visible(r.conversationId)),
       suggests,
       creates,
+      ...(seesBoard ? { boardTools: { tidy: proposes, pulls }, board: boardLine(db, boardOwner!.id, db.agent(agent.id) ?? agent, boardOwner!.name) } : {}),
       epicBrief,
       openEpics: suggests ? db.epics(requester.id).filter((e) => e.state === 'open').slice(0, 15).map((e) => e.title) : undefined,
       skills: skills && mySkills,

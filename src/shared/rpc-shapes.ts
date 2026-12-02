@@ -57,7 +57,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   askDelivery: { taskId: 's' },
   ensureTuca: { modelId: 's?', fresh: 'b?' },
   createFromDraft: { messageId: 's' },
-  applyProposal: { messageId: 's', index: 'n?' },
+  applyProposal: { messageId: 's', index: 'n?', skip: 'S?' },
   dismissProposal: { messageId: 's', index: 'n?' },
   applyProposals: { messageId: 's', draft: 'b?' },
   dismissProposals: { messageId: 's', draft: 'b?' },

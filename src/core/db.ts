@@ -836,6 +836,8 @@ const COLUMNS: [string, string, string][] = [
   ['conversations', 'title', 'TEXT'],
   // An agent that puts tasks straight on its person's board (Agent.createsTasks): 1; unset, it only suggests them.
   ['agents', 'creates_tasks', 'INTEGER'],
+  // An agent that starts its own board tasks (Agent.pullsTasks): 1; unset, its person starts them.
+  ['agents', 'pulls_tasks', 'INTEGER'],
   // The agent that put a task straight on the list (Task.createdBy, `criar_tarefa`).
   ['tasks', 'created_by', 'TEXT'],
   // Epic work and its delivery (src/shared/goals.ts).
@@ -851,6 +853,8 @@ const COLUMNS: [string, string, string][] = [
   ['tasks', 'review_note', 'TEXT'],
   ['tasks', 'accepted_at', 'INTEGER'],
   ['tasks', 'accepted_by', 'TEXT'],
+  // The agent whose suggestion an accepted task was (Task.acceptedFrom).
+  ['tasks', 'accepted_from', 'TEXT'],
   // What became of an approved call: 'done', 'error' or 'not_run' (src/shared/types.ts).
   ['approvals', 'result', 'TEXT'],
   // What the agent checked before asking, and where it got that from (JSON), shown on the approval (src/core/result-card.ts).
@@ -1220,7 +1224,8 @@ export class Db {
       ...(r['entry'] ? { entry: true as const } : {}),
       ...(r['proactive'] === 0 ? { proactive: false } : {}),
       ...(r['one_at_a_time'] === 1 ? { oneAtATime: true as const } : {}),
-      ...(r['creates_tasks'] === 1 ? { createsTasks: true as const } : {})
+      ...(r['creates_tasks'] === 1 ? { createsTasks: true as const } : {}),
+      ...(r['pulls_tasks'] === 1 ? { pullsTasks: true as const } : {})
     }
   }
 
@@ -1252,7 +1257,7 @@ export class Db {
     // An agent made without one belongs to the Tucano's owner; a save that doesn't say keeps it.
     this.db.prepare('UPDATE agents SET owner = COALESCE(?, owner, (SELECT id FROM people WHERE role = ?)) WHERE id = ?').run(a.owner ?? null, 'owner', a.id)
     this.db.prepare('UPDATE agents SET ask_requester = ? WHERE id = ?').run(cleanAskRequester(a.askRequester).length ? JSON.stringify(cleanAskRequester(a.askRequester)) : null, a.id)
-    this.db.prepare('UPDATE agents SET reports_to = ?, sector_name = ?, sector_does = ?, entry = ?, proactive = ?, one_at_a_time = ?, creates_tasks = ?, avatar_finish = ? WHERE id = ?').run(a.reportsTo || null, a.sectorName || null, a.sectorDoes || null, a.entry ? 1 : null, a.proactive === false ? 0 : null, a.oneAtATime ? 1 : null, a.createsTasks ? 1 : null, a.avatar && a.avatarFinish && AVATAR_FINISHES.includes(a.avatarFinish) ? a.avatarFinish : null, a.id)
+    this.db.prepare('UPDATE agents SET reports_to = ?, sector_name = ?, sector_does = ?, entry = ?, proactive = ?, one_at_a_time = ?, creates_tasks = ?, pulls_tasks = ?, avatar_finish = ? WHERE id = ?').run(a.reportsTo || null, a.sectorName || null, a.sectorDoes || null, a.entry ? 1 : null, a.proactive === false ? 0 : null, a.oneAtATime ? 1 : null, a.createsTasks ? 1 : null, a.pullsTasks ? 1 : null, a.avatar && a.avatarFinish && AVATAR_FINISHES.includes(a.avatarFinish) ? a.avatarFinish : null, a.id)
   }
 
   // Kept apart from saveAgent: folders change only after the core checks them.
@@ -3144,7 +3149,8 @@ export class Db {
       ...(r['review_round'] ? { reviewRound: Number(r['review_round']) } : {}),
       ...(r['review_note'] ? { reviewNote: str(r['review_note']) } : {}),
       ...(r['accepted_at'] ? { acceptedAt: Number(r['accepted_at']) } : {}),
-      ...(r['accepted_by'] ? { acceptedBy: str(r['accepted_by']) } : {})
+      ...(r['accepted_by'] ? { acceptedBy: str(r['accepted_by']) } : {}),
+      ...(r['accepted_from'] ? { acceptedFrom: str(r['accepted_from']) } : {})
     }
   }
 
@@ -3157,16 +3163,16 @@ export class Db {
     this.db
       .prepare(
         `INSERT INTO tasks (id, owner, title, notes, agent_id, conversation_id, due_at, position, created_at, state, done_at, result, suggested_by, from_routine, routine_id, created_by,
-           epic_id, work_message_id, started_at, blocked_by, reviewer_agent_id, person_ok, review_stage, delivery, review_round, review_note, accepted_at, accepted_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           epic_id, work_message_id, started_at, blocked_by, reviewer_agent_id, person_ok, review_stage, delivery, review_round, review_note, accepted_at, accepted_by, accepted_from)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET title = excluded.title, notes = excluded.notes, agent_id = excluded.agent_id, conversation_id = excluded.conversation_id, due_at = excluded.due_at, position = excluded.position,
            state = excluded.state, done_at = excluded.done_at, result = excluded.result, suggested_by = excluded.suggested_by, from_routine = excluded.from_routine, routine_id = excluded.routine_id, created_by = excluded.created_by,
            epic_id = excluded.epic_id, work_message_id = excluded.work_message_id, started_at = excluded.started_at, blocked_by = excluded.blocked_by, reviewer_agent_id = excluded.reviewer_agent_id, person_ok = excluded.person_ok,
-           review_stage = excluded.review_stage, delivery = excluded.delivery, review_round = excluded.review_round, review_note = excluded.review_note, accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by`
+           review_stage = excluded.review_stage, delivery = excluded.delivery, review_round = excluded.review_round, review_note = excluded.review_note, accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by, accepted_from = excluded.accepted_from`
       )
       .run(
         t.id, t.owner, t.title, t.notes ?? null, t.agentId ?? null, t.conversationId ?? null, t.dueAt ?? null, t.position, t.createdAt, t.state ?? null, t.doneAt ?? null, t.result ?? null, t.suggestedBy ?? null, t.fromRoutine ?? null, t.routineId ?? null, t.createdBy ?? null,
-        t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null
+        t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null, t.acceptedFrom ?? null
       )
   }
 

@@ -111,6 +111,7 @@ export interface Agent {
   proactive?: boolean // false: the router never calls it in on its own when something is its to do (src/core/router.ts chimeIn); on unless false
   oneAtATime?: true // its replies go one at a time, wherever they are: the next waits for the one running (src/core/runs.ts, enqueue)
   createsTasks?: true // puts tasks straight on its person's board (criar_tarefa) instead of only suggesting them; off unless true
+  pullsTasks?: true // starts the board tasks that are its own (comecar_tarefa) without waiting for its person; off unless true
 }
 
 // One of the person's apps given to an agent, by the name the system shows.
@@ -336,6 +337,7 @@ export interface Task {
   fromRoutine?: string // the name of the routine whose run suggested or created it
   routineId?: string // the routine that works on it until it's done
   createdBy?: string // the agent that put it straight on the list (criar_tarefa)
+  acceptedFrom?: string // the agent whose suggestion it was, once its owner accepted it (suggestedBy goes then)
   // Epic work (src/shared/goals.ts): such a task stays on the board when started, so its dates draw the burndown.
   epicId?: string
   workMessageId?: string // the message that opened the work: the agent's card is `m:<id>`
@@ -452,6 +454,7 @@ export type Proposal = (
   | { kind: 'team'; agents: AgentDraft[]; channel?: { name: string; topic?: string; threads?: boolean }; agentIds?: string[] } // several agents at once, and a channel with them; agentIds: the ones it made, in order
   | GoalProposal
   | EpicProposal
+  | BoardProposal
 ) & { id?: string; reason?: string; state?: 'applied' | 'dismissed' | 'undone'; appliedId?: string; error?: string; needs?: string[]; auto?: true; undo?: UndoInfo } // id: given when proposed, the core applies a card once by it (unset on cards from before); auto: applied by itself, as the Tuca proposed it; undo: how to take it back
 
 // A goal or an epic of the board, new or changed (src/core/goal-proposals.ts). They are one person's
@@ -464,9 +467,17 @@ export type EpicChange = { title?: string; why?: string; doneWhen?: string; outO
 export type GoalProposal = { kind: 'goal'; for: string; goalId?: string; was?: string; goal: GoalChange; focus?: boolean; before?: GoalChange }
 export type EpicProposal = { kind: 'epic'; for: string; epicId?: string; was?: string; from?: { id: string; title: string }; goalTitle: string; epic: EpicChange; tasks?: { title: string; agentId?: string; notes?: string }[]; before?: EpicChange; taskIds?: string[] }
 
+// Tidying one person's board (src/core/board-sight.ts): tasks done but still open, repeated, or no longer
+// needed, each with why. Only that person (`for`) applies it, by clicking, and may leave items out (`skipped`,
+// once applied). `before`: the tasks as they were, kept to undo it; `taskIds`: the ones it changed.
+export type BoardAction = 'done' | 'duplicate' | 'drop'
+export type BoardItem = { taskId: string; title: string; action: BoardAction; why: string; proof?: string; keepId?: string; keepTitle?: string; agentId?: string }
+export type BoardProposal = { kind: 'board'; for: string; items: BoardItem[]; skipped?: string[]; missed?: string[]; before?: Task[]; taskIds?: string[] } // missed: items left as they were, the task having changed or gone meanwhile
+
 // The two as cards: with what every card carries (its state, what it made, how to take it back).
 export type GoalCard = Extract<Proposal, { kind: 'goal' }>
 export type EpicCard = Extract<Proposal, { kind: 'epic' }>
+export type BoardCard = Extract<Proposal, { kind: 'board' }>
 
 // What "apply all" did, card by card: applied, failed (with why), sent to the admins (a member's
 // agents and teams); `draft`: the reply's new-agent card, when it went too.
@@ -491,12 +502,13 @@ export function proposalKey(p: Proposal): string {
   const plain = (t: string | undefined): string => (t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()
   if (p.kind === 'goal') return `goal:${p.goalId ?? plain(p.goal.title)}`
   if (p.kind === 'epic') return `epic:${p.epicId ?? plain(p.epic.title)}`
+  if (p.kind === 'board') return `board:${p.for}`
   return `team:${p.channel?.name ?? p.agents.map((a) => a.name.toLowerCase()).sort().join(',')}`
 }
 
 // The order "apply all" goes in: what makes agents first (a team), then changes to agents, then
 // channels and routines, which may need an agent made just before. Same kind: as proposed.
-const RANK: Record<Proposal['kind'], number> = { team: 0, agent: 1, channel: 2, routine: 3, goal: 4, epic: 5 }
+const RANK: Record<Proposal['kind'], number> = { team: 0, agent: 1, channel: 2, routine: 3, goal: 4, epic: 5, board: 6 }
 export const applyOrder = (ps: Proposal[]): number[] => ps.map((_, i) => i).sort((a, b) => RANK[ps[a]!.kind] - RANK[ps[b]!.kind] || a - b)
 
 export type Author = { kind: 'person'; id: string } | { kind: 'agent'; id: string } | { kind: 'system' } | { kind: 'routine'; id: string }

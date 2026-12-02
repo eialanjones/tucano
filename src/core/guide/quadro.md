@@ -22,6 +22,13 @@ Um agente que percebe um trabalho que ninguém pediu não começa sozinho: ele s
 
 Um agente com **Cria tarefas direto no Quadro** ligado (na página do agente) põe a tarefa direto em **A fazer**, marcada como **Criada por …**, com até 20 abertas por agente. Quem começa é você.
 
+## Os agentes leem o Quadro
+Todo agente do time vê, a cada resposta, quantas tarefas há em cada coluna e quantas são dele, e lê a lista com quem faz, quem sugeriu e há quantos dias cada uma espera. Isso só acontece na sua DM ou numa conversa que só você vê.
+
+Quando um agente acha tarefas já feitas, repetidas ou que perderam o sentido, ele deixa um card **Arrumar o Quadro**, com o motivo e a prova de cada uma. Desmarque o que deve ficar e use **Aplicar**; dá pra desfazer depois. O agente nunca fecha nem apaga uma tarefa sozinho.
+
+Com **Começa as próprias tarefas do Quadro** ligado (na página do agente), ele pega sozinho uma tarefa dele em **A fazer**, uma de cada vez.
+
 ## Repetir até ficar pronto
 Numa tarefa que já tem agente, use **Repetir até ficar pronto**: escolha **Todo dia** ou **Seg a sex**, a hora, e **Ligar rotina**. O agente trabalha nela nesse horário e a tarefa fica em **Fazendo**, mostrando como foi a última vez e quando roda de novo. Quando o agente termina, ou você usa **Concluir**, a tarefa vai pra **Feito** e a rotina some. **Parar de repetir** devolve a tarefa pra **A fazer**.
 

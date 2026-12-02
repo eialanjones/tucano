@@ -5,6 +5,7 @@
 // (Settings.tucaApplyNow): its card is then a receipt of what was done, with
 // Desfazer for a while; what grants access stays a card to confirm.
 import { goalProposalLabel, goalProposalParts } from './epics/GoalProposal'
+import { BoardTidyBody, boardProposalDone, boardProposalHead, boardProposalLabel } from './epics/BoardTidy'
 import { L } from '../../../shared/lang'
 import { onlyAccessChanges, type LentFolder } from '../../../shared/types'
 import { createContext, useContext, useState, type ReactNode } from 'react'
@@ -234,6 +235,7 @@ function ProposalCardFull({ message, index, proposal: p }: { message: Message; i
   const boardTitle = p.kind === 'goal' || p.kind === 'epic' ? (p.was ?? '') : ''
   const platform = useStore((s) => s.platform)
   const server = windowless()
+  const [skip, setSkip] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [sent, setSent] = useState('')
@@ -271,7 +273,7 @@ function ProposalCardFull({ message, index, proposal: p }: { message: Message; i
     setBusy(true)
     setError('')
     try {
-      await applyProposal(message.id, index)
+      await applyProposal(message.id, index, p.kind === 'board' ? skip : undefined)
     } catch (e) {
       const why = e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e)
       if (forAdmin) setSent(L('Mandei pros admins aplicarem. Você recebe um aviso quando decidirem.', 'Sent to the admins to apply. You’ll hear when they decide.'))
@@ -394,6 +396,11 @@ function ProposalCardFull({ message, index, proposal: p }: { message: Message; i
   } else if (p.kind === 'goal' || p.kind === 'epic') {
     ;({ head, body, done } = goalProposalParts(p, agentOf, boardTitle))
     applyLabel = goalProposalParts(p, agentOf, boardTitle).apply
+  } else if (p.kind === 'board') {
+    head = boardProposalHead(p)
+    body = <BoardTidyBody p={p} skip={skip} setSkip={setSkip} agentOf={agentOf} />
+    done = boardProposalDone()
+    applyLabel = L('Aplicar', 'Apply')
   } else if (p.kind === 'team') {
     const channel = p.appliedId ? conversations.find((c) => c.id === p.appliedId) : undefined
     head = (
@@ -463,6 +470,7 @@ function ProposalCardFull({ message, index, proposal: p }: { message: Message; i
     if (p.kind === 'routine') return L(`Criei a rotina “${p.routine.name}”.`, `I made the routine “${p.routine.name}”.`)
     if (p.kind === 'channel') return L(`Criei o canal #${p.name}.`, `I made the #${p.name} channel.`)
     if (p.kind === 'goal' || p.kind === 'epic') return goalProposalLabel(p, boardTitle, true)
+    if (p.kind === 'board') return boardProposalLabel(p, true)
     const names = p.agents.map((a) => a.name).join(', ')
     return p.channel ? L(`Criei o time: ${names}, no #${p.channel.name}.`, `I made the team: ${names}, in #${p.channel.name}.`) : L(`Criei o time: ${names}.`, `I made the team: ${names}.`)
   }
@@ -509,7 +517,7 @@ function ProposalCardFull({ message, index, proposal: p }: { message: Message; i
           <span className="muted small">{sent}</span>
         ) : (
           <>
-            <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => void apply()}>
+            <button className="btn btn--primary btn--sm" disabled={busy || (p.kind === 'board' && skip.length >= p.items.length)} onClick={() => void apply()}>
               {forAdmin ? L('Pedir a um admin', 'Ask an admin') : applyLabel || (p.kind === 'team' ? L('Criar time', 'Create team') : L('Aplicar', 'Apply'))}
             </button>
             <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => dismissProposal(message.id, index)}>
@@ -607,6 +615,7 @@ function ProposalGroup({ message, withDraft }: { message: Message; withDraft: bo
     if (p.kind === 'team') return L(`Criar o time ${p.agents.map((a) => a.name).join(', ')}${p.channel ? ` e #${p.channel.name}` : ''}`, `Create the team ${p.agents.map((a) => a.name).join(', ')}${p.channel ? ` and #${p.channel.name}` : ''}`) + (admin ? '' : L(' (vai pros admins)', ' (goes to the admins)'))
     if (p.kind === 'channel') return L(`Criar o canal #${p.name}`, `Create the #${p.name} channel`)
     if (p.kind === 'goal' || p.kind === 'epic') return goalProposalLabel(p, p.was ?? '', false)
+    if (p.kind === 'board') return boardProposalLabel(p, false)
     const who = p.routine.agentId ? nameOf(p.routine.agentId) : (p.needs?.[0] ?? L('um agente', 'an agent'))
     return L(`Criar a rotina “${p.routine.name}” de ${who} (${describeRoutine(p.routine)})`, `Create the routine “${p.routine.name}” for ${who} (${describeRoutine(p.routine)})`)
   }

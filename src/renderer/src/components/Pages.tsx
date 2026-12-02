@@ -845,6 +845,11 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
                   <Toggle label={L('Cria tarefas direto no Quadro', 'Creates tasks straight on the Board')} on={draft.createsTasks === true} onChange={(v) => patch({ createsTasks: v ? true : undefined }, true)} />
                 </Row>
               )}
+              {draft.kind !== 'tuca' && (
+                <Row label={L('Começa as próprias tarefas do Quadro', 'Starts its own Board tasks')} sub={L('Pega sozinho o que está em A fazer com o nome dele, uma de cada vez.', 'Picks up what is in To do under its own name, one at a time.')}>
+                  <Toggle label={L('Começa as próprias tarefas do Quadro', 'Starts its own Board tasks')} on={draft.pullsTasks === true} onChange={(v) => patch({ pullsTasks: v ? true : undefined }, true)} />
+                </Row>
+              )}
               <ReserveModel draft={draft} patch={patch} />
             </Section>
           )}
