@@ -112,6 +112,7 @@ import { cleanSchedule, cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, taskBody, t
 import { addReading, beginEpicWork, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, type DeliveryDeps } from './delivery'
 import { applyGoalProposal, checkGoalUndo, undoGoalProposal } from './goal-proposals'
+import { applyBoardProposal, checkBoardUndo, undoBoardProposal } from './board-sight'
 import { Runner } from './runs'
 import { agentFromDraft, availableModels, freeHandle, tucaAgent, tucaHello, tucaUpToDate } from './tuca'
 import { guideIndex, readGuide } from './guide'
@@ -1997,7 +1998,7 @@ function nameTucaConversation(m: Message): void {
 
 // One of a reply's proposals changed: settled once (applied, with what it made or changed, or
 // dismissed), or told why applying it didn't work. A reply from before (one `proposal`) gets the list.
-type ProposalPatch = { state?: 'applied' | 'dismissed'; appliedId?: string; error?: string; agentIds?: string[]; auto?: true; undo?: UndoInfo; before?: GoalChange | EpicChange; taskIds?: string[] }
+type ProposalPatch = { state?: 'applied' | 'dismissed'; appliedId?: string; error?: string; agentIds?: string[]; auto?: true; undo?: UndoInfo; before?: GoalChange | EpicChange | Task[]; taskIds?: string[]; skipped?: string[] }
 function patchProposal(messageId: string, index: number, patch: ProposalPatch): void {
   restoreCards(messageId)
   const m = db.message(messageId)
@@ -2121,7 +2122,7 @@ class Skipped extends Error {}
 // One card of a reply, done the way the screens do it (and checked the same way). `batch`: part of
 // "apply all", which tells the admins once for everything a member sent them. `auto`: applied by
 // itself as the Tuca proposed it (applyNow), where a member's card for agents stays a card instead.
-function applyOne(ctx: Ctx, messageId: string, index: number, batch = false, auto = false): { id: string } {
+function applyOne(ctx: Ctx, messageId: string, index: number, batch = false, auto = false, skip?: string[]): { id: string } {
   restoreCards(messageId)
   const p = proposalsOf(db.message(messageId)?.run)[index]
   if (!p) throw new Error(L('Essa proposta não existe mais.', 'That proposal no longer exists.'))
@@ -2162,6 +2163,11 @@ function applyOne(ctx: Ctx, messageId: string, index: number, batch = false, aut
     // The agents it names, as the board's own forms check them.
     for (const a of p.kind === 'goal' ? [p.goal.measure?.agentId] : [p.epic.agentId, ...(p.tasks ?? []).map((t) => t.agentId)]) if (a) assertAgentVisible(db, ctx.person, a)
     const made = applyGoalProposal(deliveryDeps, p, ctx.person.id)
+    id = made.id
+    Object.assign(extra, made.patch, { undo: { until } })
+  } else if (p.kind === 'board') {
+    // Only its person, by clicking; the items they unchecked stay as they are.
+    const made = applyBoardProposal(db, emit, p, ctx.person.id, skip)
     id = made.id
     Object.assign(extra, made.patch, { undo: { until } })
   } else if (p.kind === 'channel') {
@@ -2233,7 +2239,7 @@ function applyNow(messageId: string, personId: string): void {
     const p = before[index]
     if (!p || p.state) continue
     if ((p.kind === 'agent' || p.kind === 'team') && !admin) continue
-    if (p.kind === 'goal' || p.kind === 'epic') continue // a goal's or an epic's card always waits for its person's click
+    if (p.kind === 'goal' || p.kind === 'epic' || p.kind === 'board') continue // a goal's, an epic's or a board's card always waits for its person's click
     // What applies now, and the access it carried, set apart for a card of its own.
     let now: Proposal = p
     const access: Proposal[] = []
@@ -2347,6 +2353,7 @@ function checkUndo(ctx: Ctx, p: Proposal): void {
     if (!mayEditChannel(ctx.person, c, db.ownerId())) throw new Error(channelEditError())
     if (db.hasMessages(c.id)) throw new Error(undoErrors.talked(c.name))
   } else if (p.kind === 'goal' || p.kind === 'epic') checkGoalUndo(db, p, ctx.person.id)
+  else if (p.kind === 'board') checkBoardUndo(db, p, ctx.person.id)
 }
 // …and taking it back, once checked: what it made goes (gone already: nothing to do).
 function takeBack(ctx: Ctx, p: Proposal): void {
@@ -2359,6 +2366,7 @@ function takeBack(ctx: Ctx, p: Proposal): void {
     const c = p.appliedId ? db.conversation(p.appliedId) : undefined
     if (c) dropConversation(ctx, c)
   } else if (p.kind === 'goal' || p.kind === 'epic') undoGoalProposal(deliveryDeps, p, ctx.person.id)
+  else if (p.kind === 'board') undoBoardProposal(db, emit, p, ctx.person.id)
 }
 
 // One card taken back: refused, saying why, when its time is up or what it touched changed since.
@@ -2811,6 +2819,7 @@ const api: Handlers = {
     if (clean.proactive !== false) delete clean.proactive // on unless turned off
     if (clean.oneAtATime !== true) delete clean.oneAtATime // as many at once unless turned on
     if (clean.createsTasks !== true) delete clean.createsTasks // it only suggests tasks unless turned on
+    if (clean.pullsTasks !== true) delete clean.pullsTasks // its person starts its tasks unless turned on
     // Whom it answers to (src/shared/org.ts): another agent that isn't itself, below it, archived or the Tuca. Anything else: no one.
     // One that already answered to the same agent keeps doing so: only a change is checked.
     if (!clean.reportsTo || clean.kind === 'tuca' || (db.agent(clean.id)?.reportsTo !== clean.reportsTo && !possibleBosses(db.agents(), clean.id).some((a) => a.id === clean.reportsTo))) delete clean.reportsTo
@@ -3077,10 +3086,10 @@ const api: Handlers = {
   },
   settleDraft: ({ messageId, agentId }, ctx) => (reachMessage(ctx, messageId), settleDraft(messageId, agentId)),
   // What a Tuca's card proposed, done the way the screens do it (and checked the same way).
-  applyProposal: ({ messageId, index = 0 }, ctx) => {
+  applyProposal: ({ messageId, index = 0, skip }, ctx) => {
     if (!people.forwarded(ctx.person, messageId, index)) reachMessage(ctx, messageId)
     try {
-      return applyOne(ctx, messageId, index)
+      return applyOne(ctx, messageId, index, false, false, skip)
     } catch (e) {
       if (!(e instanceof Forwarded)) patchProposal(messageId, index, { error: e instanceof Error ? e.message : String(e) })
       throw e
@@ -3106,6 +3115,7 @@ const api: Handlers = {
     }
     for (const index of applyOrder(list)) {
       if (proposalsOf(db.message(messageId)?.run)[index]?.state) continue
+      if (list[index]?.kind === 'board') continue // its items are checked one by one, on its own card
       try {
         out.applied.push({ index, id: applyOne(ctx, messageId, index, true).id })
       } catch (e) {
@@ -3256,7 +3266,7 @@ const api: Handlers = {
     const t = db.task(id)
     if (t?.owner !== ctx.person.id) throw taskGone()
     if (!t.suggestedBy) return t
-    const saved: Task = { ...t, suggestedBy: undefined, position: topPosition(db.tasks(ctx.person.id)) }
+    const saved: Task = { ...t, suggestedBy: undefined, acceptedFrom: t.suggestedBy, position: topPosition(db.tasks(ctx.person.id)) }
     db.saveTask(saved)
     emit({ type: 'tasks', for: ctx.person.id })
     return db.task(id) ?? saved

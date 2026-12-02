@@ -1274,7 +1274,7 @@ export const openTuca = (): void => navigate({ kind: 'tuca', from: state.view?.k
 // The same screen, opened to make an agent (the + by Agentes): the proposal sits beside the chat from the start.
 export const makeWithTuca = (): void => navigate({ kind: 'tuca', making: true, from: state.view?.kind === 'tuca' ? state.view.from : (state.view ?? undefined) })
 // One card of a reply (index: which), or every one still open (draft: its new-agent card too).
-export const applyProposal = (messageId: string, index = 0): Promise<{ id: string }> => call('applyProposal', { messageId, index })
+export const applyProposal = (messageId: string, index = 0, skip?: string[]): Promise<{ id: string }> => call('applyProposal', { messageId, index, ...(skip ? { skip } : {}) })
 export const dismissProposal = (messageId: string, index = 0): void => void call('dismissProposal', { messageId, index }).catch(() => {})
 export const applyProposals = (messageId: string, draft: boolean): Promise<ProposalsResult> => call('applyProposals', { messageId, draft })
 export const dismissProposals = (messageId: string, draft: boolean): void => void call('dismissProposals', { messageId, draft }).catch(() => {})
