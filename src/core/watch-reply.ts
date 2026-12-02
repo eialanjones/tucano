@@ -121,11 +121,31 @@ function chunks(text: string): string[] {
   return out
 }
 
-// The plain text to read aloud, one part per paragraph or item; code is skipped.
+const BARE_URL = /https?:\/\/[^\s<>()[\]]+/g
+const GITHUB_REF = /^https?:\/\/(?:www\.)?github\.com\/[^/\s]+\/[^/\s]+\/(pull|issues)\/(\d+)/
+
+// Bare links are noise on the wrist and worse read aloud ("https github com barra…"): a GitHub PR or issue
+// becomes its number ("PR 413", or "PR #413" written), any other link is left out. Trailing punctuation stays.
+export function withoutLinks(text: string, written = false): string {
+  return text
+    .replace(BARE_URL, (url) => {
+      const tail = /[.,;:!?'"]+$/.exec(url)?.[0] ?? ''
+      const ref = GITHUB_REF.exec(url.slice(0, url.length - tail.length))
+      const name = ref ? `${ref[1] === 'pull' ? 'PR' : 'issue'} ${written ? '#' : ''}${ref[2]}` : ''
+      return name + tail
+    })
+    .replace(/\(\s*\)/g, '') // a link that was alone in parentheses
+    .replace(written ? /$^/ : /#(?=\d)/g, '') // "PR #413" is said "PR 413", not "cerquilha 413"
+    .replace(/[ \t]+([.,;:!?])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim()
+}
+
+// The plain text to read aloud, one part per paragraph or item; code and bare links are skipped.
 export function spokenParts(blocks: WatchBlock[]): string[] {
   return blocks.flatMap((b) => {
     if (b.kind === 'code') return []
-    const t = plainText(b.text)
+    const t = withoutLinks(plainText(b.text))
     return t ? chunks(t) : []
   })
 }
@@ -137,7 +157,7 @@ export function readMinutes(parts: string[]): number {
 
 // A push's body for finished work: plain, code named, up to 500 chars.
 export function watchPreview(text: string): string {
-  const plain = plainText(text.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, ' trecho de código ').replace(/^\s*#{1,6}\s+/gm, '').replace(/^\s*>\s?/gm, '').replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, ''))
+  const plain = withoutLinks(plainText(text.replace(/```[\s\S]*?```|~~~[\s\S]*?~~~/g, ' trecho de código ').replace(/^\s*#{1,6}\s+/gm, '').replace(/^\s*>\s?/gm, '').replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, '')), true)
   return plain.length > PREVIEW_MAX ? `${plain.slice(0, PREVIEW_MAX - 1)}…` : plain
 }
 
