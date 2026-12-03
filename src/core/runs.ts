@@ -32,7 +32,8 @@ import { CONCLUIR_TAREFA, concludeTask, routineTaskLine, CRIAR_TAREFA, createTas
 import { noNewsPhrase, noNewsRun } from '../shared/routine-news'
 import { epicBriefing, goalOfRoutine } from './goals'
 import { ANOTAR_NO_EPICO, GOAL_TOOL_NAMES, noteToEpic, recordMeasure, REGISTRAR_MEDIDA } from './goal-tools'
-import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, pullTask, VER_QUADRO } from './board-sight'
+import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, VER_QUADRO } from './board-sight'
+import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startWork } from './board-work'
 import { GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
 import { afterAccept, workingTask, reviewedTask, type DeliveryDeps } from './delivery'
 import { DELIVERY_TOOL_NAMES, deliverWork, ENTREGAR_TAREFA, REVISAR_ENTREGA, reviewWork } from './delivery-tools'
@@ -2205,6 +2206,9 @@ export class Runner {
     const boardOwner: Person | undefined = (suggests || plans) ? (opts.routine ? routinePerson(db, routineOf) : requester) : undefined
     const seesBoard = !!boardOwner && (conv.kind === 'dm' ? dmOwner(conv, db.ownerId()) === boardOwner.id : readers.length > 0 && readers.every((p) => p.id === boardOwner.id))
     const pulls = seesBoard && agent.pullsTasks === true && isTeam(agent)
+    // Work it started itself still open on that board: it keeps the tools to hand it in or give news, even if pulling was turned off since.
+    // A pull happens mid-run, so the tools are offered up front when pulling is on.
+    const keepsWork = seesBoard && !!board && (pulls || db.tasks(boardOwner!.id).some((t) => t.startedBy === agent.id && t.state === 'doing'))
     const docs = this.deps.gateway && this.deps.docs && this.deps.docs.foldersFor(agent, docsRequester, 'read').length > 0 ? this.deps.docs : undefined
     // Whose own accounts (a connector each person connects for themselves) this reply may use: the person it is
     // for, in a conversation only they read, which is their DM (a routine of their own there counts). In a channel,
@@ -2291,7 +2295,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, NEXT_STEPS.name, ENTREGAR_RESULTADO.name, FAZER_EU.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VER_IMAGEM.name, LER_ANEXO.name, VER_VIDEO_NAME, ACCESS_REQUEST, PEDIR_CHAVE, PEDIR_CONTA, SEGUIR_NA_DM, LEMBRAR.name, BUSCAR_THREADS.name, LER_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
+    const taken = new Set<string>([ASK_USER.name, NEXT_STEPS.name, ENTREGAR_RESULTADO.name, FAZER_EU.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VER_IMAGEM.name, LER_ANEXO.name, VER_VIDEO_NAME, ACCESS_REQUEST, PEDIR_CHAVE, PEDIR_CONTA, SEGUIR_NA_DM, LEMBRAR.name, BUSCAR_THREADS.name, LER_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     const policy: Policy = policyOf(agent, settings)
@@ -2526,8 +2530,9 @@ ${note}`,
       ...(seesBoard ? [VER_QUADRO, ...(proposes ? [ARRUMAR_QUADRO] : [])] : []),
       ...(pulls ? [COMECAR_TAREFA] : []),
       ...(measuredGoal ? [REGISTRAR_MEDIDA] : []),
-      ...(epicTask ? [ANOTAR_NO_EPICO] : []),
-      ...(delivers ? [ENTREGAR_TAREFA] : []),
+      ...(epicTask?.epicId ? [ANOTAR_NO_EPICO] : []),
+      ...(delivers || keepsWork ? [ENTREGAR_TAREFA] : []),
+      ...(keepsWork ? [ANDAMENTO_TAREFA] : []),
       ...(reviewing ? [REVISAR_ENTREGA] : []),
       ...(skills ? [...(mySkills.length ? [LER_SKILL] : []), PROPOR_SKILL] : []),
       ...(wiki ? WIKI_TOOLS : []),
@@ -2989,8 +2994,13 @@ ${note}`,
           return textResult(r.reply, r.error)
         }
         if (name === COMECAR_TAREFA.name && pulls) {
-          const r = pullTask(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args)
+          const r = startWork(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, msg.id)
           if (r.task) addSteps({ id: randomUUID(), label: L('Começou uma tarefa do Quadro', 'Started a board task'), detail: r.task.title, status: 'done' })
+          return textResult(r.reply, r.error)
+        }
+        if (name === ANDAMENTO_TAREFA.name && keepsWork) {
+          const r = reportProgress(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args)
+          if (r.task) addSteps({ id: randomUUID(), label: L('Deu notícia de uma tarefa', 'Gave news on a task'), detail: r.task.title, status: 'done' })
           return textResult(r.reply, r.error)
         }
 
@@ -3304,7 +3314,7 @@ ${note}`,
         }
 
         // The goal and delivery tools, each under the condition it was offered by.
-        if (board && ((name === REGISTRAR_MEDIDA.name && measuredGoal) || (name === ANOTAR_NO_EPICO.name && epicTask) || (name === ENTREGAR_TAREFA.name && delivers) || (name === REVISAR_ENTREGA.name && reviewing))) {
+        if (board && ((name === REGISTRAR_MEDIDA.name && measuredGoal) || (name === ANOTAR_NO_EPICO.name && epicTask?.epicId) || (name === ENTREGAR_TAREFA.name && (delivers || keepsWork)) || (name === REVISAR_ENTREGA.name && reviewing))) {
           const fresh = db.agent(agent.id) ?? agent
           if (name === REGISTRAR_MEDIDA.name) {
             const r = recordMeasure(board, db.goal(measuredGoal!.id), fresh, args)
@@ -3317,7 +3327,8 @@ ${note}`,
             return textResult(r.reply, r.error)
           }
           if (name === ENTREGAR_TAREFA.name) {
-            const r = deliverWork(board, db.task(epicTask!.id), fresh, args, [...artifactIds], { conversationId: conv.id, messageId: msg.id })
+            const found = resolveHandIn(db, boardOwner?.id ?? requester.id, fresh, args, delivers ? epicTask : undefined)
+            const r = deliverWork(board, found.task, fresh, args, [...artifactIds], { conversationId: conv.id, messageId: msg.id }, found.error)
             if (r.artifact && !artifactIds.includes(r.artifact.id)) {
               artifactIds.push(r.artifact.id)
               msg.run = { ...msg.run!, artifactIds: [...artifactIds] }
@@ -4123,7 +4134,7 @@ ${note}`,
       routines: routines?.forAgent(agent.id).filter((r) => visible(r.conversationId)),
       suggests,
       creates,
-      ...(seesBoard ? { boardTools: { tidy: proposes, pulls }, board: boardLine(db, boardOwner!.id, db.agent(agent.id) ?? agent, boardOwner!.name) } : {}),
+      ...(seesBoard ? { boardTools: { tidy: proposes, pulls, works: keepsWork }, board: boardLine(db, boardOwner!.id, db.agent(agent.id) ?? agent, boardOwner!.name) } : {}),
       epicBrief,
       openEpics: suggests ? db.epics(requester.id).filter((e) => e.state === 'open').slice(0, 15).map((e) => e.title) : undefined,
       skills: skills && mySkills,

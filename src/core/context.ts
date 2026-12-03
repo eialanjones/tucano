@@ -40,7 +40,7 @@ export type PromptOpts = {
   routines?: Routine[] // its own, when it can schedule
   suggests?: boolean // it has sugerir_tarefa: tasks it notices go to the person as suggestions
   creates?: boolean // it also has criar_tarefa: it may put a task straight on the person's list
-  boardTools?: { tidy: boolean; pulls: boolean } // it reads the person's board (ver_quadro); tidy: arrumar_quadro; pulls: comecar_tarefa
+  boardTools?: { tidy: boolean; pulls: boolean; works: boolean } // it reads the person's board (ver_quadro); tidy: arrumar_quadro; pulls: comecar_tarefa; works: entregar_tarefa and andamento_tarefa on what it started
   board?: string // how the person's board stands, in a line (src/core/board-sight.ts boardLine, live)
   epicBrief?: string // the briefing of the epic whose task this thread works on (src/core/goals.ts, live)
   openEpics?: string[] // titles of the person's open epics, for the `epico` of its task tools (live)
@@ -183,8 +183,8 @@ export function systemPrompt(opts: PromptOpts): string {
         ),
       boardTools &&
         L(
-          `- Pra saber o que está no Quadro de ${me} (o que falta, quem faz, há quanto tempo), leia com ver_quadro: nunca chute nem conte de cabeça.${boardTools.tidy ? ` Se achar tarefas já feitas, repetidas, que não fazem mais sentido ou com o agente errado, proponha arrumar com arrumar_quadro, com o motivo e a prova de cada uma: ${me} decide.` : ''}${boardTools.pulls ? ` Você pode começar uma tarefa sua de A fazer com comecar_tarefa, uma de cada vez, a mais antiga primeiro, quando não estiver no meio de outro trabalho.` : ''}`,
-          `- To know what is on ${me}'s board (what is left, who does it, for how long), read it with ver_quadro: never guess or count from memory.${boardTools.tidy ? ` If you find tasks already done, repeated, no longer needed or with the wrong agent, propose tidying them with arrumar_quadro, with each one's reason and proof: ${me} decides.` : ''}${boardTools.pulls ? ` You may start one of your tasks in To do with comecar_tarefa, one at a time, oldest first, when you are not in the middle of other work.` : ''}`
+          `- Pra saber o que está no Quadro de ${me} (o que falta, quem faz, há quanto tempo), leia com ver_quadro: nunca chute nem conte de cabeça.${boardTools.tidy ? ` Se achar tarefas já feitas, repetidas, que não fazem mais sentido ou com o agente errado, proponha arrumar com arrumar_quadro, com o motivo e a prova de cada uma: ${me} decide.` : ''}${boardTools.pulls ? ` Você pode começar uma tarefa sua de A fazer com comecar_tarefa, uma de cada vez, a mais antiga primeiro, quando não estiver no meio de outro trabalho.` : ''}${boardTools.works ? ` Quando terminar uma tarefa que você começou, entregue com entregar_tarefa, com a prova (um PR, um link, o que mudou); se ela vai ficar esperando alguém, diga onde parou com andamento_tarefa. Uma tarefa sua sem notícia há mais de um dia te impede de começar outra. Só ${me} leva uma entrega para Feitas.` : ''}`,
+          `- To know what is on ${me}'s board (what is left, who does it, for how long), read it with ver_quadro: never guess or count from memory.${boardTools.tidy ? ` If you find tasks already done, repeated, no longer needed or with the wrong agent, propose tidying them with arrumar_quadro, with each one's reason and proof: ${me} decides.` : ''}${boardTools.pulls ? ` You may start one of your tasks in To do with comecar_tarefa, one at a time, oldest first, when you are not in the middle of other work.` : ''}${boardTools.works ? ` When you finish a task you started, hand it in with entregar_tarefa, with proof (a PR, a link, what changed); if it will wait on someone, say where it stopped with andamento_tarefa. One of your tasks with no news for over a day stops you from starting another. Only ${me} moves a delivery to Feitas (done).` : ''}`
         ),
       web &&
         L(

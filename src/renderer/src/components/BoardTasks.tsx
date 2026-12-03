@@ -10,6 +10,7 @@ import { loadTasks, navigate, openThread, toast, useStore, type Agent, type Conv
 import { firstLine, nextOf, nextWords, routineWords } from './routines-view'
 import { ago, AgentAvatar, MeAvatar } from './ui'
 import { EpicFields } from './epics/EpicFields'
+import { WorkActions, WorkStatus } from './epics/WorkStatus'
 
 type Save = (t: TaskInput) => Promise<Task | undefined>
 
@@ -217,8 +218,9 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
   const mine = kind === 'own' || kind === 'done' || (kind === 'todo' && !a)
   // An epic's task that an agent works on or reviews says where it stands, in plain words, under the title.
   const reviewer = t.reviewerAgentId ? team.find((x) => x.id === t.reviewerAgentId) : undefined
-  const epicLine = !t.epicId ? undefined
-    : kind === 'working' ? L(`Em andamento com ${a?.name ?? 'o agente'}`, `In progress with ${a?.name ?? 'the agent'}`)
+  const agentsById = new Map(team.map((x) => [x.id, x]))
+  const epicLine = kind === 'working' ? L(`Em andamento com ${a?.name ?? 'o agente'}`, `In progress with ${a?.name ?? 'the agent'}`)
+    : !t.epicId ? undefined
     : kind === 'review' ? (t.reviewStage === 'person' ? L('Esperando o seu ok', 'Waiting for your ok') : L(`${reviewer?.name ?? 'O revisor'} está revisando a entrega`, `${reviewer?.name ?? 'The reviewer'} is reviewing the delivery`))
     : undefined
   const places = conversations.filter((c) => c.kind === 'channel' && (!t.agentId || c.members.includes(t.agentId)))
@@ -261,6 +263,12 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
         <div className="bd-form">
           <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('Título', 'Title')} />
           {epicLine && <div className="ep-status">{epicLine}</div>}
+          {kind === 'working' && t.startedBy && (
+            <>
+              <WorkStatus t={t} agents={agentsById} now={now} />
+              <WorkActions t={t} agents={agentsById} epic={!!t.epicId} />
+            </>
+          )}
           {kind === 'repeated' && <RunLine run={run} routine={routine} />}
           {(t.createdBy || t.acceptedFrom) && <div className="bd-made">{t.createdBy ? L(`Criada por ${team.find((x) => x.id === t.createdBy)?.name ?? 'um agente'}`, `Created by ${team.find((x) => x.id === t.createdBy)?.name ?? 'an agent'}`) : L(`Sugerida por ${team.find((x) => x.id === t.acceptedFrom)?.name ?? 'um agente'}`, `Suggested by ${team.find((x) => x.id === t.acceptedFrom)?.name ?? 'an agent'}`)}{t.fromRoutine ? L(` · rotina “${t.fromRoutine}”`, ` · routine “${t.fromRoutine}”`) : ''}</div>}
           <label>

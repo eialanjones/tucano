@@ -1,4 +1,4 @@
-// A task's delivery seen from the agents' side: `entregar_tarefa` (the agent that works on an epic's task hands
+// A task's delivery seen from the agents' side: `entregar_tarefa` (the agent that works on a board task, an epic's or one it started, hands
 // it in) and `revisar_entrega` (the reviewer agent answers the automatic review request). Same shape as task-tools.ts.
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
@@ -11,14 +11,15 @@ export const ENTREGAR_TAREFA: ToolDef = {
   name: 'entregar_tarefa',
   get description() {
     return L(
-      'Entrega o trabalho da tarefa do quadro em que você está, quando ele está pronto: o resultado e, se houver, um arquivo (uma página html ou um texto em markdown). Os arquivos que você já gerou nesta resposta vão junto. Depois da entrega, quem revisa olha; se pedir ajuste, você recebe a nota e entrega de novo. Só chame quando terminou.',
-      'Hands in the work of the board task you are on, when it is ready: the result and, if there is one, a file (an html page or a markdown text). The files you already made in this reply go along. After the delivery, whoever reviews looks at it; if they ask for changes, you get the note and hand it in again. Only call it when finished.'
+      'Entrega o trabalho de uma tarefa do quadro, quando ele está pronto: o resultado, com a prova do que foi feito (um PR, um link, o que mudou), e, se houver, um arquivo (uma página html ou um texto em markdown). Os arquivos que você já gerou nesta resposta vão junto. Depois da entrega, quem revisa ou a pessoa olha; se pedir ajuste, você recebe a nota e entrega de novo. Só chame quando terminou.',
+      'Hands in the work of a board task, when it is ready: the result, with proof of what was done (a PR, a link, what changed), and, if there is one, a file (an html page or a markdown text). The files you already made in this reply go along. After the delivery, whoever reviews it or the person looks at it; if they ask for changes, you get the note and hand it in again. Only call it when finished.'
     )
   },
   get inputSchema() {
     return {
       type: 'object' as const,
       properties: {
+        tarefa: { type: 'string', description: L('Opcional: a referência da tarefa (ou o título exato), quando você não está na conversa da tarefa.', 'Optional: the task reference (or its exact title), when you are not in the task’s conversation.') },
         resultado: { type: 'string', maxLength: MAX_DELIVERY_TEXT, description: L('O que ficou feito, em poucas linhas: é o que a pessoa e o revisor leem.', 'What got done, in a few lines: it is what the person and the reviewer read.') },
         arquivo: {
           type: 'object',
@@ -62,8 +63,9 @@ export const DELIVERY_TOOL_NAMES = new Set([ENTREGAR_TAREFA.name, REVISAR_ENTREG
 type Outcome = { reply: string; error?: boolean; task?: Task; artifact?: Artifact }
 
 // `entregar_tarefa`. `produced`: the artifacts this run made so far.
-export function deliverWork(deps: DeliveryDeps, task: Task | undefined, agent: Agent, args: Record<string, unknown>, produced: string[], run: { conversationId: string; messageId: string }): Outcome {
-  if (!task) return { reply: L('Esta conversa não trabalha numa tarefa de épico do quadro.', 'This conversation is not working on an epic task of the board.'), error: true }
+// `why`: what `resolveHandIn` said when it found no task.
+export function deliverWork(deps: DeliveryDeps, task: Task | undefined, agent: Agent, args: Record<string, unknown>, produced: string[], run: { conversationId: string; messageId: string }, why?: string): Outcome {
+  if (!task) return { reply: why ?? L('Não achei a tarefa a entregar: use uma tarefa sua em Fazendo no Quadro.', 'I did not find the task to hand in: use one of your tasks in Fazendo (doing) on the board.'), error: true }
   const file = args['arquivo']
   let arquivo: HandInFile | undefined
   if (file !== undefined && file !== null) {
@@ -79,7 +81,7 @@ export function deliverWork(deps: DeliveryDeps, task: Task | undefined, agent: A
         ? L('Entregue e aceita: a tarefa está concluída. Não precisa fazer mais nada.', 'Handed in and accepted: the task is done. Nothing more to do.')
         : out.task.reviewStage === 'agent'
           ? L('Entregue. Um colega vai revisar; se pedir ajuste, você recebe a nota nesta conversa. Encerre por aqui.', 'Handed in. A teammate will review it; if they ask for changes, you get the note in this conversation. Stop here.')
-          : L('Entregue. Agora espera o ok da pessoa. Encerre por aqui.', 'Handed in. Now it waits for the person’s ok. Stop here.')
+          : L('Entregue. Agora ela espera o ok da pessoa, em "Precisa de você". Encerre por aqui.', 'Handed in. Now it waits for the person’s ok, in "Precisa de você" (needs you). Stop here.')
     return { reply, task: out.task, ...(out.artifact ? { artifact: out.artifact } : {}) }
   } catch (e) {
     if (e instanceof UserError) return { reply: e.message, error: true }

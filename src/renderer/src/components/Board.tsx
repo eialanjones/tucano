@@ -141,10 +141,11 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   // Epic work: the agent's card stands for its task while it is up; any other time the task stands for the card.
   const eb = useMemo(() => epicBoard(allTasks, byId), [allTasks, byId])
   const epicsById = useMemo(() => new Map((goalsState?.epics ?? []).map((e) => [e.id, e])), [goalsState])
-  const workTask = useMemo(() => new Map<string, Task>(allTasks.flatMap((t): [string, Task][] => (t.workMessageId && t.epicId ? [[`m:${t.workMessageId}`, t]] : []))), [allTasks])
+  // A live agent card gets its task's extras (only live tasks, so a card maps to one task; see epicBoard).
+  const workTask = useMemo(() => new Map<string, Task>(allTasks.flatMap((t): [string, Task][] => { const id = eb.live.has(t.id) ? eb.cardOf.get(t.id) : undefined; return id ? [[id, t]] : [] })), [allTasks, eb])
   // The work messages this window has: without one, a missing card proves nothing about the task.
   const messageIds = useMemo(() => new Set(Object.values(messages).flatMap((l) => l.map((m) => m.id))), [messages])
-  const ownCards = useMemo(() => (epic ? new Set(tasks.flatMap((t) => (t.workMessageId ? [`m:${t.workMessageId}`] : []))) : undefined), [epic, tasks])
+  const ownCards = useMemo(() => (epic ? new Set(tasks.flatMap((t) => (t.workMessageId ? [`m:${t.workMessageId}`, ...(eb.cardOf.has(t.id) ? [eb.cardOf.get(t.id)!] : [])] : []))) : undefined), [epic, tasks, eb])
   // One task, one card: a request split among agents shows once, in every view.
   const routineById = useMemo(() => new Map(routines.map((r) => [r.id, r])), [routines])
   // The routines that work on a task of mine: the only ones whose runs the board follows.
@@ -544,7 +545,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   }
 
   const renderCard = (c: BoardTask): ReactNode => (
-    <CardView key={c.id} c={c} ctx={ctx} extra={workTask.has(c.id) ? <WorkExtras t={workTask.get(c.id)!} epic={epicsById.get(workTask.get(c.id)!.epicId!)} showTag={!epic} /> : undefined} focus={focus === c.id} fresh={fresh.has(c.id)} fam={!!hover?.has(c.id)} onOpen={() => (justDragged.current ? undefined : openCard(c.id))} onDecide={decide} onCancel={(id) => void cancelQuestion(id)} onAnswer={answerOne} />
+    <CardView key={c.id} c={c} ctx={ctx} extra={workTask.has(c.id) ? <WorkExtras t={workTask.get(c.id)!} epic={workTask.get(c.id)!.epicId ? epicsById.get(workTask.get(c.id)!.epicId!) : undefined} showTag={!epic} agents={agents} now={now} /> : undefined} focus={focus === c.id} fresh={fresh.has(c.id)} fam={!!hover?.has(c.id)} onOpen={() => (justDragged.current ? undefined : openCard(c.id))} onDecide={decide} onCancel={(id) => void cancelQuestion(id)} onAnswer={answerOne} />
   )
   const renderTask = (t: Task): ReactNode => {
     const a = t.agentId ? agents.get(t.agentId) : undefined
@@ -555,7 +556,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     const epicOf = t.epicId ? epicsById.get(t.epicId) : undefined
     const tag = epicOf && !epic ? <EpicTag epic={epicOf} /> : undefined
     if (kind === 'review') return <ReviewCard key={t.id} {...card} agents={agents} tag={tag} onDecide={() => openDelivery(t.id)} />
-    if (kind === 'working') return <UnfinishedCard key={t.id} {...card} agents={agents} tag={tag} starting={!byId.has(`m:${t.workMessageId}`) && justStarted(t, now, !!t.workMessageId && messageIds.has(t.workMessageId))} />
+    if (kind === 'working') return <UnfinishedCard key={t.id} {...card} agents={agents} tag={tag} now={now} starting={!eb.cardOf.has(t.id) && justStarted(t, now, !!t.workMessageId && messageIds.has(t.workMessageId))} />
     if (kind === 'done' && t.acceptedAt !== undefined) return <AcceptedCard key={t.id} {...card} agents={agents} you={you} tag={tag} />
     const blocker = kind === 'todo' ? blockerOf(t, allTasks) : undefined
     if (kind === 'own') return <OwnCard key={t.id} {...card} onDown={(e) => onTaskDown(e, t)} save={save} />

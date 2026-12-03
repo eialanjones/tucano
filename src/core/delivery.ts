@@ -1,4 +1,4 @@
-// An epic task's delivery: the agent hands the work in, another agent and/or the person look at it, and only what
+// A task's delivery (an epic's, or work an agent started by itself): the agent hands the work in, another agent and/or the person look at it, and only what
 // was accepted counts (src/shared/goals.ts). The review request goes to the reviewer's DM with the person, as an
 // automatic message through `runner.send`: a delegation (`pedir`, src/core/delegations.ts) is opened from inside the
 // asker's own reply and hands the asker a new turn when it ends, which is not what a review is.
@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import { MAX_EPIC_NOTE, MAX_REVIEW_ROUNDS, type Delivery } from '../shared/goals'
+import { MAX_PROGRESS_TEXT } from '../shared/board-work'
 import { isTeam, MAX_TASK_RESULT, type Agent, type Artifact, type Task } from '../shared/types'
 import { artifactKind } from './computer'
 import type { Db } from './db'
@@ -33,13 +34,13 @@ const oneLine = (s: string, max: number): string => {
 
 // ---------- which task a run is about ----------
 
-// The epic task a run works on, for the person it answers: the one whose work message opened the thread this reply is in,
-// or that this reply answers (outside a thread, the first reply is only linked by what it answers). Another person's
+// The task a run works on (an epic's, or one an agent started by itself), for the person it answers: the one whose work
+// message opened the thread this reply is in, or that this reply answers (outside a thread, the first reply is only linked by what it answers). Another person's
 // task in a shared thread stays theirs: their briefing and tools don't reach whoever else replies there.
 export function workingTask(db: Db, personId: string, keys: { threadId?: string; replyTo?: string }): Task | undefined {
   for (const k of [keys.threadId, keys.replyTo]) {
     const t = k ? db.taskByWorkMessage(k) : undefined
-    if (t?.epicId && t.owner === personId) return t
+    if (t && t.owner === personId) return t
   }
   return undefined
 }
@@ -177,6 +178,13 @@ export function handIn(deps: DeliveryDeps, task: Task, agent: Agent, args: { res
 // Sent back to the agent for changes; from the 2nd refusal by the reviewer it goes up to the person.
 export type Verdict = 'passou' | 'ajustar'
 
+// A task an agent started by itself, sent back for changes, says so in its progress: otherwise it would be
+// "sem notícia" right away. An epic's task has no startedBy and keeps what it had.
+function adjustedProgress(task: Task, note: string, now: number): Partial<Task> {
+  if (!task.startedBy) return {}
+  return { progress: { text: oneLine(`Voltou com pedido de ajuste: ${firstLine(note)}`, MAX_PROGRESS_TEXT), at: now } }
+}
+
 // `revisar_entrega`: the reviewer's answer.
 export function reviewVerdict(deps: DeliveryDeps, task: Task, reviewer: Agent, verdict: Verdict, note: string): Task {
   const { db, emit } = deps
@@ -198,7 +206,7 @@ export function reviewVerdict(deps: DeliveryDeps, task: Task, reviewer: Agent, v
     emit({ type: 'tasks', for: task.owner })
     return saved
   }
-  const saved: Task = { ...task, state: 'doing', reviewStage: undefined, reviewRound: round, reviewNote: note }
+  const saved: Task = { ...task, state: 'doing', reviewStage: undefined, reviewRound: round, reviewNote: note, ...adjustedProgress(task, note, Date.now()) }
   db.saveTask(saved)
   emit({ type: 'tasks', for: task.owner })
   tellAuthor(
@@ -225,7 +233,7 @@ export function decideDelivery(deps: DeliveryDeps, p: { taskId: string; decision
   }
   const note = cleanTaskText(p.note, 1_500)
   if (!note) throw new UserError(L('Diga o que precisa ajustar.', 'Say what needs changing.'))
-  const saved: Task = { ...task, state: 'doing', reviewStage: undefined, reviewRound: (task.reviewRound ?? 0) + 1, reviewNote: note }
+  const saved: Task = { ...task, state: 'doing', reviewStage: undefined, reviewRound: (task.reviewRound ?? 0) + 1, reviewNote: note, ...adjustedProgress(task, note, Date.now()) }
   db.saveTask(saved)
   emit({ type: 'tasks', for: owner })
   tellAuthor(deps, saved, L(`Ajuste pedido na entrega de "${task.title}":\n\n${note}\n\nFaça os ajustes e entregue de novo com entregar_tarefa.`, `Changes requested on the delivery of "${task.title}":\n\n${note}\n\nMake the changes and hand it in again with entregar_tarefa.`))
@@ -233,23 +241,24 @@ export function decideDelivery(deps: DeliveryDeps, p: { taskId: string; decision
 
 // ---------- the person steps in ----------
 
-const doingEpicTask = (db: Db, id: string, owner: string): Task => {
+// A task in progress that an agent works on tied to a message: an epic's, or one the agent started by itself.
+const doingWork = (db: Db, id: string, owner: string): Task => {
   const t = db.task(id)
   if (!t || t.owner !== owner) throw taskGone()
-  if (!t.epicId || t.state !== 'doing') throw new UserError(L('Essa tarefa não está em andamento num épico.', 'This task is not in progress in an epic.'))
+  if (!t.workMessageId || t.state !== 'doing') throw new UserError(L('Essa tarefa não está em andamento com um agente.', 'This task is not in progress with an agent.'))
   return t
 }
 
 // The agent finished without handing in: the person counts its last reply as the delivery.
 export function deliverTask(deps: DeliveryDeps, taskId: string, owner: string): void {
   const { db } = deps
-  const task = doingEpicTask(db, taskId, owner)
+  const task = doingWork(db, taskId, owner)
   const root = task.workMessageId
   const conversationId = root ? db.messageConversation(root) : undefined
   if (!root || !conversationId) throw new UserError(L('Não achei a conversa dessa tarefa.', 'I could not find this task’s conversation.'))
   const replies = db
     .recentMessages(conversationId, 200)
-    .filter((m) => m.author.kind === 'agent' && m.author.id === task.agentId && (m.threadId === root || m.run?.replyTo === root))
+    .filter((m) => m.author.kind === 'agent' && m.author.id === task.agentId && (m.id === root || m.threadId === root || m.run?.replyTo === root))
   const last = [...replies].reverse().find((m) => m.text.trim())
   if (!last) throw new UserError(L('O agente ainda não respondeu nessa tarefa.', 'The agent has not answered on this task yet.'))
   if (replies.some((m) => m.run?.status === 'working')) throw new UserError(L('O agente ainda está trabalhando nessa tarefa.', 'The agent is still working on this task.'))
@@ -259,6 +268,6 @@ export function deliverTask(deps: DeliveryDeps, taskId: string, owner: string): 
 
 // The person asks the agent to hand the work in itself.
 export function askDelivery(deps: DeliveryDeps, taskId: string, owner: string): void {
-  const task = doingEpicTask(deps.db, taskId, owner)
+  const task = doingWork(deps.db, taskId, owner)
   tellAuthor(deps, task, L(`Entregue o trabalho da tarefa "${task.title}" com entregar_tarefa: o resultado e, se houver, o arquivo.`, `Hand in the work of the task "${task.title}" with entregar_tarefa: the result and, if there is one, the file.`))
 }
