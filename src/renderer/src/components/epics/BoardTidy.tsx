@@ -58,10 +58,14 @@ function Row({ it, kept, locked, checked, toggle, agentOf }: { it: BoardItem; ke
           <span className="muted small">{proof}</span>
         ))}
         {it.action === 'duplicate' && it.keepTitle && <span className="small">{L(`fica: ${it.keepTitle}`, `stays: ${it.keepTitle}`)}</span>}
-        {it.action === 'reassign' && to && <span className="small">{L(`passa para: ${to}`, `goes to: ${to}`)}</span>}
-        {kept && <span className="muted small">{L('ficou no Quadro', 'stayed on the Board')}</span>}
+        {it.action === 'reassign' && to && (
+          <span className="small">
+            {locked && !kept ? L(`passou de ${who ?? 'ninguém'} para ${to}`, `went from ${who ?? 'no one'} to ${to}`) : L(`de ${who ?? 'ninguém'} para ${to}`, `from ${who ?? 'no one'} to ${to}`)}
+          </span>
+        )}
+        {kept && <span className="muted small">{it.action === 'reassign' ? L('ficou como estava', 'stayed as it was') : L('ficou no Quadro', 'stayed on the Board')}</span>}
       </span>
-      {who && <span className="bt-tag muted small">{who}</span>}
+      {who && it.action !== 'reassign' && <span className="bt-tag muted small">{who}</span>}
     </label>
   )
 }
@@ -72,7 +76,7 @@ export function BoardTidyBody({ p, skip, setSkip, agentOf }: { p: BoardCard; ski
   const flip = (id: string): void => setSkip(skip.includes(id) ? skip.filter((x) => x !== id) : [...skip, id])
   return (
     <div className="bt">
-      {!locked && <p className="hint">{skip.length === p.items.length ? L('Marque ao menos uma tarefa para aplicar.', 'Tick at least one task to apply.') : L('Desmarque o que deve continuar no Quadro.', 'Untick what should stay on the Board.')}</p>}
+      {!locked && <p className="hint">{skip.length === p.items.length ? L('Marque ao menos uma tarefa para aplicar.', 'Tick at least one task to apply.') : L('Desmarque o que deve ficar como está.', 'Untick what should stay as it is.')}</p>}
       {p.state === 'applied' && !!p.missed?.length && <p className="hint">{L(`${count(p.missed.length)} mudou no Quadro antes de você aplicar e ficou como estava.`, `${count(p.missed.length)} changed on the Board before you applied and stayed as it was.`)}</p>}
       {GROUPS.map(({ action, title }) => {
         const items = p.items.filter((i) => i.action === action)
