@@ -26,14 +26,16 @@ const toRow = (r: Row): InboxRow => ({
 })
 
 // Keeps an agent's finished reply for each person; one that is empty, missing or not an agent's is skipped.
-export function keepReply(db: DatabaseSync, messageId: string, personIds: string[], routine: boolean, now: number): void {
+// Those already looking at its conversation (`seen`) get it as read.
+export function keepReply(db: DatabaseSync, messageId: string, personIds: string[], routine: boolean, now: number, seen: string[] = []): void {
   if (!personIds.length) return
   const m = db.prepare("SELECT conversation_id, author_id, at, text FROM messages WHERE id = ? AND author_kind = 'agent'").get(messageId) as Row | undefined
   if (!m || !String(m['text'] ?? '').trim()) return
-  const insert = db.prepare('INSERT OR IGNORE INTO reply_inbox (person_id, message_id, conversation_id, agent_id, at, routine, read_at) VALUES (?, ?, ?, ?, ?, ?, NULL)')
+  const insert = db.prepare('INSERT OR IGNORE INTO reply_inbox (person_id, message_id, conversation_id, agent_id, at, routine, read_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
   const prune = db.prepare('DELETE FROM reply_inbox WHERE person_id = ? AND read_at IS NOT NULL AND at < ?')
+  const watching = new Set(seen)
   for (const p of new Set(personIds)) {
-    insert.run(p, messageId, String(m['conversation_id']), typeof m['author_id'] === 'string' ? m['author_id'] : null, Number(m['at']), routine ? 1 : 0)
+    insert.run(p, messageId, String(m['conversation_id']), typeof m['author_id'] === 'string' ? m['author_id'] : null, Number(m['at']), routine ? 1 : 0, watching.has(p) ? now : null)
     prune.run(p, now - INBOX_KEEP_MS)
   }
 }
@@ -73,9 +75,12 @@ export function markReplyRead(db: DatabaseSync, personId: string, messageId: str
   return String(r['conversation_id'])
 }
 
-export function markAllRepliesRead(db: DatabaseSync, personId: string, now: number): { conversations: string[]; count: number } {
-  const rows = db.prepare('SELECT conversation_id, COUNT(*) AS n FROM reply_inbox WHERE person_id = ? AND read_at IS NULL GROUP BY conversation_id').all(personId) as Row[]
-  db.prepare('UPDATE reply_inbox SET read_at = ? WHERE person_id = ? AND read_at IS NULL').run(now, personId)
+// Marks every unread reply read, or only those up to `upTo` (what the person had seen).
+export function markAllRepliesRead(db: DatabaseSync, personId: string, now: number, upTo?: number): { conversations: string[]; count: number } {
+  const upToSql = upTo === undefined ? '' : ' AND at <= ?'
+  const args: number[] = upTo === undefined ? [] : [upTo]
+  const rows = db.prepare(`SELECT conversation_id, COUNT(*) AS n FROM reply_inbox WHERE person_id = ? AND read_at IS NULL${upToSql} GROUP BY conversation_id`).all(personId, ...args) as Row[]
+  db.prepare(`UPDATE reply_inbox SET read_at = ? WHERE person_id = ? AND read_at IS NULL${upToSql}`).run(now, personId, ...args)
   return { conversations: rows.map((r) => String(r['conversation_id'])), count: rows.reduce((n, r) => n + Number(r['n']), 0) }
 }
 

@@ -233,7 +233,17 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
     }
     if (path === 'replies/read') {
       if (!post) return void res.writeHead(405, BASE_HEADERS).end()
-      return run(call<{ ok: true; count: number }>(who, device, 'watchRepliesReadAll').then((a) => (a.ok ? json(res, 200, a.result) : failed(res, a))))
+      return run(
+        (async () => {
+          // An empty body means all of them; { upTo } only the ones up to that time.
+          const b = (await readJson(req)) ?? {}
+          const upTo = b['upTo']
+          if (upTo !== undefined && (typeof upTo !== 'number' || !Number.isFinite(upTo))) return void json(res, 400, { error: 'bad request' })
+          const a = await call<{ ok: true; count: number }>(who, device, 'watchRepliesReadAll', { ...(typeof upTo === 'number' ? { upTo } : {}) })
+          if (!a.ok) return failed(res, a)
+          json(res, 200, a.result)
+        })()
+      )
     }
     const readOne = /^replies\/([\w-]{1,100})\/read$/.exec(path)
     if (readOne) {

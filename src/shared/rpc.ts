@@ -351,7 +351,7 @@ export interface Api {
   watchSpeechSample(p: { agentId: string }): WatchSpeech | null // a line in an agent's voice
   watchReplies(p: { before?: number; agentId?: string }): WatchReplyPage // the watch's reply inbox: unread first, then the last week's read ones
   watchReplyRead(p: { id: string }): { ok: true } | { error: 'gone' } // one reply read (also clears the app's unread when it was the last of its conversation)
-  watchRepliesReadAll(): { ok: true; count: number }
+  watchRepliesReadAll(p: { upTo?: number }): { ok: true; count: number } // the unread replies, or only those up to `upTo` (ms)
   watchSpeechBrief(p: { replyId: string; own: boolean }): WatchSpeech | null // the agent's name and the opening of a reply, to speak
   watchPush(p: { token: string; env: 'production' | 'sandbox' }): { ok: true } // this watch's APNs token, on its device key
   // Harnesses connected over MCP (src/core/mcp.ts): my keys, a new one (the key is shown once), one gone.

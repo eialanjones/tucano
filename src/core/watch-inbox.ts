@@ -19,7 +19,12 @@ export function toItem(db: Db, people: People, person: Person, row: InboxRow): W
   return { id: m.id, agentId: row.agentId, at: m.at, lead: withoutLinks(leadOf(blocks), true), minutes: readMinutes(spokenParts(blocks)), routine: row.routine, unread: row.unread }
 }
 
-const items = (db: Db, people: People, person: Person, rows: InboxRow[]): WatchReplyItem[] => rows.flatMap((r) => toItem(db, people, person, r) ?? [])
+// An unread row that can't be shown is marked read, so it stops counting.
+const items = (db: Db, people: People, person: Person, rows: InboxRow[]): WatchReplyItem[] => rows.flatMap((r) => {
+  const it = toItem(db, people, person, r)
+  if (!it && r.unread) db.markReplyRead(person.id, r.messageId)
+  return it ? [it] : []
+})
 
 // The first page: every unread reply (up to 50), then the last week's read ones, 20 at a time; with `before`, only read ones older than it.
 export function inboxPage(db: Db, people: People, person: Person, o: { before?: number; agentId?: string }): WatchReplyPage {
@@ -40,12 +45,26 @@ export function inboxPage(db: Db, people: People, person: Person, o: { before?: 
   return { items: [...out, ...read], more }
 }
 
-// What the state carries: how many are unread and the newest of them.
+// What the state carries: how many are unread and the newest of them. Polled every 20 s, so it reads
+// the newest unread rows in small batches and stops at the first one that can be shown.
 export function repliesSummary(db: Db, people: People, person: Person): WatchRepliesSummary {
   const s = db.inboxSummary(person.id)
   if (!s.unread) return { unread: 0, latest: null }
-  const shown = items(db, people, person, db.inboxRows(person.id, { unread: true, limit: UNREAD_MAX }))
-  return { unread: s.unread > UNREAD_MAX ? s.unread : shown.length, latest: shown[0] ?? null }
+  let latest: WatchReplyItem | null = null
+  while (!latest) {
+    const rows = db.inboxRows(person.id, { unread: true, limit: 5 })
+    if (!rows.length) break
+    // Rows that can't be shown are marked read, so the next batch goes on past them.
+    for (const r of rows) {
+      const it = toItem(db, people, person, r)
+      if (it) {
+        latest = it
+        break
+      }
+      db.markReplyRead(person.id, r.messageId)
+    }
+  }
+  return { unread: db.inboxSummary(person.id).unread, latest }
 }
 
 // What a brief says aloud: the agent's name and the first sentences of the first paragraph, up to ~320 characters.
