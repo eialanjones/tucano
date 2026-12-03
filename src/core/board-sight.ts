@@ -149,6 +149,9 @@ function taskLine(db: Db, t: Task, all: Task[], now: number): string {
   return `- [${taskRef(t)}] ${t.title} (${bits.join(', ')})`
 }
 
+// "P0" … "P3" as a word in the title (how the team marks priority); no mark sorts after all of them.
+const priorityOf = (t: Task): number => Number(/\bP([0-3])\b/.exec(t.title)?.[1] ?? 9)
+
 // What an agent is doing right now (asked only when the team part shows), from its replies still running: working, held on an approval, or waiting on an answer.
 export type Busy = 'working' | 'approval' | 'input'
 
@@ -169,7 +172,12 @@ function teamSection(all: Task[], agents: Agent[], busy: ReadonlyMap<string, Bus
     const held = all.filter((t) => t.startedBy === a.id && t.state === 'doing' && !!t.workMessageId)
     const doing = all.filter((t) => columnOf(t) === 'doing' && (t.agentId === a.id || t.startedBy === a.id))
     const todo = all.filter((t) => columnOf(t) === 'todo' && t.agentId === a.id)
-    const startable = todo.filter((t) => !t.epicId && !t.routineId && !(t.blockedBy && all.some((x) => x.id === t.blockedBy))).length
+    // What it can start itself, most urgent first: a "P0/P1/P2" in the title, then the oldest. An epic's task is left
+    // out: only the person starts it from the board.
+    const ready = todo
+      .filter((t) => !t.epicId && !t.routineId && !(t.blockedBy && all.some((x) => x.id === t.blockedBy)))
+      .sort((x, y) => priorityOf(x) - priorityOf(y) || x.createdAt - y.createdAt)
+    const startable = ready.length
     if (!doing.length && !todo.length && a.pullsTasks !== true) continue
     const busyNow = busy.get(a.id)
     const state = busyNow === 'working' ? L('trabalhando agora', 'working right now') : busyNow === 'approval' ? L('parado numa aprovação', 'held on an approval') : busyNow === 'input' ? L('esperando uma resposta', 'waiting on an answer') : L('livre agora', 'free right now')
@@ -181,11 +189,11 @@ function teamSection(all: Task[], agents: Agent[], busy: ReadonlyMap<string, Bus
       L(
         `- ${a.name} (@${a.handle}): ${state} · Fazendo: ${doing.length}${extra ? ` (${extra})` : ''} · A fazer: ${todo.length} (${startable} dá pra começar) · pode começar outra: ${no ? `não, ${no}` : busyNow ? 'sim, quando terminar o que está fazendo agora' : 'sim'}`,
         `- ${a.name} (@${a.handle}): ${state} · Doing: ${doing.length}${extra ? ` (${extra})` : ''} · To do: ${todo.length} (${startable} can be started) · can start another: ${no ? `no, ${no}` : busyNow ? 'yes, once it finishes what it is doing now' : 'yes'}`
-      )
+      ) + (!no && ready.length ? `\n  ${L('dá pra começar', 'can be started')}: ${ready.slice(0, 3).map((t) => `[${taskRef(t)}] ${t.title.length > 70 ? `${t.title.slice(0, 69)}…` : t.title}`).join('; ')}` : '')
     )
   }
   if (!lines.length) return `\n## ${L('Time', 'Team')}\n${L('Ninguém do time tem tarefa no Quadro.', 'No one on the team has a task on the board.')}`
-  return `\n## ${L('Time: quem pode pegar mais', 'Team: who can take more')}\n${lines.join('\n')}\n${L('Para passar trabalho a alguém livre, peça com pedir que ele comece a tarefa (a referência) com comecar_tarefa. Ninguém começa tarefa por outro.', 'To hand work to someone free, ask them with pedir to start the task (its reference) with comecar_tarefa. No one starts a task for someone else.')}`
+  return `\n## ${L('Time: quem pode pegar mais', 'Team: who can take more')}\n${lines.join('\n')}\n${L('Para passar trabalho a alguém livre, peça com pedir que ele comece uma das tarefas de "dá pra começar" (a referência) com comecar_tarefa. Tarefa de épico não aparece ali: só a pessoa começa pelo Quadro. Ninguém começa tarefa por outro.', 'To hand work to someone free, ask them with pedir to start one of the tasks under "can be started" (its reference) with comecar_tarefa. An epic\'s task is not listed there: only the person starts it from the board. No one starts a task for someone else.')}`
 }
 
 // The board, as `ver_quadro` gives it back. `agents`: the team as the owner sees it, for `de`.
