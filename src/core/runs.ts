@@ -31,7 +31,7 @@ import { CONCLUIR_TAREFA, concludeTask, routineTaskLine, CRIAR_TAREFA, createTas
 import { noNewsPhrase, noNewsRun } from '../shared/routine-news'
 import { epicBriefing, goalOfRoutine } from './goals'
 import { ANOTAR_NO_EPICO, GOAL_TOOL_NAMES, noteToEpic, recordMeasure, REGISTRAR_MEDIDA } from './goal-tools'
-import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, VER_QUADRO } from './board-sight'
+import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, VER_QUADRO, type Busy } from './board-sight'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startWork } from './board-work'
 import { GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
 import { afterAccept, workingTask, reviewedTask, type DeliveryDeps } from './delivery'
@@ -2977,7 +2977,16 @@ ${note}`,
 
         if (name === VER_QUADRO.name && seesBoard) {
           addSteps({ id: randomUUID(), label: L('Olhou o Quadro', 'Looked at the board'), status: 'done' })
-          const r = boardReport(db, boardOwner!.id, db.agent(agent.id) ?? agent, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), args)
+          // Who is busy right now, from the replies still running (this one aside): for the "who is free" part.
+          const busy = (): Map<string, Busy> => {
+            const out = new Map<string, Busy>()
+            for (const m of db.messagesWithRun(['working', 'waiting_approval', 'waiting_input'])) {
+              if (m.id === msg.id || m.author.kind !== 'agent' || out.get(m.author.id) === 'working') continue
+              out.set(m.author.id, m.run?.status === 'working' ? 'working' : m.run?.status === 'waiting_approval' ? 'approval' : 'input')
+            }
+            return out
+          }
+          const r = boardReport(db, boardOwner!.id, db.agent(agent.id) ?? agent, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), args, Date.now(), busy)
           return textResult(r.reply, r.error)
         }
         if (name === COMECAR_TAREFA.name && pulls) {
