@@ -1,11 +1,11 @@
 // Leve: the simple face of the Tucano (settings.viewMode 'leve'). The same agents, conversations,
-// routines and files as Completo, without channels, models or tools: a short sidebar (Início,
+// routines and files as Completo, without channels or tools (each one's model is on its card): a short sidebar (Início,
 // Pedidos ao Tuca, O que foi feito, Meus arquivos, the team, Ajustes) and pages that say things
 // the way a person who isn't technical would.
 import type { ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { isTeam, type Agent } from '../../../../shared/types'
-import { navigate, setNav, teamMode, useStore, youPerson, type State, type View } from '../../store'
+import { chatWith, navigate, setNav, teamMode, useStore, youPerson, type State, type View } from '../../store'
 import { AgentAvatar, Icon, type IconName } from '../ui'
 import { WorkspaceMenu } from '../Workspaces'
 import { Dialogs } from '../Dialogs'
@@ -101,7 +101,7 @@ function LevePage({ view }: { view: View }): ReactNode {
     case 'wiki':
       return <Files tab="sabe" page={view.kind === 'wiki' ? view.title : undefined} />
     case 'agent':
-      return <Colleague key={view.id} id={view.id} />
+      return <Colleague key={view.id} id={view.id} from={view.from} />
     case 'decide':
       return <Decide key={view.id} id={view.id} />
     case 'new-agent':
@@ -257,7 +257,7 @@ function LeveSidebar(): ReactNode {
 
 function TeamRow({ agent, on }: { agent: Agent; on: boolean }): ReactNode {
   return (
-    <button className={`lv-nav lv-nav--agent ${on ? 'is-on' : ''}`} aria-current={on ? 'page' : undefined} onClick={() => navigate({ kind: 'agent', id: agent.id })}>
+    <button className={`lv-nav lv-nav--agent ${on ? 'is-on' : ''}`} aria-current={on ? 'page' : undefined} onClick={() => chatWith(agent.id)}>
       <AgentAvatar agent={agent} size={28} still />
       <span className="grow lv-nav__who">
         <b>{agent.name}</b>

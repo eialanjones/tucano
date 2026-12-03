@@ -13,10 +13,12 @@ import { basename, join, resolve, sep } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { MessagePortMain } from 'electron'
 import { L, lang, langOf, locale, setLang, type Lang } from '../shared/lang'
+import { isPersonPicture } from '../shared/person-picture'
+import { validateWorkspacePicture } from '../shared/workspace-picture'
 import { errorFor, UserError } from '../shared/errors'
 import type { Api, CoreEvent, Method, Params, Request, Wire } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
-import { ACCOUNT_ENGINES, LIGAR_CONTA, accountsOn, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type GoalChange, type EpicChange, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, WEBHOOK_PORT, type Account, type AccountEngine, type Agent, type CodexQuota, type Quota, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type Step, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, routineCap, type Settings, type Task, type TracesView, isTeam, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource } from '../shared/types'
+import { ACCOUNT_ENGINES, LIGAR_CONTA, accountsOn, claudeWindows, type CodexQuota, type Step, type EpicChange, type GoalChange, type Quota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, WEBHOOK_PORT, type Account, type AccountEngine, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, routineCap, type Settings, type Task, type TracesView, isTeam, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource } from '../shared/types'
 import { agentOwner, channelEditError, shareComputer as shareComputerFor, cleanName, dmOwner, hashSecret, Hub, MAX_NAME, mayEditChannel, nameLongError, nameTakenError, People, routineDetail, stripInvisible, type Purged } from './people'
 import { restricted, seesAgent } from '../shared/access'
 import { assertAgentVisible, assertChannelVisible, assertReplyVisible, grantOwnChannel, membersFor, restrictedIds, agentsFor } from './access-policy'
@@ -470,18 +472,41 @@ function watchAccount(id: string): void {
 }
 
 
-// The Codex subscription's windows, read again when the usage page asks (it does when it opens and
-// after each reply), at most once a minute, and only for a login on a ChatGPT plan.
-let codexQuotaAt = 0
-function refreshCodexQuota(): void {
+// The subscriptions' windows the CLIs tell when asked, read again when the usage page asks (it does
+// when it opens and after each reply), at most once a minute: Codex's usual login, on a ChatGPT plan,
+// each added Codex account that's signed in (one on an API key has no windows, and keeps none), and
+// OpenCode Go's. Claude Code's come with its replies.
+let planQuotasAt = 0
+function refreshPlanQuotas(): void {
+  if (Date.now() - planQuotasAt < 60_000) return
+  planQuotasAt = Date.now()
+  if (engines.opencode.installed && engines.opencode.loggedIn) {
+    void engineImpls.opencode.planUsage?.().then((opencodeQuota) => {
+      if (!opencodeQuota) return
+      db.setSettings({ opencodeQuota })
+      emit({ type: 'settings', settings: settings() })
+    }, () => {})
+  }
   const s = engines.codex
-  if (!s.loggedIn || s.route !== 'plan' || Date.now() - codexQuotaAt < 60_000) return
-  codexQuotaAt = Date.now()
-  void engineImpls.codex.planUsage?.().then((codexQuota) => {
-    if (!codexQuota) return
-    db.setSettings({ codexQuota })
-    emit({ type: 'settings', settings: settings() })
-  }, () => {})
+  if (s.loggedIn && s.route === 'plan') {
+    void engineImpls.codex.planUsage?.().then((codexQuota) => {
+      if (!codexQuota) return
+      db.setSettings({ codexQuota })
+      emit({ type: 'settings', settings: settings() })
+    }, () => {})
+  }
+  for (const a of savedAccounts().filter((x) => x.engine === 'codex' && accountLogins.get(x.id)?.loggedIn)) {
+    void engineImpls.codex.planUsage?.(accountDir(dataDir, a.id)).then((q) => {
+      if (q) saveAccountQuota(a.id, q)
+    }, () => {})
+  }
+}
+
+// An added login's windows, kept while the account is.
+function saveAccountQuota(id: string, q: CodexQuota): void {
+  if (!savedAccounts().some((a) => a.id === id)) return
+  db.setSettings({ accountQuotas: { ...(db.getSettings(DEFAULTS).accountQuotas ?? {}), [id]: q } })
+  emit({ type: 'settings', settings: settings() })
 }
 
 // A harness that moved since it was found (an update to another folder) is looked for again.
@@ -818,7 +843,7 @@ process.parentPort.on('message', (e) => {
   if (r?.type === 'tray-usage' && typeof r.id === 'string') {
     const reply = (): void => toMain({ type: 'tray-usage-result', id: r.id, data: trayUsage(db, settings()) })
     if (r.refresh !== true) return reply()
-    refreshCodexQuota()
+    refreshPlanQuotas()
     const s = settings()
     const reads = QUOTA_ENGINES.flatMap((engine) => loginsOf(s, engine).filter((l) => l.id !== '' || s.engines[engine]?.route === 'plan').map((l) => checkLogin(engine, l.id).catch(() => {})))
     void Promise.race([Promise.allSettled(reads), new Promise((done) => setTimeout(done, 20_000))]).then(reply)
@@ -3206,7 +3231,7 @@ const api: Handlers = {
   },
   report: ({ week }, ctx) => report(db, Date.now(), week, readsReply(ctx)),
   usage: () => {
-    refreshCodexQuota()
+    refreshPlanQuotas()
     checkLogins()
     return usage(db)
   },
@@ -3407,6 +3432,8 @@ const api: Handlers = {
       if (clean.length > MAX_NAME) throw new Error(nameLongError())
       if (clean && people.nameTaken(clean, ctx.person.id)) throw new Error(nameTakenError())
     }
+    // The workspace's picture, as a desktop's: an inline image or a safe https address, never one into this network.
+    if (typeof all.workspacePicture === 'string') validateWorkspacePicture(all.workspacePicture)
     if (all.theme !== undefined && !isTheme(all.theme)) throw new Error('Invalid theme')
     if (all.language !== undefined && all.language !== 'pt' && all.language !== 'en') throw new Error('Invalid language')
     // Someone else's display preferences are theirs: kept on them, the rest is the Tucano's.
@@ -4014,6 +4041,14 @@ const api: Handlers = {
     return gitSync.status()
   },
 
+  // Each person's own picture, and only theirs: a small square image (the app shrinks it to 128 px).
+  setMyPicture: ({ picture }, ctx) => {
+    const clean = picture?.trim()
+    if (clean && !isPersonPicture(clean)) throw new Error(L('Essa imagem não serve: use PNG, JPEG ou WebP, de até 30 KB.', "That image won't do: use a PNG, JPEG or WebP of up to 30 KB."))
+    db.setPersonPicture(ctx.person.id, clean || null)
+    emitPeople()
+  },
+
   // The owner's name is also the settings' (what the agents have always called them).
   setMyName: ({ name, about }, ctx) => {
     const clean = cleanName(name)
@@ -4231,14 +4266,16 @@ const api: Handlers = {
   removeAccount: ({ id }) => {
     const quotas = { ...(settings().accountQuota ?? {}) }
     delete quotas[id]
-    db.setSettings({ accounts: savedAccounts().filter((a) => a.id !== id), accountQuota: quotas })
+    const { [id]: _gone, ...planQuotas } = db.getSettings(DEFAULTS).accountQuotas ?? {}
+    db.setSettings({ accounts: savedAccounts().filter((a) => a.id !== id), accountQuota: quotas, accountQuotas: planQuotas })
     accountLogins.delete(id)
     accountChecks.delete(id)
     lastCheck.delete(id)
-    for (const agent of db.agents().filter((x) => x.accountId === id || x.fallbackAccountId === id)) {
+    for (const agent of db.agents().filter((x) => x.accountId === id || x.fallbackAccountId === id || x.moreReserves?.some((r) => r.accountId === id))) {
       const rest = { ...agent }
       if (rest.accountId === id) delete rest.accountId
       if (rest.fallbackAccountId === id) delete rest.fallbackAccountId
+      if (rest.moreReserves) rest.moreReserves = rest.moreReserves.map((r) => (r.accountId === id ? { modelId: r.modelId } : r))
       db.saveAgent(rest)
       emit({ type: 'agent', agent: db.agent(agent.id)! })
     }

@@ -1,4 +1,7 @@
 import { CLASSIFIER_JOBS, classifierFor, classifierJobsOf, classifierLabel, classifierList, JEV_CLASSIFIER, jobAbout, jobLabel, jobNotice, PROVIDERS, providerSpec, type ClassifierConfig, type ClassifierJob, type ClassifierProvider } from '../../../shared/classifiers'
+import { squarePicture } from '../picture-file'
+import { useWorkspacePicture } from './PersonPicture'
+import { WorkspaceMark } from './Workspaces'
 import { L, locale, type Lang } from '../../../shared/lang'
 import { nodeOf } from '../../../shared/node-link'
 import { hasMonthlyLimit, safeLimit } from '../../../shared/limits'
@@ -91,7 +94,7 @@ import {
   UNDO_HOURS,
   type BackupSummary
 } from '../store'
-import { ActivityPane, AdminOnly, PeoplePane } from './People'
+import { ActivityPane, AdminOnly, OpenInAppButton, PeoplePane } from './People'
 import { HarnessesPane } from './HarnessKeys'
 import { TracesPane } from './Traces'
 import { voiceRefusal } from '../../../shared/voice'
@@ -124,7 +127,7 @@ import { searchSettings, settingsGroups, settingsGroupLabel, settingsStructure, 
 import { workspaceLabel } from '../../../shared/workspaces'
 import exportSkill from '../assets/tucano-export-skill.md?raw'
 import { dayLabel, daySummary, exceptionCount, groupHistory, type HistoryGroup, type HistoryStatus } from '../approval-history'
-import { ACCESS_REQUEST, LIGAR_CONTA, type Approval, type AvatarFinish, type ConnectorScope } from '../../../shared/types'
+import { ACCESS_REQUEST, LIGAR_CONTA, MAX_RESERVES, reservesOf, type Approval, type AvatarFinish, type ConnectorScope, type Reserve } from '../../../shared/types'
 
 // Every page's head, the same on all of them: the title big, inside the content and at the same
 // place; the actions on its line, at the right; one line under it. Tabs, when a page has them,
@@ -221,15 +224,7 @@ export function Sheet({
 // ---------- Agent profile / creation ----------
 
 // A square of 128 px: enough for any place it shows.
-async function pictureFrom(file: File): Promise<string> {
-  const image = await createImageBitmap(file)
-  const side = Math.min(image.width, image.height)
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 128
-  canvas.getContext('2d')!.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, 0, 0, 128, 128)
-  image.close()
-  return canvas.toDataURL('image/webp', 0.85)
-}
+const pictureFrom = squarePicture
 
 const COLORS: AgentColor[] = ['sky', 'indigo', 'violet', 'rose', 'amber', 'green', 'teal', 'graphite']
 
@@ -1459,8 +1454,8 @@ function LendHint(): ReactNode {
               'For the agents to use your computer (terminal, folders and browser), turn on Let this server use this computer there. Then come back here and pick the agents.'
             )
           : L(
-              'Pra os agentes usarem o seu computador (terminal, pastas e navegador), abra o app do Tucano nele, conecte este servidor em Configurações › Servidores e ligue Deixar este servidor usar este computador. Ele aparece aqui logo em seguida.',
-              'For the agents to use your computer (terminal, folders and browser), open the Tucano app on it, connect this server in Settings › Servers and turn on Let this server use this computer. It shows up here right after.'
+              'Pra os agentes usarem o seu computador (terminal, pastas e navegador), abra este servidor no app do Tucano nele e ligue Deixar este servidor usar este computador. Ele aparece aqui logo em seguida.',
+              'For the agents to use your computer (terminal, folders and browser), open this server in the Tucano app on it and turn on Let this server use this computer. It shows up here right after.'
             )}
       </span>
       {open && (
@@ -1468,6 +1463,7 @@ function LendHint(): ReactNode {
           {L('Emprestar este computador', 'Lend this computer')}
         </button>
       )}
+      {!open && <OpenInAppButton primary />}
     </div>
   )
 }
@@ -2387,7 +2383,7 @@ export function ConnectorsPage(): ReactNode {
 }
 
 // A connector's state, who uses it and its tools, in a window over the page.
-function ConnectorDetails({ c, onClose }: { c: Connector; onClose: () => void }): ReactNode {
+export function ConnectorDetails({ c, onClose }: { c: Connector; onClose: () => void }): ReactNode {
   const users = useStore((s) => s.agents.filter((a) => (a.grants[c.id] ?? 'none') !== 'none'))
   const entry = entryOf(c)
   const own = entry?.app // signs in with the person's own app: it can be changed here
@@ -2438,7 +2434,8 @@ function ConnectorDetails({ c, onClose }: { c: Connector; onClose: () => void })
         )}
         {!personal && c.kind === 'remote' && c.auth === 'token' && <ConnectorToken id={c.id} />}
         <div className="row connector__actions">
-          {!personal && c.status === 'needs_auth' && (
+          {/* An OAuth renewal that failed "for a passing reason" leaves it in error, where Reconnect never opens the browser. */}
+          {!personal && (c.status === 'needs_auth' || (c.status === 'error' && c.auth === 'oauth')) && (
             <button className="btn btn--primary btn--sm" onClick={() => authorizeConnector(c.id)}>
               {L('Autorizar no navegador', 'Authorize in the browser')}
             </button>
@@ -2919,62 +2916,94 @@ function ReportsTo({ draft, patch }: { draft: Agent; patch: (p: Partial<Agent>, 
 // Where the agent's replies go when its model's subscription is out (a 5-hour or weekly limit, a 429).
 // Off by default. Turned on, it starts on another login of the same harness when there is one (the
 // limit is the account's), else on another harness, since the same subscription is out for both.
+// More can follow, up to MAX_RESERVES, each tried in order when the ones before are out too.
 function ReserveModel({ draft, patch }: { draft: Agent; patch: (p: Partial<Agent>, now?: boolean) => void }): ReactNode {
   const usable = useStore((s) => usableEngines(s.settings))
   const accounts = useStore((s) => s.settings.accounts) ?? []
   const main = modelInfo(draft.modelId)?.engine
   const mainAccount = accounts.find((a) => a.id === draft.accountId && a.engine === main)
-  const on = !!draft.fallbackModelId
-  const first = (): Partial<Agent> => {
-    const other = accounts.find((a) => a.engine === main && a.id !== mainAccount?.id)
-    if (other) return { fallbackModelId: draft.modelId, fallbackAccountId: other.id }
-    if (mainAccount) return { fallbackModelId: draft.modelId, fallbackAccountId: undefined } // the harness's usual login
-    const engine = usable.find((e) => e !== main) ?? usable[0]
-    return { fallbackModelId: MODELS.find((m) => m.engine === engine)?.id ?? draft.modelId, fallbackAccountId: undefined }
+  const list = reservesOf(draft)
+  const on = list.length > 0
+  const save = (next: Reserve[], now?: boolean): void => {
+    const [first, ...more] = next
+    patch({ fallbackModelId: first?.modelId, fallbackAccountId: first?.accountId, moreReserves: more.length ? more : undefined }, now)
   }
-  const reserve = draft.fallbackModelId ? modelInfo(draft.fallbackModelId) : undefined
-  const reserveAccounts = accounts.filter((a) => a.engine === reserve?.engine)
-  const reserveAccount = reserveAccounts.find((a) => a.id === draft.fallbackAccountId)
-  const sameLogin = !!reserve && reserve.engine === main && reserveAccount?.id === mainAccount?.id
+  // A reserve not in the list yet: the main model, then each reserve's, on a login of its harness not used so
+  // far (the limit is the account's); else a model of a ready harness no one in the list runs on.
+  const another = (): Reserve => {
+    const used = new Set([`${draft.modelId}|${mainAccount?.id ?? ''}`, ...list.map((r) => `${r.modelId}|${r.accountId ?? ''}`)])
+    for (const modelId of [draft.modelId, ...list.map((r) => r.modelId)]) {
+      const engine = modelInfo(modelId)?.engine
+      const logins = ['', ...accounts.filter((a) => a.engine === engine).map((a) => a.id)] // '': the usual login
+      const login = logins.length > 1 ? logins.find((id) => !used.has(`${modelId}|${id}`)) : undefined
+      if (login !== undefined) return { modelId, ...(login ? { accountId: login } : {}) }
+    }
+    const taken = new Set([main, ...list.map((r) => modelInfo(r.modelId)?.engine)])
+    const engine = usable.find((e) => !taken.has(e)) ?? usable.find((e) => e !== main) ?? usable[0]
+    return { modelId: MODELS.find((m) => m.engine === engine)?.id ?? draft.modelId }
+  }
+  const change = (i: number, r: Reserve, now?: boolean): void => save(list.map((x, j) => (j === i ? r : x)), now)
   const label = L('Modelo reserva', 'Fallback model')
   return (
     <>
       <Row
         label={label}
         help={L(
-          `Quando a assinatura do modelo principal chega no limite (o de 5 horas ou o semanal), a resposta segue no reserva, que pode estar em outro programa (Claude Code, Codex…) ou em outra conta. Na resposta seguinte, ${draft.name || 'o agente'} tenta o principal de novo.`,
-          `At the main model’s 5-hour or weekly subscription limit, the reply continues with the fallback model, using another runtime or account if needed. On the next reply, ${draft.name || 'the agent'} tries the main model again.`
+          `Quando a assinatura do modelo principal chega no limite (o de 5 horas ou o semanal), a resposta segue no reserva, que pode estar em outro programa (Claude Code, Codex…) ou em outra conta. Com mais de um, vão na ordem: se o primeiro também estiver no limite, tenta o seguinte. Na resposta seguinte, ${draft.name || 'o agente'} tenta o principal de novo.`,
+          `At the main model’s 5-hour or weekly subscription limit, the reply continues with the fallback model, using another runtime or account if needed. With more than one, they go in order: if the first is at its limit too, the next one is tried. On the next reply, ${draft.name || 'the agent'} tries the main model again.`
         )}
         sub={L('Quando o principal chega no limite da assinatura.', 'Used when the main model reaches its subscription limit.')}
       >
-        <Toggle label={label} on={on} onChange={(v) => patch(v ? first() : { fallbackModelId: undefined, fallbackAccountId: undefined }, true)} />
+        <Toggle label={label} on={on} onChange={(v) => (v ? save([another()], true) : patch({ fallbackModelId: undefined, fallbackAccountId: undefined, moreReserves: undefined }, true))} />
       </Row>
-      {on && (
-        <Row label={L('Reserva', 'Fallback')} className="lrow--wide">
-          <ModelPicker value={draft.fallbackModelId!} onChange={(fallbackModelId) => patch({ fallbackModelId, ...(modelInfo(fallbackModelId)?.engine !== reserve?.engine ? { fallbackAccountId: undefined } : {}) })} />
+      {list.map((r, i) => {
+        const reserve = modelInfo(r.modelId)
+        const reserveAccounts = accounts.filter((a) => a.engine === reserve?.engine)
+        const reserveAccount = reserveAccounts.find((a) => a.id === r.accountId)
+        const sameLogin = !!reserve && reserve.engine === main && reserveAccount?.id === mainAccount?.id
+        const name = list.length > 1 ? L(`Reserva ${i + 1}`, `Fallback ${i + 1}`) : L('Reserva', 'Fallback')
+        const accountName = list.length > 1 ? L(`Conta da reserva ${i + 1}`, `Fallback ${i + 1} account`) : L('Conta da reserva', 'Fallback account')
+        return (
+          <Fragment key={i}>
+            <Row label={name} className="lrow--wide">
+              <ModelPicker value={r.modelId} onChange={(modelId) => change(i, { modelId, ...(modelInfo(modelId)?.engine === reserve?.engine && r.accountId ? { accountId: r.accountId } : {}) })} />
+              {list.length > 1 && (
+                <button className="btn btn--ghost btn--sm" aria-label={L(`Tirar a reserva ${i + 1}`, `Remove fallback ${i + 1}`)} onClick={() => save(list.filter((_, j) => j !== i), true)}>
+                  {L('Tirar', 'Remove')}
+                </button>
+              )}
+            </Row>
+            {reserve && reserveAccounts.length > 0 && (
+              <Row label={accountName} sub={reserveAccount && !reserveAccount.loggedIn ? <span className="lrow__warn">{L('Essa conta ainda não entrou: a reserva só funciona depois que você entrar nela em Configurações › Modelos.', 'This account is not signed in. Sign in under Settings › Models to use it as a fallback.')}</span> : undefined}>
+                <Select
+                  aria-label={accountName}
+                  value={reserveAccount?.id ?? null}
+                  onChange={(v) => change(i, { modelId: r.modelId, ...(v ? { accountId: v } : {}) }, true)}
+                  options={[
+                    { value: '', label: L(`A de sempre do ${ENGINES[reserve.engine].label}`, `${ENGINES[reserve.engine].label}’s usual one`) },
+                    ...reserveAccounts.map((a) => ({ value: a.id, label: a.name + (a.loggedIn ? '' : L(' (falta entrar)', ' (not signed in)')) }))
+                  ]}
+                  placeholder={L(`A de sempre do ${ENGINES[reserve.engine].label}`, `${ENGINES[reserve.engine].label}’s usual one`)}
+                />
+              </Row>
+            )}
+            {sameLogin && (
+              <p className="lrow-note hint hint--warn">
+                {r.modelId === draft.modelId
+                  ? L('É o mesmo modelo, na mesma conta do principal: a reserva não vai ser usada.', 'The fallback uses the same model and account as the main model, so it will not be used.')
+                  : L('É o mesmo programa, na mesma conta do principal: se o limite for da assinatura, ele também vai estar sem.', 'The fallback uses the same runtime and account, so it also reaches the subscription limit.')}
+                {reserveAccounts.length > 0 ? L(' Escolha outra conta em “Conta da reserva”.', ' Choose another account under “Fallback account”.') : ''}
+              </p>
+            )}
+          </Fragment>
+        )
+      })}
+      {on && list.length < MAX_RESERVES && (
+        <Row label="" className="lrow--wide">
+          <button className="btn btn--ghost btn--sm" onClick={() => save([...list, another()], true)}>
+            {L('+ Outra reserva', '+ Another fallback')}
+          </button>
         </Row>
-      )}
-      {on && reserve && reserveAccounts.length > 0 && (
-        <Row label={L('Conta da reserva', 'Fallback account')} sub={reserveAccount && !reserveAccount.loggedIn ? <span className="lrow__warn">{L('Essa conta ainda não entrou: a reserva só funciona depois que você entrar nela em Configurações › Modelos.', 'This account is not signed in. Sign in under Settings › Models to use it as a fallback.')}</span> : undefined}>
-          <Select
-            aria-label={L('Conta da reserva', 'Fallback account')}
-            value={reserveAccount?.id ?? null}
-            onChange={(v) => patch({ fallbackAccountId: v || undefined }, true)}
-            options={[
-              { value: '', label: L(`A de sempre do ${ENGINES[reserve.engine].label}`, `${ENGINES[reserve.engine].label}’s usual one`) },
-              ...reserveAccounts.map((a) => ({ value: a.id, label: a.name + (a.loggedIn ? '' : L(' (falta entrar)', ' (not signed in)')) }))
-            ]}
-            placeholder={L(`A de sempre do ${ENGINES[reserve.engine].label}`, `${ENGINES[reserve.engine].label}’s usual one`)}
-          />
-        </Row>
-      )}
-      {on && sameLogin && (
-        <p className="lrow-note hint hint--warn">
-          {draft.fallbackModelId === draft.modelId
-            ? L('É o mesmo modelo, na mesma conta do principal: a reserva não vai ser usada.', 'The fallback uses the same model and account as the main model, so it will not be used.')
-            : L('É o mesmo programa, na mesma conta do principal: se o limite for da assinatura, ele também vai estar sem.', 'The fallback uses the same runtime and account, so it also reaches the subscription limit.')}
-          {reserveAccounts.length > 0 ? L(' Escolha outra conta em “Conta da reserva”.', ' Choose another account under “Fallback account”.') : ''}
-        </p>
       )}
     </>
   )
@@ -3909,6 +3938,7 @@ export function SettingsPage(): ReactNode {
                   </Field>
                 )}
               </div>
+              {windowless() && <ServerPictureRow />}
               <div className="field">
                 <span className="field__label">Idioma · Language</span>
                 <LanguagePicker />
@@ -3958,12 +3988,12 @@ export function SettingsPage(): ReactNode {
                 <Icon name="eye" />
                 <div className="grow">
                   <strong>{L('Jeito de ver', 'How it looks')}</strong>
-                  <p className="muted small">{L('O Leve mostra só o dia a dia, sem canais, modelos nem ferramentas. O time, as rotinas e os arquivos são os mesmos nos dois.', 'Leve shows only the day to day, without channels, models or tools. The team, the routines and the files are the same in both.')}</p>
+                  <p className="muted small">{L('O Leve mostra só o dia a dia, sem canais nem ferramentas. O time, as rotinas e os arquivos são os mesmos nos dois.', 'Simple shows only the day to day, without channels or tools. The team, the routines and the files are the same in both.')}</p>
                 </div>
                 <div className="segmented" role="radiogroup" aria-label={L('Jeito de ver', 'How it looks')}>
                   {(['leve', 'completo'] as const).map((m) => (
                     <button key={m} type="button" role="radio" aria-checked={(settings.viewMode ?? 'completo') === m} className={(settings.viewMode ?? 'completo') === m ? 'is-active' : ''} onClick={() => setViewMode(m)}>
-                      {m === 'leve' ? 'Leve' : L('Completo', 'Complete')}
+                      {m === 'leve' ? L('Leve', 'Simple') : L('Completo', 'Complete')}
                     </button>
                   ))}
                 </div>
@@ -4259,8 +4289,8 @@ export function SettingsPage(): ReactNode {
               title={L('Contas', 'Accounts')}
               section="models-accounts"
               lead={L(
-                'Mais de um login do Claude Code, do Codex ou do Antigravity, como a conta do trabalho e a pessoal. Cada agente escolhe a conta na página dele. O login acontece no próprio CLI: o Tucano não vê nem guarda a senha.',
-                'More than one Claude Code, Codex or Antigravity login, like a work account and a personal one. Each agent picks its account on its page. You sign in through the CLI itself: Tucano never sees or stores the password.'
+                'Mais de um login do Claude Code, do Codex ou do Antigravity, como a conta do trabalho e a pessoal. A resposta começa na principal e, quando uma conta chega no limite, segue sozinha na próxima. Um agente também pode ficar numa conta só, na página dele. O login acontece no próprio CLI: o Tucano não vê nem guarda a senha.',
+                'More than one Claude Code, Codex or Antigravity login, like a work account and a personal one. Replies start on the primary one and, when an account hits its limit, carry on in the next. An agent can also stay on one account, on its page. You sign in through the CLI itself: Tucano never sees or stores the password.'
               )}
             >
               <AccountsCard />
@@ -4414,6 +4444,7 @@ export function SettingsWhere(): ReactNode {
           {L('Abrir no meu computador', "Open computer settings")}
         </button>
       )}
+      {!open && <OpenInAppButton />}
     </div>
   )
 }
@@ -4451,6 +4482,30 @@ function NotifyTest(): ReactNode {
           {L('Mandar uma', 'Send one')}
         </button>
       )}
+    </div>
+  )
+}
+
+// On a server: the picture at the top of everyone's sidebar, in place of the workspace's initial.
+function ServerPictureRow(): ReactNode {
+  const name = useStore((s) => workspaceLabel(s.settings))
+  const pic = useWorkspacePicture()
+  return (
+    <div className="key-row server-picture">
+      <WorkspaceMark className="workspace__logo server-picture__mark" name={name} picture={pic.picture} />
+      <div className="grow">
+        <strong>{L('Imagem do workspace', 'Workspace picture')}</strong>
+        <p className="muted small">{L('Aparece no topo da barra lateral de todo mundo, no lugar da inicial.', "Shows at the top of everyone's sidebar, in place of the initial.")}</p>
+      </div>
+      <button className="btn btn--sm" onClick={pic.pick}>
+        {pic.picture ? L('Trocar', 'Change') : L('Escolher uma imagem', 'Pick a picture')}
+      </button>
+      {pic.picture && (
+        <button className="btn btn--sm btn--ghost" onClick={pic.clear}>
+          {L('Tirar', 'Remove')}
+        </button>
+      )}
+      {pic.field}
     </div>
   )
 }
