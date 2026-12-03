@@ -356,6 +356,7 @@ export interface Task {
   // agent's reply (workMessageId), and what it hands in always waits for the person's ok (personOk).
   startedBy?: string // the agent that started it
   progress?: WorkProgress // where it stands, said by the agent (andamento_tarefa)
+  askedAt?: number // when the person last asked the agent to hand it in (src/core/delivery.ts askDelivery)
 }
 // `waitingOn`: who or what the work waits on, in the agent's words; while set, the task isn't "quiet".
 export type WorkProgress = { text: string; waitingOn?: string; at: number }

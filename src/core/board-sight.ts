@@ -169,7 +169,7 @@ function cantStart(a: Agent, held: Task[], startable: number, now: number): stri
 function teamSection(all: Task[], agents: Agent[], busy: ReadonlyMap<string, Busy>, now: number): string {
   const lines: string[] = []
   for (const a of agents) {
-    const held = all.filter((t) => t.startedBy === a.id && t.state === 'doing' && !!t.workMessageId)
+    const held = all.filter((t) => t.agentId === a.id && !!t.startedBy && t.state === 'doing' && !!t.workMessageId)
     const doing = all.filter((t) => columnOf(t) === 'doing' && (t.agentId === a.id || t.startedBy === a.id))
     const todo = all.filter((t) => columnOf(t) === 'todo' && t.agentId === a.id)
     // What it can start itself, most urgent first: a "P0/P1/P2" in the title, then the oldest. An epic's task is left
@@ -249,7 +249,7 @@ export function boardLine(db: Db, ownerId: string, me: Agent, ownerName: string,
   const silent = open.filter((t) => quietFor(t, now) !== undefined)
   const quiet = silent.length ? L(` ${silent.length} em Fazendo sem notícia há mais de um dia.`, ` ${silent.length} in Fazendo with no news for over a day.`) : ''
   // Its own work in progress, so it hands in or gives news without having to look for it.
-  const ownDoing = open.filter((t) => columnOf(t) === 'doing' && t.startedBy === me.id && t.workMessageId)
+  const ownDoing = open.filter((t) => columnOf(t) === 'doing' && t.agentId === me.id && !!t.startedBy && t.workMessageId)
   const own = ownDoing.length
     ? L(
         `\nSuas em Fazendo: ${ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'sem notícia' : t.progress?.waitingOn ? `esperando ${t.progress.waitingOn}` : t.progress ? 'com notícia' : 'em andamento'})`).join('; ')}. Terminou? Entregue com entregar_tarefa. Vai esperar? Diga onde parou com andamento_tarefa.`,

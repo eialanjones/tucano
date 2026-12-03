@@ -3,6 +3,7 @@
 // shared/goals.ts. Nothing here draws.
 import { L, locale } from '../../../../shared/lang'
 import { progressOf, type Epic, type Goal, type GoalsState, type Reading } from '../../../../shared/goals'
+import { askPending } from '../../../../shared/board-work'
 import type { Task } from '../../../../shared/types'
 import type { BoardCard } from '../../board'
 import { loadGoals, loadTasks, toast } from '../../store'
@@ -49,10 +50,22 @@ export function workCardId(workMessageId: string, cards: ReadonlyMap<string, Boa
   const own = `m:${workMessageId}`
   return cards.has(own) ? own : byReply.get(workMessageId)
 }
+// Also by the message a reply answers: work that hangs on the person's ask (src/core/delivery.ts) finds the card
+// its answer went to, even when that answer joined an older card.
 export function repliesIndex(cards: Iterable<BoardCard>): Map<string, string> {
   const out = new Map<string, string>()
   for (const c of cards) for (const r of c.replies) out.set(r.id, c.id)
+  for (const c of cards) for (const r of c.replies) if (r.run?.replyTo && !out.has(r.run.replyTo)) out.set(r.run.replyTo, c.id)
   return out
+}
+
+// The person's ask for the delivery, seen on the task's card: still waiting, or what the agent answered without
+// handing it in (its first line).
+const firstWords = (text: string): string => text.split('\n').map((l) => l.replace(/[*_`#>]+/g, '').trim()).find(Boolean) ?? ''
+export function askState(t: Task, card: BoardCard | undefined, now: number): { asking: boolean; answer?: string } {
+  if (t.askedAt === undefined || t.state !== 'doing') return { asking: false }
+  const done = [...(card?.replies ?? [])].reverse().find((r) => r.at > t.askedAt! && r.author.kind === 'agent' && r.author.id === t.agentId && r.run?.status !== 'working' && r.text.trim())
+  return { asking: askPending(t, now, done?.at), ...(done ? { answer: firstWords(done.text) } : {}) }
 }
 export function epicBoard(tasks: Task[], cards: ReadonlyMap<string, BoardCard>): EpicBoard {
   const live = new Set<string>()
