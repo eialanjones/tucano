@@ -7,7 +7,7 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 ### Added
 
 - **Agents read the board.** Each team agent sees how the board of the person it works for stands (how many tasks in each column, how many are its own, the oldest one's age), and `ver_quadro` lists them with who does each, who suggested it and how long it has waited. Only in that person's DM or a conversation only they see.
-- **An agent proposes tidying the board.** A card **Arrumar o Quadro** lists tasks already done, repeated or no longer needed, each with why and the proof. Only the board's owner applies it, may uncheck items first, and can undo it. An agent never closes or removes a task by itself.
+- **An agent proposes tidying the board.** A card **Arrumar o Quadro** lists tasks already done, repeated or no longer needed, and tasks the wrong agent does (with who takes them over), each with why and the proof. Only the board's owner applies it, may uncheck items first, and can undo it. An agent never closes or removes a task by itself.
 - **An agent may start its own tasks.** With **Starts its own Board tasks** on, an agent takes one of its tasks in To do by itself, one at a time.
 - **An accepted suggestion keeps who suggested it.** The task shows **Suggested by …**.
 - **An agent keeps the conversation going without an @.** With more than one person, after you call an agent your next message without an @ may go on with it: in its thread, right after your call in the channel, or as the answer to its question. A classifier decides, and only when an agent could be meant, so what people say to each other stays among them.

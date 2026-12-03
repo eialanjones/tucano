@@ -7,7 +7,7 @@
 import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import type { CoreEvent } from '../shared/rpc'
-import type { Agent, BoardAction, BoardCard as BoardProposal, BoardItem, Task } from '../shared/types'
+import { isTeam, type Agent, type BoardAction, type BoardCard as BoardProposal, type BoardItem, type Task } from '../shared/types'
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
 import { cleanTaskText, taskBody } from './task-tools'
@@ -40,8 +40,8 @@ export const ARRUMAR_QUADRO: ToolDef = {
   name: 'arrumar_quadro',
   get description() {
     return L(
-      'Propõe arrumar o Quadro da pessoa, num card que só ela aplica (e pode desmarcar itens ou desfazer). Para cada tarefa: "feita" (o trabalho já foi feito e ninguém fechou), "repetida" (é a mesma de outra, que fica: diga qual em igual_a) ou "sem_sentido" (não é mais preciso). Diga o motivo e, sempre que tiver, a prova (um link, um ticket, um PR). Leia com ver_quadro antes. Tarefa de épico, de rotina, sugestão e em revisão ficam de fora.',
-      'Proposes tidying the person’s board, as a card only they apply (they may uncheck items or undo it). For each task: "feita" (the work was done and nobody closed it), "repetida" (it is the same as another one, which stays: say which in igual_a) or "sem_sentido" (no longer needed). Give the reason and, whenever you have it, the proof (a link, a ticket, a PR). Read it with ver_quadro first. Epic tasks, routine tasks, suggestions and tasks in review are left out.'
+      'Propõe arrumar o Quadro da pessoa, num card que só ela aplica (e pode desmarcar itens ou desfazer). Para cada tarefa: "feita" (o trabalho já foi feito e ninguém fechou), "repetida" (é a mesma de outra, que fica: diga qual em igual_a), "sem_sentido" (não é mais preciso) ou "outro_agente" (a tarefa fica, mas quem faz está errado: diga quem passa a fazer em para). Diga o motivo e, sempre que tiver, a prova (um link, um ticket, um PR). Leia com ver_quadro antes. Tarefa de épico, de rotina, sugestão e em revisão ficam de fora.',
+      'Proposes tidying the person’s board, as a card only they apply (they may uncheck items or undo it). For each task: "feita" (the work was done and nobody closed it), "repetida" (it is the same as another one, which stays: say which in igual_a), "sem_sentido" (no longer needed) or "outro_agente" (the task stays, but the wrong agent does it: say who takes it over in para). Give the reason and, whenever you have it, the proof (a link, a ticket, a PR). Read it with ver_quadro first. Epic tasks, routine tasks, suggestions and tasks in review are left out.'
     )
   },
   get inputSchema() {
@@ -55,10 +55,11 @@ export const ARRUMAR_QUADRO: ToolDef = {
             type: 'object',
             properties: {
               tarefa: { type: 'string', description: L('A referência da tarefa, como ver_quadro mostra (ou o título exato).', 'The task reference, as ver_quadro shows it (or its exact title).') },
-              acao: { type: 'string', enum: ['feita', 'repetida', 'sem_sentido'] },
+              acao: { type: 'string', enum: ['feita', 'repetida', 'sem_sentido', 'outro_agente'] },
               motivo: { type: 'string', description: L('Por quê, em uma frase. Aparece no card.', 'Why, in one sentence. It shows on the card.') },
               prova: { type: 'string', description: L('Onde se vê que é verdade: um link, um ticket, um PR.', 'Where it shows to be true: a link, a ticket, a PR.') },
-              igual_a: { type: 'string', description: L('Em "repetida": a referência da tarefa que fica.', 'For "repetida": the reference of the task that stays.') }
+              igual_a: { type: 'string', description: L('Em "repetida": a referência da tarefa que fica.', 'For "repetida": the reference of the task that stays.') },
+              para: { type: 'string', description: L('Em "outro_agente": o @handle ou o nome do agente que passa a fazer.', 'For "outro_agente": the @handle or name of the agent who takes it over.') }
             },
             required: ['tarefa', 'acao', 'motivo']
           }
@@ -206,7 +207,10 @@ function tidyable(t: Task): string | undefined {
   return undefined
 }
 
-const ACTION: Record<string, BoardAction> = { feita: 'done', repetida: 'duplicate', sem_sentido: 'drop' }
+const ACTION: Record<string, BoardAction> = { feita: 'done', repetida: 'duplicate', sem_sentido: 'drop', outro_agente: 'reassign' }
+
+// An agent that can take a task: on the team (not archived, not the Tuca).
+const takes = (a: Agent | undefined): a is Agent => !!a && isTeam(a)
 
 // `arrumar_quadro`: the card, or why not. Nothing changes here.
 export function boardProposalFrom(db: Db, ownerId: string, args: Record<string, unknown>): { proposal?: BoardProposal; error?: string } {
@@ -231,7 +235,7 @@ export function boardProposalFrom(db: Db, ownerId: string, args: Record<string, 
     }
     const action = typeof o['acao'] === 'string' ? ACTION[o['acao']] : undefined
     if (!action) {
-      problems.push(L(`"${t.title}": acao tem que ser feita, repetida ou sem_sentido`, `"${t.title}": acao must be feita, repetida or sem_sentido`))
+      problems.push(L(`"${t.title}": acao tem que ser feita, repetida, sem_sentido ou outro_agente`, `"${t.title}": acao must be feita, repetida, sem_sentido or outro_agente`))
       continue
     }
     const why = cleanTaskText(o['motivo'], 300).replace(/\s+/g, ' ')
@@ -249,10 +253,24 @@ export function boardProposalFrom(db: Db, ownerId: string, args: Record<string, 
         continue
       }
     }
-    items.push({ taskId: t.id, title: t.title, action, why, ...(proof ? { proof } : {}), ...(keep ? { keepId: keep.id, keepTitle: keep.title } : {}), ...(t.agentId ? { agentId: t.agentId } : {}) })
+    let to: Agent | undefined
+    if (action === 'reassign') {
+      const para = typeof o['para'] === 'string' ? o['para'].trim().replace(/^@/, '').toLowerCase() : ''
+      const team = db.agents().filter(takes)
+      to = para ? team.find((a) => a.handle.toLowerCase() === para || a.name.trim().toLowerCase() === para) : undefined
+      if (!to) {
+        problems.push(L(`"${t.title}": em outro_agente, diga em para quem passa a fazer. Do time: ${team.map((a) => `@${a.handle}`).join(', ') || 'ninguém'}`, `"${t.title}": for outro_agente, say in para who takes it over. On the team: ${team.map((a) => `@${a.handle}`).join(', ') || 'no one'}`))
+        continue
+      }
+      if (to.id === t.agentId) {
+        problems.push(L(`"${t.title}": já é ${to.name} quem faz`, `"${t.title}": ${to.name} already does it`))
+        continue
+      }
+    }
+    items.push({ taskId: t.id, title: t.title, action, why, ...(proof ? { proof } : {}), ...(keep ? { keepId: keep.id, keepTitle: keep.title } : {}), ...(t.agentId ? { agentId: t.agentId } : {}), ...(to ? { toAgentId: to.id, toAgentName: to.name } : {}) })
   }
-  // The task a repeated one points to can't also go: then nothing would be left of it.
-  for (const i of items) if (i.keepId && items.some((x) => x.taskId === i.keepId)) problems.push(L(`"${i.title}": a tarefa que fica ("${i.keepTitle}") também está saindo`, `"${i.title}": the task that stays ("${i.keepTitle}") is leaving too`))
+  // The task a repeated one points to can't also go: then nothing would be left of it. Passing it to another agent keeps it.
+  for (const i of items) if (i.keepId && items.some((x) => x.taskId === i.keepId && x.action !== 'reassign')) problems.push(L(`"${i.title}": a tarefa que fica ("${i.keepTitle}") também está saindo`, `"${i.title}": the task that stays ("${i.keepTitle}") is leaving too`))
   if (problems.length) return { error: L(`Nada foi proposto. Corrija e mande de novo:\n- ${problems.join('\n- ')}`, `Nothing was proposed. Fix these and send it again:\n- ${problems.join('\n- ')}`) }
   return { proposal: { kind: 'board', for: ownerId, items } }
 }
@@ -272,12 +290,18 @@ export function applyBoardProposal(db: Db, emit: (e: CoreEvent) => void, p: Boar
     const t = db.task(i.taskId)
     // Changed or gone since: left as it is. A repeated one goes only while the one that stays is still there.
     const stays = i.keepId ? db.task(i.keepId) : undefined
-    if (!t || t.owner !== personId || tidyable(t) || (i.action === 'duplicate' && (!stays || stays.owner !== personId || stays.state === 'done'))) {
+    // One passed to another agent: only while that agent is still on the team and someone else still does it.
+    const to = i.toAgentId ? db.agent(i.toAgentId) : undefined
+    if (!t || t.owner !== personId || tidyable(t) || (i.action === 'duplicate' && (!stays || stays.owner !== personId || stays.state === 'done')) || (i.action === 'reassign' && (!takes(to) || t.agentId === to.id))) {
       missed.push(i.taskId)
       continue
     }
     keep(t)
     changed.push(t.id)
+    if (i.action === 'reassign') {
+      db.saveTask({ ...t, agentId: i.toAgentId })
+      continue
+    }
     if (i.action === 'done') {
       db.saveTask({ ...t, state: 'done', doneAt: now, result: [i.why, i.proof].filter(Boolean).join('\n') })
       continue
@@ -301,7 +325,8 @@ export function checkBoardUndo(db: Db, p: BoardProposal, personId: string): void
   for (const id of p.taskIds ?? []) {
     const item = p.items.find((i) => i.taskId === id)
     const now = db.task(id)
-    if (item?.action === 'done' ? now?.state !== 'done' : !!now) throw new UserError(L(`"${item?.title ?? ''}" mudou no Quadro depois do card: desfaça pelo Quadro.`, `"${item?.title ?? ''}" changed on the board after the card: undo it on the board.`))
+    const touched = item?.action === 'done' ? now?.state !== 'done' : item?.action === 'reassign' ? now?.agentId !== item.toAgentId : !!now
+    if (touched) throw new UserError(L(`"${item?.title ?? ''}" mudou no Quadro depois do card: desfaça pelo Quadro.`, `"${item?.title ?? ''}" changed on the board after the card: undo it on the board.`))
   }
 }
 

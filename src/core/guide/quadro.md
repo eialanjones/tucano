@@ -25,7 +25,7 @@ Um agente com **Cria tarefas direto no Quadro** ligado (na página do agente) p�
 ## Os agentes leem o Quadro
 Todo agente do time vê, a cada resposta, quantas tarefas há em cada coluna e quantas são dele, e lê a lista com quem faz, quem sugeriu e há quantos dias cada uma espera. Isso só acontece na sua DM ou numa conversa que só você vê.
 
-Quando um agente acha tarefas já feitas, repetidas ou que perderam o sentido, ele deixa um card **Arrumar o Quadro**, com o motivo e a prova de cada uma. Desmarque o que deve ficar e use **Aplicar**; dá pra desfazer depois. O agente nunca fecha nem apaga uma tarefa sozinho.
+Quando um agente acha tarefas já feitas, repetidas, que perderam o sentido ou com o agente errado, ele deixa um card **Arrumar o Quadro**, com o motivo e a prova de cada uma. No caso do agente errado, a tarefa fica e passa para quem ele indicou. Desmarque o que deve ficar como está e use **Aplicar**; dá pra desfazer depois. O agente nunca fecha nem apaga uma tarefa sozinho.
 
 Com **Começa as próprias tarefas do Quadro** ligado (na página do agente), ele pega sozinho uma tarefa dele em **A fazer**, uma de cada vez.
 
