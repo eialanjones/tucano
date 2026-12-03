@@ -173,6 +173,24 @@ describe('the tidying card, at the edges', () => {
     expect(r.patch.missed).toEqual(['c0000000-0000-4000-8000-000000000003'])
   })
 
+  it('passing a task to another agent keeps it on the board with the new agent, and undo gives it back', () => {
+    db.saveAgent(agent('r1', 'roger'))
+    expect(boardProposalFrom(db, owner, { itens: [{ tarefa: 'a0000000', acao: 'outro_agente', motivo: 'x' }] }).error).toMatch(/para quem passa/)
+    expect(boardProposalFrom(db, owner, { itens: [{ tarefa: 'a0000000', acao: 'outro_agente', motivo: 'x', para: '@ninguem' }] }).error).toMatch(/@roger/)
+    // The task a repeated one points to may be passed on: it stays.
+    const p = boardProposalFrom(db, owner, { itens: [{ tarefa: 'c0000000', acao: 'repetida', motivo: 'x', igual_a: 'd0000000' }, { tarefa: 'd0000000', acao: 'outro_agente', motivo: 'no CRM é do Roger', para: '@roger' }] }).proposal!
+    expect(p.items[1]).toMatchObject({ action: 'reassign', toAgentId: 'r1', toAgentName: agent('r1', 'roger').name })
+    const applied = { ...p, ...applyBoardProposal(db, emit, p, owner).patch }
+    expect(db.task('d0000000-0000-4000-8000-000000000004')!.agentId).toBe('r1')
+    expect(db.task('c0000000-0000-4000-8000-000000000003')).toBeUndefined()
+    undoBoardProposal(db, emit, applied, owner)
+    expect(db.task('d0000000-0000-4000-8000-000000000004')!.agentId).toBeUndefined()
+    expect(db.task('c0000000-0000-4000-8000-000000000003')).toBeDefined()
+    expect(boardProposalFrom(db, owner, { itens: [{ tarefa: 'a0000000', acao: 'outro_agente', motivo: 'x', para: 'roger' }] }).proposal).toBeDefined()
+    db.saveTask({ ...db.task('a0000000-0000-4000-8000-000000000001')!, agentId: 'r1' })
+    expect(boardProposalFrom(db, owner, { itens: [{ tarefa: 'a0000000', acao: 'outro_agente', motivo: 'x', para: 'roger' }] }).error).toMatch(/já é/)
+  })
+
   it('a title two tasks share is called ambiguous, not missing', () => {
     expect(boardProposalFrom(db, owner, { itens: [{ tarefa: 'Mesmo nome', acao: 'sem_sentido', motivo: 'x' }] }).error).toMatch(/mais de uma tarefa/)
   })

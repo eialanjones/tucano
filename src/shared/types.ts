@@ -471,8 +471,9 @@ export type EpicProposal = { kind: 'epic'; for: string; epicId?: string; was?: s
 // Tidying one person's board (src/core/board-sight.ts): tasks done but still open, repeated, or no longer
 // needed, each with why. Only that person (`for`) applies it, by clicking, and may leave items out (`skipped`,
 // once applied). `before`: the tasks as they were, kept to undo it; `taskIds`: the ones it changed.
-export type BoardAction = 'done' | 'duplicate' | 'drop'
-export type BoardItem = { taskId: string; title: string; action: BoardAction; why: string; proof?: string; keepId?: string; keepTitle?: string; agentId?: string }
+export type BoardAction = 'done' | 'duplicate' | 'drop' | 'reassign'
+// reassign: the task stays and passes to toAgentId (toAgentName, as it was named when proposed).
+export type BoardItem = { taskId: string; title: string; action: BoardAction; why: string; proof?: string; keepId?: string; keepTitle?: string; agentId?: string; toAgentId?: string; toAgentName?: string }
 export type BoardProposal = { kind: 'board'; for: string; items: BoardItem[]; skipped?: string[]; missed?: string[]; before?: Task[]; taskIds?: string[] } // missed: items left as they were, the task having changed or gone meanwhile
 
 // The two as cards: with what every card carries (its state, what it made, how to take it back).
