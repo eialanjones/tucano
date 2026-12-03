@@ -10,7 +10,8 @@ import { Icon } from '../ui'
 const GROUPS: { action: BoardAction; title: () => string }[] = [
   { action: 'done', title: () => L('Já feitas', 'Already done') },
   { action: 'duplicate', title: () => L('Repetidas', 'Repeated') },
-  { action: 'drop', title: () => L('Sem sentido', 'No longer make sense') }
+  { action: 'drop', title: () => L('Sem sentido', 'No longer make sense') },
+  { action: 'reassign', title: () => L('Trocar quem faz', 'Change who does it') }
 ]
 
 const count = (n: number): string => (n === 1 ? L('1 tarefa', '1 task') : L(`${n} tarefas`, `${n} tasks`))
@@ -28,7 +29,7 @@ export const boardProposalHead = (p: BoardCard): ReactNode => (
     </span>
     <div className="grow">
       <strong>{L('Arrumar o Quadro', 'Tidy the Board')}</strong>
-      <span className="muted small">{L(`${count(p.items.length)} para fechar ou tirar`, `${count(p.items.length)} to close or remove`)}</span>
+      <span className="muted small">{L(`${count(p.items.length)} para arrumar`, `${count(p.items.length)} to sort out`)}</span>
     </div>
   </>
 )
@@ -42,6 +43,7 @@ export const boardProposalDone = (): ReactNode => (
 function Row({ it, kept, locked, checked, toggle, agentOf }: { it: BoardItem; kept: boolean; locked: boolean; checked: boolean; toggle: () => void; agentOf: (id: string) => Agent | undefined }): ReactNode {
   const proof = it.proof?.trim()
   const who = it.agentId ? agentOf(it.agentId)?.name : undefined
+  const to = it.toAgentId ? (agentOf(it.toAgentId)?.name ?? it.toAgentName) : undefined
   return (
     <label className={`bt-item ${kept ? 'is-kept' : ''}`}>
       <input type="checkbox" checked={checked} disabled={locked} onChange={toggle} />
@@ -56,6 +58,7 @@ function Row({ it, kept, locked, checked, toggle, agentOf }: { it: BoardItem; ke
           <span className="muted small">{proof}</span>
         ))}
         {it.action === 'duplicate' && it.keepTitle && <span className="small">{L(`fica: ${it.keepTitle}`, `stays: ${it.keepTitle}`)}</span>}
+        {it.action === 'reassign' && to && <span className="small">{L(`passa para: ${to}`, `goes to: ${to}`)}</span>}
         {kept && <span className="muted small">{L('ficou no Quadro', 'stayed on the Board')}</span>}
       </span>
       {who && <span className="bt-tag muted small">{who}</span>}
