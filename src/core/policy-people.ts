@@ -124,6 +124,7 @@ export const NEEDS: Record<Method, Need> = {
   addReading: 'anyone',
   decideDelivery: 'anyone',
   deliverTask: 'anyone',
+  returnTask: 'anyone',
   askDelivery: 'anyone',
   ensureTuca: 'anyone',
   settleDraft: 'anyone',

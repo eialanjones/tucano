@@ -351,7 +351,13 @@ export interface Task {
   reviewNote?: string // why it was sent back
   acceptedAt?: number
   acceptedBy?: string
+  // Work an agent started by itself (comecar_tarefa, src/core/board-work.ts): it stays in "doing", tied to the
+  // agent's reply (workMessageId), and what it hands in always waits for the person's ok (personOk).
+  startedBy?: string // the agent that started it
+  progress?: WorkProgress // where it stands, said by the agent (andamento_tarefa)
 }
+// `waitingOn`: who or what the work waits on, in the agent's words; while set, the task isn't "quiet".
+export type WorkProgress = { text: string; waitingOn?: string; at: number }
 // null clears a link or a request.
 export type TaskInput = Pick<Task, 'title'> &
   Partial<Pick<Task, 'id' | 'notes' | 'agentId' | 'conversationId' | 'dueAt' | 'position' | 'state'>> & {

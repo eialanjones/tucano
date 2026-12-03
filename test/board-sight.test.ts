@@ -6,7 +6,12 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CoreEvent } from '../src/shared/rpc'
 import type { Agent, BoardCard as BoardProposal, EngineId, Settings, Task } from '../src/shared/types'
-import { applyBoardProposal, boardLine, boardProposalFrom, boardReport, checkBoardUndo, findTask, pullTask, taskRef, undoBoardProposal } from '../src/core/board-sight'
+import { applyBoardProposal, boardLine, boardProposalFrom, boardReport, checkBoardUndo, findTask, taskRef, undoBoardProposal } from '../src/core/board-sight'
+import { reportProgress, resolveHandIn, returnWork, startWork } from '../src/core/board-work'
+import { carriedWork } from '../src/core/goals'
+import { decideDelivery, deliverTask, type DeliveryDeps } from '../src/core/delivery'
+import { deliverWork } from '../src/core/delivery-tools'
+import { QUIET_WORK_MS, quietFor } from '../src/shared/board-work'
 import { Db } from '../src/core/db'
 import { callTool, fakeEngine } from '../src/core/engines/fake'
 import type { Engine, Turn } from '../src/core/engines/types'
@@ -210,14 +215,105 @@ describe('an agent starting its own task', () => {
     db.saveTask({ id: '30000000-0000-4000-8000-000000000003', owner, title: 'Espera', position: 3, createdAt: 1, agentId: 'a1', blockedBy: '20000000-0000-4000-8000-000000000002' })
   })
 
-  it('takes its own task off the board and gets what to do; not another agent’s, nor one that waits, nor with the switch off', () => {
-    const r = pullTask(db, emit, db.agent('a1')!, owner, { tarefa: '10000000' })
+  const ID = '10000000-0000-4000-8000-000000000001'
+  const deps = (): DeliveryDeps => ({ db, emit, routines: { save: () => undefined, remove: () => undefined } as never, send: vi.fn() })
+  const run = { conversationId: 'd1', messageId: 'm1' }
+
+  it('keeps its own task in doing, tied to its reply, and gets what to do; not another agent’s, nor one that waits, nor with the switch off', () => {
+    const r = startWork(db, emit, db.agent('a1')!, owner, { tarefa: '10000000' }, 'm1')
     expect(r.error).toBeFalsy()
     expect(r.reply).toContain('o de março')
-    expect(db.task('10000000-0000-4000-8000-000000000001')).toBeUndefined()
-    expect(pullTask(db, emit, db.agent('a1')!, owner, { tarefa: '20000000' }).error).toBe(true)
-    expect(pullTask(db, emit, db.agent('a1')!, owner, { tarefa: '30000000' }).reply).toMatch(/espera/)
-    expect(pullTask(db, emit, db.agent('a2')!, owner, { tarefa: '20000000' }).error).toBe(true)
+    expect(db.task(ID)).toMatchObject({ state: 'doing', workMessageId: 'm1', startedBy: 'a1', personOk: true })
+    expect(startWork(db, emit, db.agent('a1')!, owner, { tarefa: '20000000' }, 'm1').error).toBe(true)
+    expect(startWork(db, emit, db.agent('a1')!, owner, { tarefa: '30000000' }, 'm1').reply).toMatch(/espera/)
+    expect(startWork(db, emit, db.agent('a2')!, owner, { tarefa: '20000000' }, 'm2').error).toBe(true)
+    const { pullsTasks: _off, ...a1 } = db.agent('a1')!
+    db.saveAgent(a1)
+    expect(startWork(db, emit, db.agent('a1')!, owner, { tarefa: '30000000' }, 'm3').error).toBe(true)
+  })
+
+  it('handing in sends it to the person’s ok; accepting closes it, asking for changes puts it back in doing', () => {
+    startWork(db, emit, db.agent('a1')!, owner, { tarefa: '10000000' }, 'm1')
+    const found = resolveHandIn(db, owner, db.agent('a1')!, {}, undefined)
+    expect(found.task?.id).toBe(ID)
+    const out = deliverWork(deps(), found.task, db.agent('a1')!, { resultado: 'Pronto: PR 12.' }, [], run)
+    expect(out.error).toBeFalsy()
+    expect(db.task(ID)).toMatchObject({ state: 'review', reviewStage: 'person' })
+    decideDelivery(deps(), { taskId: ID, decision: 'accepted' }, owner)
+    expect(db.task(ID)).toMatchObject({ state: 'done', acceptedBy: owner })
+    db.saveTask({ ...db.task(ID)!, state: 'review', reviewStage: 'person', doneAt: undefined })
+    decideDelivery(deps(), { taskId: ID, decision: 'adjust', note: 'Falta o teste.' }, owner)
+    expect(db.task(ID)).toMatchObject({ state: 'doing', reviewNote: 'Falta o teste.' })
+  })
+
+  it('hand-in finds the task by reference when the agent holds several, and lists them when it does not say which', () => {
+    startWork(db, emit, db.agent('a1')!, owner, { tarefa: '10000000' }, 'm1')
+    db.saveTask({ id: '40000000-0000-4000-8000-000000000004', owner, title: 'Outra', position: 4, createdAt: 1, agentId: 'a1', state: 'doing', workMessageId: 'm9', startedBy: 'a1', startedAt: Date.now() })
+    expect(resolveHandIn(db, owner, db.agent('a1')!, {}, undefined).error).toContain('[40000000]')
+    expect(resolveHandIn(db, owner, db.agent('a1')!, { tarefa: '40000000' }, undefined).task?.title).toBe('Outra')
+  })
+
+  it('andamento saves where it stopped; waiting on someone means it is not quiet', () => {
+    const now = Date.now()
+    startWork(db, emit, db.agent('a1')!, owner, { tarefa: '10000000' }, 'm1', now - 2 * QUIET_WORK_MS)
+    // two days with no news: it is quiet, and a new start is refused
+    db.saveTask({ id: '50000000-0000-4000-8000-000000000005', owner, title: 'Nova', position: 5, createdAt: 1, agentId: 'a1' })
+    expect(startWork(db, emit, db.agent('a1')!, owner, { tarefa: '50000000' }, 'm2', now).reply).toContain('entregue "Minha"')
+    expect(boardLine(db, owner, db.agent('a1')!, 'Ana', now)).toContain('sem notícia')
+    expect(boardReport(db, owner, db.agent('a1')!, db.agents(), {}, now).reply).toContain('SEM NOTÍCIA')
+    const r = reportProgress(db, emit, db.agent('a1')!, owner, { tarefa: '10000000', onde_parou: 'Mandei o rascunho.', esperando: 'a Bia revisar' }, now)
+    expect(r.error).toBeFalsy()
+    expect(db.task(ID)?.progress).toMatchObject({ text: 'Mandei o rascunho.', waitingOn: 'a Bia revisar', at: now })
+    expect(startWork(db, emit, db.agent('a1')!, owner, { tarefa: '50000000' }, 'm2', now).error).toBeFalsy()
+    expect(reportProgress(db, emit, db.agent('a2')!, owner, { tarefa: '10000000', onde_parou: 'x' }, now).error).toBe(true) // not its task
+  })
+
+  it('the person puts it back in A fazer; an epic task is not returned this way', () => {
+    startWork(db, emit, db.agent('a1')!, owner, { tarefa: '10000000' }, 'm1')
+    returnWork(db, emit, ID, owner)
+    const back = db.task(ID)!
+    expect(back.state ?? 'todo').toBe('todo')
+    expect(back.workMessageId).toBeUndefined()
+    expect(back.startedBy).toBeUndefined()
+    expect(() => returnWork(db, emit, ID, owner)).toThrow()
+  })
+
+  it('the person counting the work as delivered uses the agent’s reply that opened it (the root itself)', () => {
+    db.createConversation({ id: 'd1', kind: 'dm', name: 'a1', members: ['a1'] })
+    db.saveMessage({ id: 'm1', conversationId: 'd1', author: { kind: 'agent', id: 'a1' }, text: 'Feito, está no PR 7.', at: Date.now(), run: { status: 'done', steps: [], depth: 1 } })
+    startWork(db, emit, db.agent('a1')!, owner, { tarefa: '10000000' }, 'm1')
+    deliverTask(deps(), ID, owner)
+    expect(db.task(ID)).toMatchObject({ state: 'review', reviewStage: 'person' })
+    expect(db.task(ID)?.delivery?.text).toContain('PR 7')
+  })
+
+  it('hand-in and andamento only count the agent’s own started tasks; an epic task is neither handed in nor annotated from outside its thread', () => {
+    const EPIC = '60000000-0000-4000-8000-000000000006'
+    db.saveTask({ id: EPIC, owner, title: 'Do épico', position: 6, createdAt: 1, agentId: 'a1', epicId: 'e1', state: 'doing', workMessageId: 'm9', startedAt: Date.now() })
+    expect(resolveHandIn(db, owner, db.agent('a1')!, {}, undefined).error).toBeTruthy()
+    expect(resolveHandIn(db, owner, db.agent('a1')!, { tarefa: '60000000' }, undefined).error).toBeTruthy()
+    expect(reportProgress(db, emit, db.agent('a1')!, owner, { tarefa: '60000000', onde_parou: 'x' }).error).toBe(true)
+  })
+
+  it('editing a started task keeps who started it and its progress', () => {
+    startWork(db, emit, db.agent('a1')!, owner, { tarefa: '10000000' }, 'm1')
+    reportProgress(db, emit, db.agent('a1')!, owner, { tarefa: '10000000', onde_parou: 'Rascunho pronto.' })
+    expect(carriedWork(db.task(ID), 'doing')).toMatchObject({ startedBy: 'a1', progress: { text: 'Rascunho pronto.' } })
+  })
+
+  it('sent back for changes, a started task is not quiet at once', () => {
+    startWork(db, emit, db.agent('a1')!, owner, { tarefa: '10000000' }, 'm1', Date.now() - 2 * QUIET_WORK_MS)
+    db.saveTask({ ...db.task(ID)!, state: 'review', reviewStage: 'person', delivery: { text: 'Pronto.', artifactIds: [], at: Date.now() } })
+    decideDelivery(deps(), { taskId: ID, decision: 'adjust', note: 'Falta o teste.\nE a revisão.' }, owner)
+    const back = db.task(ID)!
+    expect(back.progress?.text).toBe('Voltou com pedido de ajuste: Falta o teste.')
+    expect(quietFor(back, Date.now() + 60 * 60 * 1000)).toBeUndefined()
+  })
+
+  it('returnWork refuses an epic task, even one in doing with its agent', () => {
+    const EPIC = '70000000-0000-4000-8000-000000000007'
+    db.saveTask({ id: EPIC, owner, title: 'Do épico', position: 7, createdAt: 1, agentId: 'a1', epicId: 'e1', state: 'doing', workMessageId: 'm9', startedAt: Date.now() })
+    expect(() => returnWork(db, emit, EPIC, owner)).toThrow()
   })
 })
 
@@ -277,13 +373,13 @@ describe('which turns get the board tools', () => {
     await runner.send('d1', 'comece')
     await runner.idle()
     expect(results[0]!.isError).toBe(true)
-    expect(db.tasks(db.ownerId())).toHaveLength(1)
+    expect(db.task('90000000-0000-4000-8000-000000000009')?.state).toBeUndefined()
     db.saveAgent({ ...db.agent('a1')!, pullsTasks: true })
     todo.push({ name: 'comecar_tarefa', args: { tarefa: '90000000' } })
     await runner.send('d1', 'comece')
     await runner.idle()
     expect(results[1]!.isError).toBeFalsy()
-    expect(db.tasks(db.ownerId())).toHaveLength(0)
+    expect(db.task('90000000-0000-4000-8000-000000000009')).toMatchObject({ state: 'doing', startedBy: 'a1' })
   })
 
   it('in a channel another person reads, the board stays out of the reply', async () => {

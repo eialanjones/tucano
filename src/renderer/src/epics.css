@@ -311,3 +311,16 @@
 .bt-item.is-kept { cursor: default; }
 .bt-item:has(input:disabled) { cursor: default; }
 .bt-item.is-kept .bt-text > b { text-decoration: line-through; color: var(--text-3); }
+
+/* work an agent has on a task (components/epics/WorkStatus.tsx) */
+.wk { display: grid; gap: 6px; margin-top: 10px; min-width: 0; }
+.wk-top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 12.5px; color: var(--text-2); }
+.wk-top b { color: var(--text); font-weight: 600; }
+.wk-top.wk-muted { color: var(--text-3); font-size: 12px; }
+.wk-tag { padding: 1px 8px; border-radius: 20px; background: var(--bd-bg2); color: var(--text-3); font-size: 11.5px; font-weight: 550; }
+.wk-word { font-size: 12.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-chip { justify-self: start; max-width: 100%; padding: 2px 9px; border-radius: 20px; background: var(--bd-bg2); color: var(--text-2); font-size: 11.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-quiet { justify-self: start; padding: 3px 9px; border-radius: 10px; background: var(--warn-soft); color: var(--bd-warn-ink); font-size: 12px; font-weight: 550; }
+.wk-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
+.wk-sure { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
+.bd-side .wk .wk-word { white-space: normal; }

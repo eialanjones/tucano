@@ -54,6 +54,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   addReading: { goalId: 's', value: 'n', note: 's?', guardValue: 'n?' },
   decideDelivery: { taskId: 's', decision: '[accepted,adjust]', note: 's?' },
   deliverTask: { taskId: 's' },
+  returnTask: { taskId: 's' },
   askDelivery: { taskId: 's' },
   ensureTuca: { modelId: 's?', fresh: 'b?' },
   createFromDraft: { messageId: 's' },

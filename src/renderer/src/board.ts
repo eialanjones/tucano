@@ -423,6 +423,6 @@ export function taskKind(t: Task): TaskKind {
   if (t.state === 'done') return 'done'
   if (t.state === 'review') return 'review'
   if (t.routineId) return 'repeated'
-  if (t.state === 'doing') return t.epicId && t.workMessageId ? 'working' : 'own'
+  if (t.state === 'doing') return t.workMessageId ? 'working' : 'own'
   return 'todo'
 }
