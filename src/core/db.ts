@@ -861,6 +861,8 @@ const COLUMNS: [string, string, string][] = [
   // Work an agent started by itself (Task.startedBy) and what it last said about it (Task.progress, JSON).
   ['tasks', 'started_by', 'TEXT'],
   ['tasks', 'progress', 'TEXT'],
+  // When the person last asked the agent to hand the task in (Task.askedAt).
+  ['tasks', 'asked_at', 'INTEGER'],
   // What became of an approved call: 'done', 'error' or 'not_run' (src/shared/types.ts).
   ['approvals', 'result', 'TEXT'],
   // What the agent checked before asking, and where it got that from (JSON), shown on the approval (src/core/result-card.ts).
@@ -3179,7 +3181,8 @@ export class Db {
       ...(r['accepted_by'] ? { acceptedBy: str(r['accepted_by']) } : {}),
       ...(r['accepted_from'] ? { acceptedFrom: str(r['accepted_from']) } : {}),
       ...(r['started_by'] ? { startedBy: str(r['started_by']) } : {}),
-      ...(progress ? { progress } : {})
+      ...(progress ? { progress } : {}),
+      ...(r['asked_at'] ? { askedAt: Number(r['asked_at']) } : {})
     }
   }
 
@@ -3192,16 +3195,16 @@ export class Db {
     this.db
       .prepare(
         `INSERT INTO tasks (id, owner, title, notes, agent_id, conversation_id, due_at, position, created_at, state, done_at, result, suggested_by, from_routine, routine_id, created_by,
-           epic_id, work_message_id, started_at, blocked_by, reviewer_agent_id, person_ok, review_stage, delivery, review_round, review_note, accepted_at, accepted_by, accepted_from, started_by, progress)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           epic_id, work_message_id, started_at, blocked_by, reviewer_agent_id, person_ok, review_stage, delivery, review_round, review_note, accepted_at, accepted_by, accepted_from, started_by, progress, asked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET title = excluded.title, notes = excluded.notes, agent_id = excluded.agent_id, conversation_id = excluded.conversation_id, due_at = excluded.due_at, position = excluded.position,
            state = excluded.state, done_at = excluded.done_at, result = excluded.result, suggested_by = excluded.suggested_by, from_routine = excluded.from_routine, routine_id = excluded.routine_id, created_by = excluded.created_by,
            epic_id = excluded.epic_id, work_message_id = excluded.work_message_id, started_at = excluded.started_at, blocked_by = excluded.blocked_by, reviewer_agent_id = excluded.reviewer_agent_id, person_ok = excluded.person_ok,
-           review_stage = excluded.review_stage, delivery = excluded.delivery, review_round = excluded.review_round, review_note = excluded.review_note, accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by, accepted_from = excluded.accepted_from, started_by = excluded.started_by, progress = excluded.progress`
+           review_stage = excluded.review_stage, delivery = excluded.delivery, review_round = excluded.review_round, review_note = excluded.review_note, accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by, accepted_from = excluded.accepted_from, started_by = excluded.started_by, progress = excluded.progress, asked_at = excluded.asked_at`
       )
       .run(
         t.id, t.owner, t.title, t.notes ?? null, t.agentId ?? null, t.conversationId ?? null, t.dueAt ?? null, t.position, t.createdAt, t.state ?? null, t.doneAt ?? null, t.result ?? null, t.suggestedBy ?? null, t.fromRoutine ?? null, t.routineId ?? null, t.createdBy ?? null,
-        t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null, t.acceptedFrom ?? null, t.startedBy ?? null, t.progress ? JSON.stringify(t.progress) : null
+        t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null, t.acceptedFrom ?? null, t.startedBy ?? null, t.progress ? JSON.stringify(t.progress) : null, t.askedAt ?? null
       )
   }
 

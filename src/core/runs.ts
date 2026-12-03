@@ -2208,7 +2208,7 @@ export class Runner {
     const pulls = seesBoard && agent.pullsTasks === true && isTeam(agent)
     // Work it started itself still open on that board: it keeps the tools to hand it in or give news, even if pulling was turned off since.
     // A pull happens mid-run, so the tools are offered up front when pulling is on.
-    const keepsWork = seesBoard && !!board && (pulls || db.tasks(boardOwner!.id).some((t) => t.startedBy === agent.id && t.state === 'doing'))
+    const keepsWork = seesBoard && !!board && (pulls || db.tasks(boardOwner!.id).some((t) => t.agentId === agent.id && !!t.startedBy && t.state === 'doing'))
     const docs = this.deps.gateway && this.deps.docs && this.deps.docs.foldersFor(agent, docsRequester, 'read').length > 0 ? this.deps.docs : undefined
     // Whose own accounts (a connector each person connects for themselves) this reply may use: the person it is
     // for, in a conversation only they read, which is their DM (a routine of their own there counts). In a channel,

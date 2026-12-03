@@ -3,7 +3,7 @@
 // it along. Used on the Fazendo card, on the agent's live card and in the task's side panel.
 import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
-import { quietFor } from '../../../../shared/board-work'
+import { askPending, quietFor } from '../../../../shared/board-work'
 import type { Task } from '../../../../shared/types'
 import { call } from '../../rpc'
 import { navigate, openThread, toast, useStore, type Agent } from '../../store'
@@ -64,7 +64,12 @@ export function WorkActions({ t, agents, epic }: { t: Task; agents: Map<string, 
   const [busy, setBusy] = useState(false)
   const [sure, setSure] = useState(false)
   const openWork = useOpenWork(t)
+  const messages = useStore((s) => s.messages)
   const name = (t.agentId ? agents.get(t.agentId)?.name : undefined) ?? L('O agente', 'The agent')
+  // The ask already sent and not answered yet: the line says so, and there's nothing to click twice.
+  const now = Date.now()
+  const answeredAt = t.askedAt !== undefined && t.workMessageId ? Object.values(messages).flat().filter((m) => m.author.kind === 'agent' && m.author.id === t.agentId && m.at > t.askedAt! && m.run?.status !== 'working' && (m.run?.replyTo === t.workMessageId || m.threadId === t.workMessageId)).at(-1)?.at : undefined
+  const asking = askPending(t, now, answeredAt)
   const run = async (job: () => Promise<unknown>, done: string, failed: string): Promise<void> => {
     setBusy(true)
     const r = await act(job, failed)
@@ -74,7 +79,11 @@ export function WorkActions({ t, agents, epic }: { t: Task; agents: Map<string, 
   }
   return (
     <div className="wk-acts">
-      <button className="bd-btn ink" disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L(`${name} foi avisado e vai entregar.`, `${name} was told and will hand it in.`), L('Não consegui pedir a entrega. Tente de novo.', "I couldn't ask for the delivery. Try again."))}>{L('Pedir a entrega', 'Ask for the delivery')}</button>
+      {asking ? (
+        <span className="wk-asked" role="status"><span className="bd-typing" aria-hidden="true"><i /><i /><i /></span>{L(`Você pediu a entrega ${ago(t.askedAt!, now)}. ${name} está entregando.`, `You asked for the delivery ${ago(t.askedAt!, now)}. ${name} is handing it in.`)}</span>
+      ) : (
+        <button className="bd-btn ink" disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L(`Pedido enviado. ${name} vai entregar.`, `Asked. ${name} will hand it in.`), L('Não consegui pedir a entrega. Tente de novo.', "I couldn't ask for the delivery. Try again."))}>{answeredAt !== undefined ? L('Pedir de novo', 'Ask again') : L('Pedir a entrega', 'Ask for the delivery')}</button>
+      )}
       <button className="bd-btn soft" disabled={busy} onClick={openWork}>{L('Ver a conversa', 'See the conversation')}</button>
       <button className="bd-btn soft" disabled={busy} title={L('Usa a última resposta do agente como a entrega', "Uses the agent's last reply as the delivery")} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('Entrega registrada. Agora é com você decidir.', 'Delivery recorded. It is up to you now.'), L('Não consegui registrar a entrega. Tente de novo.', "I couldn't record the delivery. Try again."))}>{L('Contar como entregue', 'Count as handed in')}</button>
       {!epic && (sure ? (

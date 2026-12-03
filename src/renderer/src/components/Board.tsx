@@ -24,7 +24,7 @@ import { AcceptedCard, EpicExtras, EpicTag, ReviewCard, UnfinishedCard, WorkExtr
 import { EpicHeader } from './epics/EpicHeader'
 import { EpicPanel } from './epics/EpicPanel'
 import { EpicsPage } from './epics/EpicsPage'
-import { blockerOf, doneTime, epicBoard, justStarted, notesOf } from './epics/epics'
+import { askState, blockerOf, doneTime, epicBoard, justStarted, notesOf } from './epics/epics'
 
 type Col = 'todo' | 'doing' | 'you' | 'done'
 type Group = 'none' | 'agent' | 'sector'
@@ -556,7 +556,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     const epicOf = t.epicId ? epicsById.get(t.epicId) : undefined
     const tag = epicOf && !epic ? <EpicTag epic={epicOf} /> : undefined
     if (kind === 'review') return <ReviewCard key={t.id} {...card} agents={agents} tag={tag} onDecide={() => openDelivery(t.id)} />
-    if (kind === 'working') return <UnfinishedCard key={t.id} {...card} agents={agents} tag={tag} now={now} starting={!eb.cardOf.has(t.id) && justStarted(t, now, !!t.workMessageId && messageIds.has(t.workMessageId))} />
+    if (kind === 'working') return <UnfinishedCard key={t.id} {...card} agents={agents} tag={tag} now={now} starting={!eb.cardOf.has(t.id) && justStarted(t, now, !!t.workMessageId && messageIds.has(t.workMessageId))} ask={askState(t, eb.cardOf.has(t.id) ? byId.get(eb.cardOf.get(t.id)!) : undefined, now)} />
     if (kind === 'done' && t.acceptedAt !== undefined) return <AcceptedCard key={t.id} {...card} agents={agents} you={you} tag={tag} />
     const blocker = kind === 'todo' ? blockerOf(t, allTasks) : undefined
     if (kind === 'own') return <OwnCard key={t.id} {...card} onDown={(e) => onTaskDown(e, t)} save={save} />
