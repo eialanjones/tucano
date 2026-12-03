@@ -27,7 +27,9 @@ Todo agente do time vê, a cada resposta, quantas tarefas há em cada coluna e q
 
 Quando um agente acha tarefas já feitas, repetidas, que perderam o sentido ou com o agente errado, ele deixa um card **Arrumar o Quadro**, com o motivo e a prova de cada uma. No caso do agente errado, a tarefa fica e passa para quem ele indicou. Desmarque o que deve ficar como está e use **Aplicar**; dá pra desfazer depois. O agente nunca fecha nem apaga uma tarefa sozinho.
 
-Com **Começa as próprias tarefas do Quadro** ligado (na página do agente), ele pega sozinho uma tarefa dele em **A fazer**, uma de cada vez.
+Com **Começa as próprias tarefas do Quadro** ligado (na página do agente), ele pega sozinho uma tarefa dele em **A fazer**, uma de cada vez. A tarefa **continua em Fazendo**, com quem começou, há quanto tempo e o que ele disse sobre ela (inclusive se está esperando alguém). Se ficar mais de um dia sem notícia, aparece **sem notícia** e o agente não começa outra antes de entregar ou dizer onde parou.
+
+Quando termina, o agente **entrega** com a prova (um PR, um link) e a tarefa vai pra **Precisa de você**: só você manda pra **Feito**, ou pede ajuste. Se não quiser que ela continue com o agente, **devolva pra A fazer**.
 
 ## Repetir até ficar pronto
 Numa tarefa que já tem agente, use **Repetir até ficar pronto**: escolha **Todo dia** ou **Seg a sex**, a hora, e **Ligar rotina**. O agente trabalha nela nesse horário e a tarefa fica em **Fazendo**, mostrando como foi a última vez e quando roda de novo. Quando o agente termina, ou você usa **Concluir**, a tarefa vai pra **Feito** e a rotina some. **Parar de repetir** devolve a tarefa pra **A fazer**.

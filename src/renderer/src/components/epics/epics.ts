@@ -38,25 +38,54 @@ export const doneTime = (t: Task): number => t.acceptedAt ?? t.doneAt ?? 0
 // isn't drawn twice. Any other time the task stands for it (in review, accepted, or the card came to rest
 // without a delivery) and the card is left out; a card that waits on the person is never hidden.
 export interface EpicBoard {
-  live: Set<string> // tasks whose agent card is on the board
+  live: Set<string> // tasks whose agent card is on the board (one task per card, card not hidden)
   hidden: Set<string> // agent cards the task stands for
+  cardOf: Map<string, string> // task id → the card that holds its work message (live or not)
+}
+// The card that holds a work message. A task the agent started by itself points at the agent's own reply, and
+// that reply can sit on a card keyed by the message it answers (a routine's ask, a person's question), not by
+// itself: so look in the cards' replies first and fall back to the message's own key.
+export function workCardId(workMessageId: string, cards: ReadonlyMap<string, BoardCard>, byReply: ReadonlyMap<string, string>): string | undefined {
+  const own = `m:${workMessageId}`
+  return cards.has(own) ? own : byReply.get(workMessageId)
+}
+export function repliesIndex(cards: Iterable<BoardCard>): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const c of cards) for (const r of c.replies) out.set(r.id, c.id)
+  return out
 }
 export function epicBoard(tasks: Task[], cards: ReadonlyMap<string, BoardCard>): EpicBoard {
   const live = new Set<string>()
   const hidden = new Set<string>()
+  const cardOf = new Map<string, string>()
+  const claims = new Map<string, number>() // card id → how many tasks point at it
+  const byReply = repliesIndex(cards.values())
+  const found: { t: Task; id: string; card: BoardCard }[] = []
   for (const t of tasks) {
     if (!t.workMessageId) continue
-    const id = `m:${t.workMessageId}`
-    const card = cards.get(id)
-    if (!card) continue
+    const id = workCardId(t.workMessageId, cards, byReply)
+    const card = id ? cards.get(id) : undefined
+    if (!id || !card) continue
+    cardOf.set(t.id, id)
+    claims.set(id, (claims.get(id) ?? 0) + 1)
+    found.push({ t, id, card })
+  }
+  // A task still being worked on (in Fazendo, card not done) never hides its card.
+  const working = (t: Task, card: BoardCard): boolean => t.state === 'doing' && card.column !== 'done'
+  for (const { t, id, card } of found) {
+    if (working(t, card)) continue
     // Once the task is in review or accepted, its agent's card is only a duplicate, unless that card asks the
     // person for an approval or a question: then it stays, so nothing waiting on them is hidden.
     const settled = t.state === 'review' || t.state === 'done'
     const waitsOnMe = card.column === 'you' && (card.state === 'approval' || card.state === 'question')
-    if (t.state === 'doing' && card.column !== 'done') live.add(t.id)
-    else if (card.column !== 'you' || (settled && !waitsOnMe)) hidden.add(id)
+    if (card.column !== 'you' || (settled && !waitsOnMe)) hidden.add(id)
   }
-  return { live, hidden }
+  // The card stands for the task only when no other task shares it and nothing hides it; otherwise the task
+  // keeps its own card in Fazendo, so no task vanishes behind another one's card.
+  for (const { t, id, card } of found) {
+    if (working(t, card) && claims.get(id) === 1 && !hidden.has(id)) live.add(t.id)
+  }
+  return { live, hidden, cardOf }
 }
 
 // The work was handed to the agent a moment ago and its card isn't there yet, or its message isn't in this

@@ -342,6 +342,8 @@ export function carriedWork(prev: Task | undefined, state: TaskState | undefined
   return {
     ...(prev.workMessageId ? { workMessageId: prev.workMessageId } : {}),
     ...(prev.startedAt ? { startedAt: prev.startedAt } : {}),
+    ...(prev.startedBy ? { startedBy: prev.startedBy } : {}),
+    ...(prev.progress ? { progress: prev.progress } : {}),
     ...(prev.delivery ? { delivery: prev.delivery } : {}),
     ...(prev.reviewRound ? { reviewRound: prev.reviewRound } : {}),
     ...(prev.reviewNote ? { reviewNote: prev.reviewNote } : {}),

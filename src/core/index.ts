@@ -111,6 +111,7 @@ import { findLocalSkills } from './local-skills'
 import { Routines } from './routines'
 import { cleanSchedule, cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, taskBody, taskState, topPosition } from './task-tools'
 import { addReading, beginEpicWork, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
+import { returnWork } from './board-work'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, type DeliveryDeps } from './delivery'
 import { applyGoalProposal, checkGoalUndo, undoGoalProposal } from './goal-proposals'
 import { applyBoardProposal, checkBoardUndo, undoBoardProposal } from './board-sight'
@@ -3335,6 +3336,8 @@ const api: Handlers = {
   addReading: (p, ctx) => addReading(deliveryDeps, p, ctx.person.id, ctx.person.id),
   decideDelivery: (p, ctx) => decideDelivery(deliveryDeps, p, ctx.person.id),
   deliverTask: ({ taskId }, ctx) => deliverTask(deliveryDeps, taskId, ctx.person.id),
+  // Work an agent started by itself goes back to "A fazer", as if nobody had started it (never an epic's task: it keeps its delivery).
+  returnTask: ({ taskId }, ctx) => returnWork(db, emit, taskId, ctx.person.id),
   askDelivery: ({ taskId }, ctx) => askDelivery(deliveryDeps, taskId, ctx.person.id),
 
   saveSkill: ({ skill }, ctx) => {

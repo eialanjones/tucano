@@ -32,6 +32,7 @@ import {
   type Conversation,
   type Delegation,
   type Task,
+  type WorkProgress,
   type TaskState,
   type Effort,
   type Invite,
@@ -879,6 +880,9 @@ const COLUMNS: [string, string, string][] = [
   ['tasks', 'accepted_by', 'TEXT'],
   // The agent whose suggestion an accepted task was (Task.acceptedFrom).
   ['tasks', 'accepted_from', 'TEXT'],
+  // Work an agent started by itself (Task.startedBy) and what it last said about it (Task.progress, JSON).
+  ['tasks', 'started_by', 'TEXT'],
+  ['tasks', 'progress', 'TEXT'],
   // What became of an approved call: 'done', 'error' or 'not_run' (src/shared/types.ts).
   ['approvals', 'result', 'TEXT'],
   // What the agent checked before asking, and where it got that from (JSON), shown on the approval (src/core/result-card.ts).
@@ -925,6 +929,15 @@ function parseCall(v: unknown): Message['call'] {
   try {
     const c = JSON.parse(v) as Message['call']
     return c && typeof c === 'object' && typeof c.id === 'string' && typeof c.state === 'string' ? c : undefined
+  } catch { return undefined }
+}
+
+// The task's progress as the agent last wrote it; a bad row leaves it out rather than breaking the task list.
+function parseProgress(v: unknown): WorkProgress | undefined {
+  if (typeof v !== 'string') return undefined
+  try {
+    const p = JSON.parse(v) as WorkProgress
+    return p && typeof p === 'object' && typeof p.text === 'string' && typeof p.at === 'number' ? p : undefined
   } catch { return undefined }
 }
 
@@ -3203,6 +3216,7 @@ export class Db {
   }
 
   private toTask(r: Row): Task {
+    const progress = parseProgress(r['progress'])
     return {
       id: str(r['id']),
       owner: str(r['owner']),
@@ -3232,7 +3246,9 @@ export class Db {
       ...(r['review_note'] ? { reviewNote: str(r['review_note']) } : {}),
       ...(r['accepted_at'] ? { acceptedAt: Number(r['accepted_at']) } : {}),
       ...(r['accepted_by'] ? { acceptedBy: str(r['accepted_by']) } : {}),
-      ...(r['accepted_from'] ? { acceptedFrom: str(r['accepted_from']) } : {})
+      ...(r['accepted_from'] ? { acceptedFrom: str(r['accepted_from']) } : {}),
+      ...(r['started_by'] ? { startedBy: str(r['started_by']) } : {}),
+      ...(progress ? { progress } : {})
     }
   }
 
@@ -3245,16 +3261,16 @@ export class Db {
     this.db
       .prepare(
         `INSERT INTO tasks (id, owner, title, notes, agent_id, conversation_id, due_at, position, created_at, state, done_at, result, suggested_by, from_routine, routine_id, created_by,
-           epic_id, work_message_id, started_at, blocked_by, reviewer_agent_id, person_ok, review_stage, delivery, review_round, review_note, accepted_at, accepted_by, accepted_from)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           epic_id, work_message_id, started_at, blocked_by, reviewer_agent_id, person_ok, review_stage, delivery, review_round, review_note, accepted_at, accepted_by, accepted_from, started_by, progress)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET title = excluded.title, notes = excluded.notes, agent_id = excluded.agent_id, conversation_id = excluded.conversation_id, due_at = excluded.due_at, position = excluded.position,
            state = excluded.state, done_at = excluded.done_at, result = excluded.result, suggested_by = excluded.suggested_by, from_routine = excluded.from_routine, routine_id = excluded.routine_id, created_by = excluded.created_by,
            epic_id = excluded.epic_id, work_message_id = excluded.work_message_id, started_at = excluded.started_at, blocked_by = excluded.blocked_by, reviewer_agent_id = excluded.reviewer_agent_id, person_ok = excluded.person_ok,
-           review_stage = excluded.review_stage, delivery = excluded.delivery, review_round = excluded.review_round, review_note = excluded.review_note, accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by, accepted_from = excluded.accepted_from`
+           review_stage = excluded.review_stage, delivery = excluded.delivery, review_round = excluded.review_round, review_note = excluded.review_note, accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by, accepted_from = excluded.accepted_from, started_by = excluded.started_by, progress = excluded.progress`
       )
       .run(
         t.id, t.owner, t.title, t.notes ?? null, t.agentId ?? null, t.conversationId ?? null, t.dueAt ?? null, t.position, t.createdAt, t.state ?? null, t.doneAt ?? null, t.result ?? null, t.suggestedBy ?? null, t.fromRoutine ?? null, t.routineId ?? null, t.createdBy ?? null,
-        t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null, t.acceptedFrom ?? null
+        t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null, t.acceptedFrom ?? null, t.startedBy ?? null, t.progress ? JSON.stringify(t.progress) : null
       )
   }
 
