@@ -789,7 +789,7 @@ export const MIGRATIONS = [
   INSERT OR IGNORE INTO reply_inbox (person_id, message_id, conversation_id, agent_id, at, routine, read_at)
     SELECT u.person_id, m.id, m.conversation_id, m.author_id, m.at, CASE WHEN json_valid(m.run) AND json_extract(m.run, '$.routineAsk') IS NOT NULL THEN 1 ELSE 0 END, NULL
     FROM unread u JOIN messages m ON m.id = u.message_id
-    WHERE u.phase = 'done' AND m.author_kind = 'agent';
+    WHERE m.author_kind = 'agent' AND json_valid(m.run) AND json_extract(m.run, '$.status') = 'done';
   `
 ]
 
