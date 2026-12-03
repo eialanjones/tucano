@@ -10,7 +10,7 @@ import { navigate, toast, type Agent } from '../../store'
 import { Check, Face } from '../BoardTasks'
 import { ago } from '../ui'
 import { act } from './epics'
-import { WorkStatus } from './WorkStatus'
+import { useOpenWork, WorkStatus } from './WorkStatus'
 
 interface CardProps {
   t: Task
@@ -88,41 +88,53 @@ export function ReviewCard({ t, focus, onOpen, agents, tag, onDecide }: CardProp
   )
 }
 
-// Started, but the agent's own card isn't on the board: it was only just handed over, or it came to rest
-// without handing anything in (then the person says what to do about it).
-export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now }: CardProps & { starting: boolean; now: number }): ReactNode {
+// Started, but the agent's own card isn't on the board: it was only just handed over, the person just asked for the
+// delivery (`ask.asking`: the card glows and the ask can't be sent twice), the agent answered that ask without handing
+// in (`ask.answer`), or it came to rest without handing anything in. Every one of these is this same card: asking
+// never opens another.
+export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, ask }: CardProps & { starting: boolean; now: number; ask: { asking: boolean; answer?: string } }): ReactNode {
   const [busy, setBusy] = useState(false)
+  const openWork = useOpenWork(t)
   const a = t.agentId ? agents.get(t.agentId) : undefined
   const name = a?.name ?? L('O agente', 'The agent')
+  // Started by one agent and passed to another: the ask goes to the one who holds it now.
+  const first = t.startedBy && t.agentId && t.startedBy !== t.agentId ? agents.get(t.startedBy) : undefined
+  const asking = !starting && ask.asking
+  const answer = !starting && !asking ? ask.answer : undefined
   const run = async (job: () => Promise<unknown>, done: string, failed: string): Promise<void> => {
     setBusy(true)
     const r = await act(job, failed)
     setBusy(false)
     if (r) toast(done)
   }
+  const askBtn = (cls: string, label: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L(`Pedido enviado. ${name} vai entregar.`, `Asked. ${name} will hand it in.`), L('Não consegui pedir a entrega.', "I couldn't ask for the delivery."))}>{label}</button>
+  const countBtn = (cls: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('Entrega registrada.', 'Delivery recorded.'), L('Não consegui registrar a entrega.', "I couldn't record the delivery."))}>{L('Contar como entregue', 'Count as handed in')}</button>
+  const label = starting ? L(`${t.title}, começando`, `${t.title}, starting`) : asking ? L(`${t.title}, entrega pedida`, `${t.title}, delivery asked`) : L(`${t.title}, terminou sem entregar`, `${t.title}, finished without handing in`)
   return (
-    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card ${starting ? 'live' : ''} ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={starting ? L(`${t.title}, começando`, `${t.title}, starting`) : L(`${t.title}, terminou sem entregar`, `${t.title}, finished without handing in`)}>
-      <div className="bd-c-top"><Face agent={a} busy={starting} /><span className="nm">{name}</span>{starting && <span className="time"><span className="bd-typing" aria-hidden="true"><i /><i /><i /></span></span>}</div>
+    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card ${starting || asking ? 'live' : ''} ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={label}>
+      <div className="bd-c-top"><Face agent={a} busy={starting || asking} /><span className="nm">{name}</span>{(starting || asking) && <span className="time"><span className="bd-typing" aria-hidden="true"><i /><i /><i /></span></span>}</div>
       <div className="bd-c-title">{t.title}</div>
       {tag}
-      {!starting && t.startedBy && <WorkStatus t={t} agents={agents} now={now} withAgent={false} onCard showQuiet={false} />}
+      {first && !starting && <div className="ep-hand"><Face agent={first} size={16} /><span>{L(`${first.name} começou, agora está com ${name}`, `${first.name} started it, now ${name} has it`)}</span></div>}
+      {!starting && !asking && !answer && t.startedBy && <WorkStatus t={t} agents={agents} now={now} withAgent={false} onCard showQuiet={false} />}
       {starting ? (
         <div className="ep-rv">{L('Começando…', 'Starting…')}</div>
+      ) : asking ? (
+        <>
+          <div className="ep-rv" role="status">{L(`Você pediu a entrega ${ago(t.askedAt!, now)}. ${name} está entregando.`, `You asked for the delivery ${ago(t.askedAt!, now)}. ${name} is handing it in.`)}</div>
+          <div className="bd-acts" onClick={stop}><button className="bd-btn soft sm" onClick={openWork}>{L('Ver a conversa', 'See the conversation')}</button></div>
+        </>
+      ) : answer ? (
+        <>
+          <div className="ep-rv warm">{L('Respondeu, mas não entregou', 'Answered, but did not hand it in')}</div>
+          <div className="ep-said" title={answer}>{answer}</div>
+          <div className="bd-acts" onClick={stop}>{countBtn('ink')}{askBtn('soft', L('Pedir de novo', 'Ask again'))}</div>
+        </>
       ) : (
         <>
           {!t.progress?.waitingOn && <div className="ep-rv warm">{L('Terminou sem entregar', 'Finished without handing in')}</div>}
           <div className="bd-acts" onClick={stop}>
-            {t.startedBy ? (
-              <>
-                <button className="bd-btn ink sm" disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L(`${name} foi avisado e vai entregar.`, `${name} was told and will hand it in.`), L('Não consegui pedir a entrega.', "I couldn't ask for the delivery."))}>{L('Pedir a entrega', 'Ask for the delivery')}</button>
-                <button className="bd-btn soft sm" disabled={busy} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('Entrega registrada.', 'Delivery recorded.'), L('Não consegui registrar a entrega.', "I couldn't record the delivery."))}>{L('Contar como entregue', 'Count as handed in')}</button>
-              </>
-            ) : (
-              <>
-                <button className="bd-btn ink sm" disabled={busy} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('Entrega registrada.', 'Delivery recorded.'), L('Não consegui registrar a entrega.', "I couldn't record the delivery."))}>{L('Contar como entregue', 'Count as handed in')}</button>
-                <button className="bd-btn soft sm" disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L(`${name} foi avisado e vai entregar.`, `${name} was told and will hand it in.`), L('Não consegui pedir a entrega.', "I couldn't ask for the delivery."))}>{L('Pedir a entrega', 'Ask for the delivery')}</button>
-              </>
-            )}
+            {t.startedBy ? <>{askBtn('ink', L('Pedir a entrega', 'Ask for the delivery'))}{countBtn('soft')}</> : <>{countBtn('ink')}{askBtn('soft', L('Pedir a entrega', 'Ask for the delivery'))}</>}
           </div>
         </>
       )}

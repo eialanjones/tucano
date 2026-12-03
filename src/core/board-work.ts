@@ -36,8 +36,8 @@ export const ANDAMENTO_TAREFA: ToolDef = {
 
 export const BOARD_WORK_TOOL_NAMES = new Set([ANDAMENTO_TAREFA.name])
 
-// The tasks an agent started and still holds in "doing", on this board.
-export const startedBy = (tasks: Task[], agentId: string): Task[] => tasks.filter((t) => t.startedBy === agentId && t.state === 'doing' && !!t.workMessageId)
+// The started work an agent holds in "doing", on this board: started by itself, or passed to it after another started it.
+export const startedBy = (tasks: Task[], agentId: string): Task[] => tasks.filter((t) => t.agentId === agentId && !!t.startedBy && t.state === 'doing' && !!t.workMessageId)
 
 // `comecar_tarefa`: an agent its person allowed starts one of its own tasks. It stays on the board, in "doing", tied
 // to the message of this reply; the agent gets what to do, to work on in this reply.
@@ -73,7 +73,7 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   const tasks = db.tasks(ownerId)
   const t = findTask(tasks, args['tarefa'])
   if (!t) return { reply: notFound(tasks, args['tarefa']), error: true }
-  if (t.state !== 'doing' || t.agentId !== agent.id || t.startedBy !== agent.id || !t.workMessageId) return { reply: L(`"${t.title}" não é uma tarefa sua em andamento.`, `"${t.title}" is not a task of yours in progress.`), error: true }
+  if (t.state !== 'doing' || t.agentId !== agent.id || !t.startedBy || !t.workMessageId) return { reply: L(`"${t.title}" não é uma tarefa sua em andamento.`, `"${t.title}" is not a task of yours in progress.`), error: true }
   const text = cleanTaskText(args['onde_parou'], MAX_PROGRESS_TEXT).replace(/\s+/g, ' ')
   if (!text) return { reply: L('Falta dizer onde parou (onde_parou).', 'Say where it stopped (onde_parou).'), error: true }
   const waitingOn = cleanTaskText(args['esperando'], MAX_WAITING_ON).replace(/\s+/g, ' ')
@@ -86,7 +86,7 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
 // started tasks, by `tarefa`, or the only one it holds. Several and no `tarefa`: an error that lists them.
 export function resolveHandIn(db: Db, ownerId: string, agent: Agent, args: Record<string, unknown>, epicTask: Task | undefined): { task?: Task; error?: string } {
   if (epicTask) return { task: db.task(epicTask.id) ?? epicTask }
-  const mine = db.tasks(ownerId).filter((t) => t.state === 'doing' && t.agentId === agent.id && t.startedBy === agent.id && !!t.workMessageId)
+  const mine = startedBy(db.tasks(ownerId), agent.id)
   const typed = args['tarefa']
   if (typeof typed === 'string' && typed.trim()) {
     const t = findTask(mine, typed)
@@ -104,6 +104,6 @@ export function returnWork(db: Db, emit: (e: CoreEvent) => void, taskId: string,
   const t = db.task(taskId)
   if (t?.owner !== owner) throw new UserError(L('Essa tarefa não existe mais.', 'That task no longer exists.'))
   if ((t.state !== 'doing' && t.state !== 'review') || !t.workMessageId || t.epicId) throw new UserError(L('Essa tarefa não está em andamento com um agente.', 'This task is not in progress with an agent.'))
-  db.saveTask({ ...t, state: undefined, startedAt: undefined, workMessageId: undefined, startedBy: undefined, progress: undefined, delivery: undefined, reviewStage: undefined, reviewRound: undefined, reviewNote: undefined, personOk: undefined })
+  db.saveTask({ ...t, state: undefined, startedAt: undefined, workMessageId: undefined, startedBy: undefined, progress: undefined, delivery: undefined, reviewStage: undefined, reviewRound: undefined, reviewNote: undefined, personOk: undefined, askedAt: undefined })
   emit({ type: 'tasks', for: owner })
 }
