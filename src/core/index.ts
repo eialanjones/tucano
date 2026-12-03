@@ -1701,7 +1701,7 @@ const runner = new Runner({
   keepReply: (messageId, conversationId, personId) => {
     try {
       const who = notifyTo(conversationId, [personId])
-      if (who?.length) db.keepReply(messageId, who, true)
+      if (who?.length) db.keepReply(messageId, who, true, who.filter((p) => viewing.get(p) === conversationId))
     } catch (e) { console.error('[inbox]', e instanceof Error ? e.message : 'failed') }
   },
   // Approvals and questions reach the phone with their buttons, through toPhone; a finished reply stays on the Mac.
@@ -1710,7 +1710,8 @@ const runner = new Runner({
     const who = notifyTo(conversationId, to)
     // The reply is kept in each person's watch inbox (never for everyone when it wasn't meant for anyone in particular).
     if (kind === 'done' && meta?.replyId) {
-      try { db.keepReply(meta.replyId, who ?? to ?? [], false) } catch (e) { console.error('[inbox]', e instanceof Error ? e.message : 'failed') }
+      const targets = who ?? to ?? []
+      try { db.keepReply(meta.replyId, targets, false, conversationId ? targets.filter((p) => viewing.get(p) === conversationId) : []) } catch (e) { console.error('[inbox]', e instanceof Error ? e.message : 'failed') }
     }
     toMain({ type: 'notify', title, body, conversationId, threadId, kind, ...(who ? { to: who } : {}), sound: settings().sounds !== false })
     void push.send({ title, body, ...(conversationId ? { conversationId } : {}), ...(threadId ? { threadId } : {}), kind }, who)
@@ -4409,19 +4410,22 @@ const api: Handlers = {
   watchReplies: ({ before, agentId }, ctx) => inboxPage(db, people, ctx.person, { ...(before !== undefined ? { before } : {}), ...(agentId ? { agentId } : {}) }),
   // One reply read on the watch; when it was the last unread of its conversation, the app's unread clears too.
   watchReplyRead: ({ id }, ctx) => {
-    if (!readableMessage(db, people, ctx.person, id)) return { error: 'gone' as const }
     const conversationId = db.markReplyRead(ctx.person.id, id)
     if (!conversationId) return { error: 'gone' as const }
+    // Not readable any more: it is marked read above, but its conversation is left alone.
+    if (!readableMessage(db, people, ctx.person, id)) return { error: 'gone' as const }
     if (db.unreadRepliesIn(ctx.person.id, conversationId) === 0) {
       db.markRead(conversationId, ctx.person.id)
       emitConversations([conversationId])
     }
     return { ok: true as const }
   },
-  watchRepliesReadAll: (_, ctx) => {
-    const { conversations, count } = db.markAllRepliesRead(ctx.person.id)
-    for (const c of conversations) db.markRead(c, ctx.person.id)
-    if (conversations.length) emitConversations(conversations)
+  watchRepliesReadAll: ({ upTo }, ctx) => {
+    const { conversations, count } = db.markAllRepliesRead(ctx.person.id, upTo)
+    // Same rule as one reply: a conversation clears in the app only when nothing newer is left unread in it.
+    const cleared = conversations.filter((c) => db.unreadRepliesIn(ctx.person.id, c) === 0)
+    for (const c of cleared) db.markRead(c, ctx.person.id)
+    if (cleared.length) emitConversations(cleared)
     return { ok: true as const, count }
   },
   // The agent's name and the opening of a reply, to speak (the brief), in the agent's own voice if asked for and set.

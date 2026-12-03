@@ -1619,8 +1619,8 @@ export class Db {
   }
 
   // ---------- the watch's reply inbox (db-inbox.ts) ----------
-  keepReply(messageId: string, personIds: string[], routine: boolean): void {
-    keepReply(this.db, messageId, personIds, routine, Date.now())
+  keepReply(messageId: string, personIds: string[], routine: boolean, seen: string[] = []): void {
+    keepReply(this.db, messageId, personIds, routine, Date.now(), seen)
   }
   inboxRows(personId: string, o: { before?: number; agentId?: string; unread: boolean; limit: number }): InboxRow[] {
     return inboxRows(this.db, personId, { ...o, now: Date.now() })
@@ -1631,8 +1631,8 @@ export class Db {
   markReplyRead(personId: string, messageId: string): string | undefined {
     return markReplyRead(this.db, personId, messageId, Date.now())
   }
-  markAllRepliesRead(personId: string): { conversations: string[]; count: number } {
-    return markAllRepliesRead(this.db, personId, Date.now())
+  markAllRepliesRead(personId: string, upTo?: number): { conversations: string[]; count: number } {
+    return markAllRepliesRead(this.db, personId, Date.now(), upTo)
   }
   unreadRepliesIn(personId: string, conversationId: string): number {
     return unreadRepliesIn(this.db, personId, conversationId)

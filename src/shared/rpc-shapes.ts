@@ -295,7 +295,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   watchSpeechSample: { agentId: 's' },
   watchReplies: { before: 'n?', agentId: 's?' },
   watchReplyRead: { id: 's' },
-  watchRepliesReadAll: {},
+  watchRepliesReadAll: { upTo: 'n?' },
   watchSpeechBrief: { replyId: 's', own: 'b' },
   watchPush: { token: 's', env: '[production,sandbox]' },
   removeDevice: { id: 's' },
