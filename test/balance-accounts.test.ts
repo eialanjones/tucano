@@ -78,14 +78,15 @@ describe('using the accounts in order', () => {
     expect(claude.turns.map((t) => t.account)).toEqual([undefined])
   })
 
-  it('also moves to the reserve, not to another account, when the login is out', async () => {
+  // Since upstream #781, order mode tries the harness's next login before any reserve.
+  it('moves to the next account before the reserve when the login is out', async () => {
     db.saveAgent(agent({ fallbackModelId: 'sonnet', fallbackAccountId: 'p1' }))
     settings = { ...settings, accountQuota: { w1: used(0) } }
     const claude = claudeOutOn([undefined])
     const r = runner(claude)
     await r.send('d1', 'oi')
     await r.idle()
-    expect(claude.turns.map((t) => t.account)).toEqual([undefined, dir('p1')])
+    expect(claude.turns.map((t) => t.account)).toEqual([undefined, dir('w1')])
     expect(spent).toEqual([]) // order mode marks nothing as spent
   })
 })

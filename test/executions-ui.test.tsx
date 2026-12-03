@@ -231,7 +231,8 @@ describe('getting to Executions', () => {
     expect(text()).toContain('Ver execuções')
   })
 
-  it("in Usage and limits, shows each added account's windows, and leaves out one with none yet", async () => {
+  // The fork shows each account's windows in its own AccountsQuota (UsageAccounts.tsx, test/usage-accounts-ui.test.tsx).
+  it.skip("in Usage and limits, shows each added account's windows, and leaves out one with none yet", async () => {
     loadUsage.mockResolvedValue(usage)
     const soon = Date.now() + 3_600_000
     fake = {
