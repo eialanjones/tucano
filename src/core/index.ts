@@ -47,6 +47,7 @@ import { Push, pushUrl } from './push'
 import { Apns, type NotifyMeta } from './apns'
 import { watchGate, watchQuestionGate, watchState } from './watch'
 import { readableMessage, spokenParts, replyBlocks, watchPreview, watchReply } from './watch-reply'
+import { briefText, inboxPage } from './watch-inbox'
 import { watchSkillBody, watchSkillDecide, watchSkillUndo } from './watch-skill'
 import { watchUsage } from './watch-usage'
 import { Feedback, feedbackUrl } from './feedback'
@@ -1696,10 +1697,21 @@ const runner = new Runner({
   video,
   models: () => availableModels(settings(), allListed()),
   applyNow: (messageId, personId) => applyNow(messageId, personId),
+  // A routine's reply is kept in its requester's watch inbox without a push.
+  keepReply: (messageId, conversationId, personId) => {
+    try {
+      const who = notifyTo(conversationId, [personId])
+      if (who?.length) db.keepReply(messageId, who, true)
+    } catch (e) { console.error('[inbox]', e instanceof Error ? e.message : 'failed') }
+  },
   // Approvals and questions reach the phone with their buttons, through toPhone; a finished reply stays on the Mac.
   notify: (title, body, conversationId, kind, threadId, to, meta) => {
     if (!kind) return notifyAll(title, body, conversationId, undefined, { threadId, ...(to ? { to } : {}) })
     const who = notifyTo(conversationId, to)
+    // The reply is kept in each person's watch inbox (never for everyone when it wasn't meant for anyone in particular).
+    if (kind === 'done' && meta?.replyId) {
+      try { db.keepReply(meta.replyId, who ?? to ?? [], false) } catch (e) { console.error('[inbox]', e instanceof Error ? e.message : 'failed') }
+    }
     toMain({ type: 'notify', title, body, conversationId, threadId, kind, ...(who ? { to: who } : {}), sound: settings().sounds !== false })
     void push.send({ title, body, ...(conversationId ? { conversationId } : {}), ...(threadId ? { threadId } : {}), kind }, who)
     // The watch gets the reply itself (up to 500 chars), not the phone's short line.
@@ -4391,6 +4403,33 @@ const api: Handlers = {
     const text = m ? spokenParts(replyBlocks(m.text))[part] : undefined
     if (!m || text === undefined) return null
     const voiceId = own && m.author.kind === 'agent' ? calls?.voice(m.author.id)?.voiceId : undefined
+    return { text, ...(voiceId ? { voiceId } : {}) }
+  },
+  // The watch's reply inbox: unread first, then the last week's read ones (each row checked again for who may read it).
+  watchReplies: ({ before, agentId }, ctx) => inboxPage(db, people, ctx.person, { ...(before !== undefined ? { before } : {}), ...(agentId ? { agentId } : {}) }),
+  // One reply read on the watch; when it was the last unread of its conversation, the app's unread clears too.
+  watchReplyRead: ({ id }, ctx) => {
+    if (!readableMessage(db, people, ctx.person, id)) return { error: 'gone' as const }
+    const conversationId = db.markReplyRead(ctx.person.id, id)
+    if (!conversationId) return { error: 'gone' as const }
+    if (db.unreadRepliesIn(ctx.person.id, conversationId) === 0) {
+      db.markRead(conversationId, ctx.person.id)
+      emitConversations([conversationId])
+    }
+    return { ok: true as const }
+  },
+  watchRepliesReadAll: (_, ctx) => {
+    const { conversations, count } = db.markAllRepliesRead(ctx.person.id)
+    for (const c of conversations) db.markRead(c, ctx.person.id)
+    if (conversations.length) emitConversations(conversations)
+    return { ok: true as const, count }
+  },
+  // The agent's name and the opening of a reply, to speak (the brief), in the agent's own voice if asked for and set.
+  watchSpeechBrief: ({ replyId, own }, ctx) => {
+    const m = readableMessage(db, people, ctx.person, replyId)
+    if (!m || m.author.kind !== 'agent' || !m.text.trim()) return null
+    const text = briefText(db.agent(m.author.id)?.name ?? '', m.text)
+    const voiceId = own ? calls?.voice(m.author.id)?.voiceId : undefined
     return { text, ...(voiceId ? { voiceId } : {}) }
   },
   // A line in an agent's voice, to try it in Settings: only an agent this person sees.
