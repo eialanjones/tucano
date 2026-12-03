@@ -53,6 +53,19 @@ describe('reading the board', () => {
     expect(reply.indexOf('Velha da Lia')).toBeLessThan(reply.indexOf('Do Theo')) // waiting longest first
   })
 
+  it('says who on the team is free and can start another task, and why not', () => {
+    db.saveAgent(agent('a3', 'roger', { pullsTasks: true }))
+    db.saveTask({ owner, position: 1, createdAt: now - DAY, id: '77777777-aaaa-4000-8000-000000000007', title: 'Do Roger', agentId: 'a3' })
+    const team = boardReport(db, owner, db.agent('a1')!, db.agents(), { coluna: 'time' }, now, () => new Map([['a1', 'working' as const]])).reply
+    expect(team).toContain('- Lia (@lia): trabalhando agora')
+    expect(team).toContain('pode começar outra: não, começar sozinho está desligado para ele')
+    expect(boardReport(db, owner, db.agent('a1')!, db.agents(), { coluna: 'time' }, now, () => new Map([['a3', 'input' as const]])).reply).toContain('- Roger (@roger): esperando uma resposta · Fazendo: 0 · A fazer: 1 (1 dá pra começar) · pode começar outra: sim, quando terminar o que está fazendo agora')
+    expect(team).toContain('- Roger (@roger): livre agora · Fazendo: 0 · A fazer: 1 (1 dá pra começar) · pode começar outra: sim')
+    expect(team).not.toContain('Velha da Lia') // only the team part
+    db.saveTask({ owner, position: 1, createdAt: now - 3 * DAY, id: '88888888-aaaa-4000-8000-000000000008', title: 'Parada', agentId: 'a3', state: 'doing', startedAt: now - 2 * DAY, workMessageId: 'm1', startedBy: 'a3', personOk: true })
+    expect(boardReport(db, owner, db.agent('a1')!, db.agents(), {}, now).reply).toContain('pode começar outra: não, antes precisa entregar ou dar notícia de [88888888]')
+  })
+
   it('filters by agent ("eu" is the one asking) and by column; an unknown agent is an error that lists the team', () => {
     expect(boardReport(db, owner, db.agent('a2')!, db.agents(), { de: 'eu', coluna: 'a_fazer' }, now).reply).toContain('Do Theo')
     expect(boardReport(db, owner, db.agent('a2')!, db.agents(), { de: 'eu', coluna: 'a_fazer' }, now).reply).not.toContain('Velha da Lia')
