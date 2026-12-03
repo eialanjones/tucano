@@ -56,7 +56,9 @@ import {
   type ThreadSummary,
   type ToolClass,
   type Trigger,
-  type ChannelPerson
+  type ChannelPerson,
+  type Reserve,
+  MAX_RESERVES
 } from '../shared/types'
 import { stricter } from '../shared/classify'
 import type { Job } from './jobs'
@@ -798,7 +800,27 @@ export const MIGRATIONS = [
 // another branch already added (approvals by rule did) is left as it is instead of failing the start.
 // How far each agent goes on its own: a rule per kind of action, its level, the outside-content guard
 // (src/shared/actions.ts). Empty: Settings decide, which out of the box is how Tucano always worked.
+// An agent's reserves after the first, as kept: each with a model, at most MAX_RESERVES - 1 of them.
+const cleanReserves = (list: unknown): Reserve[] =>
+  (Array.isArray(list) ? list : [])
+    .flatMap((x): Reserve[] => {
+      const o = (x ?? {}) as Record<string, unknown>
+      return typeof o['modelId'] === 'string' && o['modelId'] ? [{ modelId: o['modelId'], ...(typeof o['accountId'] === 'string' && o['accountId'] ? { accountId: o['accountId'] } : {}) }] : []
+    })
+    .slice(0, MAX_RESERVES - 1)
+const moreReserves = (v: unknown): Reserve[] => {
+  try {
+    return typeof v === 'string' && v ? cleanReserves(JSON.parse(v)) : []
+  } catch {
+    return []
+  }
+}
+// The same reserves on the harnesses' usual logins: for a workspace copied to where its accounts aren't.
+const RESERVES_NO_ACCOUNT = "CASE WHEN json_valid(more_reserves) THEN (SELECT json_group_array(json_object('modelId', json_extract(value, '$.modelId'))) FROM json_each(more_reserves)) END"
+
 const COLUMNS: [string, string, string][] = [
+  // A person's own picture, beside their initials: a small square image as a data URL (setMyPicture).
+  ['people', 'picture', 'TEXT'],
   ['agents', 'action_rules', "TEXT NOT NULL DEFAULT '{}'"],
   ['agents', 'autonomy', 'TEXT'],
   ['agents', 'outside_guard', 'INTEGER'],
@@ -855,6 +877,8 @@ const COLUMNS: [string, string, string][] = [
   ['agents', 'deleted_at', 'INTEGER'],
   // A prompt of mine waiting its turn: 'queue' while it waits (src/core/runs.ts, resumeQueued).
   ['messages', 'send_mode', 'TEXT'],
+  // An agent's reserves after the first (Agent.moreReserves), as JSON: [{"modelId", "accountId"?}].
+  ['agents', 'more_reserves', 'TEXT'],
   // An agent whose replies go one at a time (Agent.oneAtATime): 1; unset, as many as the app runs.
   ['agents', 'one_at_a_time', 'INTEGER'],
   // What a conversation with the Tuca is about, in a few words: the person has several, one per request.
@@ -1020,8 +1044,8 @@ export class Db {
           DELETE FROM artifacts;
           DELETE FROM services;
           UPDATE conversations SET summary = NULL, summary_until = NULL, summary_at = NULL, title = NULL;
-          DELETE FROM settings WHERE key IN ('quota', 'codexQuota', 'telegram', 'accounts');
-          UPDATE agents SET account = NULL, fallback_account = NULL;
+          DELETE FROM settings WHERE key IN ('quota', 'codexQuota', 'opencodeQuota', 'accountQuotas', 'telegram', 'accounts');
+          UPDATE agents SET account = NULL, fallback_account = NULL, more_reserves = ${RESERVES_NO_ACCOUNT};
           DELETE FROM secrets WHERE key LIKE 'telegram:%' OR key = 'github:proxy-key' OR key LIKE '%:oauth_verifier';
           DELETE FROM connector_accounts WHERE person_id <> (SELECT id FROM people WHERE role = 'owner');
           DELETE FROM browser_sites;
@@ -1157,8 +1181,8 @@ export class Db {
         DELETE FROM mcp_creations;
         DELETE FROM removed_keys;
         DELETE FROM invites;
-        DELETE FROM settings WHERE key IN ('quota', 'codexQuota', 'telegram', 'accounts', 'wikiDir', 'harnesses');
-        UPDATE agents SET account = NULL, fallback_account = NULL, apps = '[]', folders = '[]', computer = CASE WHEN computer_kind = 'mac' THEN 0 ELSE computer END;
+        DELETE FROM settings WHERE key IN ('quota', 'codexQuota', 'opencodeQuota', 'accountQuotas', 'telegram', 'accounts', 'wikiDir', 'harnesses');
+        UPDATE agents SET account = NULL, fallback_account = NULL, more_reserves = ${RESERVES_NO_ACCOUNT}, apps = '[]', folders = '[]', computer = CASE WHEN computer_kind = 'mac' THEN 0 ELSE computer END;
         UPDATE routines SET enabled = 0;
       `)
     })
@@ -1239,6 +1263,7 @@ export class Db {
       ...(str(r['account']) ? { accountId: str(r['account']) } : {}),
       ...(str(r['fallback_model']) ? { fallbackModelId: str(r['fallback_model']) } : {}),
       ...(str(r['fallback_account']) ? { fallbackAccountId: str(r['fallback_account']) } : {}),
+      ...(str(r['fallback_model']) && moreReserves(r['more_reserves']).length ? { moreReserves: moreReserves(r['more_reserves']) } : {}),
       effort: str(r['effort']) as Effort,
       limit: Number(r['limit_tokens']),
       maxRoutines: routineCap(Number(r['max_routines'])),
@@ -1305,7 +1330,7 @@ export class Db {
     // An agent made without one belongs to the Tucano's owner; a save that doesn't say keeps it.
     this.db.prepare('UPDATE agents SET owner = COALESCE(?, owner, (SELECT id FROM people WHERE role = ?)) WHERE id = ?').run(a.owner ?? null, 'owner', a.id)
     this.db.prepare('UPDATE agents SET ask_requester = ? WHERE id = ?').run(cleanAskRequester(a.askRequester).length ? JSON.stringify(cleanAskRequester(a.askRequester)) : null, a.id)
-    this.db.prepare('UPDATE agents SET reports_to = ?, sector_name = ?, sector_does = ?, entry = ?, proactive = ?, one_at_a_time = ?, creates_tasks = ?, pulls_tasks = ?, avatar_finish = ? WHERE id = ?').run(a.reportsTo || null, a.sectorName || null, a.sectorDoes || null, a.entry ? 1 : null, a.proactive === false ? 0 : null, a.oneAtATime ? 1 : null, a.createsTasks ? 1 : null, a.pullsTasks ? 1 : null, a.avatar && a.avatarFinish && AVATAR_FINISHES.includes(a.avatarFinish) ? a.avatarFinish : null, a.id)
+    this.db.prepare('UPDATE agents SET reports_to = ?, sector_name = ?, sector_does = ?, entry = ?, proactive = ?, one_at_a_time = ?, creates_tasks = ?, pulls_tasks = ?, avatar_finish = ?, more_reserves = ? WHERE id = ?').run(a.reportsTo || null, a.sectorName || null, a.sectorDoes || null, a.entry ? 1 : null, a.proactive === false ? 0 : null, a.oneAtATime ? 1 : null, a.createsTasks ? 1 : null, a.pullsTasks ? 1 : null, a.avatar && a.avatarFinish && AVATAR_FINISHES.includes(a.avatarFinish) ? a.avatarFinish : null, a.fallbackModelId && a.moreReserves?.length ? JSON.stringify(cleanReserves(a.moreReserves)) : null, a.id)
   }
 
   // Kept apart from saveAgent: folders change only after the core checks them.
@@ -2676,7 +2701,7 @@ export class Db {
   private toPerson(r: Row): Person {
     const until = r['delegate_until'] == null ? undefined : Number(r['delegate_until'])
     const access = parseAccess(r['access'])
-    return { id: str(r['id']), name: str(r['name']), role: str(r['role']) as Role, about: str(r['about']), ...(r['delegate_to'] && until ? { delegateTo: str(r['delegate_to']), delegateUntil: until } : {}), ...(access ? { access } : {}) }
+    return { id: str(r['id']), name: str(r['name']), role: str(r['role']) as Role, about: str(r['about']), ...(r['picture'] ? { picture: str(r['picture']) } : {}), ...(r['delegate_to'] && until ? { delegateTo: str(r['delegate_to']), delegateUntil: until } : {}), ...(access ? { access } : {}) }
   }
 
   // The one owner, from the migration on; read once (every legacy message row asks).
@@ -2984,6 +3009,11 @@ export class Db {
   }
 
   // ---------- delegation, removal ----------
+
+  // Null takes it off: the initials come back.
+  setPersonPicture(id: string, picture: string | null): void {
+    this.db.prepare('UPDATE people SET picture = ? WHERE id = ?').run(picture, id)
+  }
 
   setAbout(id: string, about: string): void {
     this.db.prepare('UPDATE people SET about = ? WHERE id = ?').run(about, id)

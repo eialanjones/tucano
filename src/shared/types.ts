@@ -61,6 +61,20 @@ export interface EngineStatus {
   checking?: boolean // not checked yet: the app has just opened for the first time
 }
 
+// A reserve model and the login it runs on (one of settings.accounts, of the model's harness; unset: its usual login).
+export interface Reserve {
+  modelId: string
+  accountId?: string
+}
+export const MAX_RESERVES = 4 // the first one and three more
+
+// An agent's reserves in the order they're tried: the first (fallbackModelId), then the others.
+export function reservesOf(agent: Pick<Agent, 'fallbackModelId' | 'fallbackAccountId' | 'moreReserves'>): Reserve[] {
+  if (!agent.fallbackModelId) return []
+  const first: Reserve = { modelId: agent.fallbackModelId, ...(agent.fallbackAccountId ? { accountId: agent.fallbackAccountId } : {}) }
+  return [first, ...(agent.moreReserves ?? [])].slice(0, MAX_RESERVES)
+}
+
 // The agents of the team: not archived, and not the Tuca, who belongs to the app.
 export const isTeam = (a: Pick<Agent, 'archived' | 'kind'>): boolean => !a.archived && a.kind !== 'tuca'
 
@@ -83,6 +97,8 @@ export interface Agent {
   // The login the reserve runs on: one of settings.accounts, of the reserve's harness; unset: that harness's usual login.
   // With it, the reserve can be the same model on another account, when the main account's limit is out.
   fallbackAccountId?: string
+  // More reserves after that one, tried in order when the ones before are out too (reservesOf). Only with a first one.
+  moreReserves?: Reserve[]
   accountId?: string // one of settings.accounts, for its harness; unset: the harness's own login
   effort: Effort
   limit: number // tokens per month
@@ -537,6 +553,7 @@ export interface Person {
   delegateUntil?: number // …until then
   seenAt?: number // when they last opened the Tucano with a key of theirs
   devices?: number // how many keys (browsers, apps) they have
+  picture?: string // their own picture, a small square as a data URL; unset: their initials
   access?: PersonAccess // what they see; unset: everything. Sent to admins and to the person alone
 }
 
@@ -707,6 +724,7 @@ export interface Settings {
   node?: { apps?: AgentApp[]; folders?: string[]; device?: string } // this computer lent to servers' Tucanos (core/node-server.ts): the apps and folders it lends, and its id there
   workspaceName: string // the person's name: what the agents call them
   workspaceLabel?: string // the workspace's own name, in the switcher; unset: workspaceName
+  workspacePicture?: string // on a server, the workspace's own picture at the top of the sidebar (a desktop's is in workspaces.json); unset: its initial
   context: string
   engines: Record<EngineId, EngineStatus>
   routerModel: string // a model id, or 'jev' for the classifier chosen in Settings › Classifiers (falls back to Haiku)
@@ -749,6 +767,10 @@ export interface Settings {
   quietHours?: { from: string; to: string } | null // "HH:MM": routines and triggers wait, and run late when it ends; null: off
   quota?: Quota // the Claude subscription's windows, from the last reply (spec §21)
   codexQuota?: CodexQuota // the Codex subscription's, read when the usage page is open
+  opencodeQuota?: CodexQuota // the OpenCode Go subscription's, when OpenCode 2 tells (signed in through the OpenCode Console)
+  // Each added login's (settings.accounts) subscription windows, by account id: a Codex one's read like
+  // codexQuota; a Claude one's from the last reply that ran on it, as a 5-hour window and a week.
+  accountQuotas?: Record<string, CodexQuota>
   // The harnesses agents may run on, picked in the introduction. Unset: every one that's ready.
   harnesses?: EngineId[]
   // The first-run introduction: unset on an existing install (no intro), done:false to show it (a new install, or "Rever a introdução")
@@ -912,9 +934,18 @@ export interface Quota {
 // The Codex subscription's windows, as its app-server tells (account/rateLimits/read): how long
 // each is depends on the plan (Plus has only the week).
 export interface CodexQuota {
-  windows: { minutes: number; utilization: number; resetsAt: number }[] // 0..1, ms
+  windows: { minutes: number; utilization: number; resetsAt: number; name?: 'rolling' | 'month' }[] // 0..1, ms; name: a window told by name, not length
   plan?: string // "plus", "pro"…
   at: number
+}
+
+// Claude Code's windows in the shape of the others: the 5-hour one and the week, the ones it reported.
+export function claudeWindows(q: Quota): CodexQuota | undefined {
+  const windows = [
+    ...(q.fiveHour ? [{ minutes: 300, ...q.fiveHour }] : []),
+    ...(q.sevenDay ? [{ minutes: 10_080, ...q.sevenDay }] : [])
+  ]
+  return windows.length ? { windows, at: q.at } : undefined
 }
 
 // Whether `now` falls in the quiet hours (which may cross midnight).

@@ -3459,6 +3459,10 @@ button.follow-chip {
   font: inherit;
   font-size: 13.5px;
   color: var(--text);
+  resize: none;
+  min-height: 0;
+  max-height: 160px;
+  field-sizing: content; /* grows with the answer, so a long one never scrolls out of view */
 }
 .ask__field {
   position: relative;
@@ -6955,6 +6959,22 @@ kbd {
 }
 .search__hit .icon {
   color: var(--text-2);
+}
+/* One line each: the name whole, what it is cut short with "…" (a channel's long topic no longer runs over the name). */
+.search__hit > span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.4;
+}
+.search__hit > .grow {
+  flex: 1 0 auto;
+  max-width: 60%;
+}
+.search__hit > .muted {
+  flex: 0 1 auto;
+  margin-left: auto;
 }
 .search__hit.is-on {
   background: var(--accent-soft);
@@ -19096,4 +19116,26 @@ button.relay-node:hover,
 .image-menu__item svg {
   flex: none;
   opacity: 0.6;
+}
+
+/* A person's own picture: the circle keeps its shape, the photo fills it. */
+.avatar--me.has-photo {
+  overflow: hidden;
+  background: var(--panel-2, var(--panel));
+}
+
+/* People › Você: my picture above my name. */
+.me-photo {
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+/* Settings › Workspace on a server: the picture at the top of the sidebar. */
+.server-picture {
+  margin-top: 12px;
+}
+.server-picture__mark {
+  width: 40px;
+  height: 40px;
+  flex: none;
 }

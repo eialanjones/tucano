@@ -11,7 +11,7 @@ import { nodeOf } from '../shared/node-link'
 import type { CoreEvent } from '../shared/rpc'
 import { ErrorCode, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { GrantLevel, LeaveAsk, TucaLeave } from '../shared/types'
-import { ACCESS_REQUEST, LIGAR_CONTA, PEDIR_CONTA, SEGUIR_NA_DM, CACHE_READ_WEIGHT, inChannel, isTeam, describeSchedule, workIn, ENGINES, ERRORS_STOP, usable, modelInfo, PENDING_WAIT_MINUTES, REPEAT_STOP, REPEAT_WARN, SAME_TOOL_STOP, SAME_TOOL_WARN, SLEEPS_FREE, SLEEPS_STOP, RUN_BUDGET_PCT, AUTO_CONTINUES, RUN_STALL_MINUTES, IMAGE_MIMES, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, type FileUpload, type Account, type Agent, type Approval, type Artifact, type ImageUpload, type Connector, type ConnectorTool, type Conversation, type EngineId, type Message, type Quota, type Receipt, type Person, type Question, type Routine, type Run, type RunStatus, type Settings, type Step, wikiAccess, MAX_PROPOSALS, proposalKey, proposalsOf, isAccessChange, onlyAccessChanges } from '../shared/types'
+import { ACCESS_REQUEST, reservesOf, LIGAR_CONTA, PEDIR_CONTA, SEGUIR_NA_DM, CACHE_READ_WEIGHT, inChannel, isTeam, describeSchedule, workIn, ENGINES, ERRORS_STOP, usable, modelInfo, PENDING_WAIT_MINUTES, REPEAT_STOP, REPEAT_WARN, SAME_TOOL_STOP, SAME_TOOL_WARN, SLEEPS_FREE, SLEEPS_STOP, RUN_BUDGET_PCT, AUTO_CONTINUES, RUN_STALL_MINUTES, IMAGE_MIMES, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, type FileUpload, type Account, type Agent, type Approval, type Artifact, type ImageUpload, type Connector, type ConnectorTool, type Conversation, type EngineId, type Message, type Quota, type Receipt, type Person, type Question, type Routine, type Run, type RunStatus, type Settings, type Step, wikiAccess, MAX_PROPOSALS, proposalKey, proposalsOf, isAccessChange, onlyAccessChanges } from '../shared/types'
 import { BUSCAR_THREADS, clock, HISTORY_LIMIT, LER_THREAD, liveContext, mentioned, NO_LIVE, snip, systemPrompt, transcript, transcriptBlocks, type GitHubAccess, type PromptOpts } from './context'
 import { BUSCAR_MEMORIAS, contextWindow, ESQUECER, LEMBRAR, searchThreads, type Memories } from './memory'
 import { WIKI_TOOL_NAMES, WIKI_TOOLS, wikiCall, type Wiki } from './wiki'
@@ -50,7 +50,7 @@ import type { Engine, TurnImage, Usage } from './engines/types'
 import { accountDir } from './engines/detect'
 import { outOfQuota } from './engines/cli'
 import { leftOf, loginsOf, pickLogin } from '../shared/accounts'
-import { loginsInOrder, nextLogin, noLoginLeft, primaryAccountOf, Spent, USUAL_LOGIN } from '../shared/primary-login'
+import { hasAccounts, loginsInOrder, nextLogin, noLoginLeft, Spent, USUAL_LOGIN } from '../shared/primary-login'
 import { ALWAYS_LOAD, missingArgs, textResult, type Gateway, type Session, type ToolDef } from './gateway'
 import { Followups, replyKey } from './followups'
 import { sessionConfig, Sessions, type SessionPlan, type Shown } from './sessions'
@@ -1784,21 +1784,25 @@ export class Runner {
     }
   }
 
-  // The agent's reserve model, when it has one that can run now: another model, on a harness that's ready.
-  // The agent's reserve, when it can take the reply: its model, and the account it runs on (unset: its harness's
-  // usual login). None when it's the very login and model that just ran out, or when its login isn't ready.
-  private reserveFor(agent: Agent, settings: Settings, from: Account | undefined): { id: string; model: NonNullable<ReturnType<typeof modelInfo>>; account?: Account } | undefined {
-    // Its own reserve, else the workspace's (Settings › Models), which takes no account of its own.
-    const own = !!agent.fallbackModelId
-    const id = agent.fallbackModelId || settings.defaultFallbackModel
-    const model = id ? modelInfo(id) : undefined
-    if (!model?.id) return undefined
-    // An account of another harness (the reserve's model changed since) means the usual login, like the agent's own.
-    const account = own && agent.fallbackAccountId ? settings.accounts?.find((a) => a.id === agent.fallbackAccountId && a.engine === model.engine) : undefined
-    if (id === agent.modelId && account?.id === from?.id) return undefined
-    const status = settings.engines[model.engine]
-    if (!status?.installed || (account ? !account.loggedIn : !status.loggedIn)) return undefined
-    return { id: id!, model, account }
+  // The agent's next reserve that can take the reply, in order: its model, and the account it runs on (unset: its
+  // harness's usual login). Its own reserves, else the workspace's (Settings › Models), which takes no account.
+  // Passed over: one already tried in this reply, the very model and login that just ran out, and one whose
+  // login isn't ready.
+  private reserveFor(agent: Agent, settings: Settings, from: { modelId: string; account: Account | undefined }, tried: Set<number>): { at: number; id: string; model: NonNullable<ReturnType<typeof modelInfo>>; account?: Account } | undefined {
+    const own = reservesOf(agent)
+    const list = own.length ? own : settings.defaultFallbackModel ? [{ modelId: settings.defaultFallbackModel }] : []
+    for (const [at, r] of list.entries()) {
+      if (tried.has(at)) continue
+      const model = modelInfo(r.modelId)
+      if (!model?.id) continue
+      // An account of another harness (the reserve's model changed since) means the usual login, like the agent's own.
+      const account = r.accountId ? settings.accounts?.find((a) => a.id === r.accountId && a.engine === model.engine) : undefined
+      if (r.modelId === from.modelId && account?.id === from.account?.id) continue
+      const status = settings.engines[model.engine]
+      if (!status?.installed || (account ? !account.loggedIn : !status.loggedIn)) continue
+      return { at, id: r.modelId, model, account }
+    }
+    return undefined
   }
 
   // Every reply counts while it runs, wherever it came from. A hand-off that reached this agent meanwhile
@@ -1875,7 +1879,8 @@ export class Runner {
     const model = modelInfo(agent.modelId)
     // The model this reply runs on: the agent's, or its reserve once the main one's subscription is out.
     let modelId = agent.modelId
-    let onReserve = false // the reserve takes a reply once
+    let onReserve = false // on one of the reserves now
+    const reservesTried = new Set<number>() // each reserve takes a reply once
     let modelName = model?.id ?? agent.modelId
     let engineId: EngineId = model?.engine ?? 'claude'
     let engineLabel = `${ENGINES[engineId].label} · ${model?.label ?? agent.modelId}`
@@ -1961,8 +1966,9 @@ export class Runner {
       return msg
     }
 
-    // Another login of this harness (Settings › Accounts), when the agent has one. Without one, the harness's primary
-    // login runs the reply when one is set, and the others follow in order if it runs out (shared/primary-login).
+    // Another login of this harness (Settings › Accounts), when the agent has one. Without one, a harness with more
+    // than one login starts on its primary (the usual login unless another was picked), and the others follow in
+    // order when it runs out (shared/primary-login).
     let account = agent.accountId ? settings.accounts?.find((a) => a.id === agent.accountId && a.engine === engineId) : undefined
     // Balancing: the signed-in login with the most to spend before its reset, not the agent's own (its own wins a tie).
     const balancing = settings.accountUse === 'balance'
@@ -1973,11 +1979,26 @@ export class Runner {
         this.lastLogin.set(agent.id, account?.id ?? USUAL_LOGIN)
       }
     }
-    const chain = !balancing && !agent.accountId && primaryAccountOf(settings, engineId) !== USUAL_LOGIN ? loginsInOrder(settings, engineId) : undefined
+    const chain = !balancing && !agent.accountId && hasAccounts(settings, engineId) ? loginsInOrder(settings, engineId) : undefined
     const tried = new Set<string>()
     if (chain) {
       const first = nextLogin(chain, { engine: engineId, spent: this.spent, now: Date.now(), tried })
-      if (!first) {
+      // Every login of the harness is out for now: the reply starts on the reserve, as it would have moved there.
+      const reserve = first ? undefined : this.reserveFor(agent, settings, { modelId, account: undefined }, reservesTried)
+      if (reserve) {
+        const from = engineLabel
+        onReserve = true
+        reservesTried.add(reserve.at)
+        modelId = reserve.id
+        modelName = reserve.model.id
+        engineId = reserve.model.engine
+        replyTrace?.movedTo(engineId, modelName)
+        engineLabel = `${ENGINES[engineId].label} · ${reserve.model.label}`
+        account = reserve.account
+        const to = `${engineLabel}${account ? ` (${account.name})` : ''}`
+        const moved: Step = { id: randomUUID(), label: L('Foi pro modelo reserva', 'Moved to the reserve model'), detail: L(`${from} está sem limite agora; segue no ${to}`, `${from} is out of quota for now; going on with ${to}`), status: 'done' }
+        msg.run = { ...msg.run!, steps: [moved, ...msg.run!.steps] }
+      } else if (!first) {
         save({
           run: {
             status: 'failed',
@@ -1989,9 +2010,10 @@ export class Runner {
           }
         })
         return msg
+      } else if (first) {
+        tried.add(first.id)
+        account = first.account
       }
-      tried.add(first.id)
-      account = first.account
     }
     if (account && !account.loggedIn) {
       save({
@@ -4304,7 +4326,7 @@ ${note}`,
             continue
           }
         }
-        // The main model's subscription is out before it did anything: the same reply goes to the reserve, once.
+        // The model's subscription is out before it did anything: the same reply goes to the next reserve, each one once.
         // After a tool call it doesn't, since that would run the call again; the next reply starts on the main model.
         const quotaOut = !!outNow
         // Balancing: a Claude login that hit its limit sits out for a while, once per reply.
@@ -4339,7 +4361,7 @@ ${note}`,
             continue
           }
         }
-        const found = !onReserve && quotaOut ? this.reserveFor(agent, settings, account) : undefined
+        const found = quotaOut ? this.reserveFor(agent, settings, { modelId, account }, reservesTried) : undefined
         // Not on a login that already hit its limit in this reply.
         const reserve = found && found.model.engine === engineId && failed.has(found.account?.id ?? USUAL_LOGIN) && found.model.id === modelId ? undefined : found
         if (!reserve) {
@@ -4350,10 +4372,11 @@ ${note}`,
         flush()
         msg.text = '' // the CLI's own "you've hit your limit", when it wrote it as text
         // The reserve starts from the whole conversation: the session stays with the main model.
-        lost = plan ?? lost
+        if (plan) lost = plan // only the main model's: a reserve has none, and one set aside earlier stays so
         plan = undefined
         input = whole
         onReserve = true
+        reservesTried.add(reserve.at)
         modelId = reserve.id
         modelName = reserve.model.id
         engineId = reserve.model.engine
@@ -5921,7 +5944,13 @@ ${note}`,
 // models of the channel's agents (the workspace's default reserve for one without its own), then
 // their main ones, on another harness that's signed in.
 export function routerReserves(members: Agent[], settings: Pick<Settings, 'engines' | 'defaultFallbackModel'>, out: EngineId): NonNullable<ReturnType<typeof modelInfo>>[] {
-  const ids = [...members.map((a) => a.fallbackModelId || settings.defaultFallbackModel), ...members.map((a) => a.modelId)].filter((id): id is string => !!id)
+  // Every agent's first reserve, then every second one, and so on.
+  const lists = members.map((a) => {
+    const own = reservesOf(a).map((r) => r.modelId)
+    return own.length ? own : [settings.defaultFallbackModel]
+  })
+  const reserves = Array.from({ length: Math.max(0, ...lists.map((l) => l.length)) }, (_, i) => lists.map((l) => l[i])).flat()
+  const ids = [...reserves, ...members.map((a) => a.modelId)].filter((id): id is string => !!id)
   const seen = new Set<string>()
   const list: NonNullable<ReturnType<typeof modelInfo>>[] = []
   for (const id of ids) {

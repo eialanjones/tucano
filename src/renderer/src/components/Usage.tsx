@@ -94,6 +94,7 @@ export function UsagePage(): ReactNode {
           <Month u={u} claude={billing.find((b) => b.id === 'claude')?.status} />
           {manyClaude ? <AccountsQuota engine="claude" /> : billing.find((b) => b.id === 'claude')?.status.route === 'plan' && <Quota />}
           {manyCodex ? <AccountsQuota engine="codex" /> : billing.find((b) => b.id === 'codex')?.status.route === 'plan' && <CodexQuota />}
+          <OpencodeQuota />
           <Agents u={u} />
           <div className="usage-grid">
             <Models u={u} />
@@ -271,15 +272,42 @@ function CodexQuota(): ReactNode {
       </h2>
       <div className="usage-quota">
         {q.windows.map((w) => (
-          <Ring key={w.minutes} label={windowLabel(w.minutes)} w={w} />
+          <Ring key={w.name ?? w.minutes} label={windowLabel(w)} w={w} />
         ))}
       </div>
     </section>
   )
 }
 
-export const windowLabel = (minutes: number): string =>
-  minutes === 10_080
+// ---------- the OpenCode Go subscription ----------
+
+// Its windows, as OpenCode 2 told when this page asked: only signed in through the OpenCode Console.
+function OpencodeQuota(): ReactNode {
+  const q = useStore((s) => s.settings.opencodeQuota)
+  if (!q?.windows.length) return null
+  const at = new Date(q.at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
+  return (
+    <section className="read-group">
+      <h2>
+        {L('Sua assinatura do OpenCode Go', 'Your OpenCode Go subscription')}<span>{L(`segundo o OpenCode às ${at}`, `per OpenCode at ${at}`)}</span>
+      </h2>
+      <div className="usage-quota">
+        {q.windows.map((w) => (
+          <Ring key={w.name ?? w.minutes} label={windowLabel(w)} w={w} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+// A window's name: the number alone is a Claude or Codex window, the object can be OpenCode Go's rolling or month one.
+export const windowLabel = (w: number | { minutes: number; name?: 'rolling' | 'month' }): string => {
+  const { minutes, name } = typeof w === 'number' ? { minutes: w, name: undefined } : w
+  return name === 'rolling'
+    ? L('Janela móvel', 'Rolling window')
+    : name === 'month'
+    ? L('Mês', 'Month')
+    : minutes === 10_080
     ? L('Semana', 'Week')
     : minutes === 1440
       ? L('Dia', 'Day')
@@ -288,6 +316,7 @@ export const windowLabel = (minutes: number): string =>
       : minutes % 60 === 0
         ? L(`Janela de ${minutes / 60} horas`, `${minutes / 60}-hour window`)
         : L(`Janela de ${minutes} min`, `${minutes}-minute window`)
+}
 
 export function Ring({ label, w }: { label: string; w: { utilization: number; resetsAt: number } }): ReactNode {
   // Draw again when the window resets, so a page left open doesn't keep the old window's share.

@@ -78,6 +78,7 @@ const PATHS: Record<string, ReactNode> = {
     </>
   ),
   terminal: <path d="m5 7 5 5-5 5M12 17h7" />,
+  code: <path d="M8 9 5 12l3 3M16 9l3 3-3 3M14 7l-4 10" />,
   zap: <path d="M13 3 4 14h7l-1 7 9-11h-7l1-7Z" />,
   pause: <path d="M8 5v14M16 5v14" />,
   play: <path d="M7 4v16l13-8L7 4Z" />,
@@ -339,10 +340,11 @@ export function AgentAvatar({ agent, size = 32, busy, still }: { agent: Pick<Age
   )
 }
 
-export function MeAvatar({ initials, size = 32 }: { initials: string; size?: number }): ReactNode {
+// A person: their picture when they chose one, else their initials. A circle, where an agent is a square with eyes.
+export function MeAvatar({ initials, size = 32, picture }: { initials: string; size?: number; picture?: string | undefined }): ReactNode {
   return (
-    <span className="avatar avatar--me" style={{ width: size, height: size, fontSize: size * 0.36 }}>
-      {initials}
+    <span className={`avatar avatar--me ${picture ? 'has-photo' : ''}`} style={{ width: size, height: size, fontSize: size * 0.36 }}>
+      {picture ? <img className="avatar__photo" src={picture} alt="" /> : initials}
     </span>
   )
 }
