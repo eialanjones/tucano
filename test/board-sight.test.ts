@@ -61,7 +61,14 @@ describe('reading the board', () => {
     expect(team).toContain('pode começar outra: não, começar sozinho está desligado para ele')
     expect(boardReport(db, owner, db.agent('a1')!, db.agents(), { coluna: 'time' }, now, () => new Map([['a3', 'input' as const]])).reply).toContain('- Roger (@roger): esperando uma resposta · Fazendo: 0 · A fazer: 1 (1 dá pra começar) · pode começar outra: sim, quando terminar o que está fazendo agora')
     expect(team).toContain('- Roger (@roger): livre agora · Fazendo: 0 · A fazer: 1 (1 dá pra começar) · pode começar outra: sim')
+    expect(team).toContain('\n  dá pra começar: [77777777] Do Roger')
     expect(team).not.toContain('Velha da Lia') // only the team part
+    // Most urgent first; an epic's task is never offered (only the person starts it).
+    db.saveTask({ owner, position: 1, createdAt: now, id: '99999999-aaaa-4000-8000-000000000009', title: 'P1 · Urgente', agentId: 'a3' })
+    db.saveTask({ owner, position: 1, createdAt: now - 9 * DAY, id: 'aaaaaaaa-aaaa-4000-8000-00000000000a', title: 'P0 · Do épico', agentId: 'a3', epicId: 'e1' })
+    const ranked = boardReport(db, owner, db.agent('a1')!, db.agents(), { coluna: 'time' }, now).reply
+    expect(ranked).toContain('dá pra começar: [99999999] P1 · Urgente; [77777777] Do Roger')
+    expect(ranked).not.toContain('Do épico')
     db.saveTask({ owner, position: 1, createdAt: now - 3 * DAY, id: '88888888-aaaa-4000-8000-000000000008', title: 'Parada', agentId: 'a3', state: 'doing', startedAt: now - 2 * DAY, workMessageId: 'm1', startedBy: 'a3', personOk: true })
     expect(boardReport(db, owner, db.agent('a1')!, db.agents(), {}, now).reply).toContain('pode começar outra: não, antes precisa entregar ou dar notícia de [88888888]')
   })
