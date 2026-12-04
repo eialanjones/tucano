@@ -963,7 +963,7 @@ function parseProgress(v: unknown): WorkProgress | undefined {
   if (typeof v !== 'string') return undefined
   try {
     const p = JSON.parse(v) as WorkProgress
-    return p && typeof p === 'object' && typeof p.text === 'string' && typeof p.at === 'number' ? p : undefined
+    return p && typeof p === 'object' && typeof p.text === 'string' && typeof p.at === 'number' && (p.until === undefined || typeof p.until === 'number') ? p : undefined
   } catch { return undefined }
 }
 
@@ -3311,6 +3311,12 @@ export class Db {
   taskByWorkMessage(messageId: string): Task | undefined {
     const r = this.db.prepare('SELECT * FROM tasks WHERE work_message_id = ?').get(messageId) as Row | undefined
     return r && this.toTask(r)
+  }
+
+  // Work on the clock whose time came (src/core/delivery.ts sweepClocks), across every person's board.
+  clockDue(now: number): Task[] {
+    const rows = this.db.prepare(`SELECT * FROM tasks WHERE state = 'doing' AND work_message_id IS NOT NULL AND progress LIKE '%"until"%'`).all() as Row[]
+    return rows.map((r) => this.toTask(r)).filter((t) => t.progress?.until !== undefined && t.progress.until <= now).sort((a, b) => a.progress!.until! - b.progress!.until!)
   }
 
   tasksOfEpic(epicId: string): Task[] {

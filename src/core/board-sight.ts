@@ -6,7 +6,7 @@
 // in Fazendo and closes through a delivery: src/core/board-work.ts). An agent never closes or removes a task by itself.
 import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { lastNews, quietFor } from '../shared/board-work'
+import { clockWords, lastNews, onClock, quietFor } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import { isTeam, type Agent, type BoardAction, type BoardCard as BoardProposal, type BoardItem, type Task } from '../shared/types'
 import type { Db } from './db'
@@ -144,7 +144,8 @@ function taskLine(db: Db, t: Task, all: Task[], now: number): string {
     blocker ? L(`espera "${blocker.title}"`, `waits on "${blocker.title}"`) : '',
     t.dueAt ? L(`prazo ${new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}`, `due ${new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}`) : '',
     t.reviewStage === 'person' ? L(`entregue, espera o ok de ${db.person(t.owner)?.name ?? 'a pessoa'}`, `handed in, waits for ${db.person(t.owner)?.name ?? 'the person'}'s ok`) : t.reviewStage === 'agent' ? L(`revisão: ${name(t.reviewerAgentId) ?? '?'}`, `review: ${name(t.reviewerAgentId) ?? '?'}`) : '',
-    ...(col === 'doing' ? [t.progress ? L(`andamento: ${t.progress.text}`, `progress: ${t.progress.text}`) : '', t.progress?.waitingOn ? L(`esperando ${t.progress.waitingOn}`, `waiting on ${t.progress.waitingOn}`) : '', quiet ? L(`SEM NOTÍCIA ${daysWords(days(lastNews(t), now))}`, `NO NEWS ${daysWords(days(lastNews(t), now))}`) : ''] : [])
+    onClock(t, now) ? (col === 'todo' ? L(`NO RELÓGIO até ${clockWords(t.progress!.until!)}: ninguém começa antes`, `ON THE CLOCK until ${clockWords(t.progress!.until!)}: no one starts it before`) : L(`NO RELÓGIO até ${clockWords(t.progress!.until!)}: está feita, só espera a hora; não cobrar, o app chama o agente nessa hora`, `ON THE CLOCK until ${clockWords(t.progress!.until!)}: done for now, only waits for the time; do not press, the app calls the agent then`)) : '',
+    ...(col === 'doing' ? [t.progress?.text ? L(`andamento: ${t.progress.text}`, `progress: ${t.progress.text}`) : '', t.progress?.waitingOn ? L(`esperando ${t.progress.waitingOn}`, `waiting on ${t.progress.waitingOn}`) : '', quiet ? L(`SEM NOTÍCIA ${daysWords(days(lastNews(t), now))}`, `NO NEWS ${daysWords(days(lastNews(t), now))}`) : ''] : [])
   ].filter(Boolean)
   return `- [${taskRef(t)}] ${t.title} (${bits.join(', ')})`
 }
@@ -175,15 +176,16 @@ function teamSection(all: Task[], agents: Agent[], busy: ReadonlyMap<string, Bus
     // What it can start itself, most urgent first: a "P0/P1/P2" in the title, then the oldest. An epic's task is left
     // out: only the person starts it from the board.
     const ready = todo
-      .filter((t) => !t.epicId && !t.routineId && !(t.blockedBy && all.some((x) => x.id === t.blockedBy)))
+      .filter((t) => !t.epicId && !t.routineId && !onClock(t, now) && !(t.blockedBy && all.some((x) => x.id === t.blockedBy)))
       .sort((x, y) => priorityOf(x) - priorityOf(y) || x.createdAt - y.createdAt)
     const startable = ready.length
     if (!doing.length && !todo.length && a.pullsTasks !== true) continue
     const busyNow = busy.get(a.id)
     const state = busyNow === 'working' ? L('trabalhando agora', 'working right now') : busyNow === 'approval' ? L('parado numa aprovação', 'held on an approval') : busyNow === 'input' ? L('esperando uma resposta', 'waiting on an answer') : L('livre agora', 'free right now')
     const quiet = held.filter((t) => quietFor(t, now) !== undefined).length
-    const waiting = doing.filter((t) => t.progress?.waitingOn).length
-    const extra = [quiet ? L(`${quiet} sem notícia`, `${quiet} with no news`) : '', waiting ? L(`${waiting} esperando alguém`, `${waiting} waiting on someone`) : ''].filter(Boolean).join(', ')
+    const clocked = doing.filter((t) => onClock(t, now)).length
+    const waiting = doing.filter((t) => t.progress?.waitingOn && !onClock(t, now)).length
+    const extra = [quiet ? L(`${quiet} sem notícia`, `${quiet} with no news`) : '', waiting ? L(`${waiting} esperando alguém`, `${waiting} waiting on someone`) : '', clocked ? L(`${clocked} no relógio, não cobrar`, `${clocked} on the clock, do not press`) : ''].filter(Boolean).join(', ')
     const no = cantStart(a, held, startable, now)
     lines.push(
       L(
@@ -252,8 +254,8 @@ export function boardLine(db: Db, ownerId: string, me: Agent, ownerName: string,
   const ownDoing = open.filter((t) => columnOf(t) === 'doing' && t.agentId === me.id && !!t.startedBy && t.workMessageId)
   const own = ownDoing.length
     ? L(
-        `\nSuas em Fazendo: ${ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'sem notícia' : t.progress?.waitingOn ? `esperando ${t.progress.waitingOn}` : t.progress ? 'com notícia' : 'em andamento'})`).join('; ')}. Terminou? Entregue com entregar_tarefa. Vai esperar? Diga onde parou com andamento_tarefa.`,
-        `\nYours in Fazendo (doing): ${ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'no news' : t.progress?.waitingOn ? `waiting on ${t.progress.waitingOn}` : t.progress ? 'has news' : 'in progress'})`).join('; ')}. Finished? Hand it in with entregar_tarefa. Will it wait? Say where it stopped with andamento_tarefa.`
+        `\nSuas em Fazendo: ${ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'sem notícia' : onClock(t, now) ? `no relógio até ${clockWords(t.progress!.until!)}, o app chama você` : t.progress?.waitingOn ? `esperando ${t.progress.waitingOn}` : t.progress ? 'com notícia' : 'em andamento'})`).join('; ')}. Terminou? Entregue com entregar_tarefa. Vai esperar? Diga onde parou com andamento_tarefa. Só falta o tempo passar? Use volta_em nele.`,
+        `\nYours in Fazendo (doing): ${ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'no news' : onClock(t, now) ? `on the clock until ${clockWords(t.progress!.until!)}, the app calls you` : t.progress?.waitingOn ? `waiting on ${t.progress.waitingOn}` : t.progress ? 'has news' : 'in progress'})`).join('; ')}. Finished? Hand it in with entregar_tarefa. Will it wait? Say where it stopped with andamento_tarefa. Only time has to pass? Use volta_em in it.`
       )
     : ''
   return L(`## Quadro de ${ownerName}\n${head}${quiet} Para ver as tarefas, use ver_quadro.${own}`, `## ${ownerName}'s board\n${head}${quiet} To see the tasks, use ver_quadro.${own}`)

@@ -10,7 +10,8 @@ import { loadTasks, navigate, openThread, toast, useStore, type Agent, type Conv
 import { firstLine, nextOf, nextWords, routineWords } from './routines-view'
 import { ago, AgentAvatar, MeAvatar } from './ui'
 import { EpicFields } from './epics/EpicFields'
-import { WorkActions, WorkStatus } from './epics/WorkStatus'
+import { ClockLine, WorkActions, WorkStatus } from './epics/WorkStatus'
+import { onClock } from '../../../shared/board-work'
 
 type Save = (t: TaskInput) => Promise<Task | undefined>
 
@@ -213,7 +214,8 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
   const [notes, setNotes] = useState(t.notes ?? '')
   const [busy, go] = usePending()
   const kind = taskKind(t)
-  const [pill, pillText] = PILL[kind]()
+  const clocked = onClock(t, now)
+  const [pill, pillText] = clocked ? (['todo', L('No relógio', 'On the clock')] as [string, string]) : PILL[kind]()
   const a = t.agentId ? team.find((x) => x.id === t.agentId) : undefined
   const mine = kind === 'own' || kind === 'done' || (kind === 'todo' && !a)
   // An epic's task that an agent works on or reviews says where it stands, in plain words, under the title.
@@ -269,6 +271,7 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
               <WorkActions t={t} agents={agentsById} epic={!!t.epicId} />
             </>
           )}
+          {kind === 'todo' && clocked && <ClockLine t={t} now={now} todo />}
           {kind === 'repeated' && <RunLine run={run} routine={routine} />}
           {(t.createdBy || t.acceptedFrom) && <div className="bd-made">{t.createdBy ? L(`Criada por ${team.find((x) => x.id === t.createdBy)?.name ?? 'um agente'}`, `Created by ${team.find((x) => x.id === t.createdBy)?.name ?? 'an agent'}`) : L(`Sugerida por ${team.find((x) => x.id === t.acceptedFrom)?.name ?? 'um agente'}`, `Suggested by ${team.find((x) => x.id === t.acceptedFrom)?.name ?? 'an agent'}`)}{t.fromRoutine ? L(` · rotina “${t.fromRoutine}”`, ` · routine “${t.fromRoutine}”`) : ''}</div>}
           <label>

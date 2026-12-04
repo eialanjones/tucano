@@ -21,6 +21,8 @@ import { DocBoardLine } from './docs/DocBoardLine'
 import { BoardSeg } from './epics/BoardSeg'
 import { DeliveryPanel } from './epics/DeliveryPanel'
 import { AcceptedCard, EpicExtras, EpicTag, ReviewCard, UnfinishedCard, WorkExtras } from './epics/EpicCards'
+import { ClockLine } from './epics/WorkStatus'
+import { onClock } from '../../../shared/board-work'
 import { EpicHeader } from './epics/EpicHeader'
 import { EpicPanel } from './epics/EpicPanel'
 import { EpicsPage } from './epics/EpicsPage'
@@ -215,7 +217,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const reviews = taskOf('review')
   const taskCol: Record<Col, Task[]> = {
     todo: taskOf('todo'),
-    doing: [...taskOf('own'), ...taskOf('repeated'), ...taskOf('working').filter((t) => !eb.live.has(t.id)), ...reviews.filter((t) => t.reviewStage !== 'person')],
+    doing: [...taskOf('own'), ...taskOf('repeated'), ...taskOf('working').filter((t) => !eb.live.has(t.id) && !onClock(t, now)), ...reviews.filter((t) => t.reviewStage !== 'person'), ...taskOf('working').filter((t) => !eb.live.has(t.id) && onClock(t, now))],
     you: reviews.filter((t) => t.reviewStage === 'person'),
     done: taskOf('done').sort((a, b) => doneTime(b) - doneTime(a))
   }
@@ -488,7 +490,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       }
       if (focus.startsWith('t:')) {
         const t = tasks.find((x) => `t:${x.id}` === focus)
-        if (t && e.key.toLowerCase() === 's' && taskKind(t) === 'todo') void start(t)
+        if (t && e.key.toLowerCase() === 's' && taskKind(t) === 'todo' && !onClock(t, now)) void start(t)
         return
       }
       const t = taskById.get(focus)
@@ -567,9 +569,10 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('Sem agente', 'No agent')}</span><span className="time">{ago(t.createdAt)}</span></div>
         <div className="bd-c-title">{t.title}</div>
         <EpicExtras epic={epicOf} blocker={blocker} showTag={!epic} />
+        {onClock(t, now) && <ClockLine t={t} now={now} todo />}
         {t.createdBy && <div className="bd-made">{L(`Criada por ${agents.get(t.createdBy)?.name ?? 'um agente'}`, `Created by ${agents.get(t.createdBy)?.name ?? 'an agent'}`)}{t.fromRoutine ? L(` · rotina “${t.fromRoutine}”`, ` · routine “${t.fromRoutine}”`) : ''}</div>}
         <div className="bd-c-foot">{t.dueAt ? <span>{L('até', 'by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('Você', 'You')}</span>}{conv?.kind === 'channel' && <Where conv={conv} />}</div>
-        {!blocker && <button className="bd-go" onClick={(e) => (t.epicId && e.stopPropagation(), void start(t, e.currentTarget))}>{L('Começar', 'Start')} <kbd>S</kbd></button>}
+        {!blocker && !onClock(t, now) && <button className="bd-go" onClick={(e) => (t.epicId && e.stopPropagation(), void start(t, e.currentTarget))}>{L('Começar', 'Start')} <kbd>S</kbd></button>}
       </div>
     )
   }
@@ -589,8 +592,10 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     return (
       <div key={`${lane.key}:${col}`} className={`bd-col ${col === 'you' && (list.length || ts.length) ? 'wait-col' : ''} ${over === col && first ? 'over' : ''}`} data-col={col}>
         {col === 'todo' && first && <QuickAdd team={team} inputRef={addRef} onCreate={create} />}
-        {tasksShown.map(renderTask)}
+        {tasksShown.filter((t) => col !== 'doing' || !onClock(t, now)).map(renderTask)}
         {list.map(renderCard)}
+        {col === 'doing' && tasksShown.some((t) => onClock(t, now)) && <div className="bd-clock-h">{L('No relógio', 'On the clock')} · {tasksShown.filter((t) => onClock(t, now)).length}</div>}
+        {col === 'doing' && tasksShown.filter((t) => onClock(t, now)).map(renderTask)}
         {total > shownCount && <button className="bd-more-done" onClick={() => setAllDone(true)}>{L(`Ver os ${total} de hoje`, `See all ${total} from today`)} ›</button>}
         {col === 'done' && allDone && group === 'none' && total > DONE_SHOWN && <button className="bd-more-done" onClick={() => setAllDone(false)}>{L('Mostrar menos', 'Show fewer')}</button>}
         {empty && col !== 'todo' && group === 'none' && (

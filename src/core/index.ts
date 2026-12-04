@@ -114,7 +114,7 @@ import { Routines } from './routines'
 import { cleanSchedule, cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, taskBody, taskState, topPosition } from './task-tools'
 import { addReading, beginEpicWork, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
 import { returnWork } from './board-work'
-import { afterAccept, askDelivery, decideDelivery, deliverTask, type DeliveryDeps } from './delivery'
+import { afterAccept, askDelivery, decideDelivery, deliverTask, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { applyGoalProposal, checkGoalUndo, undoGoalProposal } from './goal-proposals'
 import { applyBoardProposal, checkBoardUndo, undoBoardProposal } from './board-sight'
 import { Runner } from './runs'
@@ -1837,6 +1837,9 @@ void ready.then(async () => {
   setInterval(() => runner.sweepQuestions(), 60_000).unref()
   setInterval(() => runner.sweepDelegations(), 60_000).unref()
   setInterval(() => runner.sweepRetries(), 60_000).unref()
+  // A task on the clock whose time came wakes its agent, in the task's thread.
+  sweepClocks(deliveryDeps)
+  setInterval(() => sweepClocks(deliveryDeps), 60_000).unref()
   if (!fake) {
     // A port taken (another Tucano open, say) is logged and the rest goes on: a call there reaches
     // a server that doesn't know its token, never this workspace's data.
@@ -3364,6 +3367,7 @@ const api: Handlers = {
   // Work an agent started by itself goes back to "A fazer", as if nobody had started it (never an epic's task: it keeps its delivery).
   returnTask: ({ taskId }, ctx) => returnWork(db, emit, taskId, ctx.person.id),
   askDelivery: ({ taskId }, ctx) => askDelivery(deliveryDeps, taskId, ctx.person.id),
+  wakeTask: ({ taskId, close }, ctx) => wakeTask(deliveryDeps, taskId, ctx.person.id, close === true),
 
   saveSkill: ({ skill }, ctx) => {
     const saved = skills.save(skill)

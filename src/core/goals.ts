@@ -363,7 +363,8 @@ export function beginEpicWork(db: Db, task: Task): string {
   // Started already: a second start would open another conversation for the same work, with the first still going.
   if (task.state === 'doing' && task.workMessageId) throw new UserError(L('Essa tarefa já começou.', 'This task has already started.'))
   const id = randomUUID()
-  db.saveTask({ ...task, state: 'doing', doneAt: undefined, result: undefined, workMessageId: id, startedAt: Date.now() })
+  // A to-do on the clock the person starts anyway starts now: its clock goes, or it would wake the agent later.
+  db.saveTask({ ...task, state: 'doing', doneAt: undefined, result: undefined, workMessageId: id, startedAt: Date.now(), progress: undefined })
   return id
 }
 

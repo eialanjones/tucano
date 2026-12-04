@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
+import { clockWords, parseClock } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import { MAX_AGENT_SUGGESTIONS, MAX_AGENT_TASKS, MAX_TASK_NOTES, MAX_TASK_RESULT, MAX_TASK_TITLE, type Agent, type Person, type Routine, type Schedule, type Task, type TaskState } from '../shared/types'
 import type { Db } from './db'
@@ -42,7 +43,14 @@ export const CRIAR_TAREFA: ToolDef = {
     )
   },
   get inputSchema() {
-    return SUGERIR_TAREFA.inputSchema
+    const base = SUGERIR_TAREFA.inputSchema
+    return {
+      ...base,
+      properties: {
+        ...base.properties,
+        comeca_em: { type: 'string', description: L('Opcional: se a tarefa só pode começar depois de uma hora (esperar uma janela de observação, uma data), essa hora em ISO com fuso (ex.: 2026-12-04T15:35:00Z), até 14 dias. Ela fica no relógio em “A fazer” e ninguém a começa antes.', 'Optional: if the task can only start after a time (waiting out an observation window, a date), that time in ISO with its zone (e.g. 2026-12-04T15:35:00Z), up to 14 days. It stays on the clock in “A fazer” and no one starts it before.') }
+      }
+    }
   }
 }
 
@@ -167,14 +175,17 @@ export function createTask(db: Db, emit: (e: CoreEvent) => void, agent: Agent, o
   if (made >= MAX_AGENT_TASKS)
     return { reply: L(`Você já tem ${made} tarefas abertas que criou pra ${owner.name}. Espere alguma terminar antes de criar mais.`, `You already have ${made} open tasks you created for ${owner.name}. Wait for some to finish before creating more.`), error: true }
   const notes = cleanTaskText(args['detalhes'], MAX_TASK_NOTES)
-  const task: Task = { id: randomUUID(), owner: owner.id, title, position: topPosition(mine), createdAt: Date.now(), agentId: doer.id, createdBy: agent.id, ...(epicId ? { epicId } : {}), ...(notes ? { notes } : {}), ...(routine ? { fromRoutine: routine.name } : {}) }
+  const now = Date.now()
+  const clock = parseClock(args['comeca_em'], now)
+  if (clock.error) return { reply: clock.error, error: true }
+  const task: Task = { id: randomUUID(), owner: owner.id, title, position: topPosition(mine), createdAt: now, agentId: doer.id, createdBy: agent.id, ...(epicId ? { epicId } : {}), ...(notes ? { notes } : {}), ...(routine ? { fromRoutine: routine.name } : {}), ...(clock.until !== undefined ? { progress: { text: '', until: clock.until, at: now } } : {}) }
   db.saveTask(task)
   emit({ type: 'tasks', for: owner.id })
   return {
     task,
     reply: L(
-      `Criei a tarefa "${title}" em “A fazer” (${doer.id === agent.id ? 'pra você' : `pra @${doer.handle}`}). ${owner.name} começa quando quiser: não comece esse trabalho agora.`,
-      `I created the task "${title}" in “A fazer” (to do) (${doer.id === agent.id ? 'for you' : `for @${doer.handle}`}). ${owner.name} starts when they like: do not start that work now.`
+      `Criei a tarefa "${title}" em “A fazer” (${doer.id === agent.id ? 'pra você' : `pra @${doer.handle}`})${clock.until !== undefined ? `, no relógio até ${clockWords(clock.until)}: ninguém a começa antes` : ''}. ${owner.name} começa quando quiser: não comece esse trabalho agora.`,
+      `I created the task "${title}" in “A fazer” (to do) (${doer.id === agent.id ? 'for you' : `for @${doer.handle}`})${clock.until !== undefined ? `, on the clock until ${clockWords(clock.until)}: no one starts it before` : ''}. ${owner.name} starts when they like: do not start that work now.`
     )
   }
 }
