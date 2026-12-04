@@ -10,6 +10,7 @@ import { navigate, toast, type Agent } from '../../store'
 import { Check, Face } from '../BoardTasks'
 import { ago } from '../ui'
 import { act } from './epics'
+import { minutes } from './BoardRhythm'
 import { clockLabel, ClockLine, useOpenWork, WorkStatus } from './WorkStatus'
 import { onClock } from '../../../../shared/board-work'
 
@@ -19,7 +20,6 @@ interface CardProps {
   onOpen: () => void
   agents: Map<string, Agent>
   tag?: ReactNode
-  onDecide?: () => void // a quiet way to decide the delivery before the reviewing agent answers
 }
 
 const stop = (e: ReactMouseEvent): void => e.stopPropagation()
@@ -62,14 +62,18 @@ export function WorkExtras({ t, epic, showTag, agents, now }: { t: Task; epic: E
   )
 }
 
-// Handed in: while an agent looks at it (in Fazendo), and when it waits for the person's ok (in Precisa de você).
-export function ReviewCard({ t, focus, onOpen, agents, tag, onDecide }: CardProps): ReactNode {
+// Handed in, in Revisão: what waits for the person's decision (`mine`), and the calm cards of what the reviewing agent
+// has: being checked now, or `queued` (still to be sent to the reviewer). Those have no button; opening one still lets the
+// person decide.
+export function ReviewCard({ t, focus, onOpen, agents, tag, queued }: CardProps & { queued?: { reviewer?: Agent } }): ReactNode {
   const maker = t.agentId ? agents.get(t.agentId) : undefined
   const reviewer = t.reviewerAgentId ? agents.get(t.reviewerAgentId) : undefined
-  const mine = t.reviewStage === 'person'
+  const mine = t.reviewStage === 'person' && !queued
+  const waitName = queued?.reviewer?.name
+  const label = mine ? L(`${t.title}, entregue, precisa da sua decisão`, `${t.title}, handed in, needs your decision`) : queued ? L(`${t.title}, entregue, na fila ${waitName ? `de ${waitName}` : 'do revisor'}`, `${t.title}, handed in, in ${waitName ? `${waitName}'s` : 'the reviewer’s'} queue`) : L(`${t.title}, entregue, ${reviewer?.name ?? 'o revisor'} está conferindo`, `${t.title}, handed in, ${reviewer?.name ?? 'the reviewer'} is checking it`)
   return (
-    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card ${mine ? 'wait' : ''} ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={mine ? L(`${t.title}, entregue, espera o seu ok`, `${t.title}, handed in, waits for your ok`) : L(`${t.title}, entregue, em revisão`, `${t.title}, handed in, being reviewed`)}>
-      <div className="bd-c-top"><Face agent={maker} /><span className="nm">{maker?.name ?? L('Agente', 'Agent')}</span>{mine ? <span className="st">{L('entregou para o seu ok', 'handed in for your ok')}</span> : <span className="time">{t.delivery ? ago(t.delivery.at) : ''}</span>}</div>
+    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card ${mine ? 'wait' : 'calm'} ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={label}>
+      <div className="bd-c-top"><Face agent={maker} /><span className="nm">{maker?.name ?? L('Agente', 'Agent')}</span>{mine ? <span className="st">{L('precisa da sua decisão', 'needs your decision')}</span> : <span className="time">{t.delivery ? ago(t.delivery.at) : ''}</span>}</div>
       <div className="bd-c-title">{t.title}</div>
       {tag}
       {mine ? (
@@ -77,13 +81,12 @@ export function ReviewCard({ t, focus, onOpen, agents, tag, onDecide }: CardProp
           {reviewer && t.reviewNote && <div className="ep-rv"><Face agent={reviewer} size={18} /><span><b>{reviewer.name}</b> {L('revisou e deixou uma nota', 'reviewed it and left a note')}</span></div>}
           <div className="bd-acts" onClick={stop}><button className="bd-btn ink sm" onClick={onOpen}>{L('Ver e decidir', 'See and decide')}</button></div>
         </>
+      ) : queued ? (
+        <div className="ep-rv quiet">{waitName ? L(`Na fila de ${waitName}`, `In ${waitName}'s queue`) : L('Na fila do revisor', 'In the reviewer’s queue')}</div>
       ) : (
         <div className="ep-rv">
-          {reviewer ? <><Face agent={reviewer} size={18} /><span><b>{reviewer.name}</b> {L('está revisando a entrega', 'is reviewing the delivery')}</span></> : <span>{L('A entrega está sendo revisada', 'The delivery is being reviewed')}</span>}
+          {reviewer ? <><Face agent={reviewer} size={18} /><span>{t.delivery?.unfinished ? L(`Parou sem entregar. ${reviewer.name} está conferindo.`, `Stopped without handing in. ${reviewer.name} is checking it.`) : <><b>{reviewer.name}</b> {L('está conferindo', 'is checking it')}</>}</span></> : <span>{L('A entrega está sendo conferida', 'The delivery is being checked')}</span>}
         </div>
-      )}
-      {!mine && onDecide && (
-        <div className="bd-acts" onClick={stop}><button className="bd-btn quiet sm" onClick={onDecide}>{L('Decidir eu mesmo', 'Decide it myself')}</button></div>
       )}
     </div>
   )
@@ -93,7 +96,7 @@ export function ReviewCard({ t, focus, onOpen, agents, tag, onDecide }: CardProp
 // delivery (`ask.asking`: the card glows and the ask can't be sent twice), the agent answered that ask without handing
 // in (`ask.answer`), or it came to rest without handing anything in. Every one of these is this same card: asking
 // never opens another.
-export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, ask }: CardProps & { starting: boolean; now: number; ask: { asking: boolean; answer?: string } }): ReactNode {
+export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, ask, auto }: CardProps & { starting: boolean; now: number; ask: { asking: boolean; answer?: string }; auto?: { askedAt?: number; nudgeAt?: number } }): ReactNode {
   const [busy, setBusy] = useState(false)
   const openWork = useOpenWork(t)
   const a = t.agentId ? agents.get(t.agentId) : undefined
@@ -110,6 +113,14 @@ export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, a
     setBusy(false)
     if (r) toast(done)
   }
+  // The app follows up by itself: one quiet line, and no buttons on the card.
+  const autoLine = (): ReactNode => (
+    <div className="ep-rv" role="status">
+      {auto?.askedAt ? L(`O app pediu a entrega ${ago(auto.askedAt, now)}. ${name} está respondendo.`, `The app asked for the delivery ${ago(auto.askedAt, now)}. ${name} is answering.`)
+        : auto?.nudgeAt && auto.nudgeAt > now ? L(`Parou sem entregar. O app pede a entrega em ${minutes(auto.nudgeAt)}.`, `Stopped without handing in. The app asks for it in ${minutes(auto.nudgeAt)}.`)
+        : L('Parou sem entregar. O app pede a entrega agora.', 'Stopped without handing in. The app asks for it now.')}
+    </div>
+  )
   const askBtn = (cls: string, label: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L(`Pedido enviado. ${name} vai entregar.`, `Asked. ${name} will hand it in.`), L('Não consegui pedir a entrega.', "I couldn't ask for the delivery."))}>{label}</button>
   const countBtn = (cls: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('Entrega registrada.', 'Delivery recorded.'), L('Não consegui registrar a entrega.', "I couldn't record the delivery."))}>{L('Contar como entregue', 'Count as handed in')}</button>
   if (clocked)
@@ -138,16 +149,18 @@ export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, a
         </>
       ) : answer ? (
         <>
-          <div className="ep-rv warm">{L('Respondeu, mas não entregou', 'Answered, but did not hand it in')}</div>
+          {auto ? autoLine() : <div className="ep-rv warm">{L('Respondeu, mas não entregou', 'Answered, but did not hand it in')}</div>}
           <div className="ep-said" title={answer}>{answer}</div>
-          <div className="bd-acts" onClick={stop}>{countBtn('ink')}{askBtn('soft', L('Pedir de novo', 'Ask again'))}</div>
+          {!auto && <div className="bd-acts" onClick={stop}>{countBtn('ink')}{askBtn('soft', L('Pedir de novo', 'Ask again'))}</div>}
         </>
       ) : (
         <>
-          {!t.progress?.waitingOn && <div className="ep-rv warm">{L('Terminou sem entregar', 'Finished without handing in')}</div>}
-          <div className="bd-acts" onClick={stop}>
-            {t.startedBy ? <>{askBtn('ink', L('Pedir a entrega', 'Ask for the delivery'))}{countBtn('soft')}</> : <>{countBtn('ink')}{askBtn('soft', L('Pedir a entrega', 'Ask for the delivery'))}</>}
-          </div>
+          {!t.progress?.waitingOn && (auto ? autoLine() : <div className="ep-rv warm">{L('Terminou sem entregar', 'Finished without handing in')}</div>)}
+          {!auto && (
+            <div className="bd-acts" onClick={stop}>
+              {t.startedBy ? <>{askBtn('ink', L('Pedir a entrega', 'Ask for the delivery'))}{countBtn('soft')}</> : <>{countBtn('ink')}{askBtn('soft', L('Pedir a entrega', 'Ask for the delivery'))}</>}
+            </div>
+          )}
         </>
       )}
     </div>

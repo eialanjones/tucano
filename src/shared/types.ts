@@ -385,6 +385,8 @@ export interface DispatchAgent {
   nextTaskId?: string // the one it gets next
   nextAt?: number // when it gets it, when that is not right away
   nextFrom?: string // the agent whose queue the next one comes from, when not its own
+  askedAt?: number // the app asked it about nowTaskId at this time and waits for its answer
+  nudgeAt?: number // when the app asks it about nowTaskId next (it stopped without handing in); unset while askedAt is
 }
 export interface DispatchState {
   rhythm: Rhythm | null

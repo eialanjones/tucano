@@ -5,25 +5,24 @@
 // says to go on (retryDispatch). State is the dispatcher's own notes in `meta`, so a restart doesn't forget a wait.
 import { randomUUID } from 'node:crypto'
 import { L } from '../shared/lang'
-import { activeWork, onClock } from '../shared/board-work'
+import { activeWork, HIGH_RISK, onClock, queuedForReviewer } from '../shared/board-work'
 import { inQuietHours, isTeam, type Agent, type DispatchAgent, type DispatchState, type Message, type Person, type Rhythm, type Settings, type Task } from '../shared/types'
 import { agentsFor } from './access-policy'
 import { fenced, startableTasks, taskRef } from './board-sight'
 import type { Db } from './db'
-import { nudgeWork, sendToReviewer, type DeliveryDeps } from './delivery'
+import { escalateWork, nudgeWork, sendToReviewer, type DeliveryDeps } from './delivery'
 import { dmWith } from './goals'
 import { taskBody } from './task-tools'
 
 const MIN = 60_000
 const ANSWER_WAIT = 15 * MIN // a start or a nudge with no answer after this counts as a strike
-const MAX_STRIKES = 2
+const MAX_STRIKES = 3 // asks in a row that changed nothing: with a nudge every 2 minutes at the fast pace, about 10 minutes of no movement
 const MAX_ASKS = 4 // asks on one task, however it answers them, before the app stops: notes with no end are not progress
 const REPLY_WINDOW = 6 * 60 * MIN // how far back the agents' last replies are read
-const NUDGE_AFTER: Record<'normal' | 'fast', number> = { fast: 10 * MIN, normal: 30 * MIN }
+const NUDGE_AFTER: Record<'normal' | 'fast', number> = { fast: 2 * MIN, normal: 10 * MIN }
 const START_AFTER: Record<'normal' | 'fast', number> = { fast: 0, normal: 20 * MIN }
 const STALE_WAIT = 4 * 60 * MIN // a wait with no time to come back (written before volta_em was required) is nudged after this
 const META_KEY = 'dispatch'
-const HIGH_RISK = /\bT2\b/ // how the team marks a high-risk task in its title: the person's ok is asked too
 
 interface Pending {
   msgId: string // the message the agent owes an answer to
@@ -216,7 +215,8 @@ function stop(mem: AgentMem, taskId: string): void {
 }
 
 // Settles the marker of an agent that is not busy. Returns true when the agent has to go on waiting.
-function settle(deps: DeliveryDeps, agent: Agent, mem: AgentMem, memFrom: Mem['from'], asked: Set<string>, now: number): boolean {
+// `escalateTo`: the reviewer that takes over a task the agent would be stopped on, so the person isn't the first to hear of it.
+function settle(deps: DeliveryDeps, agent: Agent, mem: AgentMem, memFrom: Mem['from'], asked: Set<string>, now: number, escalateTo?: Agent): boolean {
   const { db, emit } = deps
   const p = mem.pending
   if (!p) return false
@@ -245,7 +245,24 @@ function settle(deps: DeliveryDeps, agent: Agent, mem: AgentMem, memFrom: Mem['f
   mem.pending = undefined
   mem.strikes = unchanged ? mem.strikes + 1 : 0
   if (!still) mem.asks = undefined
-  if (mem.strikes >= MAX_STRIKES || (still && (mem.asks?.n ?? 0) >= MAX_ASKS)) stop(mem, p.taskId)
+  if (mem.strikes >= MAX_STRIKES || (still && (mem.asks?.n ?? 0) >= MAX_ASKS)) {
+    // A task still in progress goes to the reviewer and the agent is free for its next one; if it can't be handed over,
+    // or there is no reviewer, the app stops as before.
+    // Only work that is really idle (`still`): one that went on the clock, waits on someone or asked the person is
+    // not the reviewer's to judge. And only a reviewer the task's owner can use.
+    const owner = t ? db.person(t.owner) : undefined
+    if (escalateTo && t && still && owner && agentsFor(db, owner, [escalateTo]).length) {
+      try {
+        escalateWork(deps, t, escalateTo.id, now)
+        mem.strikes = 0
+        mem.asks = undefined
+        return false
+      } catch (e) {
+        console.error('[dispatch] escalate', t.id, e)
+      }
+    }
+    stop(mem, p.taskId)
+  }
   return false
 }
 
@@ -261,13 +278,14 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     const busy = busyNow(db)
     const ends = lastEnds(db, now)
     const people = db.people()
+    const reviewerNow = reviewerOf(db, settings)
     const ownersBy = new Map<string, Person[]>()
     const owners = (a: Agent): Person[] => ownersBy.get(a.id) ?? (ownersBy.set(a.id, people.filter((p) => agentsFor(db, p, [a]).length > 0)), ownersBy.get(a.id)!)
     for (const agent of served) {
       try {
         const m = memOf(mem, agent.id)
         if (m.stuck || busy.working.has(agent.id)) continue
-        if (settle(deps, agent, m, mem.from, busy.asked, now)) continue
+        if (settle(deps, agent, m, mem.from, busy.asked, now, reviewerNow && reviewerNow.id !== agent.id ? reviewerNow : undefined)) continue
         if (m.stuck) continue
         const since = now - (ends.get(agent.id) ?? 0)
         const boards = owners(agent).map((o) => ({ owner: o, all: db.tasks(o.id) }))
@@ -321,14 +339,16 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
       }
     }
     // What the served agents handed in before a reviewer was chosen sits waiting for the person, only because every
-    // task an agent starts used to ask for their ok. It goes to the reviewer, one at a time and only while it is free,
-    // so a pile of them doesn't land on it at once. Never one the reviewer already saw, or a high-risk one.
+    // task an agent starts used to ask for their ok. It goes to the reviewer one at a time, the next when it has none
+    // left to look at, so a pile of them doesn't land on it at once. Whether it is busy with something else doesn't
+    // count: a reviewer that also merges and deploys is rarely idle, and the request waits its turn in its DM.
+    // Never one the reviewer already saw, or a high-risk one.
     const reviewer = reviewerOf(db, settings)
-    if (reviewer && !busy.working.has(reviewer.id)) {
+    const everyTask = reviewer ? people.flatMap((p) => db.tasks(p.id)) : []
+    if (reviewer && !everyTask.some((t) => t.state === 'review' && t.reviewStage === 'agent' && t.reviewerAgentId === reviewer.id)) {
       const ids = new Set(served.map((a) => a.id))
-      const waiting = people
-        .flatMap((p) => db.tasks(p.id))
-        .filter((t) => t.state === 'review' && t.reviewStage === 'person' && !!t.delivery && !t.reviewerAgentId && !t.reviewNote && !t.reviewRound && !!t.startedBy && ids.has(t.startedBy) && t.agentId !== reviewer.id && !HIGH_RISK.test(t.title))
+      const waiting = everyTask
+        .filter((t) => queuedForReviewer(t, ids, reviewer.id))
         .sort((a, b) => a.delivery!.at - b.delivery!.at)[0]
       if (waiting && agentsFor(db, people.find((p) => p.id === waiting.owner)!, [reviewer]).length) {
         try {
@@ -381,6 +401,9 @@ export function dispatchState(db: Db, settings: Settings, ownerId: string, now =
       const from = mem.from[nowTask.id]
       if (from && mine.some((a) => a.id === from)) row.nowFrom = from
     }
+    if (m?.pending && row.nowTaskId && m.pending.taskId === row.nowTaskId) row.askedAt = m.pending.at
+    // Only while the app will really ask: not for a stuck agent, with everything paused, in quiet hours or stopped.
+    else if (held && row.nowTaskId === held.id && row.state !== 'stuck' && !state.held && !busy.working.has(agent.id) && settings.rhythm !== 'stop') row.nudgeAt = Math.max(now, (ends.get(agent.id) ?? 0) + NUDGE_AFTER[pace(settings.rhythm)])
     if (row.state !== 'stuck' && !held && settings.rhythm !== 'stop') {
       const next = nextFor(all, agent, mine, now)
       if (next) {
