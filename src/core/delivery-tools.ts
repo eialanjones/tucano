@@ -41,15 +41,15 @@ export const REVISAR_ENTREGA: ToolDef = {
   name: 'revisar_entrega',
   get description() {
     return L(
-      'Responde ao pedido automático de revisão de uma entrega: "passou" se ela cumpre o que a tarefa e o épico pedem, ou "ajustar" com uma nota objetiva do que falta. Chame uma vez, no fim da sua revisão.',
-      'Answers the automatic request to review a delivery: "passou" (passed) if it meets what the task and the epic ask for, or "ajustar" (adjust) with an objective note on what is missing. Call it once, at the end of your review.'
+      'Responde ao pedido automático de revisão de uma entrega: "passou" se ela cumpre o que a tarefa e o épico pedem, "ajustar" com uma nota objetiva do que falta, ou "pessoa": a entrega está certa mas a decisão final é da pessoa (risco alto, dinheiro, algo que só ela pode liberar); diga o porquê na nota. Chame uma vez, no fim da sua revisão.',
+      'Answers the automatic request to review a delivery: "passou" (passed) if it meets what the task and the epic ask for, "ajustar" (adjust) with an objective note on what is missing, or "pessoa" (person): the delivery is right but the final call is the person’s (high risk, money, something only they can release); say why in the note. Call it once, at the end of your review.'
     )
   },
   get inputSchema() {
     return {
       type: 'object' as const,
       properties: {
-        veredito: { type: 'string', enum: ['passou', 'ajustar'] },
+        veredito: { type: 'string', enum: ['passou', 'ajustar', 'pessoa'] },
         nota: { type: 'string', description: L('O motivo, em uma ou duas frases: é o que o autor (ou a pessoa) lê.', 'The reason, in one or two sentences: it is what the author (or the person) reads.') },
         pontos: { type: 'array', items: { type: 'string' }, description: L('Opcional: o que ajustar, um ponto por item.', 'Optional: what to change, one point per item.') }
       },
@@ -93,7 +93,7 @@ export function deliverWork(deps: DeliveryDeps, task: Task | undefined, agent: A
 export function reviewWork(deps: DeliveryDeps, task: Task | undefined, reviewer: Agent, args: Record<string, unknown>): Outcome {
   if (!task) return { reply: L('Não há entrega esperando a sua revisão aqui.', 'There is no delivery waiting for your review here.'), error: true }
   const verdict = args['veredito']
-  if (verdict !== 'passou' && verdict !== 'ajustar') return { reply: L('O veredito (veredito) é "passou" ou "ajustar".', 'The verdict (veredito) is "passou" or "ajustar".'), error: true }
+  if (verdict !== 'passou' && verdict !== 'ajustar' && verdict !== 'pessoa') return { reply: L('O veredito (veredito) é "passou", "ajustar" ou "pessoa".', 'The verdict (veredito) is "passou", "ajustar" or "pessoa".'), error: true }
   const points = Array.isArray(args['pontos']) ? args['pontos'].map((p) => cleanTaskText(p, 300)).filter(Boolean).slice(0, 8) : []
   const note = [cleanTaskText(args['nota'], 1_000), ...points.map((p) => `- ${p}`)].filter(Boolean).join('\n')
   if (!cleanTaskText(args['nota'], 1_000)) return { reply: L('Falta a nota (nota): diga o motivo.', 'The note (nota) is missing: say the reason.'), error: true }
@@ -104,7 +104,9 @@ export function reviewWork(deps: DeliveryDeps, task: Task | undefined, reviewer:
         ? L('Revisão registrada: passou e a tarefa foi aceita. Não precisa fazer mais nada.', 'Review recorded: it passed and the task was accepted. Nothing more to do.')
         : saved.state === 'doing'
           ? L('Revisão registrada: a tarefa voltou pro autor com a sua nota. Não precisa fazer mais nada.', 'Review recorded: the task went back to the author with your note. Nothing more to do.')
-          : L('Revisão registrada. Agora a decisão é da pessoa, que lê a sua nota. Não precisa fazer mais nada.', 'Review recorded. The decision is now the person’s, who reads your note. Nothing more to do.')
+          : verdict === 'pessoa'
+            ? L(`Enviado para ${deps.db.person(task.owner)?.name ?? 'a pessoa'} decidir, com a sua nota. Não precisa fazer mais nada.`, `Sent to ${deps.db.person(task.owner)?.name ?? 'the person'} to decide, with your note. Nothing more to do.`)
+            : L('Revisão registrada. Agora a decisão é da pessoa, que lê a sua nota. Não precisa fazer mais nada.', 'Review recorded. The decision is now the person’s, who reads your note. Nothing more to do.')
     return { reply, task: saved }
   } catch (e) {
     if (e instanceof UserError) return { reply: e.message, error: true }

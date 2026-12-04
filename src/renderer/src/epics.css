@@ -386,6 +386,7 @@
 .bd-q-pick { padding: 12px 14px; display: grid; gap: 8px; box-shadow: inset 0 1px 0 var(--bd-line); }
 .bd-q-pick > b { font-size: 13px; font-weight: 600; color: var(--text); }
 .bd-q-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.bd-q-hint { margin: 0; font-size: 12.5px; color: var(--text-3); line-height: 1.45; }
 .bd-q-chip { display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 12px 0 6px; border-radius: 999px; font-size: 12.5px; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--bd-line); cursor: pointer; background: none; border: 0; font-family: inherit; }
 .bd-q-chip[aria-pressed='true'] { color: var(--text); background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .bd-q-chip:focus-visible, .bd-rh .bd-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

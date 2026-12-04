@@ -73,8 +73,18 @@ export function startWork(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ow
   }
 }
 
+// Whether `waitingOn` names the person (their first name or full name, as a whole word, ignoring case and accents).
+const plain = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+function namesPerson(waitingOn: string, fullName: string): boolean {
+  const text = ` ${plain(waitingOn).replace(/[^\p{L}\p{N}]+/gu, ' ')} `
+  const full = plain(fullName).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  const first = full.split(' ')[0] ?? ''
+  // Also how agents say "the person" without the name.
+  return [full, first, 'voce', 'a pessoa', 'o dono', 'usuario', 'o usuario', 'you', 'the user', 'the owner'].some((n) => n.length > 1 && text.includes(` ${n} `))
+}
+
 // `andamento_tarefa`: the agent says where its task stopped, and who or what it waits on.
-export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, now = Date.now()): { reply: string; error?: boolean; task?: Task } {
+export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, now = Date.now(), served?: { ownerName: string }): { reply: string; error?: boolean; task?: Task } {
   const tasks = db.tasks(ownerId)
   const t = findTask(tasks, args['tarefa'])
   if (!t) return { reply: notFound(tasks, args['tarefa']), error: true }
@@ -87,6 +97,13 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   // Left out, volta_em keeps the clock the task has; given empty, it takes the clock off.
   const kept = args['volta_em'] === undefined && t.progress?.until !== undefined && t.progress.until > now ? t.progress.until : undefined
   const until = clock.until ?? kept
+  if (served && waitingOn) {
+    // A served agent's wait never stays open-ended: the dispatcher only wakes a task that has a time, and a wait on the
+    // person is a question to ask them, not work parked in "doing".
+    const ownerName = served.ownerName
+    if (namesPerson(waitingOn, ownerName)) return { reply: L(`Quem você espera é ${ownerName}: isso não fica em Fazendo. Faça a pergunta a ${ownerName} nesta conversa, em uma frase, com as opções de resposta (ferramenta ask_user). Ela aparece em "Precisa de você" e a tarefa continua sua.`, `The one you wait on is ${ownerName}: that does not stay in Fazendo (doing). Ask ${ownerName} the question in this conversation, in one sentence, with the answer options (the ask_user tool). It shows up in "Precisa de você" (needs you) and the task stays yours.`), error: true }
+    if (until === undefined) return { reply: L('Diga também quando conferir de novo: volta_em, com data, hora e fuso (ex.: 2026-12-04T18:00:00Z). O app chama você nessa hora. Se não souber, use daqui a 2 horas.', 'Also say when to check again: volta_em, with date, time and zone (e.g. 2026-12-04T18:00:00Z). The app calls you at that time. If you do not know, use 2 hours from now.') + L(` Agora são ${clockWords(now)}.`, ` It is now ${clockWords(now)}.`), error: true }
+  }
   const dropped = args['volta_em'] !== undefined && clock.until === undefined && onClock(t, now)
   db.saveTask({ ...t, progress: { text, ...(waitingOn ? { waitingOn } : {}), ...(until !== undefined ? { until } : {}), at: now } })
   emit({ type: 'tasks', for: ownerId })

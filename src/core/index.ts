@@ -2270,7 +2270,7 @@ const deliveryDeps: DeliveryDeps = {
   emit,
   routines,
   dataDir,
-  send: (conversationId, text, threadId, by, id) => bg(runner.send(conversationId, text, [], threadId, by, id ? { id } : {}), 'delivery')
+  send: (conversationId, text, threadId, by, id, fresh) => bg(runner.send(conversationId, text, [], threadId, by, { ...(id ? { id } : {}), ...(fresh ? { fresh: true } : {}) }), 'delivery')
 }
 const taskGone = (): UserError => new UserError(L('Essa tarefa não existe mais.', 'That task no longer exists.'))
 

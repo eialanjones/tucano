@@ -74,7 +74,7 @@ export function ReviewCard({ t, focus, onOpen, agents, tag, onDecide }: CardProp
       {tag}
       {mine ? (
         <>
-          {reviewer && t.reviewNote && <div className="ep-rv"><Face agent={reviewer} size={18} /><span><b>{reviewer.name}</b> {L('revisou e passou', 'reviewed it and passed it')}</span></div>}
+          {reviewer && t.reviewNote && <div className="ep-rv"><Face agent={reviewer} size={18} /><span><b>{reviewer.name}</b> {L('revisou e deixou uma nota', 'reviewed it and left a note')}</span></div>}
           <div className="bd-acts" onClick={stop}><button className="bd-btn ink sm" onClick={onOpen}>{L('Ver e decidir', 'See and decide')}</button></div>
         </>
       ) : (

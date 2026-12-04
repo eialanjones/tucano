@@ -17,7 +17,8 @@ import { cleanTaskText, taskBody } from './task-tools'
 
 export interface DeliveryDeps extends GoalDeps {
   // Posts a message as a person, in a conversation (and thread); `id`: the message's own.
-  send: (conversationId: string, text: string, threadId: string | undefined, by: string, id?: string) => void
+  // `fresh`: the app's own message, never taken as the answer to a question left open in that place.
+  send: (conversationId: string, text: string, threadId: string | undefined, by: string, id?: string, fresh?: boolean) => void
   dataDir?: string | undefined
 }
 
@@ -288,7 +289,8 @@ export function handIn(deps: DeliveryDeps, task: Task, agent: Agent, args: { res
 // ---------- looking at it ----------
 
 // Sent back to the agent for changes; from the 2nd refusal by the reviewer it goes up to the person.
-export type Verdict = 'passou' | 'ajustar'
+// 'pessoa': the work is right but the final call is the person's (high risk, money, something only they can release).
+export type Verdict = 'passou' | 'ajustar' | 'pessoa'
 
 // A task an agent started by itself, sent back for changes, says so in its progress: otherwise it would be
 // "sem notícia" right away. An epic's task has no startedBy and keeps what it had.
@@ -301,6 +303,12 @@ function adjustedProgress(task: Task, note: string, now: number): Partial<Task> 
 export function reviewVerdict(deps: DeliveryDeps, task: Task, reviewer: Agent, verdict: Verdict, note: string): Task {
   const { db, emit } = deps
   if (task.state !== 'review' || task.reviewStage !== 'agent' || task.reviewerAgentId !== reviewer.id) throw new UserError(L('Essa entrega não está esperando a sua revisão.', 'This delivery is not waiting for your review.'))
+  if (verdict === 'pessoa') {
+    const saved: Task = { ...task, reviewStage: 'person', reviewNote: note }
+    db.saveTask(saved)
+    emit({ type: 'tasks', for: task.owner })
+    return saved
+  }
   if (verdict === 'passou') {
     if (task.personOk) {
       const saved: Task = { ...task, reviewStage: 'person', reviewNote: note }

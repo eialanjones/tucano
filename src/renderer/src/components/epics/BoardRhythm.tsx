@@ -126,6 +126,7 @@ function StuckActions({ a, task }: { a: DispatchAgent; task: Task | undefined })
 }
 
 function Picker({ team, chosen }: { team: Agent[]; chosen: string[] }): ReactNode {
+  const reviewer = useStore((s) => s.settings.rhythmReviewer) ?? null
   const toggle = (id: string): void => {
     const next = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]
     updateSettings({ rhythmAgents: next })
@@ -136,6 +137,12 @@ function Picker({ team, chosen }: { team: Agent[]; chosen: string[] }): ReactNod
       <div className="bd-q-chips">
         {team.map((a) => <button key={a.id} type="button" className="bd-q-chip" aria-pressed={chosen.includes(a.id)} onClick={() => toggle(a.id)}><AgentAvatar agent={a} size={20} />{a.name}</button>)}
       </div>
+      <b>{L('Quem confere as entregas?', 'Who checks the deliveries?')}</b>
+      <div className="bd-q-chips">
+        <button type="button" className="bd-q-chip" aria-pressed={reviewer === null || !team.some((a) => a.id === reviewer)} onClick={() => updateSettings({ rhythmReviewer: null })}>{L('Eu mesmo', 'I do')}</button>
+        {team.filter((a) => !chosen.includes(a.id)).map((a) => <button key={a.id} type="button" className="bd-q-chip" aria-pressed={reviewer === a.id} onClick={() => updateSettings({ rhythmReviewer: a.id })}><AgentAvatar agent={a} size={20} />{a.name}</button>)}
+      </div>
+      <p className="bd-q-hint">{reviewer !== null && team.some((a) => a.id === reviewer) ? L('Quem confere aceita a entrega sozinho. Só chega a você o que ele mandar ou tarefa de risco alto.', 'The checker accepts the delivery alone. Only what it sends up or a high-risk task reaches you.') : L('Toda entrega espera o seu ok em "Precisa de você".', 'Every delivery waits for your ok in "Needs you".')}</p>
     </div>
   )
 }
