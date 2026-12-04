@@ -374,7 +374,9 @@ export interface Task {
   askedAt?: number // when the person last asked the agent to hand it in (src/core/delivery.ts askDelivery)
 }
 // `waitingOn`: who or what the work waits on, in the agent's words; while set, the task isn't "quiet".
-export type WorkProgress = { text: string; waitingOn?: string; at: number }
+// `until`: the task is "on the clock" until then (src/shared/board-work.ts onClock): done for now, it only waits for
+// time to pass, and the app wakes its agent on it at that time (src/core/delivery.ts sweepClocks).
+export type WorkProgress = { text: string; waitingOn?: string; until?: number; at: number }
 // null clears a link or a request.
 export type TaskInput = Pick<Task, 'title'> &
   Partial<Pick<Task, 'id' | 'notes' | 'agentId' | 'conversationId' | 'dueAt' | 'position' | 'state'>> & {

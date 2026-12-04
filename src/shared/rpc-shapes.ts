@@ -56,6 +56,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   deliverTask: { taskId: 's' },
   returnTask: { taskId: 's' },
   askDelivery: { taskId: 's' },
+  wakeTask: { taskId: 's', close: 'b?' },
   ensureTuca: { modelId: 's?', fresh: 'b?' },
   createFromDraft: { messageId: 's' },
   applyProposal: { messageId: 's', index: 'n?', skip: 'S?' },

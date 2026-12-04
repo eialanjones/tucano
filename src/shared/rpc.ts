@@ -93,6 +93,7 @@ export interface Api {
   deliverTask(p: { taskId: string }): void // the person counts a finished task as delivered
   returnTask(p: { taskId: string }): void // the person puts work an agent started by itself back in A fazer (an epic's task stays)
   askDelivery(p: { taskId: string }): void // the person asks the agent to hand it in
+  wakeTask(p: { taskId: string; close?: boolean }): void // the person wakes a task on the clock early (close: it may close now)
   ensureTuca(p: { modelId?: string; fresh?: boolean }): { agentId: string; conversationId: string } // the Tuca, with this person's conversation with him that was last talked in; fresh starts another ("Nova conversa") and keeps the rest
   setConversationTitle(p: { id: string; title: string }): void // names one of my conversations with the Tuca; '': back to what I first asked there
   createFromDraft(p: { messageId: string }): { agentId: string; conversationId: string } // the agent a Tuca card proposed

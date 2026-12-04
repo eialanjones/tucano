@@ -10,7 +10,8 @@ import { navigate, toast, type Agent } from '../../store'
 import { Check, Face } from '../BoardTasks'
 import { ago } from '../ui'
 import { act } from './epics'
-import { useOpenWork, WorkStatus } from './WorkStatus'
+import { clockLabel, ClockLine, useOpenWork, WorkStatus } from './WorkStatus'
+import { onClock } from '../../../../shared/board-work'
 
 interface CardProps {
   t: Task
@@ -100,7 +101,9 @@ export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, a
   // Started by one agent and passed to another: the ask goes to the one who holds it now.
   const first = t.startedBy && t.agentId && t.startedBy !== t.agentId ? agents.get(t.startedBy) : undefined
   const asking = !starting && ask.asking
-  const answer = !starting && !asking ? ask.answer : undefined
+  // On the clock: done for now, it only waits for its time. Small and quiet: the details are in the task's panel.
+  const clocked = !starting && !asking && onClock(t, now)
+  const answer = !starting && !asking && !clocked ? ask.answer : undefined
   const run = async (job: () => Promise<unknown>, done: string, failed: string): Promise<void> => {
     setBusy(true)
     const r = await act(job, failed)
@@ -109,6 +112,15 @@ export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, a
   }
   const askBtn = (cls: string, label: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L(`Pedido enviado. ${name} vai entregar.`, `Asked. ${name} will hand it in.`), L('Não consegui pedir a entrega.', "I couldn't ask for the delivery."))}>{label}</button>
   const countBtn = (cls: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('Entrega registrada.', 'Delivery recorded.'), L('Não consegui registrar a entrega.', "I couldn't record the delivery."))}>{L('Contar como entregue', 'Count as handed in')}</button>
+  if (clocked)
+    return (
+      <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card clock ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L(`${t.title}, no relógio, ${clockLabel(t, now)}`, `${t.title}, on the clock, ${clockLabel(t, now)}`)}>
+        <div className="bd-c-top"><Face agent={a} /><span className="nm">{name}</span></div>
+        <div className="bd-c-title">{t.title}</div>
+        {tag}
+        <ClockLine t={t} now={now} />
+      </div>
+    )
   const label = starting ? L(`${t.title}, começando`, `${t.title}, starting`) : asking ? L(`${t.title}, entrega pedida`, `${t.title}, delivery asked`) : L(`${t.title}, terminou sem entregar`, `${t.title}, finished without handing in`)
   return (
     <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card ${starting || asking ? 'live' : ''} ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={label}>

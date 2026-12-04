@@ -2,8 +2,8 @@
 // words (who, since when, the agent's last word, who it waits on, whether it went quiet) and the ways to push
 // it along. Used on the Fazendo card, on the agent's live card and in the task's side panel.
 import { useState, type ReactNode } from 'react'
-import { L } from '../../../../shared/lang'
-import { askPending, quietFor } from '../../../../shared/board-work'
+import { L, locale } from '../../../../shared/lang'
+import { askPending, onClock, quietFor } from '../../../../shared/board-work'
 import type { Task } from '../../../../shared/types'
 import { call } from '../../rpc'
 import { navigate, openThread, toast, useStore, type Agent } from '../../store'
@@ -14,6 +14,52 @@ import { act } from './epics'
 // The agent's last word, one line, without the markdown marks.
 const oneLine = (text: string): string => text.split('\n').map((l) => l.replace(/[*_`#>]+/g, '').trim()).find(Boolean) ?? ''
 
+// ---------- the clock ----------
+// A task on the clock (src/shared/board-work.ts onClock) waits only for a time: the ring fills as that time nears.
+
+// When it comes back, in plain words: "às 16:35", "amanhã às 09:00", "sex., 5 de dez. às 09:00".
+function clockWhen(at: number, now: number): string {
+  const hm = new Date(at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
+  const day = (d: number): string => new Date(d).toDateString()
+  if (day(at) === day(now)) return L(`às ${hm}`, `at ${hm}`)
+  if (day(at) === day(now + 86_400_000)) return L(`amanhã às ${hm}`, `tomorrow at ${hm}`)
+  return L(`${new Date(at).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })} às ${hm}`, `${new Date(at).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })} at ${hm}`)
+}
+
+// How long is left: "faltam 15 h 25 min", "faltam 3 dias", "falta 1 min".
+function clockLeft(ms: number): string {
+  const min = Math.max(1, Math.ceil(ms / 60_000))
+  if (min >= 48 * 60) return L(`faltam ${Math.round(min / 1440)} dias`, `${Math.round(min / 1440)} days left`)
+  const h = Math.floor(min / 60)
+  const m = min % 60
+  const words = h ? `${h} h${m ? ` ${m} min` : ''}` : `${m} min`
+  return min === 1 ? L('falta 1 min', '1 min left') : L(`faltam ${words}`, `${words} left`)
+}
+
+// When a task on the clock comes back, for a card's label: "volta às 16:35".
+export const clockLabel = (t: Task, now: number): string => L(`volta ${clockWhen(t.progress?.until ?? now, now)}`, `comes back ${clockWhen(t.progress?.until ?? now, now)}`)
+
+// The ring and when the task comes back. `todo`: it hasn't started yet, so the time is when it may start.
+export function ClockLine({ t, now, todo = false }: { t: Task; now: number; todo?: boolean }): ReactNode {
+  const until = t.progress?.until ?? now
+  const from = t.progress?.at ?? now
+  const done = until > from ? Math.min(1, Math.max(0, (now - from) / (until - from))) : 1
+  const r = 11
+  const len = 2 * Math.PI * r
+  return (
+    <div className="wk-clock">
+      <svg className="wk-ring" viewBox="0 0 28 28" aria-hidden="true">
+        <circle cx="14" cy="14" r={r} fill="none" strokeWidth="3" className="track" />
+        <circle cx="14" cy="14" r={r} fill="none" strokeWidth="3" className="arc" strokeDasharray={`${(done * len).toFixed(1)} ${len.toFixed(1)}`} transform="rotate(-90 14 14)" strokeLinecap="round" />
+      </svg>
+      <span>
+        <b>{todo ? L(`Pode começar ${clockWhen(until, now)}`, `Can start ${clockWhen(until, now)}`) : L(`Volta sozinha ${clockWhen(until, now)}`, `Comes back on its own ${clockWhen(until, now)}`)}</b>
+        <small>{clockLeft(until - now)}</small>
+      </span>
+    </div>
+  )
+}
+
 // On a card (onCard) it is light: one muted line, the agent's last word and one state (waiting, else quiet).
 // showQuiet=false hides the quiet note when another warning already shows.
 export function WorkStatus({ t, agents, now, withAgent = true, onCard = false, showQuiet = true }: { t: Task; agents: Map<string, Agent>; now: number; withAgent?: boolean; onCard?: boolean; showQuiet?: boolean }): ReactNode {
@@ -22,6 +68,16 @@ export function WorkStatus({ t, agents, now, withAgent = true, onCard = false, s
   const word = t.progress?.text ? oneLine(t.progress.text) : ''
   const days = quiet ? Math.max(1, Math.floor(quiet / 86_400_000)) : 0
   const quietNote = showQuiet && quiet !== undefined ? <div className="wk-quiet">{days === 1 ? L('Sem notícia há 1 dia', 'No news for 1 day') : L(`Sem notícia há ${days} dias`, `No news for ${days} days`)}</div> : null
+  const clocked = onClock(t, now)
+  if (onCard && clocked) return <div className="wk"><ClockLine t={t} now={now} /></div>
+  if (clocked)
+    return (
+      <div className="wk">
+        {withAgent && <div className="wk-top"><Face agent={a} size={18} /><b>{a?.name ?? L('O agente', 'The agent')}</b><span className="wk-tag">{L('no relógio', 'on the clock')}</span></div>}
+        <ClockLine t={t} now={now} />
+        {t.progress?.text && <div className="wk-check"><span>{L(`O que ${a?.name ?? 'o agente'} vai conferir`, `What ${a?.name ?? 'the agent'} will check`)}</span>{t.progress.text}</div>}
+      </div>
+    )
   if (onCard) {
     const when = t.startedAt !== undefined ? ago(t.startedAt, now) : undefined
     const started = t.startedBy ? L(`começou sozinho${when ? ` ${when}` : ''}`, `started on its own${when ? ` ${when}` : ''}`) : when ? L(`começou ${when}`, `started ${when}`) : undefined
@@ -70,6 +126,7 @@ export function WorkActions({ t, agents, epic }: { t: Task; agents: Map<string, 
   const now = Date.now()
   const answeredAt = t.askedAt !== undefined && t.workMessageId ? Object.values(messages).flat().filter((m) => m.author.kind === 'agent' && m.author.id === t.agentId && m.at > t.askedAt! && m.run?.status !== 'working' && (m.run?.replyTo === t.workMessageId || m.threadId === t.workMessageId)).at(-1)?.at : undefined
   const asking = askPending(t, now, answeredAt)
+  const clocked = onClock(t, now)
   const run = async (job: () => Promise<unknown>, done: string, failed: string): Promise<void> => {
     setBusy(true)
     const r = await act(job, failed)
@@ -79,13 +136,18 @@ export function WorkActions({ t, agents, epic }: { t: Task; agents: Map<string, 
   }
   return (
     <div className="wk-acts">
-      {asking ? (
+      {clocked ? (
+        <>
+          <button className="bd-btn ink" disabled={busy} title={L('Não espera o resto do tempo: o agente confere o que der agora e entrega', "Doesn't wait out the rest: the agent checks what it can now and hands it in")} onClick={() => void run(() => call('wakeTask', { taskId: t.id, close: true }), L(`Avisado. ${name} vai conferir e entregar.`, `Told. ${name} will check and hand it in.`), L('Não consegui avisar. Tente de novo.', "I couldn't tell them. Try again."))}>{L('Pode entregar já', 'Hand it in now')}</button>
+          <button className="bd-btn soft" disabled={busy} title={L('O agente confere agora, antes da hora marcada', 'The agent checks now, before the set time')} onClick={() => void run(() => call('wakeTask', { taskId: t.id }), L(`${name} vai conferir agora.`, `${name} will check now.`), L('Não consegui acordar a tarefa. Tente de novo.', "I couldn't wake the task. Try again."))}>{L('Conferir agora', 'Check it now')}</button>
+        </>
+      ) : asking ? (
         <span className="wk-asked" role="status"><span className="bd-typing" aria-hidden="true"><i /><i /><i /></span>{L(`Você pediu a entrega ${ago(t.askedAt!, now)}. ${name} está entregando.`, `You asked for the delivery ${ago(t.askedAt!, now)}. ${name} is handing it in.`)}</span>
       ) : (
         <button className="bd-btn ink" disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L(`Pedido enviado. ${name} vai entregar.`, `Asked. ${name} will hand it in.`), L('Não consegui pedir a entrega. Tente de novo.', "I couldn't ask for the delivery. Try again."))}>{answeredAt !== undefined ? L('Pedir de novo', 'Ask again') : L('Pedir a entrega', 'Ask for the delivery')}</button>
       )}
       <button className="bd-btn soft" disabled={busy} onClick={openWork}>{L('Ver a conversa', 'See the conversation')}</button>
-      <button className="bd-btn soft" disabled={busy} title={L('Usa a última resposta do agente como a entrega', "Uses the agent's last reply as the delivery")} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('Entrega registrada. Agora é com você decidir.', 'Delivery recorded. It is up to you now.'), L('Não consegui registrar a entrega. Tente de novo.', "I couldn't record the delivery. Try again."))}>{L('Contar como entregue', 'Count as handed in')}</button>
+      {!clocked && <button className="bd-btn soft" disabled={busy} title={L('Usa a última resposta do agente como a entrega', "Uses the agent's last reply as the delivery")} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('Entrega registrada. Agora é com você decidir.', 'Delivery recorded. It is up to you now.'), L('Não consegui registrar a entrega. Tente de novo.', "I couldn't record the delivery. Try again."))}>{L('Contar como entregue', 'Count as handed in')}</button>}
       {!epic && (sure ? (
         <span className="wk-sure">
           <span>{L('Devolver para “A fazer”?', 'Send it back to “To do”?')}</span>
