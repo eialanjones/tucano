@@ -230,8 +230,15 @@ function route(deps: DeliveryDeps, handed: Task): Task {
   db.saveTask(saved)
   emit({ type: 'tasks', for: task.owner })
   const conversationId = dmWith(deps, reviewer!.id, task.owner)
-  deps.send(conversationId, reviewRequest(db, saved, reviewer!), undefined, task.owner, requestId)
+  // Fresh: the board's own request, never the answer to a question the reviewer left open in that DM.
+  deps.send(conversationId, reviewRequest(db, saved, reviewer!), undefined, task.owner, requestId, true)
   return saved
+}
+
+// A delivery that waits for the person goes to a reviewer agent instead (the dispatcher's, chosen after the task was
+// started): from there it follows the usual path, and reaches the person only if the reviewer sends it up.
+export function sendToReviewer(deps: DeliveryDeps, task: Task, reviewerId: string): Task {
+  return route(deps, { ...task, reviewerAgentId: reviewerId, personOk: undefined, reviewStage: undefined })
 }
 
 // The automatic request the reviewer reads: the epic's briefing, the task and what was delivered.
