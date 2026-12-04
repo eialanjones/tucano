@@ -5,7 +5,7 @@
 // it stopped, so a task that waits on someone isn't mistaken for a forgotten one.
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { clockWords, MAX_PROGRESS_TEXT, MAX_WAITING_ON, onClock, parseClock, quietFor } from '../shared/board-work'
+import { activeWork, clockWords, MAX_PROGRESS_TEXT, MAX_WAITING_ON, onClock, parseClock, quietFor } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import type { Agent, Task } from '../shared/types'
 import type { Db } from './db'
@@ -42,7 +42,7 @@ export const startedBy = (tasks: Task[], agentId: string): Task[] => tasks.filte
 
 // `comecar_tarefa`: an agent its person allowed starts one of its own tasks. It stays on the board, in "doing", tied
 // to the message of this reply; the agent gets what to do, to work on in this reply.
-export function startWork(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, messageId: string, now = Date.now()): { reply: string; error?: boolean; task?: Task } {
+export function startWork(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, messageId: string, now = Date.now(), served = false): { reply: string; error?: boolean; task?: Task } {
   if (agent.pullsTasks !== true) return { reply: L('Começar tarefas sozinho foi desligado pra você: peça à pessoa.', 'Starting tasks by yourself was turned off for you: ask the person.'), error: true }
   const tasks = db.tasks(ownerId)
   const t = findTask(tasks, args['tarefa'])
@@ -56,6 +56,9 @@ export function startWork(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ow
   // One start per reply: the work is tied to this reply's message, and two tasks can't share it.
   const here = held.find((x) => x.workMessageId === messageId)
   if (here) return { reply: L(`Você já começou "${here.title}" nesta resposta: termine ou entregue antes de começar outra.`, `You already started "${here.title}" in this reply: finish or hand it in before starting another.`), error: true }
+  // Fed by the dispatcher (src/core/dispatch.ts): one task at a time, the app gives the next when this one is handed in or waits.
+  const active = served ? held.find((x) => activeWork(x, now)) : undefined
+  if (active) return { reply: L(`Você já tem uma tarefa em andamento: [${taskRef(active)}] ${active.title}. Entregue ou diga o que ela espera antes de começar outra.`, `You already have a task in progress: [${taskRef(active)}] ${active.title}. Hand it in or say what it waits on before starting another.`), error: true }
   const quiet = held.find((x) => quietFor(x, now) !== undefined)
   if (quiet) return { reply: L(`Antes de começar outra, entregue "${quiet.title}" com entregar_tarefa ou diga onde parou com andamento_tarefa.`, `Before starting another, hand in "${quiet.title}" with entregar_tarefa or say where it stopped with andamento_tarefa.`), error: true }
   // personOk: what it hands in waits for the person's ok in "Precisa de você": an agent never closes work by itself.

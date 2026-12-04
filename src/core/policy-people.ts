@@ -127,6 +127,8 @@ export const NEEDS: Record<Method, Need> = {
   returnTask: 'anyone',
   askDelivery: 'anyone',
   wakeTask: 'anyone',
+  dispatchState: 'anyone',
+  retryDispatch: 'anyone',
   ensureTuca: 'anyone',
   settleDraft: 'anyone',
   dismissProposal: 'anyone',

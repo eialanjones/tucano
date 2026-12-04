@@ -60,7 +60,7 @@ export function reviewedTask(db: Db, owner: string, agentId: string, keys: { thr
 // Work an agent started by itself hangs on its own reply, whose card belongs to what that reply answered (a routine,
 // a question): the answer to this message would open a card of its own. So the work hangs on this message from now
 // on, and its answer is the task's card: one task, one card. `asking`: the person asked for the delivery (askedAt).
-function tellAuthor(deps: DeliveryDeps, task: Task, body: string, asking = false): Task {
+function tellAuthor(deps: DeliveryDeps, task: Task, body: string, asking = false, sent?: { id?: string }): Task {
   const { db, emit } = deps
   const root = task.workMessageId
   const conversationId = root ? db.messageConversation(root) : undefined
@@ -69,6 +69,7 @@ function tellAuthor(deps: DeliveryDeps, task: Task, body: string, asking = false
   const conv = db.conversation(conversationId, task.owner)
   const moved = !!conv && (conv.kind === 'dm' ? conv.name !== holder.id : !conv.members.includes(holder.id))
   const id = randomUUID()
+  if (sent) sent.id = id // for the dispatcher, which waits for the answer to this very message
   // Hangs on the agent's own reply (it started the work itself): moves once, to the first ask; later asks go in its thread.
   const reroot = moved || db.message(root)?.author.kind === 'agent'
   const saved: Task = { ...task, ...(reroot ? { workMessageId: id } : {}), ...(asking ? { askedAt: Date.now() } : {}) }
@@ -87,6 +88,14 @@ function tellAuthor(deps: DeliveryDeps, task: Task, body: string, asking = false
     throw e
   }
   return saved
+}
+
+// The dispatcher's nudge (src/core/dispatch.ts): tells the agent that holds the task to go on with it. Returns the task as
+// saved and the id of the message sent, which the agent's answer will point to (undefined when there was nowhere to send it).
+export function nudgeWork(deps: DeliveryDeps, task: Task, body: string): { task: Task; messageId?: string } {
+  const sent: { id?: string } = {}
+  const saved = tellAuthor(deps, task, body, false, sent)
+  return { task: saved, ...(sent.id ? { messageId: sent.id } : {}) }
 }
 
 // The opening of a message to the agent a task passed to: who worked on it before, and what they last said there.

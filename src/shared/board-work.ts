@@ -22,6 +22,11 @@ export const MAX_CLOCK_MS = 14 * 24 * 60 * 60 * 1000
 export const onClock = (t: Pick<Task, 'progress' | 'state'>, now: number): boolean =>
   t.progress?.until !== undefined && t.progress.until > now && t.state !== 'done' && t.state !== 'review'
 
+// Work that takes its agent's attention now: in "doing", started, off the clock, and not waiting on someone.
+// One per agent at a time when the dispatcher hands the work out (src/core/dispatch.ts).
+export const activeWork = (t: Pick<Task, 'state' | 'workMessageId' | 'startedBy' | 'progress'>, now: number): boolean =>
+  t.state === 'doing' && !!t.startedBy && !!t.workMessageId && !onClock(t, now) && !t.progress?.waitingOn
+
 // A time an agent gives for the clock: an ISO 8601 date and time with its zone ("2026-12-04T15:35:00Z"), between a
 // minute and MAX_CLOCK_MS from now.
 export function parseClock(v: unknown, now: number): { until?: number; error?: string } {
