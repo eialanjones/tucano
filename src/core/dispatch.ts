@@ -10,7 +10,7 @@ import { inQuietHours, isTeam, type Agent, type DispatchAgent, type DispatchStat
 import { agentsFor } from './access-policy'
 import { fenced, startableTasks, taskRef } from './board-sight'
 import type { Db } from './db'
-import { nudgeWork, type DeliveryDeps } from './delivery'
+import { nudgeWork, sendToReviewer, type DeliveryDeps } from './delivery'
 import { dmWith } from './goals'
 import { taskBody } from './task-tools'
 
@@ -23,6 +23,7 @@ const NUDGE_AFTER: Record<'normal' | 'fast', number> = { fast: 10 * MIN, normal:
 const START_AFTER: Record<'normal' | 'fast', number> = { fast: 0, normal: 20 * MIN }
 const STALE_WAIT = 4 * 60 * MIN // a wait with no time to come back (written before volta_em was required) is nudged after this
 const META_KEY = 'dispatch'
+const HIGH_RISK = /\bT2\b/ // how the team marks a high-risk task in its title: the person's ok is asked too
 
 interface Pending {
   msgId: string // the message the agent owes an answer to
@@ -72,6 +73,12 @@ const fingerprint = (t: Task): string => `${t.state}|${t.progress?.at ?? 0}|${t.
 export function servedAgents(db: Db, settings: Pick<Settings, 'rhythm' | 'rhythmAgents'>): Agent[] {
   if (!settings.rhythm) return []
   return (settings.rhythmAgents ?? []).filter((id): id is string => typeof id === 'string').map((id) => db.agent(id)).filter((a): a is Agent => !!a && !a.archived && isTeam(a))
+}
+
+// The agent that reviews what the served agents hand in, when one is chosen and still on the team.
+function reviewerOf(db: Db, settings: Pick<Settings, 'rhythmReviewer'>): Agent | undefined {
+  const a = typeof settings.rhythmReviewer === 'string' ? db.agent(settings.rhythmReviewer) : undefined
+  return a && !a.archived && isTeam(a) ? a : undefined
 }
 
 // Who is busy now. Busy: a reply running, or failed and waiting to try again by itself. A question or an approval left
@@ -294,10 +301,10 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
           if (!next) continue
           // With a reviewer chosen (and not the one starting), the delivery goes to it first and the person only sees what
           // it sends up or a high-risk (T2) task. Anything the person already set on the task stays.
-          const reviewer = settings.rhythmReviewer ? db.agent(settings.rhythmReviewer) : undefined
-          const reviewerId = reviewer && !reviewer.archived && isTeam(reviewer) && reviewer.id !== agent.id ? reviewer.id : undefined
+          const reviewer = reviewerOf(db, settings)
+          const reviewerId = reviewer && reviewer.id !== agent.id ? reviewer.id : undefined
           const review: Partial<Task> = reviewerId
-            ? { ...(next.task.reviewerAgentId ? {} : { reviewerAgentId: reviewerId }), ...(next.task.personOk || /\bT2\b/.test(next.task.title) ? { personOk: true } : {}) }
+            ? { ...(next.task.reviewerAgentId ? {} : { reviewerAgentId: reviewerId }), ...(next.task.personOk || HIGH_RISK.test(next.task.title) ? { personOk: true } : {}) }
             : { personOk: true }
           const patch: Partial<Task> = { agentId: agent.id, state: 'doing', startedAt: now, startedBy: agent.id, progress: undefined, ...review }
           const r = launch(deps, agent, next.task, patch, startText(next.task, next.from))
@@ -311,6 +318,24 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
         const m = memOf(mem, agent.id)
         if (++m.strikes >= MAX_STRIKES) m.stuck = true
         console.error('[dispatch]', agent.id, e)
+      }
+    }
+    // What the served agents handed in before a reviewer was chosen sits waiting for the person, only because every
+    // task an agent starts used to ask for their ok. It goes to the reviewer, one at a time and only while it is free,
+    // so a pile of them doesn't land on it at once. Never one the reviewer already saw, or a high-risk one.
+    const reviewer = reviewerOf(db, settings)
+    if (reviewer && !busy.working.has(reviewer.id)) {
+      const ids = new Set(served.map((a) => a.id))
+      const waiting = people
+        .flatMap((p) => db.tasks(p.id))
+        .filter((t) => t.state === 'review' && t.reviewStage === 'person' && !!t.delivery && !t.reviewerAgentId && !t.reviewNote && !t.reviewRound && !!t.startedBy && ids.has(t.startedBy) && t.agentId !== reviewer.id && !HIGH_RISK.test(t.title))
+        .sort((a, b) => a.delivery!.at - b.delivery!.at)[0]
+      if (waiting && agentsFor(db, people.find((p) => p.id === waiting.owner)!, [reviewer]).length) {
+        try {
+          sendToReviewer(deps, waiting, reviewer.id)
+        } catch (e) {
+          console.error('[dispatch] review', waiting.id, e)
+        }
       }
     }
     // Remember a donor only while its task is still open.
