@@ -9,7 +9,7 @@ import type { AppProvider, CatalogCategory, CatalogView, OwnAppGuide } from './c
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from './harness-keys'
 import type { VideoUpload, VideoStatus } from './video'
 import type { Epic, Goal, GoalsState, GoalState, Guard, Measure, Reading } from './goals'
-import type { TucaLeave, Schedule, Task, TaskInput, Os, Account, AccountEngine, ActivityEntry, Delegation, Device, Inbox, Agent, BrowserInput, BrowserSessions, Approval, Artifact, ImageUpload, FileUpload, BrowserView, ComputerInfo, Connector, ConnectorInput, ConnectorScope, ConnectorTool, HarnessMcp, Conversation, EngineId, Invite, Memory, Person, PersonAccess, Role, MemoryScope, Message, Step, Routine, RoutineInput, Report, Settings, SetupState, LoginKey, LoginScreen, LocalSkill, Skill, SkillInput, SkillVersion, Trigger, UsageReport, LocalInfo, VoiceModelId, VoiceStatus, ProposalsResult, AgentApp } from './types'
+import type { DispatchState, TucaLeave, Schedule, Task, TaskInput, Os, Account, AccountEngine, ActivityEntry, Delegation, Device, Inbox, Agent, BrowserInput, BrowserSessions, Approval, Artifact, ImageUpload, FileUpload, BrowserView, ComputerInfo, Connector, ConnectorInput, ConnectorScope, ConnectorTool, HarnessMcp, Conversation, EngineId, Invite, Memory, Person, PersonAccess, Role, MemoryScope, Message, Step, Routine, RoutineInput, Report, Settings, SetupState, LoginKey, LoginScreen, LocalSkill, Skill, SkillInput, SkillVersion, Trigger, UsageReport, LocalInfo, VoiceModelId, VoiceStatus, ProposalsResult, AgentApp } from './types'
 import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, VaultLoginInput, VaultUse } from './vault'
 
 export interface Snapshot {
@@ -93,6 +93,8 @@ export interface Api {
   deliverTask(p: { taskId: string }): void // the person counts a finished task as delivered
   returnTask(p: { taskId: string }): void // the person puts work an agent started by itself back in A fazer (an epic's task stays)
   askDelivery(p: { taskId: string }): void // the person asks the agent to hand it in
+  dispatchState(): DispatchState // the board's dispatcher: who works, who is free, what each gets next
+  retryDispatch(p: { agentId: string }): void // the person tells the dispatcher to ask a stuck agent again
   wakeTask(p: { taskId: string; close?: boolean }): void // the person wakes a task on the clock early (close: it may close now)
   ensureTuca(p: { modelId?: string; fresh?: boolean }): { agentId: string; conversationId: string } // the Tuca, with this person's conversation with him that was last talked in; fresh starts another ("Nova conversa") and keeps the rest
   setConversationTitle(p: { id: string; title: string }): void // names one of my conversations with the Tuca; '': back to what I first asked there

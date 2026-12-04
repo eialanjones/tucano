@@ -31,6 +31,7 @@ import { CONCLUIR_TAREFA, concludeTask, routineTaskLine, CRIAR_TAREFA, createTas
 import { noNewsPhrase, noNewsRun } from '../shared/routine-news'
 import { epicBriefing, goalOfRoutine } from './goals'
 import { ANOTAR_NO_EPICO, GOAL_TOOL_NAMES, noteToEpic, recordMeasure, REGISTRAR_MEDIDA } from './goal-tools'
+import { servedAgents } from './dispatch'
 import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, VER_QUADRO, type Busy } from './board-sight'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startWork } from './board-work'
 import { GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
@@ -2215,7 +2216,9 @@ export class Runner {
     // where no one else reads the reply: their DM, or a conversation only they see.
     const boardOwner: Person | undefined = (suggests || plans) ? (opts.routine ? routinePerson(db, routineOf) : requester) : undefined
     const seesBoard = !!boardOwner && (conv.kind === 'dm' ? dmOwner(conv, db.ownerId()) === boardOwner.id : readers.length > 0 && readers.every((p) => p.id === boardOwner.id))
-    const pulls = seesBoard && agent.pullsTasks === true && isTeam(agent)
+    // An agent the dispatcher serves (src/core/dispatch.ts) is handed its tasks by the app: it doesn't pull them.
+    const dispatched = !!settings.rhythm && !!settings.rhythmAgents?.includes(agent.id)
+    const pulls = seesBoard && agent.pullsTasks === true && isTeam(agent) && !dispatched
     // Work it started itself still open on that board: it keeps the tools to hand it in or give news, even if pulling was turned off since.
     // A pull happens mid-run, so the tools are offered up front when pulling is on.
     const keepsWork = seesBoard && !!board && (pulls || db.tasks(boardOwner!.id).some((t) => t.agentId === agent.id && !!t.startedBy && t.state === 'doing'))
@@ -3008,11 +3011,11 @@ ${note}`,
             }
             return out
           }
-          const r = boardReport(db, boardOwner!.id, db.agent(agent.id) ?? agent, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), args, Date.now(), busy)
+          const r = boardReport(db, boardOwner!.id, db.agent(agent.id) ?? agent, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), args, Date.now(), busy, settings.rhythm ? { ids: new Set(servedAgents(db, settings).map((a) => a.id)), rhythm: settings.rhythm } : undefined)
           return textResult(r.reply, r.error)
         }
         if (name === COMECAR_TAREFA.name && pulls) {
-          const r = startWork(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, msg.id)
+          const r = startWork(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, msg.id, Date.now(), dispatched)
           if (r.task) addSteps({ id: randomUUID(), label: L('Começou uma tarefa do Quadro', 'Started a board task'), detail: r.task.title, status: 'done' })
           return textResult(r.reply, r.error)
         }

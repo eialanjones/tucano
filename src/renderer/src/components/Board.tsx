@@ -12,7 +12,7 @@ import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, taskKind, tasksOf, withoutRoutines, type BoardCard, type TaskKind, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
-import { answerDecision, cancelQuestion, continueRun, isTeam, loadGoals, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
+import { amAdmin, answerDecision, cancelQuestion, continueRun, isTeam, loadGoals, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
 import { ApprovalCard, QuestionCard, ReplyText, StepsLoading } from './Conversation'
 import { Check, DoneTaskCard, Face, OwnCard, StandingCard, Suggestions, TaskPanel } from './BoardTasks'
 import { ArtifactCard } from './Panel'
@@ -22,6 +22,7 @@ import { BoardSeg } from './epics/BoardSeg'
 import { DeliveryPanel } from './epics/DeliveryPanel'
 import { AcceptedCard, EpicExtras, EpicTag, ReviewCard, UnfinishedCard, WorkExtras } from './epics/EpicCards'
 import { ClockLine } from './epics/WorkStatus'
+import { QueuedCount, RhythmControl, RhythmPanel, useDispatch, useQueueOpen } from './epics/BoardRhythm'
 import { onClock } from '../../../shared/board-work'
 import { EpicHeader } from './epics/EpicHeader'
 import { EpicPanel } from './epics/EpicPanel'
@@ -161,6 +162,9 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const [group, setGroup] = useState<Group>('none')
   const [allDone, setAllDone] = useState(false)
   const [showTeam, setShowTeam] = useState(false)
+  const [showQueue, setShowQueue] = useQueueOpen()
+  const dispatch = useDispatch(!epic && team.length > 0)
+  const admin = amAdmin({ people, you })
   const [allStuck, setAllStuck] = useState(false)
   const [only, setOnly] = useState<string | null>(null)
   const [q, setQ] = useState('')
@@ -669,11 +673,14 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
             <span><b>{busyTeam.length}</b> {L('fazendo', 'doing')}</span>
             {askingTeam.length > 0 && <span className="w">· {L(`${names(askingTeam.map((a) => a.name))} esperando você`, `${names(askingTeam.map((a) => a.name))} waiting for you`)}</span>}
             <span className="free">· {L(`${freeN} ${freeN === 1 ? 'livre' : 'livres'}`, `${freeN} free`)}</span>
+            <QueuedCount dispatch={dispatch} />
             {only && <button className="bd-now-clear" onClick={() => setOnly(null)}>{L(`Só ${agents.get(only)?.name ?? ''}`, `Only ${agents.get(only)?.name ?? ''}`)} ✕</button>}
             <span className="bd-grow" />
+            <RhythmControl admin={admin} open={showQueue} onToggle={() => setShowQueue(!showQueue)} dispatch={dispatch} />
             <button className="bd-now-toggle" aria-expanded={showTeam} onClick={() => setShowTeam(!showTeam)}>{showTeam ? L('Esconder o time', 'Hide the team') : L('Ver o time', 'See the team')} ›</button>
           </div>
         )}
+        {!epic && team.length > 0 && <RhythmPanel dispatch={dispatch} team={team} admin={admin} open={showQueue} onOpenTask={(id) => setOpen(`t:${id}`)} />}
         {!epic && team.length > 0 && showTeam && <div className="bd-team">{mates}</div>}
         {stuck.length > 0 && (
           <div className="bd-stuck">

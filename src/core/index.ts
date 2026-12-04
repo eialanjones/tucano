@@ -102,6 +102,7 @@ import { Routines } from './routines'
 import { cleanSchedule, cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, taskBody, taskState, topPosition } from './task-tools'
 import { addReading, beginEpicWork, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
 import { returnWork } from './board-work'
+import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { applyGoalProposal, checkGoalUndo, undoGoalProposal } from './goal-proposals'
 import { applyBoardProposal, checkBoardUndo, undoBoardProposal } from './board-sight'
@@ -1617,6 +1618,8 @@ void ready.then(async () => {
   // A task on the clock whose time came wakes its agent, in the task's thread.
   sweepClocks(deliveryDeps)
   setInterval(() => sweepClocks(deliveryDeps), 60_000).unref()
+  // The Board's dispatcher: not at boot, and only once the engines are found (a start needs them to answer).
+  void enginesReady.then(() => setInterval(() => dispatchTick(deliveryDeps, settings()), 60_000).unref())
   if (!fake) {
     // A port taken (another Tucano open, say) is logged and the rest goes on: a call there reaches
     // a server that doesn't know its token, never this workspace's data.
@@ -3133,6 +3136,13 @@ const api: Handlers = {
   returnTask: ({ taskId }, ctx) => returnWork(db, emit, taskId, ctx.person.id),
   askDelivery: ({ taskId }, ctx) => askDelivery(deliveryDeps, taskId, ctx.person.id),
   wakeTask: ({ taskId, close }, ctx) => wakeTask(deliveryDeps, taskId, ctx.person.id, close === true),
+  dispatchState: (_p, ctx) => dispatchState(db, settings(), ctx.person.id),
+  retryDispatch: ({ agentId }, ctx) => {
+    // Only an agent the dispatcher serves and this person can use: the stop it clears is the agent's, for everyone.
+    if (!agentsFor(db, ctx.person, servedAgents(db, settings())).some((a) => a.id === agentId)) throw new UserError(L('Esse agente não recebe tarefas do app.', "This agent isn't handed tasks by the app."))
+    retryDispatch(db, agentId)
+    emit({ type: 'tasks', for: ctx.person.id })
+  },
 
   saveSkill: ({ skill }, ctx) => {
     const saved = skills.save(skill)

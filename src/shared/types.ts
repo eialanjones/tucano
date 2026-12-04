@@ -373,6 +373,28 @@ export interface Task {
   progress?: WorkProgress // where it stands, said by the agent (andamento_tarefa)
   askedAt?: number // when the person last asked the agent to hand it in (src/core/delivery.ts askDelivery)
 }
+// The pace the app hands board tasks out at: none new, the next one a while after the last, or right after it.
+export type Rhythm = 'stop' | 'normal' | 'fast'
+// One agent the dispatcher serves, as the board shows it. `waiting`: it holds a question or an approval for the
+// person; `stuck`: asked twice with no change on the task, so the app stopped asking until the person says to.
+export interface DispatchAgent {
+  agentId: string
+  state: 'working' | 'free' | 'waiting' | 'stuck'
+  nowTaskId?: string // the task it holds and works on (or is stuck on)
+  nowFrom?: string // the agent whose queue the current one came from
+  nextTaskId?: string // the one it gets next
+  nextAt?: number // when it gets it, when that is not right away
+  nextFrom?: string // the agent whose queue the next one comes from, when not its own
+}
+export interface DispatchState {
+  rhythm: Rhythm | null
+  held?: 'paused' | 'quiet' // nothing is handed out for now: "Pausar tudo" is on, or it is quiet hours
+  agents: DispatchAgent[]
+  queued: number // tasks of the served agents that can be started
+  clocked: number // their tasks on the clock
+  waiting: number // their tasks waiting on someone
+}
+
 // `waitingOn`: who or what the work waits on, in the agent's words; while set, the task isn't "quiet".
 // `until`: the task is "on the clock" until then (src/shared/board-work.ts onClock): done for now, it only waits for
 // time to pass, and the app wakes its agent on it at that time (src/core/delivery.ts sweepClocks).
@@ -765,6 +787,8 @@ export interface Settings {
   runStallMinutes?: number // without any sign of life; default RUN_STALL_MINUTES
   telegram?: TelegramInfo // computed: the phone bot (spec §19)
   paused?: boolean // "Pausar tudo": no agent starts working, no routine runs
+  rhythm?: Rhythm | null // the board's dispatcher (src/core/dispatch.ts): how fast the app hands board tasks to rhythmAgents; unset: off
+  rhythmAgents?: string[] | null // the agents the dispatcher hands board tasks to
   quietHours?: { from: string; to: string } | null // "HH:MM": routines and triggers wait, and run late when it ends; null: off
   quota?: Quota // the Claude subscription's windows, from the last reply (spec §21)
   codexQuota?: CodexQuota // the Codex subscription's, read when the usage page is open
