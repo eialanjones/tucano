@@ -11,7 +11,7 @@ import { agentsFor } from './access-policy'
 import { fenced, startableTasks, taskRef } from './board-sight'
 import type { Db } from './db'
 import { nudgeWork, type DeliveryDeps } from './delivery'
-import { dmWith } from './goals'
+import { dmOf, dmWith } from './goals'
 import { taskBody } from './task-tools'
 
 const MIN = 60_000
@@ -73,18 +73,29 @@ export function servedAgents(db: Db, settings: Pick<Settings, 'rhythm' | 'rhythm
   return (settings.rhythmAgents ?? []).filter((id): id is string => typeof id === 'string').map((id) => db.agent(id)).filter((a): a is Agent => !!a && !a.archived && isTeam(a))
 }
 
-// Who is busy now: a reply running, held on an approval or on an answer from the person (a new message in the DM would
-// be read as that answer), or failed and waiting to try again by itself. `waiting`: held on the person.
-function busyNow(db: Db): Map<string, 'working' | 'waiting'> {
-  const out = new Map<string, 'working' | 'waiting'>()
+// Who is busy now, and where each agent holds a question. Busy: a reply running, or failed and waiting to try again by
+// itself. A question or an approval left open is not being busy: an agent waits days on some of them, asked of other
+// people in other places. It only gets in the way in one place: outside threads in a conversation, where the next
+// message written there is read as its answer. `asks`: agent id -> the conversations where it holds one of those.
+interface BusyNow {
+  working: Set<string>
+  asks: Map<string, Set<string>>
+}
+function busyNow(db: Db): BusyNow {
+  const out: BusyNow = { working: new Set(), asks: new Map() }
   for (const m of db.messagesWithRun(['working', 'waiting_approval', 'waiting_input', 'failed'])) {
     if (m.author.kind !== 'agent') continue
     const st = m.run?.status
     if (st === 'failed' && !m.run?.retryAt) continue
-    if (out.get(m.author.id) === 'working') continue
-    out.set(m.author.id, st === 'waiting_approval' || st === 'waiting_input' ? 'waiting' : 'working')
+    if (st === 'working' || st === 'failed') out.working.add(m.author.id)
+    else if (!m.threadId) out.asks.set(m.author.id, (out.asks.get(m.author.id) ?? new Set()).add(m.conversationId))
   }
   return out
+}
+// The agent holds a question in its DM with this person, outside threads: a message from the app there would answer it.
+const asksIn = (db: Db, busy: BusyNow, agentId: string, personId: string): boolean => {
+  const dm = dmOf(db, agentId, personId)
+  return !!dm && !!busy.asks.get(agentId)?.has(dm)
 }
 
 // When each agent's last reply ended (in the window).
@@ -238,7 +249,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     for (const agent of served) {
       try {
         const m = memOf(mem, agent.id)
-        if (m.stuck || busy.has(agent.id)) continue
+        if (m.stuck || busy.working.has(agent.id)) continue
         if (settle(deps, agent, m, mem.from, now)) continue
         if (m.stuck) continue
         const since = now - (ends.get(agent.id) ?? 0)
@@ -249,7 +260,11 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
           if (since < NUDGE_AFTER[speed]) continue
           const at = db.messageConversation(held.workMessageId!)
           let sent: { msgId?: string; task: Task }
-          if (at !== dmWith(deps, agent.id, held.owner)) {
+          const inDm = at === dmWith(deps, agent.id, held.owner)
+          // A nudge goes in the work's thread; anything else would land outside threads in the DM, as the answer to
+          // a question the agent holds there: that one waits for the person.
+          if (!inDm && asksIn(db, busy, agent.id, held.owner)) continue
+          if (!inDm) {
             // The work hangs on a conversation that is gone, or on one where the agent has no board tools (a channel,
             // another agent's DM): it goes on in its own DM with the owner, from a new message.
             const r = launch(deps, agent, held, {}, startText(held, undefined, true))
@@ -266,6 +281,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
         }
         if (since < START_AFTER[speed]) continue
         for (const { owner, all } of boards) {
+          if (asksIn(db, busy, agent.id, owner.id)) continue
           const next = nextFor(all, agent, served.filter((s) => owners(s).some((p) => p.id === owner.id)), now)
           if (!next) continue
           const patch: Partial<Task> = { agentId: agent.id, state: 'doing', startedAt: now, startedBy: agent.id, personOk: true, progress: undefined }
@@ -315,7 +331,7 @@ export function dispatchState(db: Db, settings: Settings, ownerId: string, now =
   for (const agent of mine) {
     const m = mem.agents[agent.id]
     const held = heldWork(all, agent.id, now)
-    const b = busy.get(agent.id)
+    const b = busy.working.has(agent.id) ? 'working' : !held && asksIn(db, busy, agent.id, ownerId) ? 'waiting' : undefined
     const row: DispatchAgent = { agentId: agent.id, state: m?.stuck ? 'stuck' : b === 'waiting' ? 'waiting' : b === 'working' || held ? 'working' : 'free' }
     const nowTask = row.state === 'stuck' ? all.find((t) => t.id === m?.stuckTaskId) : held
     if (nowTask) {

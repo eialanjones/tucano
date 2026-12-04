@@ -68,11 +68,15 @@ const teamAgent = (db: Db, id: string): Agent => {
   return a
 }
 
+// The DM an agent has with a person, when there is one.
+export const dmOf = (db: Db, agentId: string, personId: string): string | undefined =>
+  db.conversations().find((c) => c.kind === 'dm' && c.name === agentId && dmOwner(c, db.ownerId()) === personId)?.id
+
 // The DM an agent has with a person, made when there isn't one yet (a measuring routine speaks there).
 export function dmWith(deps: GoalDeps, agentId: string, personId: string): string {
   const { db, emit } = deps
-  const had = db.conversations().find((c) => c.kind === 'dm' && c.name === agentId && dmOwner(c, db.ownerId()) === personId)
-  if (had) return had.id
+  const had = dmOf(db, agentId, personId)
+  if (had) return had
   const id = randomUUID()
   db.createConversation({ id, kind: 'dm', name: agentId, members: [agentId], owner: personId })
   emit({ type: 'conversation', conversation: db.conversation(id)! })
