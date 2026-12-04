@@ -720,7 +720,7 @@ export class Runner {
   // `answers`: the question this answers, from the inbox or the decisions card (its asker answers,
   // wherever the person writes from). The caller checked that they may answer it.
   // `id`: the message's, chosen by the caller (src/core/mcp.ts waits on its replies); `via`: a harness sent it over MCP.
-  async send(conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, by?: string, opts: { answers?: string; files?: FileUpload[]; videos?: VideoUpload[]; id?: string; via?: string; mode?: 'steer'; steerTo?: string; quiet?: boolean } = {}): Promise<void> {
+  async send(conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, by?: string, opts: { answers?: string; files?: FileUpload[]; videos?: VideoUpload[]; id?: string; via?: string; mode?: 'steer'; steerTo?: string; quiet?: boolean; fresh?: boolean } = {}): Promise<void> {
     const { db, emit } = this.deps
     const conv = db.conversation(conversationId)
     // "/objetivo …" from before: every message now runs until it's done, so it reads as the message itself.
@@ -739,7 +739,8 @@ export class Runner {
     // A question to someone answers only with their message (or an admin's, or whoever covers
     // for them; past its deadline, the requester's). One waiting on a DM's yes takes a yes or a no.
     const named = opts.answers ? db.message(opts.answers) : undefined
-    let asked = opts.answers ? (named?.conversationId === conv.id ? named : undefined) : this.pendingQuestion(conv.id, thread)
+    // `fresh`: written by the app itself (the board's dispatcher handing out a task): never the answer to a question left open there.
+    let asked = opts.fresh ? undefined : opts.answers ? (named?.conversationId === conv.id ? named : undefined) : this.pendingQuestion(conv.id, thread)
     // With more than one person here, a group's agents do something only when called with @ (decisions
     // 21, 22 and 24 of the team mode): no router, nothing told to whoever waits, and an answer to an
     // agent's question names it too, unless it comes from its card. Their answers go in the thread of
@@ -3036,7 +3037,7 @@ ${note}`,
           return textResult(r.reply, r.error)
         }
         if (name === ANDAMENTO_TAREFA.name && keepsWork) {
-          const r = reportProgress(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args)
+          const r = reportProgress(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, Date.now(), dispatched ? { ownerName: boardOwner!.name } : undefined)
           if (r.task) addSteps({ id: randomUUID(), label: L('Deu notícia de uma tarefa', 'Gave news on a task'), detail: r.task.title, status: 'done' })
           return textResult(r.reply, r.error)
         }
