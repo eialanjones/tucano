@@ -27,6 +27,15 @@ export const onClock = (t: Pick<Task, 'progress' | 'state'>, now: number): boole
 export const activeWork = (t: Pick<Task, 'state' | 'workMessageId' | 'startedBy' | 'progress'>, now: number): boolean =>
   t.state === 'doing' && !!t.startedBy && !!t.workMessageId && !onClock(t, now) && !t.progress?.waitingOn
 
+// How the team marks a high-risk task in its title: the person's ok is asked too, whoever reviews.
+export const HIGH_RISK = /\bT2\b/
+
+// A delivery that waits in "review" for the person only because no reviewer had looked yet, while the dispatcher has
+// a reviewer agent: it is on its way to that reviewer (src/core/dispatch.ts sends them one at a time), not the person's
+// to decide. `served`: the dispatcher's agents; `reviewerId`: its reviewer, when valid.
+export const queuedForReviewer = (t: Pick<Task, 'state' | 'reviewStage' | 'delivery' | 'reviewerAgentId' | 'reviewNote' | 'reviewRound' | 'startedBy' | 'agentId' | 'title'>, served: ReadonlySet<string>, reviewerId: string | undefined): boolean =>
+  !!reviewerId && t.state === 'review' && t.reviewStage === 'person' && !!t.delivery && !t.reviewerAgentId && !t.reviewNote && !t.reviewRound && !!t.startedBy && served.has(t.startedBy) && t.agentId !== reviewerId && !HIGH_RISK.test(t.title)
+
 // A time an agent gives for the clock: an ISO 8601 date and time with its zone ("2026-12-04T15:35:00Z"), between a
 // minute and MAX_CLOCK_MS from now.
 export function parseClock(v: unknown, now: number): { until?: number; error?: string } {

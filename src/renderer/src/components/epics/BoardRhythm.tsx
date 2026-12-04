@@ -99,7 +99,7 @@ export function RhythmControl({ admin, open, onToggle, dispatch }: { admin: bool
   )
 }
 
-const minutes = (at: number): string => {
+export const minutes = (at: number): string => {
   const m = Math.max(1, Math.ceil((at - Date.now()) / 60_000))
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ''}`.trim()
 }

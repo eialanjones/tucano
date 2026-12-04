@@ -23,7 +23,7 @@ import { DeliveryPanel } from './epics/DeliveryPanel'
 import { AcceptedCard, EpicExtras, EpicTag, ReviewCard, UnfinishedCard, WorkExtras } from './epics/EpicCards'
 import { ClockLine } from './epics/WorkStatus'
 import { QueuedCount, RhythmControl, RhythmPanel, useDispatch, useQueueOpen } from './epics/BoardRhythm'
-import { onClock } from '../../../shared/board-work'
+import { onClock, queuedForReviewer } from '../../../shared/board-work'
 import { EpicHeader } from './epics/EpicHeader'
 import { EpicPanel } from './epics/EpicPanel'
 import { EpicsPage } from './epics/EpicsPage'
@@ -34,7 +34,7 @@ type Group = 'none' | 'agent' | 'sector'
 const COLS: { id: Col; name: () => string; hint?: () => string }[] = [
   { id: 'todo', name: () => L('A fazer', 'To do') },
   { id: 'doing', name: () => L('Fazendo', 'Doing'), hint: () => L('anda sozinho', 'runs on its own') },
-  { id: 'you', name: () => L('Precisa de você', 'Needs you') },
+  { id: 'you', name: () => L('Revisão', 'Review') },
   { id: 'done', name: () => L('Feito', 'Done'), hint: () => L('hoje', 'today') }
 ]
 const RETRYABLE = new Set(['failed', 'stopped', 'interrupted', 'limit_reached'])
@@ -164,6 +164,12 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const [showTeam, setShowTeam] = useState(false)
   const [showQueue, setShowQueue] = useQueueOpen()
   const dispatch = useDispatch(!epic && team.length > 0)
+  // Deliveries the person must decide ("mine") vs the ones with the reviewer agent (or on their way to it).
+  const rhythmSettings = useStore((s) => s.settings)
+  const served = useMemo(() => new Set(rhythmSettings.rhythmAgents ?? []), [rhythmSettings.rhythmAgents])
+  const reviewerId = (rhythmSettings.rhythm === 'normal' || rhythmSettings.rhythm === 'fast') && !rhythmSettings.paused && rhythmSettings.rhythmReviewer && team.some((a) => a.id === rhythmSettings.rhythmReviewer) ? rhythmSettings.rhythmReviewer : undefined
+  const queued = (t: Task): boolean => queuedForReviewer(t, served, reviewerId)
+  const mineReview = (t: Task): boolean => t.reviewStage === 'person' && !queued(t)
   const admin = amAdmin({ people, you })
   const [allStuck, setAllStuck] = useState(false)
   const [only, setOnly] = useState<string | null>(null)
@@ -216,13 +222,13 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   // My tasks by what they are; done ones show for today only.
   const shownTasks = sortedTasks.filter((t) => matches(`${t.title} ${t.notes ?? ''}`, t.suggestedBy ?? t.agentId))
   const taskOf = (kind: TaskKind): Task[] => shownTasks.filter((t) => taskKind(t) === kind && (kind !== 'done' || epic || doneTime(t) >= dayStart(now)))
-  // Epic work: handed in goes to Fazendo while an agent reviews it and to Precisa de você when it waits for my ok;
+  // Epic work: every handed-in task goes to Revisão (mine on top, the ones with the reviewer below);
   // a started task shows itself only when its agent's card isn't up.
   const reviews = taskOf('review')
   const taskCol: Record<Col, Task[]> = {
     todo: taskOf('todo'),
-    doing: [...taskOf('own'), ...taskOf('repeated'), ...taskOf('working').filter((t) => !eb.live.has(t.id) && !onClock(t, now)), ...reviews.filter((t) => t.reviewStage !== 'person'), ...taskOf('working').filter((t) => !eb.live.has(t.id) && onClock(t, now))],
-    you: reviews.filter((t) => t.reviewStage === 'person'),
+    doing: [...taskOf('own'), ...taskOf('repeated'), ...taskOf('working').filter((t) => !eb.live.has(t.id) && !onClock(t, now)), ...taskOf('working').filter((t) => !eb.live.has(t.id) && onClock(t, now))],
+    you: reviews,
     done: taskOf('done').sort((a, b) => doneTime(b) - doneTime(a))
   }
   const openTasks = [...taskCol.todo, ...taskCol.doing, ...taskCol.you]
@@ -561,8 +567,8 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     const card = { t, focus: focus === `t:${t.id}`, onOpen: () => !justDragged.current && openCard(`t:${t.id}`) }
     const epicOf = t.epicId ? epicsById.get(t.epicId) : undefined
     const tag = epicOf && !epic ? <EpicTag epic={epicOf} /> : undefined
-    if (kind === 'review') return <ReviewCard key={t.id} {...card} agents={agents} tag={tag} onDecide={() => openDelivery(t.id)} />
-    if (kind === 'working') return <UnfinishedCard key={t.id} {...card} agents={agents} tag={tag} now={now} starting={!eb.cardOf.has(t.id) && justStarted(t, now, !!t.workMessageId && messageIds.has(t.workMessageId))} ask={askState(t, eb.cardOf.has(t.id) ? byId.get(eb.cardOf.get(t.id)!) : undefined, now)} />
+    if (kind === 'review') return <ReviewCard key={t.id} {...card} agents={agents} tag={tag} queued={t.reviewStage === 'person' && queued(t) ? { reviewer: reviewerId ? agents.get(reviewerId) : undefined } : undefined} />
+    if (kind === 'working') return <UnfinishedCard key={t.id} {...card} agents={agents} tag={tag} now={now} auto={dispatch.rhythm === 'normal' || dispatch.rhythm === 'fast' ? dispatch.state?.agents.find((x) => x.agentId === t.agentId && x.nowTaskId === t.id && (x.askedAt !== undefined || x.nudgeAt !== undefined)) : undefined} starting={!eb.cardOf.has(t.id) && justStarted(t, now, !!t.workMessageId && messageIds.has(t.workMessageId))} ask={askState(t, eb.cardOf.has(t.id) ? byId.get(eb.cardOf.get(t.id)!) : undefined, now)} />
     if (kind === 'done' && t.acceptedAt !== undefined) return <AcceptedCard key={t.id} {...card} agents={agents} you={you} tag={tag} />
     const blocker = kind === 'todo' ? blockerOf(t, allTasks) : undefined
     if (kind === 'own') return <OwnCard key={t.id} {...card} onDown={(e) => onTaskDown(e, t)} save={save} />
@@ -593,18 +599,26 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     const total = ts.length + all.length
     const shownCount = tasksShown.length + list.length
     const empty = !list.length && !ts.length
+    // Revisão: what is mine first, then a quiet lane with what the reviewer has.
+    const withReviewer = col === 'you' ? tasksShown.filter((t) => !mineReview(t)) : []
+    const reviewerIds = new Set(withReviewer.map((t) => t.reviewerAgentId ?? reviewerId))
+    const only1 = reviewerIds.size === 1 ? [...reviewerIds][0] : undefined
+    const reviewerName = only1 ? agents.get(only1)?.name : undefined
+    const mineHere = col === 'you' ? tasksShown.length - withReviewer.length + list.length : 0
     return (
-      <div key={`${lane.key}:${col}`} className={`bd-col ${col === 'you' && (list.length || ts.length) ? 'wait-col' : ''} ${over === col && first ? 'over' : ''}`} data-col={col}>
+      <div key={`${lane.key}:${col}`} className={`bd-col ${col === 'you' && mineHere ? 'wait-col' : ''} ${over === col && first ? 'over' : ''}`} data-col={col}>
         {col === 'todo' && first && <QuickAdd team={team} inputRef={addRef} onCreate={create} />}
-        {tasksShown.filter((t) => col !== 'doing' || !onClock(t, now)).map(renderTask)}
+        {tasksShown.filter((t) => (col !== 'doing' || !onClock(t, now)) && (col !== 'you' || mineReview(t))).map(renderTask)}
         {list.map(renderCard)}
+        {withReviewer.length > 0 && <div className="bd-clock-h">{reviewerName ? L(`Com ${reviewerName} · ${withReviewer.length}`, `With ${reviewerName} · ${withReviewer.length}`) : L(`Em conferência · ${withReviewer.length}`, `Being checked · ${withReviewer.length}`)}</div>}
+        {withReviewer.map(renderTask)}
         {col === 'doing' && tasksShown.some((t) => onClock(t, now)) && <div className="bd-clock-h">{L('No relógio', 'On the clock')} · {tasksShown.filter((t) => onClock(t, now)).length}</div>}
         {col === 'doing' && tasksShown.filter((t) => onClock(t, now)).map(renderTask)}
         {total > shownCount && <button className="bd-more-done" onClick={() => setAllDone(true)}>{L(`Ver os ${total} de hoje`, `See all ${total} from today`)} ›</button>}
         {col === 'done' && allDone && group === 'none' && total > DONE_SHOWN && <button className="bd-more-done" onClick={() => setAllDone(false)}>{L('Mostrar menos', 'Show fewer')}</button>}
         {empty && col !== 'todo' && group === 'none' && (
           <div className="bd-empty">
-            {col === 'you' ? <><Glyph col="done" />{L('Nada esperando por você', 'Nothing waiting for you')}</> : col === 'doing' ? (over === 'doing' ? L('Solte aqui pra começar', 'Drop here to start') : L('Ninguém trabalhando agora', 'Nobody working right now')) : epic ? L('Nada aceito ainda', 'Nothing accepted yet') : L('Nada ainda hoje', 'Nothing yet today')}
+            {col === 'you' ? <><Glyph col="done" />{L('Nada em revisão', 'Nothing in review')}</> : col === 'doing' ? (over === 'doing' ? L('Solte aqui pra começar', 'Drop here to start') : L('Ninguém trabalhando agora', 'Nobody working right now')) : epic ? L('Nada aceito ainda', 'Nothing accepted yet') : L('Nada ainda hoje', 'Nothing yet today')}
           </div>
         )}
       </div>
@@ -720,9 +734,10 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
         <div className={`bd-cols ${hover ? 'hovering' : ''}`} ref={colsRef}>
           {COLS.map((col) => {
             const n = taskCol[col.id].length + shownCards.filter((c) => c.column === col.id).length
+            const mine = col.id === 'you' ? taskCol.you.filter(mineReview).length + shownCards.filter((c) => c.column === 'you').length : 0
             return (
-              <div key={`h:${col.id}`} className={`bd-ch ${col.id === 'you' && n ? 'wait' : ''}`}>
-                <Glyph col={col.id} /><h2>{col.name()}</h2><span className="n">{n}</span>{col.hint && !(epic && col.id === 'done') && <span className="hint">{col.hint()}</span>}
+              <div key={`h:${col.id}`} className={`bd-ch ${col.id === 'you' && mine ? 'wait' : ''}`}>
+                <Glyph col={col.id} /><h2>{col.name()}</h2><span className="n">{n}</span>{mine > 0 && mine < n && <span className="bd-ch-me">{L(`· ${mine} para você`, `· ${mine} for you`)}</span>}{col.hint && !(epic && col.id === 'done') && <span className="hint">{col.hint()}</span>}
               </div>
             )
           })}
@@ -757,7 +772,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       }} />}
       {deliveryTask && <DeliveryPanel key={deliveryTask.id} t={deliveryTask} allTasks={allTasks} epic={deliveryTask.epicId ? epicsById.get(deliveryTask.epicId) : undefined} agents={agents} onClose={closeDelivery} />}
       {epic && epicGoal && editEpic && <EpicPanel epic={epic} goal={epicGoal} team={team} onClose={() => setEditEpic(false)} onSaved={() => setEditEpic(false)} onRemoved={() => (setEditEpic(false), navigate({ kind: 'board', tab: 'epics' }))} />}
-      {openTask && !deliveryTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} routine={openTask.routineId ? routineById.get(openTask.routineId) : undefined} run={openTask.routineId ? runs.get(openTask.routineId) : undefined} now={now} onClose={() => setOpen(null)} save={save} onStart={(t) => start(t)} onRemove={async (t) => {
+      {openTask && !deliveryTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} routine={openTask.routineId ? routineById.get(openTask.routineId) : undefined} run={openTask.routineId ? runs.get(openTask.routineId) : undefined} now={now} onClose={() => setOpen(null)} onDecide={() => openDelivery(openTask.id)} save={save} onStart={(t) => start(t)} onRemove={async (t) => {
         setOpen(null)
         await call('removeTask', { id: t.id }).catch(() => toast(L('Não consegui apagar a tarefa.', "Couldn't delete the task.")))
       }} />}

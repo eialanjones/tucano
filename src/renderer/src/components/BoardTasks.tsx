@@ -207,9 +207,10 @@ interface PanelProps {
   save: Save
   onStart: (t: Task) => Promise<void>
   onRemove: (t: Task) => void
+  onDecide?: () => void // a quiet way to decide a delivery before the reviewing agent answers
 }
 
-export function TaskPanel({ t, team, conversations, routine, run, now, onClose, save, onStart, onRemove }: PanelProps): ReactNode {
+export function TaskPanel({ t, team, conversations, routine, run, now, onClose, save, onStart, onRemove, onDecide }: PanelProps): ReactNode {
   const [title, setTitle] = useState(t.title)
   const [notes, setNotes] = useState(t.notes ?? '')
   const [busy, go] = usePending()
@@ -335,6 +336,7 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
       <div className="bd-side-foot">
         <span className="cost">{kind === 'done' && t.doneAt ? L(`Feita ${ago(t.doneAt)}`, `Done ${ago(t.doneAt)}`) : L(`Criada ${ago(t.createdAt)}`, `Created ${ago(t.createdAt)}`)}</span>
         <button className="bd-btn quiet danger" disabled={busy} onClick={() => onRemove(t)}>{L('Apagar', 'Delete')}</button>
+        {kind === 'review' && t.reviewStage === 'agent' && onDecide && <button className="bd-btn quiet" onClick={onDecide}>{L('Decidir eu mesmo', 'Decide it myself')}</button>}
         {kind === 'repeated' && <button className="bd-btn quiet" disabled={busy} onClick={stopRepeat}>{L('Parar de repetir', 'Stop repeating')}</button>}
         {kind === 'repeated' && routine && <button className="bd-btn soft" onClick={talk}>{L('Abrir a conversa', 'Open the conversation')}</button>}
         {(kind === 'own' || kind === 'repeated') && <button className="bd-btn ink" disabled={busy} onClick={finish}>{L('Concluir', 'Mark done')}</button>}
