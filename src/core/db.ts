@@ -65,6 +65,7 @@ import type { Job } from './jobs'
 import { inboxRows, inboxSummary, keepReply, markAllRepliesRead, markReplyRead, readConversationReplies, unreadRepliesIn, type InboxRow } from './db-inbox'
 import type { Delivery, Epic, EpicNote, Goal, GoalState, Measure, Guard, Reading } from '../shared/goals'
 import { isHarnessLevel, type HarnessKey, type HarnessLevel } from '../shared/harness-keys'
+import { AppStore } from './app-channel/store'
 
 const JEV_KEY = 'typesafe:key' // jev.ts's JEV_SECRET: the router's key goes with the general settings
 const CLASSIFIER_KEYS = 'classifier:%:key' // classifiers.ts's classifierSecret: each row's key, the same way
@@ -821,6 +822,8 @@ const RESERVES_NO_ACCOUNT = "CASE WHEN json_valid(more_reserves) THEN (SELECT js
 const COLUMNS: [string, string, string][] = [
   // A person's own picture, beside their initials: a small square image as a data URL (setMyPicture).
   ['people', 'picture', 'TEXT'],
+  // A contact of the app channel (src/core/app-channel/store.ts): a person no list shows (people()).
+  ['people', 'app_contact', 'INTEGER'],
   ['agents', 'action_rules', "TEXT NOT NULL DEFAULT '{}'"],
   ['agents', 'autonomy', 'TEXT'],
   ['agents', 'outside_guard', 'INTEGER'],
@@ -997,6 +1000,12 @@ export class Db {
 
   close(): void {
     this.db.close()
+  }
+
+  // The app channel's tables (src/core/app-channel/store.ts), made the first time it is asked for.
+  private appStoreCache: AppStore | undefined
+  appStore(): AppStore {
+    return (this.appStoreCache ??= new AppStore(this.db))
   }
 
   // Each query is compiled once and kept: the same few dozen run many times a turn. node:sqlite
@@ -1714,6 +1723,8 @@ export class Db {
   // who reads the conversation and isn't looking at it. `viewing`: the owner's open conversation
   // (a desktop), or each person's.
   recordActivity(message: Message, viewing: string | null | Map<string, string | null>): boolean {
+    // An app channel conversation keeps no unread counts: its replies reach the app's stream, not the reply inbox.
+    if (this.appStore().isApp(message.conversationId)) return false
     // What a person writes is news to the others who read it there (a channel with more people, a
     // conversation between two); never to themself, so alone it counts nothing.
     const writer = message.author.kind === 'person' ? message.author.id : undefined
@@ -2720,10 +2731,11 @@ export class Db {
   }
 
   // Who has access now; `removed`: also those whose access ended (kept for 30 days). With when each
-  // was last seen and on how many devices (their keys), for the people screen.
+  // was last seen and on how many devices (their keys), for the people screen. Never the app channel's
+  // contacts: they are persons only for their own conversations (person(id) still finds them).
   people(opts: { removed?: boolean } = {}): Person[] {
     const sql = `SELECT p.*, (SELECT MAX(last_seen) FROM person_keys k WHERE k.person_id = p.id) AS seen_at, (SELECT COUNT(*) FROM person_keys k WHERE k.person_id = p.id) AS devices
-      FROM people p${opts.removed ? '' : ' WHERE p.removed_at IS NULL'} ORDER BY p.created_at, p.name`
+      FROM people p WHERE p.app_contact IS NULL${opts.removed ? '' : ' AND p.removed_at IS NULL'} ORDER BY p.created_at, p.name`
     return (this.db.prepare(sql).all() as Row[]).map((r) => ({ ...this.toPerson(r), ...(r['seen_at'] ? { seenAt: Number(r['seen_at']) } : {}), ...(Number(r['devices']) ? { devices: Number(r['devices']) } : {}) }))
   }
 

@@ -574,6 +574,16 @@ export class ConnectorManager {
     await this.connect(id, false, personId)
   }
 
+  // The app channel's token for one contact (src/core/app-channel), sent with each of their messages: saved and
+  // connected again only when it changed, so the next call goes with the new Authorization. Their own slot only.
+  async refreshAccountToken(id: string, personId: string, token: string): Promise<void> {
+    const value = token.trim()
+    const slot = slotOf(id, personId)
+    const stored = await this.deps.secrets.get(key(slot, 'token')).catch(() => undefined)
+    if (value && stored === value && this.deps.db.hasConnectorAccount(id, personId) && this.live.get(slot)?.client) return
+    await this.setToken(id, value, personId)
+  }
+
   async remove(id: string): Promise<void> {
     for (const slot of this.slotsOf(id)) if (personOf(slot)) await this.drop(slot) // each person's own connection to it
     clearTimeout(this.live.get(id)?.retry)
@@ -714,10 +724,13 @@ export class ConnectorManager {
 
   // A person's own account on a remote server connects too, so they see how it is; their own process
   // (a built-in server) only starts when they use it.
+  // Not the app channel's contacts (people() leaves them out): their token comes with each message and is likely
+  // expired by now, so they connect when they next write (refreshAccountToken), not all at once here.
   connectAll(): void {
+    const listed = new Set(this.deps.db.people().map((p) => p.id))
     for (const c of this.deps.db.connectors()) {
       void this.connect(c.id)
-      if (c.scope === 'person' && c.kind === 'remote') for (const person of this.deps.db.connectorAccounts(c.id)) void this.connect(c.id, false, person)
+      if (c.scope === 'person' && c.kind === 'remote') for (const person of this.deps.db.connectorAccounts(c.id)) if (listed.has(person)) void this.connect(c.id, false, person)
     }
   }
 

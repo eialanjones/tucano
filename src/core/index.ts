@@ -119,6 +119,7 @@ import { afterAccept, askDelivery, decideDelivery, deliverTask, sweepClocks, wak
 import { applyGoalProposal, checkGoalUndo, undoGoalProposal } from './goal-proposals'
 import { applyBoardProposal, checkBoardUndo, undoBoardProposal } from './board-sight'
 import { Runner } from './runs'
+import { AppChannel } from './app-channel/channel'
 import { agentFromDraft, availableModels, freeHandle, tucaAgent, tucaHello, tucaUpToDate } from './tuca'
 import { guideIndex, readGuide } from './guide'
 import { McpDoor, type McpCaller, type McpHttpOut, type RunLine } from './mcp'
@@ -730,10 +731,14 @@ function workspaceSummary(): void {
 }
 // The requests' short titles (the board's cards), made once a reply starts on them.
 let titles: Titles | undefined
+// The app channel (src/core/app-channel), on a server with TUCANO_APP_SECRET: made below, beside the runner.
+let appChannel: AppChannel | undefined
 function emit(event: CoreEvent): void {
   const more = event.type === 'message' && db.recordActivity(event.message, viewing)
   hub.emit(event)
-  if (event.type === 'message') titles?.forReply(event.message)
+  appChannel?.observe(event)
+  // An app conversation's requests get no title: that is a model call on the team's login, about a contact's words.
+  if (event.type === 'message' && !appChannel?.owns(event.message.conversationId)) titles?.forReply(event.message)
   if (event.type === 'message') nameTucaConversation(event.message)
   // An approval asked or decided changes what waits on its deciders.
   if (event.type === 'approval') hub.emit({ type: 'inbox' })
@@ -993,6 +998,13 @@ process.parentPort.on('message', (e) => {
       (ok) => reply(ok, ok ? undefined : L('Esse pedido de autorização venceu. Tente de novo pelo app.', 'That authorization request expired. Try again from the app.')),
       (e: unknown) => reply(false, e instanceof Error ? e.message : String(e))
     )
+    return
+  }
+  // A server's /app/v1 (src/server/app-http.ts): a request it already checked the signature of. Always answered.
+  if (r?.type === 'app') {
+    const reply = (data: { status: number; body: string }): void => process.parentPort.postMessage({ type: 'app-result', id: r.id, data })
+    if (!appChannel) return reply({ status: 404, body: '' })
+    void appChannel.handle((r.data ?? {}) as Record<string, unknown>).then(reply, (err: unknown) => (console.error('[app-channel]', err), reply({ status: 500, body: '' })))
     return
   }
   // A server's /whatsapp/webhook: what Meta sent, handed to the service, whose answer goes back as is. It never throws.
@@ -1693,8 +1705,24 @@ const calls: Calls | undefined = whatsapp
     }))
   : undefined
 
+// Replies to the app's contacts (docs/app-channel.md): their own pool, API key and connector slot. The server
+// checks each request's signature; what happens to a reply goes back to it as app-event messages.
+appChannel =
+  serverMode && process.env['TUCANO_APP_SECRET']
+    ? new AppChannel({
+        db,
+        store: db.appStore(),
+        runner: { runApp: (agent, conv, replyTo, task) => runner.runApp(agent, conv, replyTo, task), stopIn: (id) => runner.stopIn(id) },
+        connectors,
+        emit,
+        send: (conversationId, event, data) => process.parentPort.postMessage({ type: 'app-event', conversationId, event, data }),
+        paused: () => !!settings().paused,
+        dataDir
+      })
+    : undefined
 const runner = new Runner({
   db,
+  ...(appChannel ? { app: appChannel.hooks } : {}),
   feedbackOn: () => feedback.on,
   engines: engineImpls,
   settings: () => enginesReady.then(settings),

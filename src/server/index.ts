@@ -17,6 +17,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { serveArtifact } from './artifact-http'
+import { createAppHttp } from './app-http'
 import { Forwarder, isPrivate } from './forward'
 import { ARTIFACT_CSP, attachment, BASE_HEADERS, body, clientIp, decodedPath, Doors, doorOf, PAGE_HEADERS, PERSON_KEY, sameOrigin, signIn } from './guard'
 import { codeMinutes, PairCodes } from './pair-codes'
@@ -118,6 +119,8 @@ function ask<T>(msg: Record<string, unknown>, timeoutMs = 10_000): Promise<T | u
     toCore({ ...msg, id })
   })
 }
+// The app channel's API (docs/app-channel.md): the backend's signed requests, and each conversation's events.
+const appHttp = createAppHttp({ ask, secret: () => process.env['TUCANO_APP_SECRET']?.trim() || undefined })
 // Computers lent to this server (shared/node-link.ts): each link's port goes to the core, as a page's does.
 const nodeLinks = new NodeLinkHttp((data, port) => toCore(data, [port as unknown as Port]))
 const signins = new Signins((key) => ask<Person | { removed: true } | undefined>({ type: 'auth', key }))
@@ -139,7 +142,8 @@ function fromCore(msg: CoreRequest): void {
     return
   }
   if (msg.type === 'auth-result') return waits.get(id ?? '')?.(msg.person ?? (msg.removed ? { removed: true } : undefined))
-  if (msg.type === 'join-result' || msg.type === 'invite-info-result' || msg.type === 'device-key-result' || msg.type === 'mcp-result' || msg.type === 'whatsapp-webhook-result' || msg.type === 'calls-start-result' || msg.type === 'calls-tool-result') return waits.get(id ?? '')?.((msg as unknown as { data: unknown }).data)
+  if (msg.type === 'join-result' || msg.type === 'invite-info-result' || msg.type === 'device-key-result' || msg.type === 'mcp-result' || msg.type === 'whatsapp-webhook-result' || msg.type === 'calls-start-result' || msg.type === 'calls-tool-result' || msg.type === 'app-result') return waits.get(id ?? '')?.((msg as unknown as { data: unknown }).data)
+  if (msg.type === 'app-event') return appHttp.push(msg as unknown as Record<string, unknown>)
   if (msg.type === 'doc-file-result') return waits.get(id ?? '')?.((msg as unknown as { data: unknown }).data)
   if (msg.type === 'access-result') return waits.get(id ?? '')?.((msg as unknown as { ok: boolean }).ok)
   // Removed, or their role changed: what the server remembered of them goes (see personNotice).
@@ -387,6 +391,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     return void whatsappWebhook(req, res, url).catch(() => {
       if (!res.headersSent) res.writeHead(503, BASE_HEADERS).end()
     })
+  // The app channel (src/server/app-http.ts): the backend's HMAC signature is what counts, never a cookie or a token.
+  if (appHttp.handles(url.pathname)) return appHttp.handle(req, res, url)
   // A harness's MCP (src/core/mcp.ts): its own key in the Authorization header, checked by the core.
   // No cookie and no page: whoever calls is a program, never a browser signed in here.
   if (url.pathname === '/mcp' || url.pathname === '/mcp/') return mcpRequest(req, res)
