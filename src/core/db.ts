@@ -1614,6 +1614,11 @@ export class Db {
   }
 
   // Whether anything was said there yet, by anyone.
+  // This agent searched or read the web in this conversation, in any of its replies (the app channel's web guard).
+  agentReadWeb(conversationId: string, agentId: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM messages WHERE conversation_id = ? AND author_kind = 'agent' AND author_id = ? AND json_extract(run, '$.webRead') = 1 LIMIT 1").get(conversationId, agentId)
+  }
+
   hasMessages(conversationId: string): boolean {
     return !!this.db.prepare('SELECT 1 FROM messages WHERE conversation_id = ? LIMIT 1').get(conversationId)
   }

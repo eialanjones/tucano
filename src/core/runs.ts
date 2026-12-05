@@ -54,7 +54,7 @@ import { leftOf, loginsOf, pickLogin } from '../shared/accounts'
 import { hasAccounts, loginsInOrder, nextLogin, noLoginLeft, Spent, USUAL_LOGIN } from '../shared/primary-login'
 import { ALWAYS_LOAD, missingArgs, textResult, type Gateway, type Session, type ToolDef } from './gateway'
 import { Followups, replyKey } from './followups'
-import { APP_NO_CONNECTOR, appPrompt, appRefusal, appScoped, type AppRunHooks } from './app-channel/run-scope'
+import { APP_NO_CONNECTOR, appPrompt, appRefusal, appScoped, cardConfirmed, webGuardRefusal, type AppRunHooks } from './app-channel/run-scope'
 import { sessionConfig, Sessions, type SessionPlan, type Shown } from './sessions'
 import { formatAnswers, MAX_DESCRIPTION_LENGTH, MAX_LABEL_LENGTH, MAX_OPTIONS, MAX_QUESTION_LENGTH, MAX_QUESTIONS, MAX_STEPS, MIN_OPTIONS, hasOpenSteps, isNextSteps, parseNextSteps, parseQuestions, questionHeadline, questionsAsText, questionsOf, type Answer, type Decision } from '../shared/questions'
 import { classifierFor, providerSpec, type ClassifierJob, type ClassifierConfig } from '../shared/classifiers'
@@ -1930,7 +1930,8 @@ export class Runner {
     // An app channel conversation (src/core/app-channel/run-scope.ts): its API key, its connector, nothing of the team.
     const app = this.deps.app?.runFor(conv.id)
     if (app) ({ agent, settings } = appScoped(agent, settings))
-    const webOn = !app && agent.web !== false // an app's reply has no web tools: the CLI gets none
+    // An app's reply searches the web only with the agent's Web turned on, behind the web guard (run-scope.ts).
+    const webOn = app ? agent.web === true : agent.web !== false
     const model = modelInfo(agent.modelId)
     // The model this reply runs on: the agent's, or its reserve once the main one's subscription is out.
     let modelId = agent.modelId
@@ -2193,6 +2194,10 @@ export class Runner {
     // Something from outside read before what goes out (OUTBOUND in src/shared/actions.ts): a trigger's event, or an
     // earlier reply of this agent here that read some (a kept session still holds it), or what this reply reads.
     let outside = !!opts.outside || !!routineAsk?.routine?.event || history.some((m) => m.author.kind === 'agent' && m.author.id === agent.id && !!m.run?.outside)
+    // The web was read in this app conversation (by any earlier reply of this agent's, not only the window: a kept
+    // session holds it): from then on, a change runs only in the reply to a confirmed card (the web guard, run-scope.ts).
+    let webRead = !!app && db.agentReadWeb(conv.id, agent.id)
+    let webThisReply = false // and in this reply: then nothing changes in it, confirmed card or not
     // Who scheduled each routine in the transcript: its person (the owner by the workspace's name); the team's, none.
     const scheduledBy = (id: string): string | undefined => {
       const r = db.routine(id)
@@ -2700,6 +2705,13 @@ ${note}`,
       outside = true
       if (!msg.run?.outside) msg.run = { ...msg.run!, outside: true }
     }
+    // A search or a page: someone else's text, and in the app channel the web guard's trigger.
+    const sawWeb = (): void => {
+      sawOutside()
+      webRead = true
+      webThisReply = true
+      if (!msg.run?.webRead) msg.run = { ...msg.run!, webRead: true }
+    }
     // The Tuca reads every service without asking: once he has read someone's (an email, a file) in this reply,
     // a command on his computer waits for an ok, so nothing read there leaves through it (a curl, a script).
     // A session keeps what an earlier reply of his here read, so that counts too.
@@ -2952,6 +2964,7 @@ ${note}`,
           const t0 = Date.now()
           try {
             const found = await (this.deps.web?.search ?? ((q: string, n: number) => searchWeb(q, n)))(query, count)
+            if (app) sawWeb() // the results' snippets are someone else's text (the web guard; other replies keep their rules)
             addSteps({ id: randomUUID(), label: L('Buscou na web', 'Searched the web'), detail: `${query} · ${found.length}`, tool: name, status: 'done', ms: Date.now() - t0 })
             return textResult(formatResults(query, found))
           } catch (e) {
@@ -2966,7 +2979,7 @@ ${note}`,
           const t0 = Date.now()
           try {
             const page = await (this.deps.web?.read ?? readPage)(url)
-            sawOutside() // a page is someone else's text
+            sawWeb() // a page is someone else's text
             addSteps({ id: randomUUID(), label: L('Leu a página', 'Read the page'), detail: url, tool: name, status: 'done', ms: Date.now() - t0 })
             return textResult(page)
           } catch (e) {
@@ -3606,7 +3619,7 @@ ${note}`,
           msg.run = { ...msg.run!, browser: true, steps: [...closeThinking('done', THOUGHT()), step] }
           save()
           const out = await browser.call(current, name, args, { conversationId: conv.id, messageId: msg.id, personId: requester.id, ...(profileOf ? { profile: profileOf } : {}) })
-          sawOutside() // a page is someone else's text
+          sawWeb() // a page is someone else's text
           if (out.artifact) artifactIds.push(out.artifact.id)
           const close = (status: Step['status'], patch: Partial<Step> = {}): Step[] => msg.run!.steps.map((s) => (s.id === step.id ? { ...s, ...patch, status, ms: Date.now() - t0 } : s))
           // A risky click or key: by how far this agent goes on its own, it waits for me, runs now, or never.
@@ -3980,6 +3993,9 @@ ${note}`,
             ),
             true
           )
+
+        // The web guard (run-scope.ts): after the web was read here, an app's change waits for a confirmed card.
+        if (app && webRead && cls !== 'read' && (webThisReply || !cardConfirmed(asked?.text, history, agent.id))) return textResult(webGuardRefusal(), true)
 
         // "Sempre permitir": a tool approved for good runs without a card, in any call and after reading
         // something from outside too (never a high-risk one).
@@ -4366,7 +4382,7 @@ ${note}`,
             } else if (ev.type === 'web') {
               // Not through the gateway, so it can't be refused or warned: the same search over and over is a loop.
               acted = true
-              sawOutside() // a search or a page is someone else's text
+              sawWeb() // a search or a page is someone else's text
               replyTrace?.tool(ev.action === 'search' ? 'web_search' : 'web_fetch').end({ ok: true })
               addSteps({ id: randomUUID(), label: ev.action === 'search' ? L('Pesquisou na web', 'Searched the web') : L('Leu uma página', 'Read a page'), detail: ev.detail, status: 'done' })
               if (repeated(`web ${ev.action} ${ev.detail}`, '') >= REPEAT_STOP) halt('loop')
@@ -4503,7 +4519,7 @@ ${note}`,
 
     // Handed work, as it stands now (cancelled meanwhile, it's no one's any more).
     const handedNow = handed ? this.handedIn(msg) : undefined
-    const base = { endedAt, ...attempt, ...(followedOn ? { followed: true as const } : {}), depth: opts.depth, work, receipt, question, questions, ...(delegated.length ? { delegations: delegated } : {}), ...(question && (askedTo.id !== requester.id || db.people().length > 1) ? { askedTo: askedTo.id } : {}), approvalId: approval?.id, memoryIds: memoryIds.length ? memoryIds : undefined, artifactIds: artifactIds.length ? artifactIds : undefined, services: services.length ? services : undefined, routineIds: routineIds.length ? routineIds : undefined, browser: msg.run?.browser, agentDraft: msg.run?.agentDraft, ...(msg.run?.result ? { result: msg.run.result } : {}), feedbackDraft: msg.run?.feedbackDraft, ...(msg.run?.leave ? { leave: msg.run.leave } : {}), proposal: msg.run?.proposal, proposals: msg.run?.proposals, ...(outside ? { outside: true } : {}), ...(readPrivate && agent.kind === 'tuca' ? { readService: true as const } : {}), ...(replyTo ? { replyTo } : {}), ...(handedId ? { handed: handedId } : {}), ...(routineAskId ? { routineAsk: routineAskId } : {}), job: jobId, ...spanOn }
+    const base = { endedAt, ...attempt, ...(followedOn ? { followed: true as const } : {}), depth: opts.depth, work, receipt, question, questions, ...(delegated.length ? { delegations: delegated } : {}), ...(question && (askedTo.id !== requester.id || db.people().length > 1) ? { askedTo: askedTo.id } : {}), approvalId: approval?.id, memoryIds: memoryIds.length ? memoryIds : undefined, artifactIds: artifactIds.length ? artifactIds : undefined, services: services.length ? services : undefined, routineIds: routineIds.length ? routineIds : undefined, browser: msg.run?.browser, agentDraft: msg.run?.agentDraft, ...(msg.run?.result ? { result: msg.run.result } : {}), feedbackDraft: msg.run?.feedbackDraft, ...(msg.run?.leave ? { leave: msg.run.leave } : {}), proposal: msg.run?.proposal, proposals: msg.run?.proposals, ...(outside ? { outside: true } : {}), ...(webRead && msg.run?.webRead ? { webRead: true as const } : {}), ...(readPrivate && agent.kind === 'tuca' ? { readService: true as const } : {}), ...(replyTo ? { replyTo } : {}), ...(handedId ? { handed: handedId } : {}), ...(routineAskId ? { routineAsk: routineAskId } : {}), job: jobId, ...spanOn }
     if (control.reason === 'stopped') {
       save({ run: { ...base, ...again, status: 'stopped', steps: closeThinking('error', L('Parado', 'Stopped')) } })
     } else if (control.reason === 'loop' || control.reason === 'errors' || control.reason === 'stall' || control.reason === 'sleeping') {
