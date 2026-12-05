@@ -54,6 +54,7 @@ import { leftOf, loginsOf, pickLogin } from '../shared/accounts'
 import { hasAccounts, loginsInOrder, nextLogin, noLoginLeft, Spent, USUAL_LOGIN } from '../shared/primary-login'
 import { ALWAYS_LOAD, missingArgs, textResult, type Gateway, type Session, type ToolDef } from './gateway'
 import { Followups, replyKey } from './followups'
+import { APP_NO_CONNECTOR, appPrompt, appRefusal, appScoped, type AppRunHooks } from './app-channel/run-scope'
 import { sessionConfig, Sessions, type SessionPlan, type Shown } from './sessions'
 import { formatAnswers, MAX_DESCRIPTION_LENGTH, MAX_LABEL_LENGTH, MAX_OPTIONS, MAX_QUESTION_LENGTH, MAX_QUESTIONS, MAX_STEPS, MIN_OPTIONS, hasOpenSteps, isNextSteps, parseNextSteps, parseQuestions, questionHeadline, questionsAsText, questionsOf, type Answer, type Decision } from '../shared/questions'
 import { classifierFor, providerSpec, type ClassifierJob, type ClassifierConfig } from '../shared/classifiers'
@@ -369,6 +370,7 @@ export interface RunnerDeps {
   timers?: { wait(ms: number, signal?: AbortSignal): Promise<void>; now(): number } // how the app waits on a pending result; tests pass a fake clock
   video?: VideoService // videos I attach, prepared for the agents (src/core/video.ts); without it, a video goes in as a plain file
   feedbackOn?: () => boolean // feedback to the people who make Tucano can be sent from here (core/feedback.ts); without it, the Tuca can't write one
+  app?: AppRunHooks // the app channel (src/core/app-channel): its conversations' replies run in its own pool and scope
 }
 
 // What the runner needs from the connector manager.
@@ -596,6 +598,10 @@ export class Runner {
     // Left by an earlier run of the app, under the usual login and each account's.
     this.cleanTranscripts()
     deps.connectors?.onAccount?.((connectorId, personId) => void this.accountConnected(connectorId, personId).catch((e) => console.error('[runner] accountConnected', e)))
+    if (deps.app) {
+      deps.app.pool.blocked = () => this.paused
+      deps.app.pool.onSettle = () => this.checkIdle()
+    }
     setInterval(() => this.sessions.sweep(), 10 * 60_000).unref()
   }
 
@@ -622,6 +628,7 @@ export class Runner {
   stopAll(): void {
     this.paused = true
     this.queue.length = 0
+    this.deps.app?.pool.clear()
     this.followups = new Followups() // the places the dropped queue held, and what was noted for later
     for (const line of this.parked.values()) for (const p of line) p.done.forEach((d) => d(undefined))
     this.parked.clear()
@@ -663,6 +670,7 @@ export class Runner {
   setPaused(paused: boolean): void {
     this.paused = paused
     if (!paused) this.pump() // resumed: any queued work that was blocked can go on
+    if (!paused) this.deps.app?.pool.pump()
     if (!paused) void this.resumePending() // and what the app cut when it closed
   }
 
@@ -1412,6 +1420,18 @@ export class Runner {
     return this.startReply(agent, conv, { depth: 1, task, outside: true })
   }
 
+  // The app channel (src/core/app-channel): a contact's message, already saved, answered by the app's agent in the
+  // channel's own pool. `task`: the backend's context and the files' links, for this run only.
+  runApp(agent: Agent, conv: Conversation, replyTo: string, task?: string): Promise<Message | undefined> {
+    if (this.paused || agent.archived) return Promise.resolve(undefined)
+    return this.startReply(agent, conv, { depth: 1, replyTo, ...(task ? { task } : {}) }, { urgent: true, parallel: true })
+  }
+
+  // Every reply running in a conversation stops (the app channel's stop); one still queued stops as it starts (reply).
+  stopIn(conversationId: string): void {
+    for (const [id, c] of this.controllers) if (c.msg.conversationId === conversationId) this.stop(id)
+  }
+
   // A routine's reply that failed, run again in place with the same request.
   async retryRoutine(r: Routine, when: { scheduledAt: number; late: boolean; event?: RoutineEvent }, messageId: string): Promise<Message | undefined> {
     if (this.paused) return undefined // routines don't run while paused
@@ -1472,7 +1492,7 @@ export class Runner {
   }
 
   private isIdle(): boolean {
-    return this.active === 0 && this.queue.length === 0 && this.routing === 0 && this.convWaiting.size === 0 && this.compacting.size === 0
+    return this.active === 0 && this.queue.length === 0 && this.routing === 0 && this.convWaiting.size === 0 && this.compacting.size === 0 && (this.deps.app?.pool.idle() ?? true)
   }
 
   // A kept session that grew past SESSION_COMPACT_AT, compacted by its engine right after the reply,
@@ -1683,10 +1703,20 @@ export class Runner {
           if (slot.queued || held) return
           slot.queued = true
           this.followups.reserve(key) // taken now: what comes meanwhile waits for this reply
-          this.enqueue(() => {
-            if (this.waiting.get(key) === slot) this.waiting.delete(key)
-            return this.execute(agent, conv, { depth: 1, threadId: note.threadId, trigger: slot.trigger, reserved: true }).finally(ended)
-          }, true, agent)
+          this.enqueue(
+            () => {
+              if (this.waiting.get(key) === slot) this.waiting.delete(key)
+              return this.execute(agent, conv, { depth: 1, threadId: note.threadId, trigger: slot.trigger, reserved: true }).finally(ended)
+            },
+            true,
+            agent,
+            conv.id,
+            () => {
+              this.dropReserved(key)
+              if (this.waiting.get(key) === slot) this.waiting.delete(key)
+              ended()
+            }
+          )
         }
       }
       this.waiting.set(key, slot)
@@ -1751,14 +1781,30 @@ export class Runner {
           throw e
         }),
       p.urgent,
-      p.agent
+      p.agent,
+      p.conv.id,
+      () => {
+        this.dropReserved(key)
+        this.clearWaiting(p.opts.replyTo)
+        done(undefined)
+      }
     )
+  }
+
+  // A queued reply that never runs gives its reserved place back (Followups has no other way to drop one).
+  private dropReserved(key: string): void {
+    this.followups.start(key, true)
+    this.followups.end(key)
   }
 
   // `urgent`: it answers something the person just did (see MAX_CONCURRENT_URGENT).
   // `agent`: whose reply it is. One that goes one at a time (Agent.oneAtATime) waits here while another
   // reply of its runs, wherever that one is: what it waits behind says so (the prompt's waiting mark).
-  private enqueue(job: () => Promise<unknown>, urgent = false, agent?: Agent): void {
+  // `conversationId`: an app channel conversation's job goes to the channel's own pool, apart from these slots.
+  // `drop`: the job will never run (the app's pool was cleared or the stop cancelled it): its place is given back.
+  private enqueue(job: () => Promise<unknown>, urgent = false, agent?: Agent, conversationId?: string, drop?: () => void): void {
+    const app = this.deps.app
+    if (app && conversationId && app.runFor(conversationId)) return app.pool.add(conversationId, job, drop)
     this.queue.push({ job, urgent, ...(agent?.oneAtATime ? { solo: agent.id } : {}) })
     this.pump()
   }
@@ -1867,7 +1913,7 @@ export class Runner {
     const f = this.followups.take(key)
     if (f && msg.run?.status === 'done' && !this.paused && !(f.job && this.jobOf(f.job)?.state === 'stopped')) {
       this.followups.reserve(key)
-      this.enqueue(() => this.execute(agent, conv, { depth: f.depth, work: f.work, threadId, reserved: true, ...(f.job ? { job: f.job } : {}) }), false, agent)
+      this.enqueue(() => this.execute(agent, conv, { depth: f.depth, work: f.work, threadId, reserved: true, ...(f.job ? { job: f.job } : {}) }), false, agent, conv.id, () => this.dropReserved(key))
     }
     this.startWaiting(key)
     return msg
@@ -1878,6 +1924,10 @@ export class Runner {
     const { db, emit, engines } = this.deps
     let settings = await this.deps.settings()
     agent = db.agent(agent.id) ?? agent // limits or instructions may have changed while queued
+    // An app channel conversation (src/core/app-channel/run-scope.ts): its API key, its connector, nothing of the team.
+    const app = this.deps.app?.runFor(conv.id)
+    if (app) ({ agent, settings } = appScoped(agent, settings))
+    const webOn = !app && agent.web !== false // an app's reply has no web tools: the CLI gets none
     const model = modelInfo(agent.modelId)
     // The model this reply runs on: the agent's, or its reserve once the main one's subscription is out.
     let modelId = agent.modelId
@@ -1953,6 +2003,13 @@ export class Runner {
       // reply's work closes it (runs.ts, `steerIn`).
       // A tool call the reply ended under keeps no time: it never came back.
       return msg.run!.steps.map((s) => (s.status === 'running' && s.kind !== 'steer' && (!thought || thoughts.has(s.id)) ? { ...s, status, label, ...(s.tool ? {} : { ms: Date.now() - stepStarted }), ...(note ? { note } : {}) } : s))
+    }
+
+    // An app run with no key, on another harness, or stopped while it was queued: it ends here, before anything is spawned.
+    const refused = app && appRefusal(app, engineId, !!this.deps.app?.stopRequested(conv.id))
+    if (refused) {
+      save({ run: { ...msg.run!, status: refused.status, endedAt: Date.now(), steps: [], ...(refused.status === 'failed' ? { error: refused.error } : {}) } })
+      return msg
     }
 
     // Checked before anything is spawned: no tokens are spent past the limit.
@@ -2034,7 +2091,7 @@ export class Runner {
       return msg
     }
     const status = settings.engines[engineId]
-    if (!status.installed || (!status.loggedIn && !account)) {
+    if (!status.installed || (!status.loggedIn && !account && !app)) {
       save({
         run: {
           status: 'failed',
@@ -2100,9 +2157,9 @@ export class Runner {
     const history = anchor ? routedHistory(db, windowed, anchor, msg.id) : windowed
     const ownerName = settings.workspaceName // who schedules routines, for now
     if (requester.id !== db.ownerId()) settings = { ...settings, workspaceName: requester.name }
-    const people = promptPeople(db, { workspaceName: ownerName })
+    const people = app ? [requester] : promptPeople(db, { workspaceName: ownerName })
     // Who wrote each message, by name: those who left too (what they wrote is still theirs, not the owner's).
-    const named = promptPeople(db, { workspaceName: ownerName }, true)
+    const named = app ? [requester] : promptPeople(db, { workspaceName: ownerName }, true)
     // A call on someone's own account waits on them alone (People.canDecide).
     const approvers = (account?: string): string[] => (account ? [account] : [...new Set([...deciders(db, agent.id), requester.id])])
     // Whose ok a call waits for, as the agent is told. With several people, the person it works for can't always
@@ -2145,10 +2202,10 @@ export class Runner {
     // What this reply counts toward: given (a chain, a routine's issue), or an issue named in the message it answers.
     const asked = [...history].reverse().find((m) => m.author.kind === 'person' || m.author.kind === 'routine')
     const work = opts.work ?? opts.existing?.run?.work ?? (asked ? workIn(asked.text) : undefined)
-    const canRemember = !!memory && !!this.deps.gateway && agent.memory !== 'read'
+    const canRemember = !app && !!memory && !!this.deps.gateway && agent.memory !== 'read'
     // Past the prompt's budget, the older memories are searched instead: the tool shows up only then.
     const present = presentPeople(db, conv, history, requester)
-    const promptMemories = memory?.forPrompt(agent, present, conv)
+    const promptMemories = app ? undefined : memory?.forPrompt(agent, present, conv)
     const canSearch = !!this.deps.gateway && !!promptMemories?.searchable
     // A thread sees only itself, and the conversation only what's outside threads: the other
     // threads, of the conversations this agent is in, are looked up.
@@ -2259,6 +2316,7 @@ export class Runner {
       control.reason = reason
       control.ctl.abort()
     }
+    if (app && this.deps.app?.stopRequested(conv.id)) halt('stopped') // asked while it was setting up
 
     // Guards (spec §3). Long work that keeps going somewhere is never cut: a loop
     // repeats itself, a stuck turn goes quiet, and a costly one pauses to ask.
@@ -2348,6 +2406,7 @@ export class Runner {
     const unlinked: Connector[] = [] // `mine`, as connectors: what pedir_conta may ask the person to connect
     for (const c of this.deps.connectors?.list() ?? []) {
       if (notYours(c)) continue
+      if (app && (c.id !== app.connectorId || c.scope !== 'person')) continue // the app's connector, on the contact's own account only
       let account: string | undefined
       if (c.scope === 'person') {
         // Each person's: through the account of whoever this reply is for, in their DM, or not at all.
@@ -2361,6 +2420,11 @@ export class Runner {
         account = accountOf
       } else if (!up(c.status)) continue
       for (const t of db.tools(c.id)) if (allowed(t, agent.grants[c.id], forReaders(c.url, t.name)) && gate(kindsOf(t), policy).mode !== 'off') exposed.set(exposedName(c, t.name, taken), { connector: c, tool: t, ...(account ? { account } : {}) })
+    }
+    // An app's reply without its connector's tools (down, or not connected for this contact) ends here, not without them.
+    if (app && ![...exposed.values()].some((e) => e.connector.id === app.connectorId)) {
+      save({ run: { ...msg.run!, status: 'failed', endedAt: Date.now(), steps: [], error: APP_NO_CONNECTOR } })
+      return msg
     }
     // GitHub through its connector, as this turn has it: the prompt says how to publish and what waits (context.ts).
     const github = githubAccess(this.deps.connectors?.list() ?? [], agent, exposed, policy)
@@ -2413,7 +2477,7 @@ export class Runner {
     // granted (their DM). It asks in a card of the chat, where they connect it; nothing is said yes to: the
     // request is settled when the account connects (accountConnected), and the work goes on then.
     const accountTool: ToolDef | undefined =
-      this.deps.gateway && accountOf && unlinked.length
+      !app && this.deps.gateway && accountOf && unlinked.length
         ? {
             name: PEDIR_CONTA,
             description: L(
@@ -2577,11 +2641,12 @@ ${note}`,
         .slice(0, PRELOAD_TOOLS)
     )
     const toolDefs: ToolDef[] = [
-      ...ownTools.map((t) => ({ ...t, _meta: { ...t._meta, ...ALWAYS_LOAD } })),
+      ...(app ? [] : ownTools.map((t) => ({ ...t, _meta: { ...t._meta, ...ALWAYS_LOAD } }))),
       ...[...exposed].map(([name, { connector, tool, account }]): ToolDef => {
         const schema = tool.inputSchema as ToolDef['inputSchema']
         const perCall = perCallTool(connector.url, tool.name)
         const plain = { name, description: `[${connector.name}] ${tool.description}`, inputSchema: schema }
+        if (app) return plain // no approvals in the app channel: the app's cards are where the person confirms
         if (!perCall && judged(tool, connector.id, false, !!account).run) {
           // Runs on its own, unless something from outside was read first: then it asks, and the agent knows.
           if (judged(tool, connector.id, true, !!account).why !== 'guard') return plain
@@ -3941,7 +4006,7 @@ ${note}`,
             : // A sensitive action on someone's own account asks them at every level, as a high-risk tool does.
               verdict({ cls, kinds, p: await policyNow(), highRisk: current.highRisk || unplaced || readerLink || (!!hit.account && cls === 'sensitive'), alwaysAllowed: always, outside })
         if (judgedNow.off) return textResult(L(`Não rodei: ${judgedNow.kinds.map((k) => kindLabel(k).toLowerCase()).join(', ')} está desligado pra você agora.`, `I didn't run it: ${judgedNow.kinds.map((k) => kindLabel(k).toLowerCase()).join(', ')} is turned off for you now.`), true)
-        if (!judgedNow.run) {
+        if (!judgedNow.run && !app) {
           if (question || approval) return textResult(L('Já existe um pedido esperando decisão nesta mensagem. Encerre agora.', 'There is already a request waiting for a decision in this message. End now.'), true)
           approval = {
             id: randomUUID(),
@@ -4063,6 +4128,7 @@ ${note}`,
     const tools: Session = {
       tools: toolDefs,
       call: async (name, args) => {
+        if (app && !exposed.has(name)) return textResult(L(`Ferramenta indisponível aqui: ${name}`, `Tool not available here: ${name}`), true)
         if (overBudget) {
           if (++refusedOver > OVER_CALLS_GRACE) halt('budget')
           return textResult(
@@ -4152,7 +4218,7 @@ ${note}`,
     let thrown: unknown // what the engine threw, if it did: a bug reads differently from a CLI's own words
 
     const thread = msg.threadId ? db.message(msg.threadId) : undefined
-    const promptOpts: PromptOpts = {
+    const promptOpts: PromptOpts = appPrompt(app, requester, {
       agent,
       settings,
       conversation: conv,
@@ -4168,7 +4234,7 @@ ${note}`,
       offline: (this.deps.connectors?.list() ?? []).filter((c) => (c.status === 'error' || c.status === 'needs_auth') && (agent.grants[c.id] ?? 'none') !== 'none').map((c) => c.name),
       ...(ownAccounts.mine.length || ownAccounts.others.length ? { ownAccounts: { ...ownAccounts, ...(accountTool ? { ask: true } : {}), ...(followTool ? { follow: true } : {}) } } : {}),
       macFolder: computers?.mac && agent.computerKind === 'mac' ? computers.mac.cwd(agent) : undefined,
-      web: agent.web !== false,
+      web: webOn,
       routines: routines?.forAgent(agent.id).filter((r) => visible(r.conversationId)),
       suggests,
       creates,
@@ -4188,7 +4254,7 @@ ${note}`,
         ? [builderSection(settings, { models: this.deps.models?.() ?? availableModels(settings), connectors: this.deps.connectors?.list() ?? [], team: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && a.kind !== 'tuca'), own: agent.modelId }), leaveAsks && leaveSection(leaves, { me: settings.workspaceName, conversationId: conv.id, connectors: this.deps.connectors?.list() ?? [] })].filter(Boolean).join('\n\n')
         : undefined,
       builderGuide: proposes ? [builderGuide({ tuca: helps, me: settings.workspaceName, applyNow: helps && !!this.deps.applyNow && appliesNow(settings), admin: isAdmin(requester), goals: helps && !!this.deliveryDeps() && conv.kind === 'dm' }), helps && helperSection((requester.role === 'owner' ? settings.viewMode : db.prefs(requester.id).viewMode) === 'leve')].filter(Boolean).join('\n\n') : undefined
-    }
+    })
     const system = systemPrompt(promptOpts)
     const live = liveContext(promptOpts)
     const { blocks, blockOf } = transcriptBlocks({ agent, conversation: conv, messages: history, agents: db.agents(), me: settings.workspaceName, people: named, routineOwner: scheduledBy, task, summary, images: names, thread, before: above, files: fileNames, videos: videoNames(watched), searchable: canSeekThreads, unix: exposed.size > 0, live, ...(anchor && history.some((m) => m.id === anchor.id) ? { answering: anchor } : {}) })
@@ -4218,7 +4284,7 @@ ${note}`,
     // reply would see half of: that one goes the usual way, and the session takes it all next time.
     const sessionKey = replyKey(agent.id, conv.id, msg.threadId)
     // Which tools come loaded (_meta) stays out: a tool used for the first time in this reply mustn't end the session.
-    const config = sessionConfig({ engine: engineId, model: modelName, effort: agent.effort, account: account?.id ?? '', web: agent.web !== false, system, tools: toolDefs.map(({ _meta: _m, ...t }) => t), gateway: !!this.deps.gateway })
+    const config = sessionConfig({ engine: engineId, model: modelName, effort: agent.effort, account: account?.id ?? '', web: webOn, system, tools: toolDefs.map(({ _meta: _m, ...t }) => t), gateway: !!this.deps.gateway })
     const shown: Shown[] = [...blockOf].map(([id, i]) => ({ id, block: blocks[i]! }))
     const writing = history.some((m) => m.author.kind === 'agent' && m.run?.status === 'working')
     // Its session being compacted after the last reply. Awaited only then: an await costs the reply a
@@ -4261,9 +4327,10 @@ ${note}`,
             cwd,
             signal: control.ctl.signal,
             mcpUrl: session?.url,
-            web: agent.web !== false,
+            web: webOn,
             agentKey: agent.id,
-            account: account && this.deps.dataDir ? accountDir(this.deps.dataDir, account.id) : undefined
+            account: app ? app.configDir : account && this.deps.dataDir ? accountDir(this.deps.dataDir, account.id) : undefined,
+            ...(app ? { apiKey: app.apiKey } : {})
           })
           for await (const ev of events) {
             sign()
@@ -4287,7 +4354,7 @@ ${note}`,
                 if (counted > budget * BUDGET_OVERRUN) halt('budget')
               }
             } else if (ev.type === 'quota') {
-              this.deps.onQuota?.(ev.quota, account?.id)
+              if (!app) this.deps.onQuota?.(ev.quota, account?.id) // an API key's windows are no login's
             } else if (ev.type === 'compacted') {
               const size = ev.after !== undefined ? `${ev.before !== undefined ? `${tokenCount(ev.before)} → ` : ''}${tokenCount(ev.after)} tokens` : ''
               addSteps({ id: randomUUID(), label: L('Resumiu a conversa pra caber', 'Summed up the conversation to make room'), ...(size ? { detail: size } : {}), status: 'done' })
@@ -4309,7 +4376,7 @@ ${note}`,
           thrown = e
         }
         // The login in use ran out before it did anything: the same reply goes on to the next login of the harness, each once.
-        const outNow = !result && error && !control.reason && !acted && !questions && !approval && (!msg.text.trim() || outOfQuota(msg.text)) && outOfQuota(error)
+        const outNow = !app && !result && error && !control.reason && !acted && !questions && !approval && (!msg.text.trim() || outOfQuota(msg.text)) && outOfQuota(error)
         if (outNow && chain && !onReserve) {
           this.spent.mark(engineId, account?.id ?? USUAL_LOGIN, Date.now())
           const next = nextLogin(chain, { engine: engineId, spent: this.spent, now: Date.now(), tried })
@@ -4529,6 +4596,7 @@ ${note}`,
           if (delegated.length || (answeredUp && !msg.text.trim())) return
           // The job's last reply: the answer. The person hears it once, here.
           this.endJob(job)
+          if (app) return // an app's reply reaches the app's stream only: no notice, no reply inbox
           if (!opts.routine) this.deps.notify?.(L(`${agent.name} terminou`, `${agent.name} is done`), outcome(msg) || L('Respondeu na conversa.', 'Replied in the conversation.'), conv.id, 'done', msg.threadId, [requester.id], { agentId: agent.id, replyId: msg.id })
           else if (msg.text.trim()) this.deps.keepReply?.(msg.id, conv.id, requester.id)
         }
@@ -4568,23 +4636,24 @@ ${note}`,
     // Stopped short on its own (a loop, the limit, a failure): you'd want to know. Not when you stopped it.
     // Unless it failed on something that passes (the network, a plan's window, its computer off): then it
     // waits and tries again by itself, and only when that keeps failing does it count as stopped.
-    if (msg.run?.status === 'failed' && !this.paused && job.state !== 'stopped') this.waitToRetry(msg, control.reason, thrown ?? error)
+    if (!app && msg.run?.status === 'failed' && !this.paused && job.state !== 'stopped') this.waitToRetry(msg, control.reason, thrown ?? error)
     const st = msg.run?.status
     // Paused at its cap while it was getting somewhere: it goes on by itself (a few times), instead of waiting.
-    const goesOn = st === 'paused' && !!msg.run && this.goesOnAlone(agent, msg.run, settings, budget)
+    const goesOn = !app && st === 'paused' && !!msg.run && this.goesOnAlone(agent, msg.run, settings, budget)
     // Handed work that stopped short: whoever asked hears why, and takes it to the person.
     const retrying = st === 'failed' && !!msg.run?.retryAt
     const short = !goesOn && !retrying && (st === 'failed' || st === 'limit_reached' || st === 'paused' || st === 'stopped') ? this.handedIn(msg) : undefined
     if (short) this.settle(short, st === 'stopped' ? 'cancelled' : 'failed', msg)
-    else if (!opts.routine && !retrying && (st === 'failed' || st === 'limit_reached')) this.deps.notify?.(L(`${agent.name} parou`, `${agent.name} stopped`), outcome(msg), conv.id, 'done', msg.threadId, [requester.id], { agentId: agent.id })
+    else if (!app && !opts.routine && !retrying && (st === 'failed' || st === 'limit_reached')) this.deps.notify?.(L(`${agent.name} parou`, `${agent.name} stopped`), outcome(msg), conv.id, 'done', msg.threadId, [requester.id], { agentId: agent.id })
 
     if (goesOn) void this.continue(msg.id, 'cap')
 
     const updated = db.agent(agent.id)
     if (updated) emit({ type: 'agent', agent: updated })
-    void memory?.consolidate(conv.id)
-    if (msg.threadId) void memory?.consolidateThread(msg.threadId, 'grown')
-    if (!opts.routine && msg.run?.status === 'done') this.deps.wikiCurator?.afterReply(conv.id)
+    // An app conversation stays out of summaries and the wiki: those run on the team's login and feed what the team reads.
+    if (!app) void memory?.consolidate(conv.id)
+    if (!app && msg.threadId) void memory?.consolidateThread(msg.threadId, 'grown')
+    if (!app && !opts.routine && msg.run?.status === 'done') this.deps.wikiCurator?.afterReply(conv.id)
     return msg
   }
 
@@ -5425,7 +5494,7 @@ ${note}`,
         `No one called you: you joined because there is something of your area to do now${r.reason ? ` (${r.reason})` : ''}, after ${agent.name}'s reply above. Do that part for real, with your tools, and reply with the result. Don't comment on what others did, don't agree or repeat what was said. If, looking closely, there's nothing of yours to do, reply only “Nothing for me here.”`
       )
       this.followups.reserve(key)
-      this.enqueue(() => this.execute(who, conv, { askedIn: msg.id, depth: depth + 1, work: msg.run?.work, threadId: msg.threadId, reserved: true, job: job.id, task }), false, who)
+      this.enqueue(() => this.execute(who, conv, { askedIn: msg.id, depth: depth + 1, work: msg.run?.work, threadId: msg.threadId, reserved: true, job: job.id, task }), false, who, conv.id)
       return true
     } catch (e) {
       console.warn('[chime]', e)
@@ -5733,7 +5802,7 @@ ${note}`,
       const requester = behalf ?? requesterOf(db, conv, [], threadId)
       const me = requester.id === db.ownerId() ? undefined : requester.name
       this.followups.reserve(key)
-      this.enqueue(async () => this.execute(agent, conv, { depth: 1, threadId, task: returnTask(returned, open.map((d) => ({ ...place(d), parked: this.onApproval(d) })), me ?? (await this.deps.settings()).workspaceName, agent.kind === 'tuca'), reserved: true, ...(behalf ? { for: behalf } : {}), ...(jobId ? { job: jobId } : {}) }), true, agent)
+      this.enqueue(async () => this.execute(agent, conv, { depth: 1, threadId, task: returnTask(returned, open.map((d) => ({ ...place(d), parked: this.onApproval(d) })), me ?? (await this.deps.settings()).workspaceName, agent.kind === 'tuca'), reserved: true, ...(behalf ? { for: behalf } : {}), ...(jobId ? { job: jobId } : {}) }), true, agent, conv.id)
     }
     if (this.followups.busy(key)) this.tells.set(key, go)
     else go()
@@ -5934,7 +6003,7 @@ ${note}`,
         if (busy.includes(a)) this.followups.add(keyOf(a), { depth: depth + 1, work: msg.run?.work, ...(job ? { job } : {}) })
         else {
           this.followups.reserve(keyOf(a))
-          this.enqueue(() => this.execute(a, conv, { askedIn: msg.id, depth: depth + 1, work: msg.run?.work, threadId: msg.threadId, reserved: true, ...(job ? { job } : {}) }), false, a)
+          this.enqueue(() => this.execute(a, conv, { askedIn: msg.id, depth: depth + 1, work: msg.run?.work, threadId: msg.threadId, reserved: true, ...(job ? { job } : {}) }), false, a, conv.id)
         }
       }
     } finally {

@@ -13,6 +13,7 @@ export interface Turn {
   mcpUrl?: string // the app's gateway for this turn: the only tools the CLI gets, besides the web ones
   web?: boolean // the CLI's own web search and page reading
   account?: string // the folder of another login of this harness (Settings › Accounts); unset: its usual one
+  apiKey?: string // Claude Code on this API key alone (the app channel's runs): no login, no other credential
   // A session the engine keeps on disk: `resume` false starts it with this id,
   // true goes on from it, and then `blocks` hold only what's new since its last reply. `keep`: the
   // process may stay open a few minutes after the reply, for the next one. `compact`: resuming, it

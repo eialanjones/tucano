@@ -17,6 +17,7 @@ const TOOL_SEARCH = 'ToolSearch' // loads a deferred MCP tool by name; touches n
 export interface Provider {
   env: Record<string, string>
   apiKeyHelper?: string
+  apiKeyOnly?: boolean // env holds an API key that must be the only credential (forTurn)
 }
 
 export function userProvider(dir = process.env['CLAUDE_CONFIG_DIR'] || join(homedir(), '.claude')): Provider {
@@ -194,8 +195,17 @@ export function claudeParser(): Parser {
 // times over 10 s. Nobody reads that summary here.
 // The gateway's address goes in the environment, not the arguments (see claudeArgs).
 export function claudeEnv(p: Provider, account?: string, mcpUrl?: string): NodeJS.ProcessEnv {
-  return { ...process.env, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...p.env, ...(account ? { CLAUDE_CONFIG_DIR: account } : {}), ...(mcpUrl ? { [GATEWAY_ENV]: mcpUrl } : {}), MCP_TOOL_TIMEOUT: '900000' }
+  const base = p.apiKeyOnly ? pick(process.env, API_KEY_TURN_ENV) : process.env
+  return { ...base, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...p.env, ...(account ? { CLAUDE_CONFIG_DIR: account } : {}), ...(mcpUrl ? { [GATEWAY_ENV]: mcpUrl } : {}), MCP_TOOL_TIMEOUT: '900000' }
 }
+
+// What an API key turn gets of this process's environment: what Claude Code needs to run at all. Nothing else,
+// so no login, gateway or base URL of the workspace can reach it. The gateway's address and the key are set above.
+const API_KEY_TURN_ENV = ['PATH', 'HOME', 'USER', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'TZ', 'NODE_OPTIONS']
+const pick = (src: NodeJS.ProcessEnv, names: string[]): NodeJS.ProcessEnv => Object.fromEntries(names.filter((n) => src[n] !== undefined).map((n) => [n, src[n]]))
+// A turn with its own API key: only that key, none of settings.json's env (a gateway and its token) nor its
+// apiKeyHelper, and the turn's account is a config folder with no login in it (src/core/app-channel/run-scope.ts).
+const forTurn = (p: Provider, t: { apiKey?: string }): Provider => (t.apiKey ? { env: { ANTHROPIC_API_KEY: t.apiKey }, apiKeyOnly: true } : p)
 
 // Where Claude Code keeps a session: its config folder, then the working folder with every
 // character other than a letter or digit turned into "-".
@@ -303,7 +313,7 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
         return
       }
       // The gateway's token goes in the environment, never in the arguments (other processes can read those).
-      const p = await provider()
+      const p = forTurn(await provider(), turn)
       const env = claudeEnv(p, turn.account, turn.mcpUrl)
       const session = turn.session
       if (!session) {
@@ -362,7 +372,7 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
       const path = bin()
       const shape = shapes.get(id)
       if (!path || !shape) return undefined
-      const p = await provider()
+      const p = forTurn(await provider(), shape)
       const key = keptKey(path, shape, id, p)
       let k = kept.get(id)
       if (k?.cli.busy) return undefined // a turn got there first
@@ -390,7 +400,8 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
     warm(turn) {
       const path = bin()
       if (!path) return
-      void provider().then((p) => {
+      void provider().then((found) => {
+        const p = forTurn(found, turn)
         const args = oneShot(turn, p.apiKeyHelper)
         const key = keyOf(path, turn, args, p)
         const had = spares.get(key)
@@ -419,7 +430,8 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
       }
       const shape = shapes.get(id)
       if (!path || !shape) return
-      void provider().then((p) => {
+      void provider().then((found) => {
+        const p = forTurn(found, shape)
         if (kept.has(id) || !shapes.has(id)) return // a turn or a release got there first
         const k: Kept = { cli: new LiveCli({ bin: path, args: claudeArgs({ ...shape, session: { id, resume: true } }, p.apiKeyHelper), cwd: shape.cwd, env: claudeEnv(p, shape.account, shape.mcpUrl) }), key: keptKey(path, shape, id, p), usedAt: Date.now() }
         kept.set(id, k)
