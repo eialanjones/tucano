@@ -155,7 +155,7 @@ function shown(toks: Tok[]): string[] {
 // Portuguese and not English: its letters, the app's own Portuguese names, and words no English
 // sentence has. Tool names (buscar_memorias) and 1Password references are identifiers, not copy.
 const ACCENTS = /[ãõçáéíóúâêôàÃÕÇÁÉÍÓÚÂÊÔ]/
-const WORDS = /(?<![\p{L}_/.-])(Cofre|Quadro|Conhecimento|Operação|Boletim|Aprovações|Configurações|Conectores|Rotinas|Memória|Agentes|Canais|Pessoas|não|você|pra|uma|está|isso|esse|essa|também|então|agora|aqui|nenhum|nenhuma|Espaço)(?![\p{L}_])/u
+const WORDS = /(?<![\p{L}_/.-])(Cofre|Quadro|Conhecimento|Operação|Boletim|Aprovações|Configurações|Conectores|Rotinas|Memória|Agentes|Canais|Pessoas|Leve|Completo|não|você|pra|uma|está|isso|esse|essa|também|então|agora|aqui|nenhum|nenhuma|Espaço)(?![\p{L}_])/u
 const plain = (s: string): string => s.replace(/\b\w+_\w+\b/g, '').replace(/op:\/\/\S+/g, '').replace(/#abrir\/\S+/g, '')
 const portuguese = (s: string): string | undefined => {
   const p = plain(s)
@@ -215,6 +215,7 @@ const RAW_ALLOWED: Record<string, string[]> = {
   'src/shared/types.ts': ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'Todo domingo', 'Toda segunda', 'Toda terça', 'Toda quarta', 'Toda quinta', 'Toda sexta', 'Todo sábado'],
   // keys matched against a step's label, in both languages
   'src/renderer/src/components/Panel.tsx': ['Leu a página'],
+  'src/shared/step-view.ts': ['Pediu aprovação', 'Agora não'],
   // a sign-in wall's own words, matched against the page and never shown
   'src/shared/wall.ts': ['inicia sessão para continuar', 'faça login para continuar'],
   'src/renderer/src/components/Servers.tsx': ['Conectado: os agentes de lá podem usar este computador quando trabalham pra você.']

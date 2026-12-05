@@ -8,6 +8,7 @@ type Kind = 'string' | 'boolean' | 'number' | 'object' | 'array' | readonly stri
 const RULES: Partial<Record<keyof Settings, { kind: Kind; max: number; nullable?: boolean }>> = {
   workspaceName: { kind: 'string', max: 500 },
   workspaceLabel: { kind: 'string', max: 500, nullable: true },
+  workspacePicture: { kind: 'string', max: 32_100, nullable: true },
   context: { kind: 'string', max: 100_000 },
   routerModel: { kind: 'string', max: 200 },
   memoryModel: { kind: 'string', max: 200 },
@@ -30,6 +31,7 @@ const RULES: Partial<Record<keyof Settings, { kind: Kind; max: number; nullable?
   viewMode: { kind: ['leve', 'completo'], max: 20, nullable: true },
   openAtLogin: { kind: 'boolean', max: 10, nullable: true },
   menuBarOnly: { kind: 'boolean', max: 10, nullable: true },
+  menuBarUsage: { kind: 'boolean', max: 10, nullable: true },
   runBudgetPct: { kind: 'number', max: 30, nullable: true },
   autoContinue: { kind: 'boolean', max: 10, nullable: true },
   runStallMinutes: { kind: 'number', max: 30, nullable: true },
