@@ -374,7 +374,8 @@ export function codexEngine(
     clean(workDir, accountDirs = []) {
       app.clean(bin(), workDir, [home, ...accountDirs].map((h) => codexHome(h)), (h) => ({ key: JSON.stringify(['clean', h]), home: h, args: codexAppArgs(), env: codexEnv(join(h, '..'), bin()), cwd: join(h, '..') }))
     },
-    // A short-lived app-server of a login (the usual one without `account`), asked once: the turns' own processes may be busy or gone.
+    // A short-lived app-server of the login (an added account's folder, or the usual one), asked once:
+    // the turns' own processes may be busy or gone.
     async planUsage(account) {
       const path = bin()
       if (!path || !app.supports(path)) return undefined
