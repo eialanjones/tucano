@@ -154,8 +154,13 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   // The routines that work on a task of mine: the only ones whose runs the board follows.
   const linked = useMemo(() => new Set(allTasks.flatMap((t) => (t.routineId && !t.suggestedBy ? [t.routineId] : []))), [allTasks])
   const { shown: tasksSeen, runs } = useMemo(() => withoutRoutines(tasksOf(cards), linked), [cards, linked])
-  const tasksAll = useMemo(() => tasksSeen.filter((c) => !eb.hidden.has(c.id) && (!ownCards || ownCards.has(c.id))), [tasksSeen, eb, ownCards])
+  // The board is the tasks. A reply to a message (a mention, a chat, agents among themselves) is conversation, not a card:
+  // it is not counted in any column, lane, count or the stuck strip. It shows only as a task's work or when it waits on me.
+  const taskCards = useMemo(() => new Set(eb.cardOf.values()), [eb])
+  const tasksAll = useMemo(() => tasksSeen.filter((c) => !eb.hidden.has(c.id) && (!ownCards || ownCards.has(c.id)) && (c.column === 'you' || c.family.some((k) => taskCards.has(k.id)))), [tasksSeen, eb, ownCards, taskCards])
   const cardsShown = useMemo(() => withoutRoutines(cards, linked).shown.filter((c) => !ownCards || ownCards.has(c.id)), [cards, linked, ownCards])
+  // The cards that are a task's work or wait on me; the rest of cardsShown is conversation.
+  const workCards = useMemo(() => { const ids = new Set(tasksAll.flatMap((t) => (t.family.some((k) => taskCards.has(k.id)) ? t.family : t.family.filter((k) => k.column === 'you')).map((k) => k.id))); return cardsShown.filter((c) => ids.has(c.id)) }, [tasksAll, cardsShown, taskCards])
   const taskById = useMemo(() => new Map(tasksAll.map((t) => [t.id, t])), [tasksAll])
   const ctx: Ctx = { agents, convs, cards: byId, tasks: taskById, inbox }
 
@@ -232,7 +237,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     done: taskOf('done').sort((a, b) => doneTime(b) - doneTime(a))
   }
   const openTasks = [...taskCol.todo, ...taskCol.doing, ...taskCol.you]
-  const stuck = cardsShown.filter((c) => c.column === 'stuck' && matches(c.title, c.agentId))
+  const stuck = workCards.filter((c) => c.column === 'stuck' && matches(c.title, c.agentId))
 
   type Lane = { key: string; label?: ReactNode; has: (agentId: string | undefined) => boolean }
   const lanes: Lane[] = useMemo(() => {
@@ -520,13 +525,15 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
 
   // ---------- the team, right now ----------
   // Routine runs with no card are left out here too, so an agent isn't busy for a run the board doesn't show.
+  // Agents that are only answering a conversation right now: not a task, so not counted as doing.
+  const chatIds = new Set(cardsShown.filter((c) => c.column === 'doing' && c.state === 'working' && c.replies.length).map((c) => c.agentId))
   const mates = team.map((a) => {
-    const mine = cardsShown.filter((c) => c.agentId === a.id)
+    const mine = workCards.filter((c) => c.agentId === a.id)
     const waiting = mine.some((c) => c.column === 'you')
     const busy = mine.filter((c) => c.column === 'doing' && c.state === 'working')
     const parts = mine.some((c) => c.column === 'doing' && c.state === 'parts')
     const state = waiting ? 'wait' : busy.length ? 'busy' : 'idle'
-    const line = waiting ? <small className="wait">{L('Esperando você', 'Waiting for you')}</small> : busy.length ? <small>{busy[0]!.title}{busy.length > 1 ? ` · +${busy.length - 1}` : ''}</small> : parts ? <small>{L('Esperando o time', 'Waiting on the team')}</small> : <small>{L('Livre', 'Free')}</small>
+    const line = waiting ? <small className="wait">{L('Esperando você', 'Waiting for you')}</small> : busy.length ? <small>{busy[0]!.title}{busy.length > 1 ? ` · +${busy.length - 1}` : ''}</small> : parts ? <small>{L('Esperando o time', 'Waiting on the team')}</small> : chatIds.has(a.id) ? <small>{L('Respondendo uma conversa', 'Answering a conversation')}</small> : <small>{L('Livre', 'Free')}</small>
     return (
       <button key={a.id} className={`bd-mate ${only && only !== a.id ? 'dim' : ''} ${only === a.id ? 'on' : ''} ${over === `who:${a.id}` ? 'drop' : ''}`} data-who={a.id} aria-pressed={only === a.id} onClick={() => setOnly(only === a.id ? null : a.id)}>
         <span className={`bd-ring ${state}`}>
@@ -538,11 +545,12 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     )
   })
   // The team in one line: who's on something now, who waits on me, how many are free.
-  const busyIds = new Set(cardsShown.filter((c) => c.column === 'doing' && c.state === 'working' && c.replies.length).map((c) => c.agentId))
+  const busyIds = new Set(workCards.filter((c) => c.column === 'doing' && c.state === 'working' && c.replies.length).map((c) => c.agentId))
   const askingIds = new Set(tasksAll.flatMap((t) => (t.asking ? [t.asking.agentId] : [])))
   const busyTeam = team.filter((a) => busyIds.has(a.id) && !askingIds.has(a.id))
   const askingTeam = team.filter((a) => askingIds.has(a.id))
-  const freeN = team.length - busyTeam.length - askingTeam.length
+  const chatTeam = team.filter((a) => chatIds.has(a.id) && !busyIds.has(a.id) && !askingIds.has(a.id))
+  const freeN = team.length - busyTeam.length - askingTeam.length - chatTeam.length
 
   // ---------- actions on cards ----------
   const decide = (id: string, decision: 'approved' | 'refused'): void => {
@@ -686,6 +694,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
             </span>
             <span><b>{busyTeam.length}</b> {L('fazendo', 'doing')}</span>
             {askingTeam.length > 0 && <span className="w">· {L(`${names(askingTeam.map((a) => a.name))} esperando você`, `${names(askingTeam.map((a) => a.name))} waiting for you`)}</span>}
+            {chatTeam.length > 0 && <span className="free">· {L(`${names(chatTeam.map((a) => a.name))} respondendo`, `${names(chatTeam.map((a) => a.name))} answering`)}</span>}
             <span className="free">· {L(`${freeN} ${freeN === 1 ? 'livre' : 'livres'}`, `${freeN} free`)}</span>
             <QueuedCount dispatch={dispatch} />
             {only && <button className="bd-now-clear" onClick={() => setOnly(null)}>{L(`Só ${agents.get(only)?.name ?? ''}`, `Only ${agents.get(only)?.name ?? ''}`)} ✕</button>}
