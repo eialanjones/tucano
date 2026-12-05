@@ -91,13 +91,17 @@ export const GUIDE_EN: Record<string, { title: string; summary: string }> = {
     title: 'Board (tasks)',
     summary: "What each one is doing, in four columns. How to make a task for an agent or for yourself, accept what an agent suggests and let a routine look after a task until it's done."
   },
+  'receber-de-fora': {
+    title: 'Receive from outside',
+    summary: 'A routine a service on the internet (GitHub, Stripe, Zapier) starts: address, computer off, secrets and limits.'
+  },
   rede: {
     title: 'Company network, proxy and antivirus',
     summary: "A connector that only fails on one network: a certificate that isn't accepted (a proxy or antivirus inspecting HTTPS), proxy, DNS, firewall, and what to do in each case."
   },
   rotinas: {
     title: 'Routines',
-    summary: 'An agent working on its own: at a time, when something new appears in a connector, or when called on this computer.'
+    summary: 'An agent working on its own: at a time, when something new appears in a connector, or when called (from here or outside).'
   },
   setores: {
     title: "Sectors (when the subject is another area's)",
