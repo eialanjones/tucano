@@ -35,6 +35,7 @@ import {
   reconnectConnector,
   setConnectorToken,
   setConnectorScope,
+  setConnectorTimeout,
   isPersonal,
   sharesConnectors,
   removeConnector,
@@ -108,6 +109,7 @@ import { AgentModelsPanel } from './AgentModelsPanel'
 import { connectedCount, ConnectorGrid, ConnectorIconPicker, ConnectorTile, MemberConnectors, MyAccount, OwnAppSetup, ThirdPartyWarning } from './ConnectorStore'
 import { VoiceSection } from './CallParts'
 import { entryOf, isBuiltin, MS365_VERSION } from '../../../shared/connector-catalog'
+import { CONNECTOR_TIMEOUT_DEFAULT_S, CONNECTOR_TIMEOUT_MAX_S, CONNECTOR_TIMEOUT_MIN_S } from '../../../shared/types'
 import { directReports, possibleBosses } from '../../../shared/org'
 import { ruleTool } from '../../../shared/classify'
 import { perCallTool } from '../../../shared/composio'
@@ -129,7 +131,7 @@ import { searchSettings, settingsGroups, settingsGroupLabel, settingsStructure, 
 import { workspaceLabel } from '../../../shared/workspaces'
 import exportSkill from '../assets/tucano-export-skill.md?raw'
 import { dayLabel, daySummary, exceptionCount, groupHistory, type HistoryGroup, type HistoryStatus } from '../approval-history'
-import { ACCESS_REQUEST, LIGAR_CONTA, MAX_RESERVES, reservesOf, type Approval, type AvatarFinish, type ConnectorScope, type Reserve } from '../../../shared/types'
+import { ACCESS_REQUEST, LIGAR_CONTA, MAX_RESERVES, reservesOf, skillAgentsFor, type Approval, type AvatarFinish, type ConnectorScope, type Reserve } from '../../../shared/types'
 
 // Every page's head, the same on all of them: the title big, inside the content and at the same
 // place; the actions on its line, at the right; one line under it. Tabs, when a page has them,
@@ -2281,6 +2283,109 @@ export const STATUS = (): Record<Connector['status'], { label: string; tone: str
 const address = (c: Connector): string =>
   c.kind === 'remote' ? (c.url ?? '') : isBuiltin(c.command) ? [`ms-365-mcp-server ${MS365_VERSION}`, ...(c.args ?? [])].join(' ') : [c.command, ...(c.args ?? [])].join(' ')
 
+// Parses an optional custom timeout input (in seconds); blank means the 120 s default.
+function parseTimeoutInput(raw: string): number | null {
+  const s = raw.trim()
+  if (!s) return null
+  if (!/^\d+$/.test(s))
+    throw new Error(
+      L(
+        `O tempo limite precisa ser um número inteiro entre ${CONNECTOR_TIMEOUT_MIN_S} e ${CONNECTOR_TIMEOUT_MAX_S} segundos.`,
+        `Timeout must be a whole number between ${CONNECTOR_TIMEOUT_MIN_S} and ${CONNECTOR_TIMEOUT_MAX_S} seconds.`
+      )
+    )
+  const n = Number(s)
+  if (n < CONNECTOR_TIMEOUT_MIN_S || n > CONNECTOR_TIMEOUT_MAX_S)
+    throw new Error(
+      L(
+        `O tempo limite precisa ser um número inteiro entre ${CONNECTOR_TIMEOUT_MIN_S} e ${CONNECTOR_TIMEOUT_MAX_S} segundos.`,
+        `Timeout must be a whole number between ${CONNECTOR_TIMEOUT_MIN_S} and ${CONNECTOR_TIMEOUT_MAX_S} seconds.`
+      )
+    )
+  return n
+}
+
+// Per-call timeout on a custom connector, editable without removing and re-adding it.
+function ConnectorTimeout({ c }: { c: Connector }): ReactNode {
+  const inputId = useId()
+  const current = c.timeoutSeconds !== undefined ? String(c.timeoutSeconds) : ''
+  const [value, setValue] = useState(current)
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    setValue(c.timeoutSeconds !== undefined ? String(c.timeoutSeconds) : '')
+    setError(null)
+    setSaved(false)
+  }, [c.id, c.timeoutSeconds])
+  const dirty = value.trim() !== current
+  const apply = async (next: number | null): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    setSaved(false)
+    try {
+      await setConnectorTimeout(c.id, next)
+      setValue(next !== null ? String(next) : '')
+      setSaved(true)
+    } catch (e) {
+      setError(e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '').replace(/^Error: /, '') : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const submit = (): void => {
+    try {
+      const parsed = parseTimeoutInput(value)
+      void apply(parsed)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+  return (
+    <form
+      className="connector-timeout"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!busy && dirty) submit()
+      }}
+    >
+      <label className="small" htmlFor={inputId}>
+        <strong>{L('Tempo limite por chamada (s)', 'Call timeout (s)')}</strong>
+      </label>
+      <div className="row connector-timeout__row">
+        <input
+          id={inputId}
+          className="connector-timeout__input"
+          type="number"
+          min={CONNECTOR_TIMEOUT_MIN_S}
+          max={CONNECTOR_TIMEOUT_MAX_S}
+          step={1}
+          inputMode="numeric"
+          value={value}
+          placeholder={String(CONNECTOR_TIMEOUT_DEFAULT_S)}
+          onChange={(e) => (setValue(e.target.value), setError(null), setSaved(false))}
+        />
+        <button type="submit" className="btn btn--sm" disabled={busy || !dirty}>
+          {L('Salvar', 'Save')}
+        </button>
+        {c.timeoutSeconds !== undefined && (
+          <button type="button" className="btn btn--ghost btn--sm" disabled={busy} onClick={() => void apply(null)}>
+            {L('Usar padrão', 'Use default')}
+          </button>
+        )}
+        {saved && <span className="saved">{L('Salvo', 'Saved')}</span>}
+      </div>
+      <p className="muted small">
+        {L(
+          `Padrão: ${CONNECTOR_TIMEOUT_DEFAULT_S} s (${CONNECTOR_TIMEOUT_MIN_S} a ${CONNECTOR_TIMEOUT_MAX_S} s). Aumente para comandos demorados.`,
+          `Default: ${CONNECTOR_TIMEOUT_DEFAULT_S} s (${CONNECTOR_TIMEOUT_MIN_S} to ${CONNECTOR_TIMEOUT_MAX_S} s). Increase for slow commands.`
+        )}
+      </p>
+      {error && <p className="note note--error">{error}</p>}
+    </form>
+  )
+}
+
 // The token of a connector, set or replaced without removing it (which would lose the agents' access).
 function ConnectorToken({ id }: { id: string }): ReactNode {
   const [token, setToken] = useState('')
@@ -2437,6 +2542,7 @@ export function ConnectorDetails({ c, onClose }: { c: Connector; onClose: () => 
           </div>
         )}
         {!personal && c.kind === 'remote' && c.auth === 'token' && <ConnectorToken id={c.id} />}
+        {!entry && !nodeOf(c.url) && <ConnectorTimeout c={c} />}
         <div className="row connector__actions">
           {/* An OAuth renewal that failed "for a passing reason" leaves it in error, where Reconnect never opens the browser. */}
           {!personal && (c.status === 'needs_auth' || (c.status === 'error' && c.auth === 'oauth')) && (
@@ -2609,7 +2715,7 @@ function ConnectorWhose({ c }: { c: Connector }): ReactNode {
 // "a b 'c d'" -> ["a", "b", "c d"]
 const splitArgs = (line: string): string[] => [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!)
 
-function AddConnector({ onDone }: { onDone: (id?: string) => void }): ReactNode {
+export function AddConnector({ onDone }: { onDone: (id?: string) => void }): ReactNode {
   const demo = useStore((s) => s.demoServer)
   const [kind, setKind] = useState<'remote' | 'stdio'>('remote')
   const [name, setName] = useState('')
@@ -2620,6 +2726,7 @@ function AddConnector({ onDone }: { onDone: (id?: string) => void }): ReactNode 
   const [command, setCommand] = useState('')
   const [args, setArgs] = useState('')
   const [env, setEnv] = useState('')
+  const [timeoutSecs, setTimeoutSecs] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -2627,6 +2734,7 @@ function AddConnector({ onDone }: { onDone: (id?: string) => void }): ReactNode 
     setBusy(true)
     setError(null)
     try {
+      const timeoutSeconds = parseTimeoutInput(timeoutSecs)
       const envMap = Object.fromEntries(
         env
           .split('\n')
@@ -2635,7 +2743,9 @@ function AddConnector({ onDone }: { onDone: (id?: string) => void }): ReactNode 
           .map((l) => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()])
       )
       const id = await addConnector(
-        kind === 'remote' ? { kind, name, url, auth, token: auth === 'token' ? token : undefined, clientId: auth === 'oauth' && clientId.trim() ? clientId : undefined } : { kind, name, command, args: splitArgs(args), env: envMap }
+        kind === 'remote'
+          ? { kind, name, url, auth, token: auth === 'token' ? token : undefined, clientId: auth === 'oauth' && clientId.trim() ? clientId : undefined, ...(timeoutSeconds !== null ? { timeoutSeconds } : {}) }
+          : { kind, name, command, args: splitArgs(args), env: envMap, ...(timeoutSeconds !== null ? { timeoutSeconds } : {}) }
       )
       onDone(id)
     } catch (e) {
@@ -2702,19 +2812,37 @@ function AddConnector({ onDone }: { onDone: (id?: string) => void }): ReactNode 
           <Field label={L('Variáveis de ambiente', 'Environment variables')} hint={L('Uma por linha, NOME=valor. Os valores ficam cifrados; um valor op://Cofre/Item/campo vem do 1Password.', 'One per line, NAME=value. Values are encrypted; an op://Vault/Item/field value comes from 1Password.')}>
             <textarea rows={2} value={env} onChange={(e) => setEnv(e.target.value)} />
           </Field>
-          {demo && (
-            <button
-              className="link small"
-              onClick={() => {
-                setName(L('Tarefas (demo)', 'Tasks (demo)'))
-                setCommand(demo.command)
-                setArgs(demo.args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' '))
-              }}
-            >
-              {L('Preencher com o servidor de demonstração (lista de tarefas local)', 'Fill in with the demo server (a local task list)')}
-            </button>
-          )}
         </>
+      )}
+      <Field
+        label={L('Tempo limite por chamada (segundos)', 'Call timeout (seconds)')}
+        hint={L(
+          `Opcional. Padrão: ${CONNECTOR_TIMEOUT_DEFAULT_S} s (${CONNECTOR_TIMEOUT_MIN_S} a ${CONNECTOR_TIMEOUT_MAX_S} s). Aumente para comandos demorados, como builds ou testes.`,
+          `Optional. Default: ${CONNECTOR_TIMEOUT_DEFAULT_S} s (${CONNECTOR_TIMEOUT_MIN_S} to ${CONNECTOR_TIMEOUT_MAX_S} s). Increase for slow commands such as builds or tests.`
+        )}
+      >
+        <input
+          type="number"
+          min={CONNECTOR_TIMEOUT_MIN_S}
+          max={CONNECTOR_TIMEOUT_MAX_S}
+          step={1}
+          inputMode="numeric"
+          value={timeoutSecs}
+          placeholder={String(CONNECTOR_TIMEOUT_DEFAULT_S)}
+          onChange={(e) => setTimeoutSecs(e.target.value)}
+        />
+      </Field>
+      {kind === 'stdio' && demo && (
+        <button
+          className="link small"
+          onClick={() => {
+            setName(L('Tarefas (demo)', 'Tasks (demo)'))
+            setCommand(demo.command)
+            setArgs(demo.args.map((a) => (a.includes(' ') ? `"${a}"` : a)).join(' '))
+          }}
+        >
+          {L('Preencher com o servidor de demonstração (lista de tarefas local)', 'Fill in with the demo server (a local task list)')}
+        </button>
       )}
       {error && <p className="note note--error">{error}</p>}
       <div className="row connector__actions">
@@ -2738,9 +2866,8 @@ function AgentSkills({ agentId, name }: { agentId: string; name: string }): Reac
   const [group, setGroup] = useState<string | null>(null)
   const [onlyMine, setOnlyMine] = useState(false)
   const toggle = (k: Skill, on: boolean): void => {
-    let agents = on ? (k.agents.length === 0 ? [] : [...k.agents, agentId]) : (k.agents.length === 0 ? everyone : k.agents).filter((x) => x !== agentId)
-    if (on && agents.length >= everyone.length && everyone.every((id) => agents.includes(id))) agents = [] // everyone again
-    void saveSkill({ id: k.id, name: k.name, description: k.description, body: k.body, agents, source: k.source })
+    // The same list the Tuca's card computes (shared/types.ts), so the two never drift.
+    void saveSkill({ id: k.id, name: k.name, description: k.description, body: k.body, agents: skillAgentsFor(k, agentId, on, everyone), source: k.source })
   }
   // One that only this agent uses can't be unticked here: the last owner is what keeps it in the
   // library. Archiving it in Skills is the way out, and the tooltip says so.
@@ -4052,10 +4179,10 @@ export function SettingsPage(): ReactNode {
               <div className="key-row">
                 <Icon name="layers" />
                 <div className="grow">
-                  <strong>{L('Mostrar os passos enquanto o agente trabalha', 'Show the steps while the agent works')}</strong>
-                  <p className="muted small">{L('Abre a lista do que o agente está fazendo embaixo da resposta. Desligado, fica só a linha com o que ele faz agora; um clique nela abre os passos. Muda só pra você.', 'Shows steps under replies. When off, select the current step to see the list. This affects only you.')}</p>
+                  <strong>{L('Mostrar todos os passos enquanto o agente trabalha', 'Show every step while the agent works')}</strong>
+                  <p className="muted small">{L('Abre a lista inteira do que o agente está fazendo embaixo da resposta. Desligado, ficam a linha com o que ele faz agora e as últimas ações; um clique abre o resto. Muda só pra você.', 'Opens the whole list of what the agent is doing under the reply. When off, you see what it does now and its last few actions; a click opens the rest. This affects only you.')}</p>
                 </div>
-                <Toggle on={settings.stepsOpen !== false} onChange={(v) => updateSettings({ stepsOpen: v })} />
+                <Toggle on={settings.stepsOpen === true} onChange={(v) => updateSettings({ stepsOpen: v })} />
               </div>
               <div className="key-row">
                 <Icon name="spark" />

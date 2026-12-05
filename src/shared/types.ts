@@ -213,6 +213,10 @@ export interface Step {
   account?: string // the person whose own account the call ran on (a connector each person connects), or whose own profile of the agent's browser, for its label; unset: the team's
   status: StepStatus
   ms?: number
+  what?: string // what a command does, in the agent's words ("Listar os PRs abertos"): the row's name when it has one
+  unasked?: 'always' | 'autonomy' // a change that ran without asking, and the rule that let it (always allowed, the agent's autonomy)
+  card?: true // only says a card on the reply exists (a question, a memory, a request): the screen leaves it to the card
+  approvalId?: string // the approval this step asked, or decided
   // Not a tool call: something the person wrote. `steer` was handed to the reply while it ran,
   // between two calls, and its row carries their words (src/core/runs.ts, `steerIn`).
   kind?: 'steer'
@@ -480,10 +484,11 @@ export interface UndoInfo {
   until: number
   prior?: AgentChanges
   stamps?: Record<string, string>
+  skillPriors?: Record<string, { before: string[]; after: string[] }> // skill id → its `agents` list before and right after the change
 }
 
 // What the Tuca may propose to change in an agent that exists.
-export type AgentChanges = Partial<Pick<Agent, 'name' | 'role' | 'instructions' | 'modelId' | 'effort' | 'web' | 'grants' | 'limit' | 'computer' | 'computerKind' | 'browser' | 'folders' | 'fallbackModelId'>>
+export type AgentChanges = Partial<Pick<Agent, 'name' | 'role' | 'color' | 'instructions' | 'modelId' | 'effort' | 'web' | 'grants' | 'limit' | 'computer' | 'computerKind' | 'browser' | 'folders' | 'fallbackModelId'>>
 // What grants access or spends money: connectors, the month's limit, a computer (a shell), a
 // browser, folders lent to the computer. Asked for on a card, these always wait for a person's click.
 export const ACCESS_CHANGES: readonly string[] = ['grants', 'limit', 'computer', 'computerKind', 'browser', 'folders']
@@ -498,7 +503,7 @@ export const onlyAccessChanges = (c: AgentChanges): boolean => Object.keys(c).ev
 // proposed in the same reply (by name: propor_agente's card or a team's) that must exist first; a
 // routine for one has no agentId until then, and a channel adds them to `members`.
 export type Proposal = (
-  | { kind: 'agent'; agentId: string; changes: AgentChanges; before?: AgentChanges } // before: those fields as they were
+  | { kind: 'agent'; agentId: string; changes: AgentChanges; before?: AgentChanges; skills?: SkillAssignment[] } // before: those fields as they were; skills: which skills it starts/stops following
   | { kind: 'routine'; routine: RoutineInput }
   | { kind: 'channel'; name: string; topic?: string; members: string[]; threads?: boolean }
   | { kind: 'team'; agents: AgentDraft[]; channel?: { name: string; topic?: string; threads?: boolean }; agentIds?: string[] } // several agents at once, and a channel with them; agentIds: the ones it made, in order
@@ -822,7 +827,7 @@ export interface Settings {
   agentOrder?: string[] // my order for the agents in the sidebar, by agent id, kept within each sector; unset: as they come
   sectorOrder?: string[] // my order for the sidebar's sectors, by the head's id ('none' for agents in no sector); unset: as they come
   sounds?: boolean // the toucan's chirp on a notification; unset: on
-  stepsOpen?: boolean // a reply's steps open while the agent works; unset: on
+  stepsOpen?: boolean // a reply's whole list of steps open while the agent works; unset: off (its live line and last few steps show)
   // The model's reasoning, dim and small under the steps, as it arrives. Unset: off, so nobody
   // meets a reply's guts unless they went looking for them (it is the agent's, not the answer's).
   showThinking?: boolean
@@ -1137,6 +1142,10 @@ export interface ConnectorTool {
 
 export type ConnectorAuth = 'none' | 'token' | 'oauth'
 export type ConnectorStatus = 'connected' | 'connecting' | 'needs_auth' | 'error' | 'disconnected'
+// Bounds for a custom connector's per-call timeout (seconds). 900 s matches the Claude/Codex gateway timeout.
+export const CONNECTOR_TIMEOUT_DEFAULT_S = 120
+export const CONNECTOR_TIMEOUT_MIN_S = 1
+export const CONNECTOR_TIMEOUT_MAX_S = 900
 // Whose a connector's account is: the team's (one account, connected by an admin) or each person's (everyone
 // connects their own, used only in their own DM; there is no team account on it).
 export type ConnectorScope = 'team' | 'person'
@@ -1154,6 +1163,8 @@ export interface Connector {
   // server added by hand is otherwise a terminal or a globe. Empty: the store's mark, or its kind's icon.
   icon?: string
   scope?: ConnectorScope // unset: the team's
+  // Custom per-call timeout in seconds (custom connectors only); unset uses CONNECTOR_TIMEOUT_DEFAULT_S (120 s).
+  timeoutSeconds?: number
   // On a connector that is each person's, `status` and `error` say nothing (there is no team account):
   // `mine` is the reader's own account, when they connected one, and `people` who connected theirs (admins only).
   mine?: { status: ConnectorStatus; error?: string }
@@ -1174,6 +1185,7 @@ export interface ConnectorInput {
   command?: string
   args?: string[]
   env?: Record<string, string>
+  timeoutSeconds?: number
 }
 
 // An MCP server found in a harness's own setup (Claude Code, Codex,
@@ -1366,9 +1378,9 @@ export interface Schedule {
   monthDay?: number // 1–31: every month on that day (a shorter month's last day), at `time`
 }
 
-// What starts a routine other than the clock (spec §17). The app is local, so
-// nothing from the internet can call it: it checks a connector every few
-// minutes, or listens on the Mac itself for a script, a git hook, Xcode…
+// What starts a routine other than the clock (spec §17): it checks a connector every few minutes,
+// or listens on the Mac itself for a script, a git hook, Xcode… A call from the internet reaches a
+// webhook only when its person turns on "Receber de fora" (`outside`, src/core/hooks-outside.ts).
 export type Trigger =
   | {
       kind: 'poll'
@@ -1380,9 +1392,42 @@ export type Trigger =
       checkedAt?: number
       error?: string // why the last check failed
     }
-  | { kind: 'webhook'; token: string } // POST http://127.0.0.1:WEBHOOK_PORT/gatilho/<token>
+  | { kind: 'webhook'; token: string; outside?: HookOutside } // POST http://127.0.0.1:WEBHOOK_PORT/gatilho/<token>
 
 export const WEBHOOK_PORT = 47_717
+
+// The services a call from outside can say it came from, by its headers; 'standard' is the Standard
+// Webhooks signature (webhook-signature or svix-signature), which many services send.
+export type HookService = 'github' | 'stripe' | 'standard'
+// What a call must carry: a service's signature, or a password in the header (Authorization:
+// Bearer …) for an automation tool or a script. Until one is saved the address takes no call.
+export type HookCheck = HookService | 'bearer'
+
+// A webhook that takes calls from the internet. The address is its own random id, never the local
+// token. Its secrets (the signature's, the relay's key) are in the core's secret store, never here.
+export interface HookOutside {
+  id: string // ≥ 128 bits: https://<server>/gatilho/<id> or the relay's https://tucano.sh/api/gatilho/<id>
+  url: string // the whole address, for the screen
+  via: 'server' | 'relay' // the server's own https address, or the relay on tucano.sh (a desktop)
+  pausedAt?: number // too many calls at once: the address stopped taking them until it's turned on again
+  service?: HookService // where the calls come from: its person's pick, or what the first calls said
+  check?: HookCheck // the secret saved; unset: the address takes no call at all (off the relay, too)
+}
+
+// One call from outside, as the routine shows it (the last ~50 are kept).
+export type HookResult = 'fired' | 'duplicate' | 'refused' | 'unset' | 'limited' | 'busy' | 'off'
+export interface RoutineCall {
+  at: number
+  result: HookResult
+  from?: string // the service ("GitHub · push"), or nothing for a plain call
+  ip?: string
+  waited?: boolean // kept by the relay while this computer was off, delivered when it came back
+}
+export interface RoutineCalls {
+  calls: RoutineCall[] // newest first
+  waited: number // of those, how many waited for the computer to come back
+  online?: boolean // the relay's line is up (a desktop); undefined on a server
+}
 
 // An issue key in a message ("OAB-65", "SIM-12"): replies about it count toward it.
 export const workIn = (text: string): string | undefined => /\b([A-Z][A-Z0-9]{1,9}-\d{1,6})\b/.exec(text)?.[1]
@@ -1580,6 +1625,27 @@ export interface SkillVersion {
 export type SkillInput = Pick<Skill, 'name' | 'description' | 'body' | 'agents'> & { id?: string; source?: string }
 
 export const skillApplies = (s: Skill, agentId: string): boolean => s.state === 'active' && (s.agents.length === 0 || s.agents.includes(agentId))
+
+// A skill an agent starts (on: true) or stops (on: false) following, as the agent page ticks it.
+export interface SkillAssignment {
+  skillId: string
+  on: boolean
+}
+
+// A skill only this agent follows: taking it off would leave the list empty, which means everyone. The
+// agent page doesn't let it be unticked (the last one keeps it in the library); archiving it is the way out.
+export const lastFollower = (k: { agents: string[] }, agentId: string): boolean => k.agents.length === 1 && k.agents[0] === agentId
+export const lastFollowerError = (agent: string, skill: string): string =>
+  L(`Só ${agent} segue a skill “${skill}”. Tirar ${agent} dela faria todo o time seguir: pra parar de usar, arquive a skill em Skills.`, `Only ${agent} follows the skill “${skill}”. Taking ${agent} off would make the whole team follow it: to stop using it, archive the skill in Skills.`)
+
+// The `agents` list a skill gets once this agent follows it (on) or no longer follows it (off),
+// exactly as the agent page computes it (src/renderer/src/components/Pages.tsx, AgentSkills.toggle).
+export const skillAgentsFor = (k: { agents: string[] }, agentId: string, on: boolean, everyone: string[]): string[] => {
+  let agents = on ? (k.agents.length === 0 ? [] : [...k.agents, agentId]) : (k.agents.length === 0 ? everyone : k.agents).filter((x) => x !== agentId)
+  // Ticking the last one left is how "everyone again" is reached, not a list of everyone by hand.
+  if (on && agents.length >= everyone.length && everyone.every((id) => agents.includes(id))) agents = []
+  return [...new Set(agents)]
+}
 
 // ---------- report (spec §20) ----------
 
