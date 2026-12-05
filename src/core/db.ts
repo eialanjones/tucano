@@ -1788,10 +1788,10 @@ export class Db {
 
   // Agents' replies since a moment, newest first: how each ended and how long it took, without
   // the lines that only say work was handed on (Runner.say), and without parsing their steps (a month of them is read at each look at Execuções).
-  agentReplyOutcomes(since: number): (Pick<Message, 'id' | 'conversationId' | 'at'> & Pick<Run, 'status' | 'endedAt' | 'startedAt'> & { agentId: string; ms?: number })[] {
-    const rows = this.db.prepare("SELECT id, conversation_id, author_id, at, json_extract(run, '$.status') AS status, json_extract(run, '$.receipt.ms') AS ms, json_extract(run, '$.endedAt') AS ended_at, json_extract(run, '$.startedAt') AS started_at FROM messages WHERE author_kind = 'agent' AND run IS NOT NULL AND json_extract(run, '$.delegation') IS NULL AND at >= ? ORDER BY at DESC, id DESC").all(since) as Row[]
+  agentReplyOutcomes(since: number): (Pick<Message, 'id' | 'conversationId' | 'at'> & Pick<Run, 'status' | 'endedAt' | 'startedAt'> & { agentId: string; ms?: number; threadId?: string; replyTo?: string; job?: string })[] {
+    const rows = this.db.prepare("SELECT id, conversation_id, author_id, at, thread_id, json_extract(run, '$.replyTo') AS reply_to, json_extract(run, '$.job') AS job, json_extract(run, '$.status') AS status, json_extract(run, '$.receipt.ms') AS ms, json_extract(run, '$.endedAt') AS ended_at, json_extract(run, '$.startedAt') AS started_at FROM messages WHERE author_kind = 'agent' AND run IS NOT NULL AND json_extract(run, '$.delegation') IS NULL AND at >= ? ORDER BY at DESC, id DESC").all(since) as Row[]
     const num = (v: unknown): number | undefined => (v === null || v === undefined ? undefined : Number(v))
-    return rows.map((r) => ({ id: str(r['id']), conversationId: str(r['conversation_id']), agentId: str(r['author_id']), at: Number(r['at']), status: str(r['status']) as Run['status'], ms: num(r['ms']), endedAt: num(r['ended_at']), startedAt: num(r['started_at']) }))
+    return rows.map((r) => ({ id: str(r['id']), conversationId: str(r['conversation_id']), agentId: str(r['author_id']), at: Number(r['at']), status: str(r['status']) as Run['status'], ms: num(r['ms']), endedAt: num(r['ended_at']), startedAt: num(r['started_at']), threadId: r['thread_id'] ? str(r['thread_id']) : undefined, replyTo: r['reply_to'] ? str(r['reply_to']) : undefined, job: r['job'] ? str(r['job']) : undefined }))
   }
 
   // The latest question waiting for me, however much was said after it. `threadId`: in that thread; null: outside threads.

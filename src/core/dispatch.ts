@@ -80,7 +80,39 @@ function reviewerOf(db: Db, settings: Pick<Settings, 'rhythmReviewer'>): Agent |
   return a && !a.archived && isTeam(a) ? a : undefined
 }
 
-// Who is busy now. Busy: a reply running, or failed and waiting to try again by itself. A question or an approval left
+// The messages a reply has to hang on to be the work of a board task: the work message of every task in progress or in
+// review, the request to check a delivery, and a message the app sent about a task that still waits for its answer. A reply to anything else is
+// conversation (a chat, a channel, another agent) and counts in none of the dispatcher's rules or limits.
+function workRoots(db: Db, mem: Mem): Set<string> {
+  const out = new Set<string>()
+  for (const p of db.people())
+    for (const t of db.tasks(p.id)) {
+      if (t.state !== 'doing' && t.state !== 'review') continue
+      if (t.workMessageId) out.add(t.workMessageId)
+      // Checking a delivery is task work too: the reviewer's reply hangs on the request it was sent.
+      if (t.delivery?.requestId) out.add(t.delivery.requestId)
+    }
+  for (const a of Object.values(mem.agents)) if (a.pending) out.add(a.pending.msgId)
+  return out
+}
+// Whether a reply is task work: the work message itself, a reply in its thread, one answering it or one of its job.
+const isWork = (roots: Set<string>, m: { id: string; threadId?: string; run?: { replyTo?: string; job?: string } }): boolean =>
+  roots.has(m.id) || (!!m.threadId && roots.has(m.threadId)) || (!!m.run?.replyTo && roots.has(m.run.replyTo)) || (!!m.run?.job && roots.has(m.run.job))
+
+// A part of a task's work handed to this agent by another one: it is task work when the reply that handed it on is
+// (followed up a few levels, for a part of a part).
+function handedWork(db: Db, roots: Set<string>, m: Message): boolean {
+  let at: Message | undefined = m
+  for (let i = 0; i < 4 && at?.run?.handed; i++) {
+    const d = db.delegation(at.run.handed)
+    at = d ? db.message(d.originMessageId) : undefined
+    if (at && isWork(roots, at)) return true
+  }
+  return false
+}
+
+// Who is busy now. Busy: a reply to a task's work running, or failed and waiting to try again by itself (a reply to
+// conversation is not: see workRoots). A question or an approval left
 // open is not being busy: an agent waits days on some of them, and the app's own messages are never read as their answer
 // (`fresh`, in the runner's send).
 // `asked`: the roots (a work's first message) those open questions hang on: a task whose work message is in it waits on
@@ -89,14 +121,14 @@ interface BusyNow {
   working: Set<string>
   asked: Set<string>
 }
-function busyNow(db: Db): BusyNow {
+function busyNow(db: Db, roots: Set<string>): BusyNow {
   const out: BusyNow = { working: new Set(), asked: new Set() }
   for (const m of db.messagesWithRun(['working', 'waiting_approval', 'waiting_input', 'failed'])) {
     if (m.author.kind !== 'agent') continue
     const st = m.run?.status
     if (st === 'failed' && !m.run?.retryAt) continue
     if (st === 'working' || st === 'failed') {
-      out.working.add(m.author.id)
+      if (isWork(roots, m) || handedWork(db, roots, m)) out.working.add(m.author.id)
       continue
     }
     if (m.threadId) out.asked.add(m.threadId)
@@ -105,10 +137,13 @@ function busyNow(db: Db): BusyNow {
   return out
 }
 
-// When each agent's last reply ended (in the window).
-function lastEnds(db: Db, now: number): Map<string, number> {
+// When each agent's last reply to task work ended (in the window).
+function lastEnds(db: Db, now: number, roots: Set<string>): Map<string, number> {
   const out = new Map<string, number>()
-  for (const r of db.agentReplyOutcomes(now - REPLY_WINDOW)) out.set(r.agentId, Math.max(out.get(r.agentId) ?? 0, r.endedAt ?? r.at))
+  for (const r of db.agentReplyOutcomes(now - REPLY_WINDOW)) {
+    if (!isWork(roots, { id: r.id, threadId: r.threadId, run: { replyTo: r.replyTo, job: r.job } })) continue
+    out.set(r.agentId, Math.max(out.get(r.agentId) ?? 0, r.endedAt ?? r.at))
+  }
   return out
 }
 
@@ -275,8 +310,9 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     const mem = load(db)
     for (const id of Object.keys(mem.agents)) if (!served.some((a) => a.id === id)) delete mem.agents[id]
     if (!served.length) return void save(db, mem)
-    const busy = busyNow(db)
-    const ends = lastEnds(db, now)
+    const roots = workRoots(db, mem)
+    const busy = busyNow(db, roots)
+    const ends = lastEnds(db, now, roots)
     const people = db.people()
     const reviewerNow = reviewerOf(db, settings)
     const ownersBy = new Map<string, Person[]>()
@@ -377,8 +413,9 @@ export function dispatchState(db: Db, settings: Settings, ownerId: string, now =
   else if (inQuietHours(settings.quietHours)) state.held = 'quiet'
   const served = servedAgents(db, settings)
   const mem = load(db)
-  const busy = busyNow(db)
-  const ends = lastEnds(db, now)
+  const roots = workRoots(db, mem)
+  const busy = busyNow(db, roots)
+  const ends = lastEnds(db, now, roots)
   const all = db.tasks(ownerId)
   const mine = agentsFor(db, owner, served)
   const ids = new Set(mine.map((a) => a.id))
