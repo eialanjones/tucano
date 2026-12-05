@@ -278,6 +278,7 @@ export interface Run {
   receipt?: Receipt
   approvalId?: string
   readService?: true // the Tuca read someone's service (an email, a file) in this reply: his commands after it wait for an ok
+  webRead?: true // it searched or read the web: in the app channel, later changes in the conversation wait for a confirmed card
   outside?: boolean // it read something from outside (a connector's answer, a page, an app, the web, a trigger's event): what goes out after asks first, with the guard on
   error?: string // what happened and what to do, for people (src/shared/errors.ts)
   errorDetail?: string // the raw text behind it (a CLI's stderr), shown folded
