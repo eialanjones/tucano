@@ -154,10 +154,11 @@ function taskLine(db: Db, t: Task, all: Task[], now: number): string {
 export const priorityOf = (t: Task): number => Number(/\bP([0-3])\b/.exec(t.title)?.[1] ?? 9)
 
 // What an agent can start by itself, most urgent first: a "P0/P1/P2" in the title, then the oldest. An epic's task is
-// left out: only the person starts it from the board. One definition for `comecar_tarefa`'s list and the dispatcher.
-export const startableTasks = (all: Task[], agentId: string, now: number): Task[] =>
+// left out for the agent (the person starts it from the board), but not for the dispatcher (`epics`): the app starts
+// it the way the person would. One definition for `comecar_tarefa`'s list and the dispatcher.
+export const startableTasks = (all: Task[], agentId: string, now: number, epics = false): Task[] =>
   all
-    .filter((t) => columnOf(t) === 'todo' && t.agentId === agentId && !t.epicId && !t.routineId && !onClock(t, now) && !(t.blockedBy && all.some((x) => x.id === t.blockedBy)))
+    .filter((t) => columnOf(t) === 'todo' && t.agentId === agentId && (epics || !t.epicId) && !t.routineId && !onClock(t, now) && !(t.blockedBy && all.some((x) => x.id === t.blockedBy && x.state !== 'done')))
     .sort((x, y) => priorityOf(x) - priorityOf(y) || x.createdAt - y.createdAt)
 
 // The agents the dispatcher (src/core/dispatch.ts) hands the board's tasks to: they don't start tasks themselves.

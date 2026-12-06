@@ -10,11 +10,13 @@ import { inQuietHours, isTeam, type Agent, type DispatchAgent, type DispatchStat
 import { agentsFor } from './access-policy'
 import { fenced, startableTasks, taskRef } from './board-sight'
 import type { Db } from './db'
-import { escalateWork, nudgeWork, sendToReviewer, type DeliveryDeps } from './delivery'
+import { askReviewerAgain, escalateWork, nudgeWork, reviewerSilent, sendToReviewer, type DeliveryDeps } from './delivery'
 import { dmWith } from './goals'
 import { taskBody } from './task-tools'
 
 const MIN = 60_000
+const REVIEW_WAIT = 60 * MIN // a review request the reviewer never got to (its DM is busy) is asked again after this
+const REVIEW_ASKS = 1 // asked again this many times; then the delivery goes to the person
 const ANSWER_WAIT = 15 * MIN // a start or a nudge with no answer after this counts as a strike
 const MAX_STRIKES = 3 // asks in a row that changed nothing: with a nudge every 2 minutes at the fast pace, about 10 minutes of no movement
 const MAX_ASKS = 4 // asks on one task, however it answers them, before the app stops: notes with no end are not progress
@@ -41,6 +43,7 @@ interface AgentMem {
 interface Mem {
   agents: Record<string, AgentMem>
   from: Record<string, string> // task id -> the agent whose queue it was taken from
+  reviews?: Record<string, { n: number; at: number }> // task id -> how many times the reviewer was asked again for its verdict, and when last
 }
 
 // ---------- the dispatcher's notes ----------
@@ -52,6 +55,7 @@ function load(db: Db): Mem {
     if (raw && typeof raw === 'object') {
       if (raw.agents && typeof raw.agents === 'object') for (const [id, a] of Object.entries(raw.agents)) if (a && typeof a === 'object') mem.agents[id] = { ...a, strikes: Number(a.strikes) || 0 }
       if (raw.from && typeof raw.from === 'object') for (const [id, d] of Object.entries(raw.from)) if (typeof d === 'string') mem.from[id] = d
+      if (raw.reviews && typeof raw.reviews === 'object') mem.reviews = Object.fromEntries(Object.entries(raw.reviews).filter(([, r]) => !!r && typeof r === 'object' && typeof r.n === 'number' && typeof r.at === 'number'))
     }
   } catch {
     // corrupt: start from nothing
@@ -157,12 +161,12 @@ interface Next {
 // What the tick would start for `agent` on this owner's board: its own first startable task, else the top one of the
 // served agent with the most (skipping the first when that one has two or more: it is about to get it).
 function nextFor(all: Task[], agent: Agent, served: Agent[], now: number): Next | undefined {
-  const own = startableTasks(all, agent.id, now)[0]
+  const own = startableTasks(all, agent.id, now, true)[0]
   if (own) return { task: own }
   let best: { donor: Agent; list: Task[] } | undefined
   for (const d of served) {
     if (d.id === agent.id) continue
-    const list = startableTasks(all, d.id, now)
+    const list = startableTasks(all, d.id, now, true)
     if (list.length && (!best || list.length > best.list.length)) best = { donor: d, list }
   }
   const task = best && (best.list.length >= 2 ? best.list[1] : best.list[0])
@@ -381,6 +385,33 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     // Never one the reviewer already saw, or a high-risk one.
     const reviewer = reviewerOf(db, settings)
     const everyTask = reviewer ? people.flatMap((p) => db.tasks(p.id)) : []
+    // A request the reviewer answered without a verdict (it replied about something else), or never got to in an hour,
+    // would hold every delivery behind it for good: it is asked once more, then the delivery goes to the person.
+    if (reviewer) {
+      const held = everyTask.filter((t) => t.state === 'review' && t.reviewStage === 'agent' && t.reviewerAgentId === reviewer.id && !!t.delivery?.requestId)
+      const reviews = (mem.reviews ??= {})
+      for (const id of Object.keys(reviews)) if (!held.some((t) => t.id === id)) delete reviews[id]
+      for (const t of held) {
+        const req = db.message(t.delivery!.requestId!)
+        const conv = req ? db.messageConversation(req.id) : undefined
+        const answers = req && conv ? db.recentMessages(conv, 200).filter((m) => m.author.kind === 'agent' && m.author.id === reviewer.id && (m.run?.replyTo === req.id || m.threadId === req.id)) : []
+        if (answers.some((m) => m.run?.status === 'working' || m.run?.status === 'waiting_approval' || m.run?.status === 'waiting_input' || !!m.run?.retryAt)) continue
+        // No answer yet: the wait counts from the last ask (the request itself may still be on its way to the DM).
+        if (!answers.length && now - Math.max(req?.at ?? 0, reviews[t.id]?.at ?? 0, req ? 0 : t.delivery!.at) < REVIEW_WAIT) continue
+        try {
+          if ((reviews[t.id]?.n ?? 0) >= REVIEW_ASKS) {
+            reviewerSilent(deps, t)
+            delete reviews[t.id]
+          } else {
+            reviews[t.id] = { n: (reviews[t.id]?.n ?? 0) + 1, at: now }
+            askReviewerAgain(deps, t)
+          }
+        } catch (e) {
+          console.error('[dispatch] review again', t.id, e)
+        }
+        break
+      }
+    }
     if (reviewer && !everyTask.some((t) => t.state === 'review' && t.reviewStage === 'agent' && t.reviewerAgentId === reviewer.id)) {
       const ids = new Set(served.map((a) => a.id))
       const waiting = everyTask
@@ -419,7 +450,7 @@ export function dispatchState(db: Db, settings: Settings, ownerId: string, now =
   const all = db.tasks(ownerId)
   const mine = agentsFor(db, owner, served)
   const ids = new Set(mine.map((a) => a.id))
-  for (const id of ids) state.queued += startableTasks(all, id, now).length
+  for (const id of ids) state.queued += startableTasks(all, id, now, true).length
   for (const t of all) {
     if (!t.agentId || !ids.has(t.agentId)) continue
     if (onClock(t, now)) state.clocked++
