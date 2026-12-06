@@ -40,6 +40,14 @@ export const PEDIR: ToolDef = {
             'Optional: the code of a request of yours (in "Your open requests" or in "Requests that came back here"), when this continues or adds to the same subject with the same agent. The request goes on in the same thread, and they see what they already did there; an open one takes this as one more thing to do in it. Not for confirming or repeating a request you have just made: it has already started.'
           )
         },
+        arquivos: {
+          type: 'array',
+          items: { type: 'string' },
+          description: L(
+            'Opcional: nomes exatos de arquivos desta conversa que vão junto (um que uma pessoa anexou, que você mostrou com show_file ou baixou com baixar_arquivo). Quem recebe tem o arquivo na conversa dele: lê, manda no WhatsApp ou passa adiante. Um link no texto não basta pra quem não tem computador: passe o arquivo.',
+            'Optional: exact names of files of this conversation that go along (one a person attached, you showed with show_file or downloaded with baixar_arquivo). Whoever gets it has the file in their conversation: reads it, sends it on WhatsApp or passes it on. A link in the text is not enough for someone without a computer: pass the file.'
+          )
+        },
         prazo_horas: { type: 'number', description: L('Em quantas horas você quer isso (opcional). Passou disso sem terminar, você é avisado.', 'In how many hours you want it (optional). Past that without an end, you are told.') },
         canal: {
           type: 'string',

@@ -4,7 +4,7 @@
 import { appLinks, isComposio, MANAGE_CONNECTIONS } from '../shared/composio'
 import { voiceRefusal } from '../shared/voice'
 import { CLIENT_METADATA_PATH } from '../shared/oauth-client'
-import { ModelDownload, Transcriber, VOICE_MODELS, voiceStatus, warmUp } from './transcribe'
+import { MAX_AUDIO_BASE64, ModelDownload, Transcriber, VOICE_MODELS, voiceStatus, warmUp } from './transcribe'
 import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -85,6 +85,7 @@ import { hermesPreview, hermesRoot, hermesTeam, readHermes } from './hermes-impo
 import { extractZip, zipFromBuffer, zipFromFile } from './zip'
 import { Telegram } from './telegram'
 import { lineOf, WhatsApp, type Inbound } from './whatsapp'
+import { toWav } from './whatsapp/media'
 import { Calls } from './calls'
 import { callLine, callTask, toolValue } from './calls/text'
 import { defaultCallSettings, VOICE_PROVIDERS, type CallCard } from '../shared/calls'
@@ -1631,6 +1632,20 @@ const WHATSAPP_VIDEO_WAIT_MS = 4 * 60_000 // how long whatsapp_midia waits for a
 // One audio at a time goes through dictation: several numbers receiving at once must not start several whisper runs.
 let transcribing: Promise<unknown> = Promise.resolve()
 
+// What an audio file an agent reads says (ler_anexo): through ffmpeg and the same dictation, one at a time with WhatsApp's.
+async function audioWords(data: Buffer): Promise<string | undefined> {
+  const wav = await toWav(data)
+  if (!wav || Math.ceil(wav.length / 3) * 4 > MAX_AUDIO_BASE64) return undefined
+  const run = transcribing.then(async () => {
+    const status = await dictation()
+    if (!status.ready) return undefined
+    const voice = settings().voice
+    return transcriber.transcribe(`audio-${randomUUID()}`, wav.toString('base64'), status, voice?.detect ? undefined : settings().language)
+  })
+  transcribing = run.catch(() => undefined)
+  return (await run)?.replace(/\s+/g, ' ').trim() || undefined
+}
+
 // The team's WhatsApp numbers: the default workspace only. With the test engines nothing links on its own (start is skipped).
 const whatsapp = defaultWorkspace
   ? new WhatsApp({
@@ -1778,6 +1793,7 @@ const runner = new Runner({
   emit,
   workDir: join(dataDir, 'agents'),
   dataDir,
+  speech: audioWords,
   // What an agent can ask for on a card: an isolated Linux only where Docker is (never inside a server's container).
   machine: { linux: !serverMode || onPath('docker'), here: serverMode ? 'server' : osOf() === 'mac' ? 'mac' : 'computer' },
   gateway,
