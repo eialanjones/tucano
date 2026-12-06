@@ -17,6 +17,7 @@ import { harnessSummary } from './mcp'
 import { agentsFor, assertAgentVisible, pairLabelFor, peopleFor, viewedConversations, withinAccess } from './access-policy'
 import { cleanAccess, covers, EVERYTHING, restricted, seesAgent } from '../shared/access'
 import { requesterDecides } from '../shared/actions'
+import { questionEnded } from '../shared/questions'
 
 export { isAdmin }
 
@@ -593,6 +594,8 @@ export class People {
       if (!waiting) return []
       // Its decisions, to answer them on the card from here too (the question only, as its text is).
       const run = this.db.message(q.id)?.run
+      // The reply that asked has already ended: nothing waits for an answer any more.
+      if (questionEnded(run)) return []
       return [{ ...shown(q), ...(run?.questions?.length ? { decisions: run.questions, ...(run.answers ? { answers: run.answers } : {}) } : {}) }]
     })
     // Asked to them and answered a moment ago by someone else (an admin, whoever covers for them).

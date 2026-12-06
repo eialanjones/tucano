@@ -52,7 +52,7 @@ import { hasAccounts, loginsInOrder, nextLogin, noLoginLeft, Spent, USUAL_LOGIN 
 import { ALWAYS_LOAD, missingArgs, textResult, type Gateway, type Session, type ToolDef } from './gateway'
 import { Followups, replyKey } from './followups'
 import { sessionConfig, Sessions, type SessionPlan, type Shown } from './sessions'
-import { formatAnswers, MAX_DESCRIPTION_LENGTH, MAX_LABEL_LENGTH, MAX_OPTIONS, MAX_QUESTION_LENGTH, MAX_QUESTIONS, MAX_STEPS, MIN_OPTIONS, hasOpenSteps, isNextSteps, parseNextSteps, parseQuestions, questionHeadline, questionsAsText, questionsOf, type Answer, type Decision } from '../shared/questions'
+import { formatAnswers, MAX_DESCRIPTION_LENGTH, MAX_LABEL_LENGTH, MAX_OPTIONS, MAX_QUESTION_LENGTH, MAX_QUESTIONS, MAX_STEPS, MIN_OPTIONS, hasOpenSteps, isNextSteps, parseNextSteps, questionEnded, parseQuestions, questionHeadline, questionsAsText, questionsOf, type Answer, type Decision } from '../shared/questions'
 import { classifierFor, providerSpec, type ClassifierJob, type ClassifierConfig } from '../shared/classifiers'
 import { JEV_MODEL, routeJev } from './jev'
 import { decideFollow, FOLLOW_OFFER_AT, FOLLOW_RUN_AT } from './continuation'
@@ -4951,6 +4951,12 @@ ${note}`,
   sweepQuestions(now = Date.now()): void {
     const { db, emit } = this.deps
     for (const q of db.openQuestions()) {
+      // Left open by a reply that already ended some other way (a cancelled request, an older version): it closes.
+      if (questionEnded(db.message(q.id)?.run)) {
+        db.saveQuestion({ ...q, state: 'closed' })
+        emit({ type: 'inbox' })
+        continue
+      }
       if (q.toldAt || q.confirm === 'pending' || q.askedTo === q.requestedBy || now < q.deadlineAt) continue
       db.saveQuestion({ ...q, toldAt: now })
       const target = db.person(q.askedTo)?.name ?? L('A pessoa', 'The person')
@@ -5646,11 +5652,23 @@ ${note}`,
       if (d.asking) this.keep({ ...d, asking: undefined, askingTold: false })
       return { error: L('Esse pedido não tem pergunta esperando: ou já foi respondida na thread dele, ou ele não perguntou nada.', "That request has no question waiting: either it was answered in its thread already, or nothing was asked.") }
     }
-    this.update(q, { run: { ...q.run, status: 'done' } })
+    this.endWaiting(q)
     this.keep({ ...d, asking: undefined, askingTold: false })
     this.say(from.id, d.conversationId, workThread(d), answer, refOf(d))
     void this.startReply(to, conv, { depth: 1, threadId: workThread(d), handed: d.id, task: L(`${from.name} respondeu a sua pergunta na mensagem acima. Siga com o pedido dele.`, `${from.name} answered your question in the message above. Go on with their request.`) })
     return {}
+  }
+
+  // A reply that stops waiting for its answer: its question to a person closes too, so it leaves For you
+  // instead of sitting there with a card that can no longer be answered.
+  private endWaiting(m: Message): void {
+    const { db, emit } = this.deps
+    this.update(m, { run: { ...m.run!, status: 'done' } })
+    const q = db.question(m.id)
+    if (q?.state === 'open') {
+      db.saveQuestion({ ...q, state: 'closed' })
+      emit({ type: 'inbox' })
+    }
   }
 
   // The asker gave up on a request: whoever was on it stops, and so does what they had asked further down.
@@ -5661,7 +5679,7 @@ ${note}`,
       if (m.conversationId !== d.conversationId || m.threadId !== workThread(d)) continue
       // In a thread it shares with others, only what was working on this request.
       if (d.threadId && !(m.run?.handed === d.id || (m.author.kind === 'agent' && m.author.id === d.to && m.at >= d.createdAt))) continue
-      if (m.run?.status === 'waiting_input') this.update(m, { run: { ...m.run, status: 'done' } })
+      if (m.run?.status === 'waiting_input') this.endWaiting(m)
       else this.stop(m.id)
     }
     if (db.conversation(d.conversationId)) this.post(d.conversationId, workThread(d), L(`**${by.name}** cancelou este pedido${reason ? `: ${reason.replace(/[.\s]+$/, '')}` : ''}.`, `**${by.name}** cancelled this request${reason ? `: ${reason.replace(/[.\s]+$/, '')}` : ''}.`))

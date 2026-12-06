@@ -75,6 +75,10 @@ export const isNextSteps = (question: Decision): boolean => question.nextSteps =
 // message is a message of its own, and the card can be answered, or ignored, for as long as it's there.
 export const hasOpenSteps = (run: Run | undefined): boolean => run?.status === 'done' && run.stepsOpen === true
 
+// A question to a person whose reply no longer waits for it (ended, stopped, its request cancelled).
+// Still working counts as waiting: the question is kept a moment before the reply says it waits.
+export const questionEnded = (run: Run | undefined): boolean => !!run && run.status !== 'waiting_input' && run.status !== 'working'
+
 const trimmed = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 const tooLong = (question: string): string =>
   L(
