@@ -286,6 +286,7 @@ function reviewRequest(db: Db, task: Task, reviewer: Agent): string {
   const author = task.agentId ? db.agent(task.agentId)?.name : undefined
   const files = (task.delivery?.artifactIds ?? []).map((id) => db.artifact(id)?.title).filter((t): t is string => !!t)
   const round = task.reviewRound ?? 0
+  const ref = task.id.replace(/-/g, '').slice(0, 8).toLowerCase()
   return [
     L(
       `Pedido automático de revisão do quadro (não é uma conversa, ninguém escreveu isto agora). ${reviewer.name}, revise a entrega da tarefa "${task.title}"${author ? `, feita por ${author}` : ''}${round ? ` (já voltou ${round} ${round === 1 ? 'vez' : 'vezes'} para ajuste)` : ''}. Responda chamando revisar_entrega: veredito "passou" se cumpre o que a tarefa e o épico pedem, ou "ajustar" com uma nota do que falta (e pontos, se quiser listar). Peça ajuste só pelo que falta de fato.`,
@@ -297,6 +298,10 @@ function reviewRequest(db: Db, task: Task, reviewer: Agent): string {
           `NOTE: this is not a hand-in. The app asked more than once and ${author ?? 'the agent'} neither handed it in nor said what it waits for. Check with your tools how the task really stands and answer with revisar_entrega: "passou" if the work is done and live (the task closes, and your note becomes its result); "ajustar" if it is not, saying the next step in one sentence (the task goes back to ${author ?? 'the agent'}); "pessoa" if only the person can settle it (a decision, access, money), saying why.`
         )
       : '',
+    L(
+      `Código desta revisão: ${ref}. Passe em revisar_entrega (tarefa: "${ref}"). Este pedido é só desta tarefa: se houver outros pedidos de revisão na conversa, cada um é respondido no seu, e um veredito com o código de outra tarefa não é registrado.`,
+      `Code of this review: ${ref}. Pass it to revisar_entrega (tarefa: "${ref}"). This request is only for this task: if there are other review requests in the conversation, each is answered in its own, and a verdict with another task's code is not recorded.`
+    ),
     epicBriefing(db, task, 'reviewer') ?? '',
     `${L('## A tarefa', '## The task')}\n${taskBody(task)}`,
     `${L('## A entrega', '## The delivery')}\n${task.delivery?.text ?? ''}`,
