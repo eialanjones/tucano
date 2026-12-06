@@ -180,6 +180,11 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const [only, setOnly] = useState<string | null>(null)
   const [q, setQ] = useState('')
   const [open, setOpen] = useState<string | null>(null) // a card's id, or "t:<task id>"
+  // Arriving from another screen with a task to show (a goal's cause that has one): its panel opens.
+  const wanted = useStore((s) => (s.view?.kind === 'board' ? s.view.task : undefined))
+  useEffect(() => {
+    if (wanted) setOpen(`t:${wanted}`)
+  }, [wanted])
   const [focus, setFocus] = useState<string | null>(null)
   const [hover, setHover] = useState<Set<string> | null>(null)
   const [pop, setPop] = useState<{ x: number; y: number; kind: 'pick' | 'help'; task?: string } | null>(null)

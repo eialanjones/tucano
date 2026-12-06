@@ -97,7 +97,7 @@ export type View =
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
-  | { kind: 'board'; tab?: 'epics'; epic?: string } // every agent's work as cards (components/Board.tsx); the Épicos tab, or one epic's page (components/epics)
+  | { kind: 'board'; tab?: 'epics'; epic?: string; task?: string } // task: opens that task's panel on arrival; every agent's work as cards (components/Board.tsx); the Épicos tab, or one epic's page (components/epics)
   | { kind: 'settings' }
   | { kind: 'missions' } // what to try next, each bringing a part of the sidebar on a new install
   // Leve (settings.viewMode 'leve'), the simple face over the same data (components/leve):

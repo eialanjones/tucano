@@ -2,7 +2,7 @@
 // bottom the one thing that needs the person (a delivery to decide, an alert, or a calm "nothing").
 import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
-import { goalAlerts, progressOf, tasksOfEpic, type Epic, type Goal, type GoalAlert, type Reading } from '../../../../shared/goals'
+import { goalAlerts, progressOf, tasksOfEpic, type Epic, type Goal, type GoalAlert, type GoalFeedState, type Reading } from '../../../../shared/goals'
 import type { Task } from '../../../../shared/types'
 import { navigate, runRoutine, useStore, type Agent } from '../../store'
 import { scheduleWords } from '../routines-view'
@@ -10,6 +10,7 @@ import { Check, Face } from '../BoardTasks'
 import { ago } from '../ui'
 import { dayLabel, fmt, standing, withUnit } from './epics'
 import { Bar, Legend } from './Bar'
+import { FeedReading } from './FeedCard'
 import { ReadingForm } from './ReadingForm'
 
 interface Props {
@@ -105,10 +106,10 @@ function WorkReading({ epics, tasks }: { epics: Epic[]; tasks: Task[] }): ReactN
   )
 }
 
-function NumberReading({ goal, readings, agents, onUpdate }: { goal: Goal; readings: Reading[]; agents: Map<string, Agent>; onUpdate: () => void }): ReactNode {
+function NumberReading({ goal, readings, agents, onUpdate, feed }: { goal: Goal; readings: Reading[]; agents: Map<string, Agent>; onUpdate: () => void; feed: GoalFeedState | undefined }): ReactNode {
   const { start, target, unit, label } = goal.measure
   const last = readings.at(-1)
-  const { fraction } = standing(goal, [], readings)
+  const { fraction } = standing(goal, [], readings, feed)
   const guardRead = [...readings].reverse().find((r) => r.guardValue !== undefined)?.guardValue
   const g = goal.guard
   const broken = g && guardRead !== undefined ? (g.direction === 'below' ? guardRead > g.limit : guardRead < g.limit) : false
@@ -172,7 +173,10 @@ function CheckReading({ goal, readings, agents, onUpdate }: { goal: Goal; readin
 export function GoalCard({ goal, epics, tasks, readings, agents, waiting, menu, onDecide, onNewEpic }: Props): ReactNode {
   const [updating, setUpdating] = useState(false)
   const how = goal.measure.how
-  const alert = goalAlerts(goal, epics, tasks, readings)[0]
+  const fed = how === 'number' && goal.measure.source === 'feed'
+  const feed = useStore((s) => s.goals?.feeds?.[goal.id])
+  // A goal fed by a source has no work-versus-target alert: the number is not ours to hurry.
+  const alert = fed ? undefined : goalAlerts(goal, epics, tasks, readings)[0]
   const first = waiting[0]
   const who = first?.agentId ? (agents.get(first.agentId)?.name ?? L('um agente', 'an agent')) : L('um agente', 'an agent')
   return (
@@ -180,8 +184,8 @@ export function GoalCard({ goal, epics, tasks, readings, agents, waiting, menu, 
       {menu}
       <div className="ep-eyebrow">{goal.state === 'reached' ? L('Objetivo alcançado', 'Goal reached') : L('Objetivo em foco', 'Goal in focus')}</div>
       <h2>{goal.title}</h2>
-      {how === 'work' ? <WorkReading epics={epics} tasks={tasks} /> : how === 'number' ? <NumberReading goal={goal} readings={readings} agents={agents} onUpdate={() => setUpdating(true)} /> : <CheckReading goal={goal} readings={readings} agents={agents} onUpdate={() => setUpdating(true)} />}
-      {updating && !goal.measure.agentId && <ReadingForm goal={goal} last={readings.at(-1)} onClose={() => setUpdating(false)} />}
+      {how === 'work' ? <WorkReading epics={epics} tasks={tasks} /> : fed ? <FeedReading goal={goal} state={feed} /> : how === 'number' ? <NumberReading goal={goal} readings={readings} agents={agents} onUpdate={() => setUpdating(true)} feed={feed} /> : <CheckReading goal={goal} readings={readings} agents={agents} onUpdate={() => setUpdating(true)} />}
+      {updating && !fed && !goal.measure.agentId && <ReadingForm goal={goal} last={readings.at(-1)} onClose={() => setUpdating(false)} />}
       <div className="ep-gap" />
       {first ? (
         <div className="ep-you" role="status">

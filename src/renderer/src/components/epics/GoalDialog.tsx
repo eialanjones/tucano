@@ -34,7 +34,9 @@ export function GoalDialog({ goal, team, onClose, onSaved }: { goal?: Goal; team
   const [errors, setErrors] = useState<Errors>({})
   const [busy, setBusy] = useState(false)
   const noAgents = team.length === 0
-  const byAgent = how === 'check' || (how === 'number' && agentMeasures)
+  // A goal fed by a source keeps being measured by it: no switching how, no picking who.
+  const fed = m?.source === 'feed'
+  const byAgent = !fed && (how === 'check' || (how === 'number' && agentMeasures))
   // Typed text counts as unsaved once any field differs from how the dialog opened.
   const fields = JSON.stringify([title, how, label, start, target, agentMeasures, agentId, schedule, guardOn, glabel, gdir, glimit])
   const [opened] = useState(fields)
@@ -45,9 +47,9 @@ export function GoalDialog({ goal, team, onClose, onSaved }: { goal?: Goal; team
     if (!title.trim()) err.title = L('Escreva em uma frase o que você quer alcançar.', 'Write in one sentence what you want to reach.')
     if (how !== 'work' && !label.trim()) err.label = how === 'number' ? L('Diga qual é o número, por exemplo “vendas do mês”.', 'Say which number it is, for example “sales this month”.') : L('Escreva a condição com suas palavras.', 'Write the condition in your own words.')
     if (how === 'number') {
-      if (num(start) === undefined) err.start = L('Escreva um número.', 'Type a number.')
+      if (!fed && num(start) === undefined) err.start = L('Escreva um número.', 'Type a number.')
       if (num(target) === undefined) err.target = L('Escreva um número.', 'Type a number.')
-      else if (num(start) === num(target)) err.target = L('A meta precisa ser diferente de onde está hoje.', 'The target has to differ from where it is today.')
+      else if (!fed && num(start) === num(target)) err.target = L('A meta precisa ser diferente de onde está hoje.', 'The target has to differ from where it is today.')
     }
     if (byAgent && !agentId) err.agent = L('Escolha quem vai medir.', 'Pick who will measure it.')
     if (guardOn && how !== 'work') {
@@ -56,10 +58,12 @@ export function GoalDialog({ goal, team, onClose, onSaved }: { goal?: Goal; team
     }
     setErrors(err)
     if (Object.keys(err).length) return
+    // A fed goal keeps the start it already has, unchanged; a manual goal's start was validated above.
+    const startValue = fed ? m?.start : num(start)
     const measure: Measure =
       how === 'work'
         ? { how }
-        : { how, label: label.trim(), ...(m?.unit ? { unit: m.unit } : {}), ...(how === 'number' ? { start: num(start)!, target: num(target)! } : {}), ...(byAgent ? { agentId, schedule } : {}), ...(m?.routineId && byAgent ? { routineId: m.routineId } : {}) }
+        : { how, label: label.trim(), ...(m?.unit ? { unit: m.unit } : {}), ...(how === 'number' ? { ...(startValue !== undefined ? { start: startValue } : {}), target: num(target)! } : {}), ...(byAgent ? { agentId, schedule } : {}), ...(m?.routineId && byAgent ? { routineId: m.routineId } : {}) }
     const input: GoalInput = {
       ...(goal ? { id: goal.id } : {}),
       title: title.trim(),
@@ -80,6 +84,27 @@ export function GoalDialog({ goal, team, onClose, onSaved }: { goal?: Goal; team
       <span className="rd" />
       <span><b>{head}</b><small>{small}</small></span>
     </button>
+  )
+  const numberFields = (
+    <>
+      <label htmlFor="ng-label">{L('Qual é o número?', 'Which number is it?')}</label>
+      <input id="ng-label" type="text" value={label} maxLength={120} aria-invalid={!!errors.label} placeholder={L('Ex.: nota do atendimento', 'E.g.: support score')} onChange={(e) => setLabel(e.target.value)} />
+      {errors.label && <div className="ng-err" role="alert">{errors.label}</div>}
+      <div className="ng-row">
+        {!fed && (
+          <div>
+            <label htmlFor="ng-start">{L('Onde está hoje?', 'Where is it today?')}</label>
+            <input id="ng-start" type="number" step="any" inputMode="decimal" value={start} aria-invalid={!!errors.start} onChange={(e) => setStart(e.target.value)} />
+            {errors.start && <div className="ng-err" role="alert">{errors.start}</div>}
+          </div>
+        )}
+        <div>
+          <label htmlFor="ng-target">{L('Qual é a meta?', 'What is the target?')}</label>
+          <input id="ng-target" type="number" step="any" inputMode="decimal" value={target} aria-invalid={!!errors.target} onChange={(e) => setTarget(e.target.value)} />
+          {errors.target && <div className="ng-err" role="alert">{errors.target}</div>}
+        </div>
+      </div>
+    </>
   )
   const agentSelect = (
     <>
@@ -103,27 +128,20 @@ export function GoalDialog({ goal, team, onClose, onSaved }: { goal?: Goal; team
           <input id="ng-what" type="text" value={title} maxLength={MAX_GOAL_TITLE} autoFocus aria-invalid={!!errors.title} placeholder={L('Ex.: clientes saem satisfeitos do atendimento', 'E.g.: customers leave support satisfied')} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && void submit()} />
           {errors.title && <div className="ng-err" role="alert">{errors.title}</div>}
 
+          {fed ? (
+            <div className="ng-sub fd-fixed">
+              {numberFields}
+              <p className="fd-fixed-note">{L('Medido por uma fonte: o número chega sozinho.', 'Measured by a source: the number arrives by itself.')}</p>
+            </div>
+          ) : (
+            <>
           <div className="lbl" id="ng-how">{L('Como vamos saber que chegamos?', 'How will we know we got there?')}</div>
           <div className="ng-opts" role="radiogroup" aria-labelledby="ng-how">
             {opt('work', L('Quando os épicos deste objetivo estiverem aceitos', "When this goal's epics are accepted"), L('O Quadro conta sozinho, a cada entrega aceita.', 'The board counts by itself, with every delivery accepted.'))}
             {opt('number', L('Quando um número chegar à meta', 'When a number reaches the target'), L('Você ou um agente anota o número de tempos em tempos.', 'You or an agent write the number down every so often.'))}
             {how === 'number' && (
               <div className="ng-sub">
-                <label htmlFor="ng-label">{L('Qual é o número?', 'Which number is it?')}</label>
-                <input id="ng-label" type="text" value={label} maxLength={120} aria-invalid={!!errors.label} placeholder={L('Ex.: nota do atendimento', 'E.g.: support score')} onChange={(e) => setLabel(e.target.value)} />
-                {errors.label && <div className="ng-err" role="alert">{errors.label}</div>}
-                <div className="ng-row">
-                  <div>
-                    <label htmlFor="ng-start">{L('Onde está hoje?', 'Where is it today?')}</label>
-                    <input id="ng-start" type="number" step="any" inputMode="decimal" value={start} aria-invalid={!!errors.start} onChange={(e) => setStart(e.target.value)} />
-                    {errors.start && <div className="ng-err" role="alert">{errors.start}</div>}
-                  </div>
-                  <div>
-                    <label htmlFor="ng-target">{L('Qual é a meta?', 'What is the target?')}</label>
-                    <input id="ng-target" type="number" step="any" inputMode="decimal" value={target} aria-invalid={!!errors.target} onChange={(e) => setTarget(e.target.value)} />
-                    {errors.target && <div className="ng-err" role="alert">{errors.target}</div>}
-                  </div>
-                </div>
+                {numberFields}
                 <div className="lbl">{L('Quem anota o número?', 'Who writes the number down?')}</div>
                 <div className="ng-guard">
                   <button type="button" className="ng-tag" aria-pressed={!agentMeasures} onClick={() => setAgentMeasures(false)}>{L('Eu mesmo', 'Me')}</button>
@@ -142,6 +160,8 @@ export function GoalDialog({ goal, team, onClose, onSaved }: { goal?: Goal; team
               </div>
             )}
           </div>
+            </>
+          )}
 
           {how !== 'work' && (
             <>

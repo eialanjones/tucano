@@ -139,7 +139,7 @@ export function goalsReport(db: Db, owner: string): string {
     if (waiting.length) out.push(L(`ESPERA A PESSOA: aprovar ${quoted(waiting.map((t) => t.title))}.`, `WAITS ON THE PERSON: approve ${quoted(waiting.map((t) => t.title))}.`))
     for (const a of goalAlerts(g, mine, own, read)) out.push(L(`AVISO: ${ALERT[a]()}.`, `WARNING: ${ALERT[a]()}.`))
     out.push(`${L('Onde está', 'Where it stands')}: ${standingWords(g, own, read)}.`)
-    if (g.measure.how !== 'work') out.push(`${L('Quem mede', 'Who measures')}: ${g.measure.agentId ? agent(g.measure.agentId) : L('a pessoa', 'the person')}.`)
+    if (g.measure.how !== 'work') out.push(`${L('Quem mede', 'Who measures')}: ${g.measure.source === 'feed' ? L('a fonte', 'the source') : g.measure.agentId ? agent(g.measure.agentId) : L('a pessoa', 'the person')}.`)
     if (g.guard) {
       const now = [...read].reverse().find((r) => r.guardValue !== undefined)?.guardValue
       out.push(`${L('Sem deixar piorar', 'Without letting it get worse')}: ${g.guard.label} ${g.guard.direction === 'below' ? L('abaixo de', 'below') : L('acima de', 'above')} ${num(g.guard.limit)}${now !== undefined ? L(` (hoje ${num(now)})`, ` (today ${num(now)})`) : ''}.`)
