@@ -20088,7 +20088,8 @@ button.relay-node:hover,
 }
 .items__row {
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
+  /* A long detail wraps in its own column; the name always keeps at least half the row. */
+  grid-template-columns: 8px minmax(50%, 1fr) minmax(0, auto);
   align-items: baseline;
   gap: 4px 10px;
   padding: 3px 0;
@@ -20122,6 +20123,7 @@ button.relay-node:hover,
   font-size: 0.86em;
 }
 .items__detail {
+  min-width: 0;
   color: var(--text-3);
   font-size: 12.5px;
   text-align: right;
