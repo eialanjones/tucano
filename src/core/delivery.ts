@@ -213,7 +213,7 @@ function accept(deps: DeliveryDeps, task: Task, by: string): Task {
 // ---------- handing in ----------
 
 // Where a delivery goes next. Neither a reviewer nor the person's ok: accepted at once. Otherwise it waits in "review".
-function route(deps: DeliveryDeps, handed: Task): Task {
+function route(deps: DeliveryDeps, handed: Task, again = false): Task {
   const { db, emit } = deps
   // Handed in, the wait is over: a clock left on it would come back if the work is sent back for an adjustment.
   const task: Task = handed.progress?.until !== undefined ? { ...handed, progress: { text: handed.progress.text, at: handed.progress.at } } : handed
@@ -239,7 +239,20 @@ function route(deps: DeliveryDeps, handed: Task): Task {
   emit({ type: 'tasks', for: task.owner })
   const conversationId = dmWith(deps, reviewer!.id, task.owner)
   // Fresh: the board's own request, never the answer to a question the reviewer left open in that DM.
-  deps.send(conversationId, reviewRequest(db, saved, reviewer!), undefined, task.owner, requestId, true)
+  const lead = again ? L('Segundo pedido: o anterior ficou sem veredito. Só a chamada de revisar_entrega fecha esta revisão; uma resposta em texto não conta.\n\n', 'Second request: the one before was left without a verdict. Only calling revisar_entrega closes this review; an answer in text does not count.\n\n') : ''
+  deps.send(conversationId, lead + reviewRequest(db, saved, reviewer!), undefined, task.owner, requestId, true)
+  return saved
+}
+
+// The reviewer answered a request without a verdict (or never answered): the dispatcher asks once more, from a new
+// request, and after that hands the delivery to the person, so one silent review never holds the ones behind it.
+export function askReviewerAgain(deps: DeliveryDeps, task: Task): Task {
+  return route(deps, { ...task, reviewStage: undefined }, true)
+}
+export function reviewerSilent(deps: DeliveryDeps, task: Task): Task {
+  const saved: Task = { ...task, reviewStage: 'person', reviewNote: L('O revisor não deu o veredito desta entrega. Você decide se aceita.', 'The reviewer gave no verdict on this delivery. You decide whether to accept it.') }
+  deps.db.saveTask(saved)
+  deps.emit({ type: 'tasks', for: task.owner })
   return saved
 }
 
