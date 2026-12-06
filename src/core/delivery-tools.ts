@@ -41,24 +41,28 @@ export const REVISAR_ENTREGA: ToolDef = {
   name: 'revisar_entrega',
   get description() {
     return L(
-      'Responde ao pedido automático de revisão de uma entrega: "passou" se ela cumpre o que a tarefa e o épico pedem, "ajustar" com uma nota objetiva do que falta, ou "pessoa": a entrega está certa mas a decisão final é da pessoa (risco alto, dinheiro, algo que só ela pode liberar); diga o porquê na nota. Chame uma vez, no fim da sua revisão.',
-      'Answers the automatic request to review a delivery: "passou" (passed) if it meets what the task and the epic ask for, "ajustar" (adjust) with an objective note on what is missing, or "pessoa" (person): the delivery is right but the final call is the person’s (high risk, money, something only they can release); say why in the note. Call it once, at the end of your review.'
+      'Responde ao pedido automático de revisão de uma entrega: "passou" se ela cumpre o que a tarefa e o épico pedem, "ajustar" com uma nota objetiva do que falta, ou "pessoa": a entrega está certa mas a decisão final é da pessoa (dinheiro, algo que só ela pode liberar); diga o porquê na nota. Passe em "tarefa" o código que veio no pedido: o veredito vale só para a entrega daquele pedido. Chame uma vez, no fim da sua revisão.',
+      'Answers the automatic request to review a delivery: "passou" (passed) if it meets what the task and the epic ask for, "ajustar" (adjust) with an objective note on what is missing, or "pessoa" (person): the delivery is right but the final call is the person’s (money, something only they can release); say why in the note. Pass in "tarefa" the code that came in the request: the verdict counts only for that request’s delivery. Call it once, at the end of your review.'
     )
   },
   get inputSchema() {
     return {
       type: 'object' as const,
       properties: {
+        tarefa: { type: 'string', description: L('O código da tarefa, como veio no pedido de revisão que você está respondendo.', 'The task code, as it came in the review request you are answering.') },
         veredito: { type: 'string', enum: ['passou', 'ajustar', 'pessoa'] },
         nota: { type: 'string', description: L('O motivo, em uma ou duas frases: é o que o autor (ou a pessoa) lê.', 'The reason, in one or two sentences: it is what the author (or the person) reads.') },
         pontos: { type: 'array', items: { type: 'string' }, description: L('Opcional: o que ajustar, um ponto por item.', 'Optional: what to change, one point per item.') }
       },
-      required: ['veredito', 'nota']
+      required: ['tarefa', 'veredito', 'nota']
     }
   }
 }
 
 export const DELIVERY_TOOL_NAMES = new Set([ENTREGAR_TAREFA.name, REVISAR_ENTREGA.name])
+
+// The code a review request carries for its task, and the verdict has to bring back.
+export const reviewRef = (t: Pick<Task, 'id'>): string => t.id.replace(/-/g, '').slice(0, 8).toLowerCase()
 
 type Outcome = { reply: string; error?: boolean; task?: Task; artifact?: Artifact }
 
@@ -92,6 +96,18 @@ export function deliverWork(deps: DeliveryDeps, task: Task | undefined, agent: A
 // `revisar_entrega`.
 export function reviewWork(deps: DeliveryDeps, task: Task | undefined, reviewer: Agent, args: Record<string, unknown>): Outcome {
   if (!task) return { reply: L('Não há entrega esperando a sua revisão aqui.', 'There is no delivery waiting for your review here.'), error: true }
+  // The verdict closes the task of the request being answered. With several requests in the same conversation the
+  // reviewer can have another delivery in mind: the code it passes has to be this task's, or nothing is recorded.
+  const ref = reviewRef(task)
+  const given = typeof args['tarefa'] === 'string' ? args['tarefa'].replace(/[^0-9a-f]/gi, '').toLowerCase().slice(0, 8) : ''
+  if (given !== ref)
+    return {
+      reply: L(
+        `Nada foi registrado. Este pedido é só da tarefa "${task.title}" (código ${ref})${given ? `, e você passou o código de outra` : ', e faltou o código em "tarefa"'}. Revise a entrega DESTA tarefa e chame revisar_entrega com tarefa: "${ref}". A outra entrega tem o pedido dela: o veredito dela é dado lá.`,
+        `Nothing was recorded. This request is only for the task "${task.title}" (code ${ref})${given ? ', and you passed the code of another one' : ', and the code in "tarefa" is missing'}. Review THIS task's delivery and call revisar_entrega with tarefa: "${ref}". The other delivery has its own request: its verdict is given there.`
+      ),
+      error: true
+    }
   const verdict = args['veredito']
   if (verdict !== 'passou' && verdict !== 'ajustar' && verdict !== 'pessoa') return { reply: L('O veredito (veredito) é "passou", "ajustar" ou "pessoa".', 'The verdict (veredito) is "passou", "ajustar" or "pessoa".'), error: true }
   const points = Array.isArray(args['pontos']) ? args['pontos'].map((p) => cleanTaskText(p, 300)).filter(Boolean).slice(0, 8) : []
