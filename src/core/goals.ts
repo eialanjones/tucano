@@ -28,6 +28,7 @@ import { isTeam, MAX_TASK_RESULT, type Agent, type Routine, type Task, type Task
 import type { Db } from './db'
 import { dmOwner } from './people'
 import type { Routines } from './routines'
+import { feedsOf } from './goal-feed'
 import { cleanSchedule, cleanTaskText } from './task-tools'
 
 export interface GoalDeps {
@@ -47,7 +48,7 @@ const text = (s: unknown, max: number): string => cleanTaskText(s, max)
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
 export function listGoals(db: Db, owner: string): GoalsState {
-  return { goals: db.goals(owner), epics: db.epics(owner), notes: db.epicNotes(owner), readings: db.readings(owner) }
+  return { goals: db.goals(owner), epics: db.epics(owner), notes: db.epicNotes(owner), readings: db.readings(owner), feeds: feedsOf(db, db.goals(owner)) }
 }
 
 const mineGoal = (db: Db, id: string, owner: string): Goal => {
@@ -103,6 +104,7 @@ function cleanMeasure(db: Db, input: Measure, prev: Measure | undefined): Measur
     ...(how === 'number' && unit ? { unit } : {}),
     ...(how === 'number' && finite(input.start) ? { start: input.start } : {}),
     ...(how === 'number' ? { target: input.target } : {}),
+    ...(how === 'number' && (prev ? prev.source === 'feed' : input.source === 'feed') ? { source: 'feed' as const } : {}), // the dialog never sends it: a fed goal keeps it
     ...(input.agentId ? { agentId: input.agentId } : {}),
     ...(input.agentId && input.schedule ? { schedule: cleanSchedule(input.schedule) } : {}),
     ...(prev?.routineId ? { routineId: prev.routineId } : {}) // only this module sets it: never taken from outside
@@ -134,7 +136,7 @@ const measuringPrompt = (goal: Goal): string => {
 // Returns the id to keep (undefined: none).
 function syncRoutine(deps: GoalDeps, goal: Goal, prev: Goal | undefined): string | undefined {
   const m = goal.measure
-  const wanted = goal.state === 'active' && m.how !== 'work' && !!m.agentId && !!m.schedule
+  const wanted = goal.state === 'active' && m.how !== 'work' && m.source !== 'feed' && !!m.agentId && !!m.schedule
   const had = prev?.measure.routineId
   if (!wanted) {
     if (had) deps.routines.remove(had)
@@ -273,6 +275,7 @@ export function settle(deps: GoalDeps, goalId: string): void {
   const { db, emit } = deps
   const goal = db.goal(goalId)
   if (!goal || goal.state !== 'active') return
+  if (goal.measure.source === 'feed') return // the number can be 0 one day and 30 the next: a source's goal is never reached by itself
   const tasks = tasksOfGoal(db.tasks(goal.owner), db.epics(goal.owner), goalId)
   if (!targetReached(goal, db.readingsOf(goalId), tasks)) return
   // It stops measuring: the routine is removed even if this runs inside one of its own runs.
@@ -287,6 +290,7 @@ export function addReading(deps: GoalDeps, p: { goalId: string; value: number; n
   const { db, emit } = deps
   const goal = mineGoal(db, p.goalId, owner)
   if (goal.state === 'archived') throw new UserError(L('Esse objetivo está arquivado.', 'That goal is archived.'))
+  if (goal.measure.source === 'feed') throw new UserError(L('Este objetivo é medido por uma fonte: o número chega sozinho.', 'This goal is measured by a source: the number arrives by itself.'))
   if (goal.measure.how === 'work') throw new UserError(L('Esse objetivo conta as tarefas aceitas: não tem número pra registrar.', 'This goal counts accepted tasks: there is no number to record.'))
   if (!finite(p.value)) throw new UserError(L('O valor precisa ser um número.', 'The value has to be a number.'))
   if (p.guardValue !== undefined && !finite(p.guardValue)) throw new UserError(L('O valor da proteção precisa ser um número.', 'The guard value has to be a number.'))

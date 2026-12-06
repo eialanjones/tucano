@@ -2,7 +2,7 @@
 // who is blocked, where a task stands among the agents' cards. Renderer-only; the arithmetic is in
 // shared/goals.ts. Nothing here draws.
 import { L, locale } from '../../../../shared/lang'
-import { progressOf, type Epic, type Goal, type GoalsState, type Reading } from '../../../../shared/goals'
+import { progressOf, type Epic, type Goal, type GoalFeedState, type GoalsState, type Reading } from '../../../../shared/goals'
 import { askPending } from '../../../../shared/board-work'
 import type { Task } from '../../../../shared/types'
 import type { BoardCard } from '../../board'
@@ -106,7 +106,7 @@ export function epicBoard(tasks: Task[], cards: ReadonlyMap<string, BoardCard>):
 export const justStarted = (t: Task, now: number, loaded: boolean): boolean => t.startedAt !== undefined && now - t.startedAt < (loaded ? 120_000 : 600_000)
 
 // How far a goal is, for the chip and the ring: a fraction and a few words.
-export function standing(goal: Goal, tasks: Task[], readings: Reading[]): { fraction: number; words: string } {
+export function standing(goal: Goal, tasks: Task[], readings: Reading[], feed?: GoalFeedState): { fraction: number; words: string } {
   if (goal.measure.how === 'work') {
     const p = progressOf(tasks)
     return { fraction: p.total ? p.accepted / p.total : 0, words: p.total ? L(`${p.accepted} de ${p.total}`, `${p.accepted} of ${p.total}`) : L('sem tarefas', 'no tasks') }
@@ -117,6 +117,13 @@ export function standing(goal: Goal, tasks: Task[], readings: Reading[]): { frac
     return { fraction: holds ? 1 : 0, words: !last ? L('sem conferência', 'not checked') : holds ? L('vale', 'holds') : L('ainda não', 'not yet') }
   }
   const { target, start } = goal.measure
+  // Fed by a source: the chip says how many today, not "167 of 0".
+  if (goal.measure.source === 'feed' && feed) {
+    const today = feed.feed.today?.value ?? feed.feed.value
+    const from = start ?? readings[0]?.value ?? today
+    const fraction = target === undefined || target === from ? 0 : Math.max(0, Math.min(1, (today - from) / (target - from)))
+    return { fraction, words: L(`${fmt(today)} hoje`, `${fmt(today)} today`) }
+  }
   if (!last || target === undefined) return { fraction: 0, words: L('sem medição', 'no reading') }
   const from = start ?? readings[0]!.value
   const fraction = target === from ? 1 : Math.max(0, Math.min(1, (last.value - from) / (target - from)))

@@ -112,6 +112,7 @@ import { nodeOf } from '../shared/node-link'
 import { findLocalSkills, unpackSkill } from './local-skills'
 import { Routines } from './routines'
 import { cleanSchedule, cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, taskBody, taskState, topPosition } from './task-tools'
+import { receiveFeed } from './goal-feed'
 import { addReading, beginEpicWork, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
 import { returnWork } from './board-work'
 import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
@@ -1021,6 +1022,18 @@ process.parentPort.on('message', (e) => {
     if (!appChannel) return reply({ status: 404, body: '' })
     void appChannel.handle((r.data ?? {}) as Record<string, unknown>).then(reply, (err: unknown) => (console.error('[app-channel]', err), reply({ status: 500, body: '' })))
     return
+  }
+  // A server's /feeds/v1/<goalId> (src/server/feed-http.ts): a source's numbers for a goal. Always answered.
+  if (r?.type === 'feed') {
+    const q = r as { id?: string; goalId?: unknown; token?: unknown; body?: unknown }
+    let out: ReturnType<typeof receiveFeed>
+    try {
+      out = typeof q.goalId === 'string' && typeof q.token === 'string' ? receiveFeed(deliveryDeps, q.goalId, q.token, q.body) : { error: 'unknown' }
+    } catch (err) {
+      console.error('[goal-feed]', err instanceof Error ? err.message : err)
+      return process.parentPort.postMessage({ type: 'feed-result', id: r.id, data: { error: 'unavailable' } })
+    }
+    return process.parentPort.postMessage({ type: 'feed-result', id: r.id, data: out })
   }
   // A server's /whatsapp/webhook: what Meta sent, handed to the service, whose answer goes back as is. It never throws.
   if (r?.type === 'whatsapp-webhook') {

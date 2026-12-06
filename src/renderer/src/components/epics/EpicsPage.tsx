@@ -11,6 +11,7 @@ import { BurnCard } from './Burn'
 import { DeliveryPanel } from './DeliveryPanel'
 import { EpicPanel } from './EpicPanel'
 import { EpicRow } from './EpicRow'
+import { FeedDays, FeedItems } from './FeedCard'
 import { epicsOf, act, goalsShown, readingsOf, standing, waitingTasks } from './epics'
 import { GoalCard } from './GoalCard'
 import { GoalDialog } from './GoalDialog'
@@ -114,6 +115,8 @@ export function EpicsPage(): ReactNode {
     const goalTasks = tasksOfGoal(tasks, goals.epics, goal.id)
     const readings = readingsOf(goals, goal.id)
     const waiting = waitingTasks(goalTasks)
+    const fed = goal.measure.how === 'number' && goal.measure.source === 'feed'
+    const feed = goals.feeds?.[goal.id]
     const outlook = goal.measure.how === 'number' ? climbOutlook(goal, epics, readings) : burnOutlook(goalTasks, now, L('o time', 'the team'))
     const choose = (g: Goal): void => {
       setPick(g.id)
@@ -123,7 +126,7 @@ export function EpicsPage(): ReactNode {
       <>
         <div className="ep-goals" role="group" aria-label={L('Objetivos', 'Goals')}>
           {list.map((g) => {
-            const s = standing(g, tasksOfGoal(tasks, goals.epics, g.id), readingsOf(goals, g.id))
+            const s = standing(g, tasksOfGoal(tasks, goals.epics, g.id), readingsOf(goals, g.id), goals.feeds?.[g.id])
             return (
               <button key={g.id} className="ep-chip" aria-pressed={g.id === goal.id} onClick={() => choose(g)}>
                 <Ring f={s.fraction} />
@@ -137,7 +140,8 @@ export function EpicsPage(): ReactNode {
         </div>
         {guardList}
         <GoalCard goal={goal} epics={epics} tasks={goalTasks} readings={readings} agents={agents} waiting={waiting} menu={<GoalMenu goal={goal} epicCount={epics.length} onEdit={() => setDialog({ goal })} />} onDecide={(t) => setDeliveryId(t.id)} onNewEpic={() => setEpicPanel({})} />
-        <BurnCard outlook={outlook} />
+        {fed ? <FeedDays goal={goal} state={feed} /> : <BurnCard outlook={outlook} />}
+        {fed && <FeedItems goal={goal} state={feed} onOpenTask={(id) => navigate({ kind: 'board', task: id })} />}
         <div className="ep-h">
           <h3>{L('Épicos', 'Epics')}</h3>
           <small>{epics.length ? L('abra um épico para ver as tarefas dele', 'open an epic to see its tasks') : ''}</small>

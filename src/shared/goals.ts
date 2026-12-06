@@ -15,7 +15,69 @@ export interface Measure {
   agentId?: string // who takes the readings
   routineId?: string // the routine that takes them
   schedule?: Schedule // when it takes them
+  source?: 'feed' // a 'number' goal whose readings come from a source that sends them (GoalFeed), not from a person or an agent
 }
+
+// ---------- a goal fed by a source ----------
+
+// A system that knows the facts (an error tracker, a store, a CRM) sends the goal's number by itself, computed the
+// same way every time, with what the screen needs to explain it: a value per day, what was left out and why, the
+// things behind the number (items) and whether each part of the source is still reporting (signals). The core keeps
+// the latest feed (src/core/goal-feed.ts) and writes one reading per finished day from `days`.
+export interface FeedMark {
+  kind: 'release' | 'peak'
+  label: string
+}
+export interface FeedDay {
+  d: string // the day, YYYY-MM-DD, in the source's own time zone
+  value: number
+  events?: number // how many things happened behind the value (a value of 3 people can be 40 events)
+  noise?: number // how many were left out of the count
+  marks?: FeedMark[]
+}
+// Where one thing behind the number stands. 'new': first seen in the last two days. 'returned': back after a quiet
+// stretch. 'active': still happening. 'observing': quiet for a couple of days. 'proven': quiet long enough to call it gone.
+export type FeedItemState = 'returned' | 'new' | 'active' | 'observing' | 'proven'
+export interface FeedItem {
+  ref: string // stable across feeds: the same thing keeps its ref
+  group?: string // which part of the source it belongs to (an app, a store)
+  title: string
+  state: FeedItemState
+  value7: number // what it added to the number over the last 7 days
+  valueToday?: number
+  events7?: number
+  first: string // ISO moments
+  last: string
+  since: string // the start of its latest burst: a new `since` on a 'new' or 'returned' item is a new occurrence
+  release?: string
+}
+export type FeedSignalState = 'ok' | 'quiet' | 'silent' | 'never'
+export interface FeedSignal {
+  name: string
+  state: FeedSignalState // 'silent': it used to report and stopped; 'quiet': little to report; 'never': nothing ever came
+  last?: string // ISO
+  usual?: number // how much it usually reports per day
+}
+export interface GoalFeed {
+  v: 1
+  at: string // ISO: when the source computed it
+  unit?: string
+  say?: { one: string; many: string } // the words after the number: "pessoa viu erro" / "pessoas viram erro"
+  value: number // the last finished day's value
+  day: string // that day
+  today?: { value: number; events?: number } // the day in progress
+  days: FeedDay[] // oldest first, the day in progress last
+  noise?: { label: string; events: number }[] // what was left out over the last 7 days, largest first
+  items?: FeedItem[]
+  signals?: FeedSignal[]
+  link?: string // where to look at the source itself
+}
+export interface GoalFeedState {
+  feed: GoalFeed
+  receivedAt: number
+  tasks: Record<string, string> // item ref -> the board task the app opened for its latest occurrence
+}
+export const FEED_STALE_MS = 45 * 60_000 // a feed older than this is said to be late on the screen
 // "Without letting this get worse": `below` must stay under `limit`, `above` must stay over it.
 export interface Guard {
   label: string
@@ -80,6 +142,7 @@ export interface GoalsState {
   epics: Epic[]
   notes: EpicNote[]
   readings: Reading[]
+  feeds?: Record<string, GoalFeedState> // by goal id, for goals fed by a source
 }
 export interface GoalInput {
   id?: string

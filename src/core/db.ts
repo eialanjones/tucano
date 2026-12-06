@@ -3546,6 +3546,11 @@ export class Db {
     this.db.prepare('INSERT INTO goal_readings (id, goal_id, at, value, note, by, guard_value) VALUES (?, ?, ?, ?, ?, ?, ?)').run(r.id, r.goalId, r.at, r.value, r.note ?? null, r.by, r.guardValue ?? null)
   }
 
+  // A reading a source sends again keeps its id: the day's number is replaced, never doubled.
+  putReading(r: Reading): void {
+    this.db.prepare('INSERT OR REPLACE INTO goal_readings (id, goal_id, at, value, note, by, guard_value) VALUES (?, ?, ?, ?, ?, ?, ?)').run(r.id, r.goalId, r.at, r.value, r.note ?? null, r.by, r.guardValue ?? null)
+  }
+
   // A task whose routine is gone (deleted, or its conversation or agent was) goes back on the list as it was before
   // it was repeated, so nothing points at a routine that doesn't exist. Returns the owners to tell.
   releaseOrphanTasks(): string[] {
