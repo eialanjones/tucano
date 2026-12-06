@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import { MAX_EPIC_NOTE, MAX_REVIEW_ROUNDS, type Delivery } from '../shared/goals'
-import { askPending, HIGH_RISK, MAX_PROGRESS_TEXT, onClock } from '../shared/board-work'
+import { askPending, MAX_PROGRESS_TEXT, onClock } from '../shared/board-work'
 import { isTeam, MAX_TASK_RESULT, type Agent, type Artifact, type Task } from '../shared/types'
 import { artifactKind } from './computer'
 import type { Db } from './db'
@@ -276,9 +276,9 @@ export function escalateWork(deps: DeliveryDeps, task: Task, reviewerId: string,
   // with it is in the request it gets (reviewRequest).
   const text = L(`${who} parou sem entregar esta tarefa e sem dizer o que espera.${last ? ` A última coisa que disse: "${last}"` : ''}`, `${who} stopped without handing this task in or saying what it waits for.${last ? ` The last thing it said: "${last}"` : ''}`)
   const delivery: Delivery = { text, artifactIds: [], at: now, unfinished: true }
-  // The task's own reviewer stays. The person's ok is asked only on a high-risk one: every task an agent started used
-  // to carry that flag, so it says nothing about what the person wanted.
-  return route(deps, { ...task, reviewerAgentId: task.reviewerAgentId ?? reviewerId, personOk: HIGH_RISK.test(task.title) ? true : undefined, reviewStage: undefined, delivery, reviewNote: undefined, askedAt: undefined })
+  // The task's own reviewer stays. The person's ok is not asked: every task an agent started used to carry that flag,
+  // so it says nothing about what the person wanted, and the reviewer sends up what is theirs to decide.
+  return route(deps, { ...task, reviewerAgentId: task.reviewerAgentId ?? reviewerId, personOk: undefined, reviewStage: undefined, delivery, reviewNote: undefined, askedAt: undefined })
 }
 
 // The automatic request the reviewer reads: the epic's briefing, the task and what was delivered.
@@ -342,7 +342,7 @@ export function handIn(deps: DeliveryDeps, task: Task, agent: Agent, args: { res
 // ---------- looking at it ----------
 
 // Sent back to the agent for changes; from the 2nd refusal by the reviewer it goes up to the person.
-// 'pessoa': the work is right but the final call is the person's (high risk, money, something only they can release).
+// 'pessoa': the work is right but the final call is the person's (money, something only they can release).
 export type Verdict = 'passou' | 'ajustar' | 'pessoa'
 
 // A task an agent started by itself, sent back for changes, says so in its progress: otherwise it would be

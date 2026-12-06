@@ -142,7 +142,7 @@ function Picker({ team, chosen }: { team: Agent[]; chosen: string[] }): ReactNod
         <button type="button" className="bd-q-chip" aria-pressed={reviewer === null || !team.some((a) => a.id === reviewer)} onClick={() => updateSettings({ rhythmReviewer: null })}>{L('Eu mesmo', 'I do')}</button>
         {team.filter((a) => !chosen.includes(a.id)).map((a) => <button key={a.id} type="button" className="bd-q-chip" aria-pressed={reviewer === a.id} onClick={() => updateSettings({ rhythmReviewer: a.id })}><AgentAvatar agent={a} size={20} />{a.name}</button>)}
       </div>
-      <p className="bd-q-hint">{reviewer !== null && team.some((a) => a.id === reviewer) ? L('Quem confere aceita a entrega sozinho. Só chega a você o que ele mandar ou tarefa de risco alto.', 'The checker accepts the delivery alone. Only what it sends up or a high-risk task reaches you.') : L('Toda entrega espera o seu ok em "Precisa de você".', 'Every delivery waits for your ok in "Needs you".')}</p>
+      <p className="bd-q-hint">{reviewer !== null && team.some((a) => a.id === reviewer) ? L('Quem confere aceita a entrega sozinho, inclusive as de risco alto. Só chega a você o que ele mandar.', 'The checker accepts the delivery alone, high-risk ones too. Only what it sends up reaches you.') : L('Toda entrega espera o seu ok em "Precisa de você".', 'Every delivery waits for your ok in "Needs you".')}</p>
     </div>
   )
 }
