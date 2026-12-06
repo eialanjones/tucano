@@ -3,7 +3,8 @@
 // over a MessagePort handed out by the main process.
 import { appLinks, isComposio, MANAGE_CONNECTIONS } from '../shared/composio'
 import { voiceRefusal } from '../shared/voice'
-import { ModelDownload, Transcriber, VOICE_MODELS, voiceStatus, warmUp } from './transcribe'
+import { MAX_AUDIO_BASE64, ModelDownload, Transcriber, VOICE_MODELS, voiceStatus, warmUp } from './transcribe'
+import { toWav } from './audio-wav'
 import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -1522,6 +1523,21 @@ setInterval(() => {
   if (reviewer.due()) void reviewer.review().then(() => emit({ type: 'wiki' }))
 }, 3600_000).unref()
 
+// What an audio file an agent reads says (ler_anexo): through ffmpeg and the same dictation as the microphone, one at a time.
+let transcribing: Promise<unknown> = Promise.resolve()
+async function audioWords(data: Buffer): Promise<string | undefined> {
+  const wav = await toWav(data)
+  if (!wav || Math.ceil(wav.length / 3) * 4 > MAX_AUDIO_BASE64) return undefined
+  const run = transcribing.then(async () => {
+    const status = await dictation()
+    if (!status.ready) return undefined
+    const voice = settings().voice
+    return transcriber.transcribe(`audio-${randomUUID()}`, wav.toString('base64'), status, voice?.detect ? undefined : settings().language)
+  })
+  transcribing = run.catch(() => undefined)
+  return (await run)?.replace(/\s+/g, ' ').trim() || undefined
+}
+
 const runner = new Runner({
   db,
   feedbackOn: () => feedback.on,
@@ -1530,6 +1546,7 @@ const runner = new Runner({
   emit,
   workDir: join(dataDir, 'agents'),
   dataDir,
+  speech: audioWords,
   // What an agent can ask for on a card: an isolated Linux only where Docker is (never inside a server's container).
   machine: { linux: !serverMode || onPath('docker'), here: serverMode ? 'server' : osOf() === 'mac' ? 'mac' : 'computer' },
   gateway,

@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { L, locale } from '../shared/lang'
@@ -19,6 +19,7 @@ import { artifactKind, COMPUTER_TOOL_NAMES, computerTools, folderToLend, stepFor
 import type { Vault } from './vault'
 import { COFRE, keyNameError, loginOrigin, PEDIR_CHAVE } from '../shared/vault'
 import { extractFile } from './wiki-extract'
+import { safeFetch } from './safe-fetch'
 import type { VideoService } from './video'
 import { VER_VIDEO_NAME, verVideo, videoCall, videoNames, videoTurn } from './video-tool'
 import { MAX_VIDEOS_PER_MESSAGE, type VideoUpload } from '../shared/video'
@@ -176,8 +177,8 @@ export const LER_ANEXO: ToolDef = {
   name: 'ler_anexo',
   get description() {
     return L(
-      'Lê o texto de um arquivo anexado numa mensagem desta conversa (PDF, Word, planilha, texto). O texto de cada arquivo vai pra você junto da mensagem que o trouxe, só na resposta a ela; depois o arquivo aparece só pelo nome, como [arquivo anexado: nome]. Use pra ler de novo, ou pra continuar de onde o texto foi cortado (de: a posição, em caracteres).',
-      'Reads the text of a file attached to a message of this conversation (PDF, Word doc, spreadsheet, text). Each file\'s text goes to you with the message that brought it, only in the reply to it; after that the file shows only by name, as [attached file: name]. Use it to read it again, or to go on from where the text was cut (de: the position, in characters).'
+      'Lê o texto de um arquivo anexado numa mensagem desta conversa (PDF, Word, planilha, texto; um áudio vem transcrito). O texto de cada arquivo vai pra você junto da mensagem que o trouxe, só na resposta a ela; depois o arquivo aparece só pelo nome, como [arquivo anexado: nome]. Use pra ler de novo, ou pra continuar de onde o texto foi cortado (de: a posição, em caracteres).',
+      'Reads the text of a file attached to a message of this conversation (PDF, Word doc, spreadsheet, text; an audio comes transcribed). Each file\'s text goes to you with the message that brought it, only in the reply to it; after that the file shows only by name, as [attached file: name]. Use it to read it again, or to go on from where the text was cut (de: the position, in characters).'
     )
   },
   get inputSchema() {
@@ -190,6 +191,33 @@ export const LER_ANEXO: ToolDef = {
     }
   }
 }
+
+// A file from a link becomes a file of this conversation, as if a person had attached it: it can then be read
+// (ler_anexo), sent on WhatsApp (arquivo) or passed on in a request (pedir, arquivos). No computer needed.
+export const BAIXAR_ARQUIVO: ToolDef = {
+  name: 'baixar_arquivo',
+  get description() {
+    return L(
+      'Baixa o arquivo de um link (http ou https, até 20 MB) e o deixa nesta conversa, como um anexo. Depois dá pra ler com ler_anexo (um áudio vira transcrição), mandar no WhatsApp com arquivo: "nome" ou passar num pedido com arquivos. Use quando recebeu um link de arquivo (um mp3, um PDF, uma imagem) e precisa do arquivo em si.',
+      'Downloads the file at a link (http or https, up to 20 MB) and leaves it in this conversation, as an attachment. Then it can be read with ler_anexo (an audio becomes a transcript), sent on WhatsApp with arquivo: "name" or passed on in a request with arquivos. Use it when you got a link to a file (an mp3, a PDF, an image) and need the file itself.'
+    )
+  },
+  get inputSchema() {
+    return {
+      type: 'object' as const,
+      properties: {
+        link: { type: 'string', description: L('O link inteiro do arquivo.', 'The whole link to the file.') },
+        nome: { type: 'string', description: L('Opcional: o nome do arquivo, com a extensão (audio-ronny.mp3). Sem nome: o do link.', 'Optional: the file name, with its extension (audio-ronny.mp3). No name: the link\'s.') }
+      },
+      required: ['link']
+    }
+  }
+}
+
+const AUDIO_EXTS = ['mp3', 'm4a', 'ogg', 'oga', 'opus', 'wav', 'aac', 'flac', 'webm']
+const isAudioName = (name: string): boolean => AUDIO_EXTS.includes(name.toLowerCase().split('.').pop() ?? '')
+const EXT_OF_MIME: Record<string, string> = { 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/aac': 'aac', 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'text/plain': 'txt', 'text/csv': 'csv' }
+const MAX_PASSED_FILES = 5
 
 // How much of attached files' text goes in at once (characters): per file, and per reply.
 const FILE_TEXT_INLINE = 100_000
@@ -332,6 +360,8 @@ export const QUESTION_DEADLINE_HOURS = 4
 export interface RunnerDeps {
   // The web, for agents with no harness's own (an endpoint): a search and a page read (src/core/web-tools.ts).
   web?: { search: (query: string, count: number) => Promise<WebResult[]>; read: (url: string) => Promise<string> }
+  // What an audio file says, through ffmpeg and dictation: undefined when either is missing or nothing was said.
+  speech?: (data: Buffer) => Promise<string | undefined>
   db: Db
   engines: Record<EngineId, Engine>
   settings: () => Promise<Settings> // resolves once engine detection is done
@@ -1251,6 +1281,49 @@ export class Runner {
       read = !head.includes(0) && !head.toString('utf8').includes('\uFFFD') ? { text: data.toString('utf8') } : { error: e instanceof Error ? e.message : String(e) }
     }
     writeFileSync(join(dir, FILE_TEXT_NAME), JSON.stringify(read))
+  }
+
+  // Bytes an agent brought in (a download), kept with its reply as an attachment, its text read once as keepFile
+  // does. An audio's words are made when someone reads it (ler_anexo), not here: dictation is slow and often off.
+  private async keepBytes(message: Message, name: string, data: Buffer, source: string): Promise<Artifact> {
+    const id = randomUUID()
+    const dir = join(this.deps.dataDir!, 'artifacts', id)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, name), data)
+    const artifact: Artifact = { id, agentId: '', conversationId: message.conversationId, messageId: message.id, kind: artifactKind(name), name, title: name, source, size: data.length, createdAt: Date.now() }
+    this.deps.db.saveArtifact(artifact)
+    this.deps.emit({ type: 'artifact', artifact })
+    if (artifact.kind !== 'image' && artifact.kind !== 'video' && !isAudioName(name)) {
+      let read: { text: string } | { error: string }
+      try {
+        read = { text: await extractFile(name, data) }
+      } catch (e) {
+        const head = data.subarray(0, 8192)
+        read = !head.includes(0) && !head.toString('utf8').includes('\uFFFD') ? { text: data.toString('utf8') } : { error: e instanceof Error ? e.message : String(e) }
+      }
+      writeFileSync(join(dir, FILE_TEXT_NAME), JSON.stringify(read))
+    }
+    return artifact
+  }
+
+  // Files handed on with a request: each copied (with its text, when read) onto the message that asks, as
+  // attachments of that conversation, so whoever does it can read them, send them or pass them on in turn.
+  private lastPassed: string[] = [] // what the last request carried for real (a file gone from the store doesn't go)
+  private passFiles(files: Artifact[], onto: Message): string[] {
+    const passed: string[] = []
+    for (const a of files) {
+      const id = randomUUID()
+      try {
+        cpSync(join(this.deps.dataDir!, 'artifacts', a.id), join(this.deps.dataDir!, 'artifacts', id), { recursive: true })
+      } catch {
+        continue // gone from the store: nothing to pass
+      }
+      const artifact: Artifact = { ...a, id, agentId: '', conversationId: onto.conversationId, messageId: onto.id, createdAt: Date.now() }
+      this.deps.db.saveArtifact(artifact)
+      this.deps.emit({ type: 'artifact', artifact })
+      passed.push(a.name)
+    }
+    return passed
   }
 
   stop(messageId: string): void {
@@ -2312,7 +2385,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, NEXT_STEPS.name, ENTREGAR_RESULTADO.name, FAZER_EU.name, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VER_IMAGEM.name, LER_ANEXO.name, VER_VIDEO_NAME, ACCESS_REQUEST, PEDIR_CHAVE, PEDIR_CONTA, SEGUIR_NA_DM, LEMBRAR.name, BUSCAR_THREADS.name, LER_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
+    const taken = new Set<string>([ASK_USER.name, NEXT_STEPS.name, ENTREGAR_RESULTADO.name, FAZER_EU.name, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VER_IMAGEM.name, LER_ANEXO.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, PEDIR_CHAVE, PEDIR_CONTA, SEGUIR_NA_DM, LEMBRAR.name, BUSCAR_THREADS.name, LER_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     const policy: Policy = policyOf(agent, settings)
@@ -2507,10 +2580,28 @@ ${note}`,
       try {
         return JSON.parse(readFileSync(join(this.deps.dataDir!, 'artifacts', a.id, FILE_TEXT_NAME), 'utf8')) as { text: string } | { error: string }
       } catch {
-        return { error: L('o texto dele não foi lido', "its text wasn't read") }
+        return isAudioName(a.name) ? { error: L('é um áudio: leia com ler_anexo pra ter o que ele diz', "it's an audio: read it with ler_anexo to get what it says") } : { error: a.source === 'anexo' ? L('o texto dele não foi lido', "its text wasn't read") : L('não tem texto pra ler aqui; ele vai como arquivo', 'it has no text to read here; it goes as a file') }
       }
     }
-    const canReadFiles = !!this.deps.gateway && filed.length > 0
+    const canDownload = !!this.deps.gateway && !!this.deps.dataDir && webOn
+    const canReadFiles = !!this.deps.gateway && (filed.length > 0 || canDownload)
+    // Files of this conversation this agent may hand on (pedir's arquivos): ones a person attached or it showed, by exact name, the newest.
+    const filesNamed = (raw: unknown): { files: Artifact[] } | { error: string } => {
+      const wanted = (Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : []).filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim())
+      if (!wanted.length) return { files: [] }
+      if (wanted.length > MAX_PASSED_FILES) return { error: L(`No máximo ${MAX_PASSED_FILES} arquivos por pedido.`, `At most ${MAX_PASSED_FILES} files per request.`) }
+      const here = db.artifacts().filter((a) => a.conversationId === conv.id && (a.agentId === '' || a.agentId === agent.id) && (ids.has(a.messageId) || a.messageId === msg.id)).sort((x, y) => y.createdAt - x.createdAt)
+      const files: Artifact[] = []
+      for (const n of wanted) {
+        const found = here.find((a) => a.name === n) ?? here.find((a) => a.name.toLowerCase() === n.toLowerCase())
+        if (!found) {
+          const names = [...new Set(here.map((a) => a.name))].slice(0, 20)
+          return { error: names.length ? L(`Não achei o arquivo "${n}" nesta conversa. Os que dá pra passar: ${names.join(', ')}. Nenhum pedido saiu.`, `I couldn't find the file "${n}" in this conversation. The ones you can pass: ${names.join(', ')}. No request went out.`) : L(`Não há arquivo nesta conversa pra passar. Mostre com show_file ou baixe com baixar_arquivo antes. Nenhum pedido saiu.`, `There is no file in this conversation to pass. Show it with show_file or download it with baixar_arquivo first. No request went out.`) }
+        }
+        if (!files.some((f) => f.id === found.id)) files.push(found)
+      }
+      return { files }
+    }
     // Videos I attached, the same way: their index and contact sheet until answered (videoTurn); then by name.
     const watched = this.deps.dataDir && this.deps.video ? db.artifacts().filter((a) => a.agentId === '' && a.kind === 'video' && a.conversationId === conv.id && ids.has(a.messageId)) : []
     const canSeeVideos = !!this.deps.gateway && watched.length > 0
@@ -2531,6 +2622,7 @@ ${note}`,
       ...(canSeekThreads ? [BUSCAR_THREADS, LER_THREAD] : []),
       ...(canSeeImages ? [VER_IMAGEM] : []),
       ...(canReadFiles ? [LER_ANEXO] : []),
+      ...(canDownload ? [BAIXAR_ARQUIVO] : []),
       ...(canSeeVideos ? [verVideo({ gemini: this.deps.video!.hasKey() })] : []),
       ...(proposes ? [PROPOR_AGENTE, PROPOR_TIME, ...PROPOSAL_TOOLS()] : []),
       ...(plans ? [VER_OBJETIVOS, ...GOAL_PROPOSAL_TOOLS()] : []),
@@ -2691,6 +2783,8 @@ ${note}`,
         if (name === PEDIR.name && team.length) {
           const ask = parseAsk(args)
           if ('error' in ask) return textResult(ask.error, true)
+          const passed = filesNamed(args['arquivos'])
+          if ('error' in passed) return textResult(passed.error, true)
           const now = agentsFor(db, requester, anyoneOf(db.agents(), agent.id)) // as the agents are now: they may have changed mid-turn
           // A follow-up on a request that came back here: the same agent, in the same thread.
           const code = typeof args['continuar'] === 'string' && args['continuar'].trim() ? args['continuar'] : undefined
@@ -2719,7 +2813,7 @@ ${note}`,
             // The same rule on a follow-up: one asked before in a channel doesn't take what is said in a DM there.
             if (fromDm && there.kind !== 'dm' && there.id !== conv.id && !saidChannel(there)) return textResult(L(`O pedido [${codeOf(before)}] está em ${placeOf(there)}, e esta conversa é uma DM: continuar levaria o que foi dito aqui pra lá. Peça de novo, sem "continuar" (fica numa DM), ou só continue se ${settings.workspaceName} escrever o nome do canal.`, `Request [${codeOf(before)}] is in ${placeOf(there)}, and this conversation is a DM: continuing would take what was said here there. Ask again, without "continuar" (it stays in a DM), or continue only if ${settings.workspaceName} writes the channel's name.`), true)
             channel = there
-            d = before.state === 'open' ? this.addTo(before, agent, to, channel, ask) : this.reopen(before, agent, to, channel, ask, msg, requester, settings.workspaceName)
+            d = before.state === 'open' ? this.addTo(before, agent, to, channel, ask, passed.files) : this.reopen(before, agent, to, channel, ask, msg, requester, settings.workspaceName, passed.files)
           } else {
             // Only channels the person this reply is for can see: handing work never reaches further than they do.
             const channels = channelsOf(db.conversations(), to.id).filter((c) => sees.canSeeConversation(requester, c))
@@ -2734,13 +2828,14 @@ ${note}`,
             if (!picked && !channels.length) return textResult(L(`${to.name} não está em "${wanted}", nem em canal nenhum. Peça sem dizer o canal: o pedido chega na DM dele.`, `${to.name} is not in "${wanted}", nor in any channel. Ask without naming a channel: the request arrives in their DM.`), true)
             if (!picked) return textResult(L(`${to.name} não está em "${wanted}". Os canais dele: ${channels.map((c) => `#${c.name}`).join(', ')}. Ou "dm", se o assunto não é de nenhum.`, `${to.name} is not in "${wanted}". Their channels: ${channels.map((c) => `#${c.name}`).join(', ')}. Or "dm", if the subject belongs to none.`), true)
             channel = picked
-            d = this.delegate(agent, to, channel, ask, msg, requester, settings.workspaceName)
+            d = this.delegate(agent, to, channel, ask, msg, requester, settings.workspaceName, false, passed.files)
             // The parts already under way learn of this one at their next step: no one does another's part.
             for (const x of db.delegationsFrom(agent.id, d.originConversationId, d.originThreadId)) if (x.id !== d.id && x.state === 'open') this.noteFor(x.id, teammateNote('asked', to.name, ask.text))
           }
           asks++
           if (before) followed.add(before.id)
           // A follow-up on a request this same reply made is still that one request: one line, not two.
+          const went = passed.files.length ? this.lastPassed : []
           if (!delegated.some((x) => x.id === d.id)) delegated.push(refOf(d))
           msg.run = { ...msg.run!, delegations: [...delegated] }
           // The same request to the same agent coming around again is the work going in circles (src/core/jobs.ts).
@@ -2755,11 +2850,11 @@ ${note}`,
             msg.threadId = origin
             save({ threadId: origin })
           }
-          addSteps({ id: randomUUID(), label: before ? L(`Continuou com ${to.name}`, `Went on with ${to.name}`) : L(`Pediu a ${to.name}`, `Asked ${to.name}`), detail: `${placeOf(channel)} · ${snip(ask.text, 120)}`, card: true, status: 'done' })
+          addSteps({ id: randomUUID(), label: before ? L(`Continuou com ${to.name}`, `Went on with ${to.name}`) : L(`Pediu a ${to.name}`, `Asked ${to.name}`), detail: `${placeOf(channel)} · ${snip(ask.text, 120)}${went.length ? ` · ${went.join(', ')}` : ''}`, card: true, status: 'done' })
           return textResult(
             L(
-              `Pedido [${codeOf(d)}] entregue a ${to.name} ${inPlace(channel)}${before ? ', na mesma thread' : ''}: ele já começou. A resposta volta pra você e você é chamado. Não espere nem confira. Se há outra parte pra outro agente, peça agora; senão, encerre sua resposta agora com uma frase curta dizendo a quem pediu, sem chamar mais nenhuma ferramenta: não confirme nem repita o pedido, e não pergunte nada só pra encerrar. ${settings.workspaceName} vê embaixo da mensagem a quem você pediu e como está (a sua frase fica recolhida), e você fala quando o trabalho voltar.`,
-              `Request [${codeOf(d)}] delivered to ${to.name} ${inPlace(channel)}${before ? ', in the same thread' : ''}: they have started. The answer comes back to you and you are called. Do not wait or check. If another part goes to another agent, ask now; otherwise end your reply now with one short sentence saying whom you asked, calling no other tool: do not confirm or repeat the request, and do not ask anything just to end. ${settings.workspaceName} sees under the message whom you asked and how it stands (your sentence stays folded away), and you speak when the work comes back.`
+              `${went.length ? `Foi junto: ${went.join(', ')}. ` : ''}${went.length < passed.files.length ? 'Algum arquivo pedido não existe mais e não foi. ' : ''}Pedido [${codeOf(d)}] entregue a ${to.name} ${inPlace(channel)}${before ? ', na mesma thread' : ''}: ele já começou. A resposta volta pra você e você é chamado. Não espere nem confira. Se há outra parte pra outro agente, peça agora; senão, encerre sua resposta agora com uma frase curta dizendo a quem pediu, sem chamar mais nenhuma ferramenta: não confirme nem repita o pedido, e não pergunte nada só pra encerrar. ${settings.workspaceName} vê embaixo da mensagem a quem você pediu e como está (a sua frase fica recolhida), e você fala quando o trabalho voltar.`,
+              `${went.length ? `Sent along: ${went.join(', ')}. ` : ''}${went.length < passed.files.length ? 'A file asked for no longer exists and did not go. ' : ''}Request [${codeOf(d)}] delivered to ${to.name} ${inPlace(channel)}${before ? ', in the same thread' : ''}: they have started. The answer comes back to you and you are called. Do not wait or check. If another part goes to another agent, ask now; otherwise end your reply now with one short sentence saying whom you asked, calling no other tool: do not confirm or repeat the request, and do not ask anything just to end. ${settings.workspaceName} sees under the message whom you asked and how it stands (your sentence stays folded away), and you speak when the work comes back.`
             )
           )
         }
@@ -3167,12 +3262,74 @@ ${note}`,
         if (name === LER_ANEXO.name && canReadFiles) {
           const nome = typeof args['nome'] === 'string' ? args['nome'].trim().replace(/^\[?(?:arquivo anexado|attached file):\s*/i, '').replace(/\]$/, '') : ''
           const found = nome ? (filed.findLast((a) => a.name === nome) ?? filed.findLast((a) => a.name.toLowerCase() === nome.toLowerCase())) : filed.at(-1)
+          if (!found && !filed.length) return textResult(L('Não há arquivo anexado nesta conversa.', 'There is no attached file in this conversation.'), true)
           if (!found) return textResult(L(`Não achei o arquivo "${nome}" nesta conversa. Use o nome como aparece em [arquivo anexado: nome]: ${filed.map((a) => a.name).join(', ')}.`, `I couldn't find the file "${nome}" in this conversation. Use the name as in [attached file: name]: ${filed.map((a) => a.name).join(', ')}.`), true)
-          const read = fileText(found)
+          let read = fileText(found)
+          const audio = isAudioName(found.name)
+          // An audio is heard the first time someone reads it, and its words kept beside it for the next.
+          const sidecar = join(this.deps.dataDir!, 'artifacts', found.id, FILE_TEXT_NAME)
+          // What came from a link is someone else's content, wherever it was handed on to.
+          if (/^https?:/i.test(found.source)) sawOutside()
+          if (audio && !('text' in read)) {
+            let said: string | undefined
+            try {
+              said = await this.deps.speech?.(readFileSync(join(this.deps.dataDir!, 'artifacts', found.id, found.name)))
+            } catch {
+              said = undefined
+            }
+            if (!said) return textResult(L(`Não consegui transcrever ${found.name}: o ditado do Tucano está desligado, falta o ffmpeg neste computador, o áudio passa de uns 15 minutos, ou não se ouve fala nele. Diga isso a quem pediu; não invente o que ele diz.`, `I couldn't transcribe ${found.name}: Tucano's dictation is off, ffmpeg is missing on this computer, the audio is over about 15 minutes, or no speech can be heard in it. Tell whoever asked; do not make up what it says.`), true)
+            read = { text: said }
+            writeFileSync(sidecar, JSON.stringify(read))
+          }
           if ('error' in read) return textResult(L(`Não deu pra ler ${found.name}: ${read.error}`, `${found.name} couldn't be read: ${read.error}`), true)
           const de = typeof args['de'] === 'number' && args['de'] > 0 ? Math.floor(args['de']) : 0
-          addSteps({ id: randomUUID(), label: L('Leu um arquivo anexado', 'Read an attached file'), detail: found.name, status: 'done' })
+          addSteps({ id: randomUUID(), label: audio ? L('Ouviu um áudio anexado', 'Listened to an attached audio') : L('Leu um arquivo anexado', 'Read an attached file'), detail: found.name, status: 'done' })
           return textResult(fileChunk(found.name, read.text, de))
+        }
+
+        if (name === BAIXAR_ARQUIVO.name && canDownload) {
+          const link = typeof args['link'] === 'string' ? args['link'].trim() : ''
+          let url: URL
+          try {
+            url = new URL(link)
+          } catch {
+            return textResult(L('Passe o link inteiro do arquivo, começando com https://.', 'Pass the whole link to the file, starting with https://.'), true)
+          }
+          let data: Buffer
+          let mime = ''
+          try {
+            const res = await safeFetch()(url.href, { signal: AbortSignal.any([control.ctl.signal, AbortSignal.timeout(60_000)]) })
+            if (!res.ok) return textResult(L(`O link respondeu ${res.status}: não baixei nada. Se ele venceu, peça um novo a quem gerou.`, `The link answered ${res.status}: nothing was downloaded. If it expired, ask whoever made it for a new one.`), true)
+            mime = (res.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+            data = Buffer.from(await res.arrayBuffer())
+          } catch (e) {
+            return textResult(L(`Não consegui baixar o arquivo: ${e instanceof Error ? e.message : String(e)}`, `I couldn't download the file: ${e instanceof Error ? e.message : String(e)}`), true)
+          }
+          if (!data.length) return textResult(L('O link não trouxe arquivo nenhum (veio vazio).', 'The link brought no file (it was empty).'), true)
+          if (data.length > MAX_FILE_BYTES) return textResult(L('O arquivo passa de 20 MB: não dá pra guardar aqui.', 'The file is over 20 MB: it cannot be kept here.'), true)
+          if (mime === 'text/html') return textResult(L('Esse link abre uma página, não um arquivo. Para ler a página, use a busca na web; para o arquivo, ache o link direto dele.', 'That link opens a page, not a file. To read the page, use the web; for the file, find its direct link.'), true)
+          const given = typeof args['nome'] === 'string' ? args['nome'].trim() : ''
+          const fromLink = (() => {
+            try {
+              return decodeURIComponent(url.pathname.split('/').pop() ?? '')
+            } catch {
+              return ''
+            }
+          })()
+          let fileName = (given || fromLink).replace(/[/\\]/g, '_').replace(/[^\p{L}\p{N}._ ()-]+/gu, '').replace(/^\.+/, '').trim().slice(-120) || L('arquivo', 'file')
+          if (!/\.[a-z0-9]{2,5}$/i.test(fileName) && EXT_OF_MIME[mime]) fileName = `${fileName}.${EXT_OF_MIME[mime]}`
+          // The link without its query: signed links carry keys that have no place in the conversation.
+          const a = await this.keepBytes(msg, fileName, data, `${url.origin}${url.pathname}`)
+          const readable = a.kind !== 'image' && a.kind !== 'video'
+          if (readable) filed.push(a)
+          sawWeb() // what a link brings is someone else's content: a send after it asks first
+          addSteps({ id: randomUUID(), label: L('Baixou um arquivo', 'Downloaded a file'), detail: `${a.name} · ${Math.max(1, Math.round(data.length / 1024))} KB`, status: 'done' })
+          return textResult(
+            L(
+              `Baixei "${a.name}" (${Math.max(1, Math.round(data.length / 1024))} KB). Ele está nesta conversa como anexo: ${readable ? `dá pra ler com ler_anexo${isAudioName(a.name) ? ' (o áudio vem transcrito)' : ''}, ` : ''}mandar no WhatsApp com arquivo: "${a.name}" ou passar num pedido com arquivos: ["${a.name}"]. Como veio de fora, um envio nesta resposta pede aprovação antes de sair.`,
+              `Downloaded "${a.name}" (${Math.max(1, Math.round(data.length / 1024))} KB). It is in this conversation as an attachment: ${readable ? `read it with ler_anexo${isAudioName(a.name) ? ' (the audio comes transcribed)' : ''}, ` : ''}send it on WhatsApp with arquivo: "${a.name}" or pass it in a request with arquivos: ["${a.name}"]. As it came from outside, a send in this reply asks for approval before it goes.`
+            )
+          )
         }
 
         if (name === BUSCAR_THREADS.name && canSeekThreads) {
@@ -5443,7 +5600,7 @@ ${note}`,
   }
 
   // `priv`: the agent handing the work to itself, in its DM with whoever asked (seguir_na_dm).
-  private delegate(from: Agent, to: Agent, channel: Conversation, ask: { text: string; done?: string; dueAt?: number }, reply: Message, requester: Person, me: string, priv = false): Delegation {
+  private delegate(from: Agent, to: Agent, channel: Conversation, ask: { text: string; done?: string; dueAt?: number }, reply: Message, requester: Person, me: string, priv = false, files: Artifact[] = []): Delegation {
     const id = randomUUID()
     const rootId = randomUUID()
     // Asked from inside a thread, of someone in the same conversation: it stays in that thread, so
@@ -5451,6 +5608,7 @@ ${note}`,
     const inside = channel.id === reply.conversationId ? (reply.threadId ?? this.originThread(reply)) : undefined
     const said = priv ? followMessage(fromPlace(this.deps.db.conversation(reply.conversationId)), ask.text) : askMessage(to, ask)
     const root = this.say(from.id, channel.id, inside, said, { id, to: to.id, conversationId: channel.id, rootId, ...(inside ? { threadId: inside } : {}), ...(priv ? { private: true as const, person: requester.id } : {}) }, rootId)
+    this.lastPassed = this.passFiles(files, root) // before the one asked starts, so its first turn has them
     const origin = this.originThread(reply)
     const d: Delegation = { id, from: from.id, to: to.id, conversationId: channel.id, rootId: root.id, ...(inside ? { threadId: inside } : {}), originConversationId: reply.conversationId, ...(origin ? { originThreadId: origin } : {}), originMessageId: reply.id, requestedBy: requester.id, text: ask.text, ...(ask.done ? { done: ask.done } : {}), ...(ask.dueAt ? { dueAt: ask.dueAt } : {}), state: 'open', ...(priv ? { private: true as const } : {}), createdAt: Date.now() }
     this.keep(d)
@@ -5460,22 +5618,22 @@ ${note}`,
 
   // A follow-up on a request that came back: the same one opens again, asked in its own thread, where the
   // one who did it sees what it already did; what it ends with goes back to where it is asked from now.
-  private reopen(d: Delegation, from: Agent, to: Agent, channel: Conversation, ask: { text: string; done?: string; dueAt?: number }, reply: Message, requester: Person, me: string): Delegation {
+  private reopen(d: Delegation, from: Agent, to: Agent, channel: Conversation, ask: { text: string; done?: string; dueAt?: number }, reply: Message, requester: Person, me: string, files: Artifact[] = []): Delegation {
     const origin = this.originThread(reply)
     const { asking: _asking, result: _result, endedAt: _ended, approval: _approval, nudges: _nudges, done: _done, dueAt: _due, originThreadId: _thread, ...rest } = d
     const next: Delegation = { ...rest, originConversationId: reply.conversationId, ...(origin ? { originThreadId: origin } : {}), originMessageId: reply.id, requestedBy: requester.id, text: ask.text, ...(ask.done ? { done: ask.done } : {}), ...(ask.dueAt ? { dueAt: ask.dueAt } : {}), state: 'open', askingTold: false, parkedTold: false, told: false, lateTold: false, createdAt: Date.now() }
     this.keep(next)
-    this.say(from.id, channel.id, workThread(d), askMessage(to, ask), refOf(next))
+    this.lastPassed = this.passFiles(files, this.say(from.id, channel.id, workThread(d), askMessage(to, ask), refOf(next)))
     this.startAsked(next, from, to, channel, ask.done, me, true)
     return next
   }
 
   // More for a request still under way: said in its thread, and the one doing it takes it after the reply it
   // is on (or now, when it is between replies). The request ends with that reply, so what comes back has it too.
-  private addTo(d: Delegation, from: Agent, to: Agent, channel: Conversation, ask: { text: string; done?: string; dueAt?: number }): Delegation {
+  private addTo(d: Delegation, from: Agent, to: Agent, channel: Conversation, ask: { text: string; done?: string; dueAt?: number }, files: Artifact[] = []): Delegation {
     const next: Delegation = { ...d, ...(ask.done ? { done: ask.done } : {}), ...(ask.dueAt ? { dueAt: ask.dueAt, lateTold: false } : {}) }
     this.keep(next)
-    this.say(from.id, channel.id, workThread(d), askMessage(to, ask), refOf(next))
+    this.lastPassed = this.passFiles(files, this.say(from.id, channel.id, workThread(d), askMessage(to, ask), refOf(next)))
     void this.startReply(to, channel, { depth: 1, threadId: workThread(d), handed: d.id, task: L(`${from.name} acrescentou ao pedido dele a mensagem acima, enquanto você trabalhava nele. Leve em conta e siga com o pedido inteiro; não refaça o que já está pronto.`, `${from.name} added the message above to their request while you were working on it. Take it into account and go on with the whole request; do not redo what is done.`) })
     return next
   }
