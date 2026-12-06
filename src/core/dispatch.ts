@@ -5,7 +5,7 @@
 // says to go on (retryDispatch). State is the dispatcher's own notes in `meta`, so a restart doesn't forget a wait.
 import { randomUUID } from 'node:crypto'
 import { L } from '../shared/lang'
-import { activeWork, HIGH_RISK, onClock, queuedForReviewer } from '../shared/board-work'
+import { activeWork, onClock, queuedForReviewer } from '../shared/board-work'
 import { inQuietHours, isTeam, type Agent, type DispatchAgent, type DispatchState, type Message, type Person, type Rhythm, type Settings, type Task } from '../shared/types'
 import { agentsFor } from './access-policy'
 import { fenced, startableTasks, taskRef } from './board-sight'
@@ -358,11 +358,12 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
           const next = nextFor(all, agent, served.filter((s) => owners(s).some((p) => p.id === owner.id)), now)
           if (!next) continue
           // With a reviewer chosen (and not the one starting), the delivery goes to it first and the person only sees what
-          // it sends up or a high-risk (T2) task. Anything the person already set on the task stays.
+          // it sends up: a high-risk (T2) task too is the reviewer's to close, once it checked it. Anything the person already
+          // set on the task stays.
           const reviewer = reviewerOf(db, settings)
           const reviewerId = reviewer && reviewer.id !== agent.id ? reviewer.id : undefined
           const review: Partial<Task> = reviewerId
-            ? { ...(next.task.reviewerAgentId ? {} : { reviewerAgentId: reviewerId }), ...(next.task.personOk || HIGH_RISK.test(next.task.title) ? { personOk: true } : {}) }
+            ? { ...(next.task.reviewerAgentId ? {} : { reviewerAgentId: reviewerId }), ...(next.task.personOk ? { personOk: true } : {}) }
             : { personOk: true }
           const patch: Partial<Task> = { agentId: agent.id, state: 'doing', startedAt: now, startedBy: agent.id, progress: undefined, ...review }
           const r = launch(deps, agent, next.task, patch, startText(next.task, next.from))
@@ -382,7 +383,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     // task an agent starts used to ask for their ok. It goes to the reviewer one at a time, the next when it has none
     // left to look at, so a pile of them doesn't land on it at once. Whether it is busy with something else doesn't
     // count: a reviewer that also merges and deploys is rarely idle, and the request waits its turn in its DM.
-    // Never one the reviewer already saw, or a high-risk one.
+    // Never one the reviewer already saw.
     const reviewer = reviewerOf(db, settings)
     const everyTask = reviewer ? people.flatMap((p) => db.tasks(p.id)) : []
     // A request the reviewer answered without a verdict (it replied about something else), or never got to in an hour,
