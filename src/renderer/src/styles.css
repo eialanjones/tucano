@@ -14543,7 +14543,6 @@ button.agent-card__now:hover {
     transition: none;
   }
 }
-||||||| parent of 6d451e60 (Show a request that fans out across the team as one card)
 /* Request relay: a fanned-out request under the person's message */
 .relay {
   container-type: inline-size;
