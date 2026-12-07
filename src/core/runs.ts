@@ -62,6 +62,7 @@ import { classifierFor, providerSpec, type ClassifierJob, type ClassifierConfig 
 import { JEV_MODEL, routeJev } from './jev'
 import { decideFollow, FOLLOW_OFFER_AT, FOLLOW_RUN_AT } from './continuation'
 import { followCandidate, type FollowCandidate } from '../shared/continuation'
+import { pickForWatch } from './watch-route-pick'
 import { chimeIn, ROUTER_HISTORY, route, routerTurn, screenHandoff } from './router'
 import { allowed, approvalHash, callClass, canonical, neverAllowedForGood, permits, runnerAllowed, runnerRules } from './policy'
 import { checksLinks, forReaders, innerActions, linksAccounts, perCallTool } from '../shared/composio'
@@ -1585,6 +1586,11 @@ export class Runner {
       this.checkIdle()
     })
     this.compacting.set(key, job)
+  }
+
+  // Who answers a sentence the watch heard when no one was named (src/core/watch-route-pick.ts).
+  pickForWatch(text: string, agents: Agent[], person: Person): Promise<{ agentId: string | null; via?: string }> {
+    return pickForWatch(this.deps, this.spent, text, agents, person)
   }
 
   private checkIdle(): void {
