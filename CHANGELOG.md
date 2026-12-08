@@ -4,6 +4,54 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-07
+
+> **Em português:**
+> - **Novo:** um vídeo anexado toca direto na conversa, e um link do YouTube ganha um cartão com a capa que abre o vídeo no navegador.
+> - **Novo:** um pedido que outro agente fez aparece na DM como uma linha dobrada, no lugar em que chegou, e não conta mais como mensagem não lida.
+> - **Novo:** "Atualizar modelos" em Ajustes › Modelos dos agentes busca de novo a lista de modelos de cada programa e avisa o que entrou e o que saiu.
+> - **Corrigido:** um agente no Antigravity com a Web ligada agora lê a página, em vez de só pesquisar.
+> - **Corrigido:** num computador ligado a um servidor, o app abre no servidor em vez de voltar sempre pra tela de boas-vindas.
+> - **Corrigido:** quando uma skill não pode ser desmarcada num agente, o app diz por quê, em vez de a caixa voltar sem aviso.
+> - **Corrigido:** numa lista da resposta, um detalhe longo quebra à direita e não espreme mais o nome.
+
+### Added
+
+- **Videos play in the conversation, and YouTube links get a card.** A video attached to a message plays in an inline card (paused until you press play, Open and Save kept); in the composer a waiting video shows a play glyph. A finished message with a YouTube link (watch, youtu.be, shorts, live, embed) gets one card per video with its thumbnail, which opens the video in the browser. The message text is left as written. (#717).
+- **A request between agents is a folded line in the DM.** A request another agent made to a DM's agent shows as one line where it came in: who asked, when, its state, the start of the request, what is new in its thread and the deadline. Opened, it shows the whole request and a way into the answers. The request and its thread no longer raise the unread count; an approval asked there still does. (#519).
+- **Refresh models.** Settings › Agent models has a Refresh Models button: it rechecks the signed-in harnesses, forgets their cached model lists and says in a toast what was added or removed for each one. (#748).
+
+### Fixed
+
+- **An agent on Antigravity reads a page.** With Web on it could search and nothing else: Antigravity CLI lists a page read among its tools and hands it to no model, so asked for what a page says (a release page on GitHub) the agent searched over and over, or said it had no tool for it. It now reads the page with Tucano's own page read, which its instructions name; the search stays the CLI's. A long page comes in parts, because the CLI keeps a tool's answer over 10 KiB in a file the agent can't open. With Web off there is no page read, as before.
+- **A computer paired to a server opens on the server.** When this computer's own Tucano was never set up, leaving the server once with Back to this computer made every later launch open on the welcome screen, with the server loaded behind it. The app now opens the saved server once per run while the local introduction hasn't been done. (#803).
+- **An agent's page says why a skill can't be unticked.** Unticking a skill set for everyone, on the only agent of the team, did nothing; the box is now disabled with its tooltip. A save the server refuses shows its reason above the list instead of the box springing back. (#804).
+- **A long detail in a list wraps on the right.** In a reply's item list, a long detail no longer squeezes the item's name to one letter per line (#808).
+
+## [0.3.5] - 2026-12-06
+
+> **Em português:**
+> - **Corrigido:** no Pro ou num servidor, o Antigravity entrava mas os agentes diziam que o login não estava valendo. Agora as conversas usam o login feito.
+> - **Corrigido:** o login de um programa pelo navegador (no Pro ou num servidor) ganhou as teclas ←, → e Tab. O Antigravity mostra os termos com "Previous" e "[Done]" lado a lado antes do login, e só dava pra mexer pra cima e pra baixo. O botão de abrir a página de login também não abre mais a página de termos.
+> - **Novo:** de 1º de dezembro a 6 de janeiro o app se veste pro Natal: vermelho no lugar do laranja, gorro no Tuca e nos agentes, luzinhas e neve. Dá pra desligar em Ajustes.
+> - **Novo:** o LogBrew entrou na loja de conectores, em Desenvolvimento.
+> - **Novo:** no Linux com Omarchy, o app pode seguir as cores do tema do sistema ("Cores do Omarchy", no menu do workspace).
+> - **Corrigido:** um servidor abre numa rede lenta e não fica recarregando sem parar.
+> - **Corrigido:** um banco de dados marcado com uma versão à frente das migrações recebe as tabelas que faltam.
+
+### Added
+
+- **Christmas decoration.** From December 1 to January 6 the app turns red instead of orange, Tuca and the agents wear a hat, and lights and snow show at the top. It goes back by itself, and Settings can turn it off.
+- **Omarchy colours.** On Linux with Omarchy, the workspace menu offers "Omarchy colors": the window follows the desktop theme, light or dark, and changes with it.
+- **LogBrew in the connector store.** Errors, logs, traces and product analytics from [LogBrew](https://logbrew.co)'s official MCP server, in Development next to Sentry. It signs in through the browser with dynamic registration, so there is no app to set up first.
+
+### Fixed
+
+- **Antigravity signed in on a server works in the agents' turns.** On Linux with no Secret Service (a server, Tucano Pro) agy keeps the sign-in in a file of the home folder, which each turn's own home didn't have, so every turn said the login was not valid. The turn's home now links to it.
+- **Signing a program in from the browser reaches side-by-side choices.** The sign-in window had only ↑ ↓ Enter Esc; it now has ← → and Tab too. Antigravity CLI shows its terms with Previous and [Done] side by side before the sign-in, and [Done] was out of reach. The "Open the sign-in page" button no longer offers a terms or privacy page.
+- **A database counted past its migrations gets the tables they make.** A file whose schema number was ahead of the build ran no migration and kept missing tables for good; the tables are now created by name.
+- **A server opens on a slow network, and never reloads in a loop.** The first state a window loads carried every finished reply's steps whole, with what each step sent and got back: on a team with months of use that is most of its weight (20 MB on ours). Those steps now come in brief (what each did, how it went, how long it took), which is all the conversation and the board show until someone opens them; opening the steps, on a reply or on a board card, brings the rest. In a browser, the page waited only a minute for that first state before reloading, so on a slow network it reloaded every few seconds and never opened: it now gives it five minutes, and closes the old line before reloading.
+
 ## [0.3.4] - 2026-12-05
 
 > **Em português:**

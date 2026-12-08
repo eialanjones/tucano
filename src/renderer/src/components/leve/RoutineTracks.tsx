@@ -3,6 +3,7 @@
 // to come, red when something failed). A colleague opens into their routines, the same work at different times
 // counted as one, each with its schedule in full and a row even when paused; a day opens into its times,
 // what each routine asks for and the actions. One with a failure this week goes to the top.
+import { RoutinePrompt } from '../RoutinePrompt'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
 import { nextRun, type Agent, type Routine } from '../../../../shared/types'
@@ -134,7 +135,7 @@ function DayPanel({ row, pick, day, now, close }: { row: Row; pick: Pick; day: n
             <span className="lv-trk__times-name">
               <strong>{f.name}</strong>
               <span className="lv-muted">{cadence(f, weekday).replace(/^./, (c) => c.toUpperCase())}</span>
-              {only && <p className="lv-quote">“{only.prompt}”</p>}
+              {only && <RoutinePrompt text={only.prompt} className="lv-quote" buttonClass="lv-link" quote lines={5} perLine={40} />}
               <span className="lv-muted">
                 {t.done} {L('de', 'of')} {t.n} {t.n === 1 ? L('feita', 'done') : L('feitas', 'done')}
                 {t.failed > 0 && <span className="lv-trk__bad"> · {failedWords(t.failed)}</span>}

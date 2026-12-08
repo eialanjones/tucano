@@ -14,7 +14,7 @@ import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } fr
 import { L } from '../shared/lang'
 import { causeText, friendly, netProblem, netText, type Friendly } from '../shared/errors'
 import type { CoreEvent } from '../shared/rpc'
-import { entryOf, isBuiltin, ownAppOf, type AppProvider, type CatalogEntry } from '../shared/connector-catalog'
+import { entryOf, isBuiltin, ownAppOf, signsInFirst, type AppProvider, type CatalogEntry } from '../shared/connector-catalog'
 import { tucanoClientMetadata } from '../shared/oauth-client'
 import { builtinLaunch, forgetBuiltin, handBuiltinTo, newCacheKey } from './builtin-servers'
 import {
@@ -257,6 +257,7 @@ export interface ConnectorDeps {
   // https address instead (ElevenLabs); undefined where there's no public https address (a desktop).
   clientMetadataUrl?: () => string | undefined
   ownAppOf?: (url: string | undefined) => CatalogEntry['app'] // which servers sign in with the person's app; tests point it at their own
+  signsInFirst?: (url: string | undefined) => boolean // which servers sign in before connecting (CatalogEntry.signsInFirst); tests too
   personalIdleMs?: number // how long a person's own process stays open unused; tests shorten it
 }
 
@@ -868,10 +869,12 @@ export class ConnectorManager {
         transport = http
         // Google's servers open and list their tools for anyone, and ask for the sign-in only on a call: without
         // a saved one the connector would look connected while every call fails with "Unauthorized". So a
-        // server that signs in with the person's app asks for the sign-in here, before connecting. Any other
-        // server does the same once a call was turned away for the sign-in: connecting again would go through
-        // with no sign-in, and Authorize would never get to the browser.
-        if (provider && fetchFn && (own ? await this.needsSignIn(slot, interactive) : this.freshSignIn.has(slot))) {
+        // server that signs in with the person's app asks for the sign-in here, before connecting, and so does
+        // one the store knows answers the same way (LogBrew's). Any other server does the same once a call was
+        // turned away for the sign-in: connecting again would go through with no sign-in, and Authorize would
+        // never get to the browser.
+        const first = own || (this.deps.signsInFirst ?? signsInFirst)(c.url)
+        if (provider && fetchFn && (first ? await this.needsSignIn(slot, interactive) : this.freshSignIn.has(slot))) {
           if (!interactive) {
             this.setStatus(slot, 'needs_auth', this.freshSignIn.get(slot) ?? L('Precisa autorizar.', 'Needs authorization.'))
             return

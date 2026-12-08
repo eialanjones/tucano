@@ -12,6 +12,7 @@ import { pathToFileURL } from 'node:url'
 import { homedir, hostname } from 'node:os'
 import { L, langOf, setLang, type Lang } from '../shared/lang'
 import { chirpOf, type BrowserOp, type Settings } from '../shared/types'
+import { isHolidaySeason } from '../shared/holiday'
 import { appMayCheck, appMayHave, isAppPage, isOutsideLink } from '../shared/links'
 import { Browsers } from './browser'
 import { closeVideoPage, openVideoPage } from './video-page'
@@ -24,6 +25,8 @@ import { Updates } from './updates'
 import { Workspaces } from './workspaces'
 import { backgroundOptions } from './background-qa'
 import { homePhone } from './home-phone'
+import { readOmarchy, watchOmarchy, type OmarchyTheme } from './omarchy'
+import type { OmarchyPalette, OmarchyState } from '../shared/omarchy'
 import { suggestWorkspaceCopyName, workspaceParts, type Workspace, type WorkspaceList, type WorkspaceSummary } from '../shared/workspaces'
 import { autostartEntry, autostartFile, electronPasswordStore, onPath } from '../core/platform'
 import { proxyFromPac } from '../core/network'
@@ -196,6 +199,7 @@ type CoreRequest =
   | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean }
   | { type: 'login_item'; open: boolean }
   | { type: 'dock'; hide: boolean }
+  | { type: 'holiday'; on: boolean }
   | { type: 'busy'; busy: boolean }
   | { type: 'lang'; lang: Lang }
   | { type: 'screenshot'; id: string; url: string; width: number; height: number; fullPage: boolean }
@@ -330,6 +334,25 @@ function setDock(hide: boolean): void {
   if (hide) app.dock.hide()
   else void app.dock.show()
 }
+// Christmas (shared/holiday.ts): the Dock's toucan wears the hat while the season lasts and the
+// default workspace's switch is on. Checked again every hour, so it comes off on January 7th.
+let holidayWanted = false
+let holidayIcon = false
+let holidayTimer: ReturnType<typeof setInterval> | undefined
+function setHolidayIcon(on: boolean): void {
+  if (process.platform !== 'darwin' || !app.dock) return
+  holidayWanted = on
+  const apply = (): void => {
+    const wear = holidayWanted && isHolidaySeason(new Date())
+    if (wear === holidayIcon) return
+    const image = nativeImage.createFromPath(resource(wear ? 'icon-natal.png' : 'icon.png'))
+    if (image.isEmpty()) return
+    app.dock?.setIcon(image)
+    holidayIcon = wear
+  }
+  apply()
+  holidayTimer ??= setInterval(apply, 60 * 60 * 1000)
+}
 // The tray's Show in Dock: the setting is the default workspace's, so its core keeps it and says
 // so back (a 'dock' message), the way the switch in Settings does.
 function askMenuBarOnly(on: boolean): void {
@@ -361,7 +384,7 @@ function handleCore(child: UtilityProcess, msg: CoreRequest, workspace: Workspac
     // and stale workspace snapshots must never overwrite the app preference.
     if (msg.initial && (!workspace.isDefault || registry.theme() !== undefined)) return
     registry.setTheme(msg.theme)
-    if (nativeTheme.themeSource !== msg.theme) nativeTheme.themeSource = msg.theme
+    applyTheme()
     for (const core of cores.values()) if (core.summary.status !== 'failed') core.child.postMessage({ type: 'workspace-theme', theme: msg.theme })
   } else if (msg.type === 'secret') {
     try {
@@ -432,6 +455,8 @@ function handleCore(child: UtilityProcess, msg: CoreRequest, workspace: Workspac
     n.show()
   } else if (msg.type === 'dock') {
     if (workspace.isDefault) setDock(msg.hide)
+  } else if (msg.type === 'holiday') {
+    if (workspace.isDefault) setHolidayIcon(msg.on)
   } else if (msg.type === 'busy') {
     runtime.busy = msg.busy
     syncBusy()
@@ -779,6 +804,40 @@ ipcMain.handle('window:capture', async (e) => {
   }
 })
 ipcMain.handle('update:state', (e) => (fromApp(e) ? updates.get() : null))
+
+// Omarchy: the window may follow the desktop's colours (src/main/omarchy.ts). It's this
+// computer's choice, kept in workspaces.json beside light/dark, so every workspace shows it
+// and a server's page, which is someone else's computer, never does.
+let omarchy: OmarchyTheme | null = null
+// The colours the window takes: none while not following, or with a theme that has none.
+const followedOmarchy = (): OmarchyPalette | null => (registry.omarchy() ? (omarchy?.palette ?? null) : null)
+const omarchyState = (): OmarchyState | null => (omarchy ? { ...omarchy, on: registry.omarchy() } : null)
+// What the window shows before the page draws, so a dark desktop doesn't flash cream.
+function windowBackground(): string {
+  return followedOmarchy()?.background ?? (nativeTheme.shouldUseDarkColors ? '#121110' : '#f3f0ea')
+}
+// Electron's light/dark (scrollbars, menus, the page's prefers-color-scheme): the Omarchy
+// theme's own side while following it, the person's choice otherwise.
+function applyTheme(): void {
+  const source = followedOmarchy()?.mode ?? registry.theme() ?? 'system'
+  if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(windowBackground())
+}
+function publishOmarchy(): void {
+  applyTheme()
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('omarchy', omarchyState())
+}
+ipcMain.handle('omarchy:state', (e) => (fromApp(e) ? omarchyState() : null))
+// Asked once by the preload, before the page draws, so it starts in the theme's colours.
+ipcMain.on('omarchy:initial', (e) => {
+  e.returnValue = fromApp(e) ? omarchyState() : null
+})
+ipcMain.handle('omarchy:set', (e, on: unknown) => {
+  if (!fromApp(e) || typeof on !== 'boolean' || !omarchy) return null
+  registry.setOmarchy(on)
+  publishOmarchy()
+  return omarchyState()
+})
 ipcMain.on('update:check', (e) => fromApp(e) && updates.check())
 ipcMain.on('update:install', (e) => {
   if (!fromApp(e)) return
@@ -968,7 +1027,7 @@ function createWindow(): BrowserWindow {
     autoHideMenuBar: process.platform !== 'darwin',
     ...(process.platform === 'linux' ? { icon: resource('icon.png') } : {}),
     trafficLightPosition: { x: 16, y: 18 },
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#121110' : '#f3f0ea',
+    backgroundColor: windowBackground(),
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.cjs'),
       sandbox: true,
@@ -1222,7 +1281,12 @@ if (moved === 'old-app-open' || moved === 'keychain-denied') {
   // install; a folder with a Tucano in it is one from before the file existed.
   readInstall(dataDir(), app.getVersion(), !existsSync(join(dataDir(), 'tucano.db')))
   registry = new Workspaces(dataDir(), launch.ports)
-  nativeTheme.themeSource = registry.theme() ?? 'system'
+  omarchy = readOmarchy()
+  applyTheme()
+  watchOmarchy((theme) => {
+    omarchy = theme
+    publishOmarchy()
+  })
   systemProxyRead = readSystemProxy()
   void systemProxyRead.then(startWorkspaces)
   phone = homePhone({

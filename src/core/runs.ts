@@ -28,7 +28,7 @@ import { VER_VIDEO_NAME, verVideo, videoCall, videoNames, videoTurn } from './vi
 import { MAX_VIDEOS_PER_MESSAGE, type VideoUpload } from '../shared/video'
 import type { Docs } from './docs'
 import { DOCS_TOOL_NAMES, DOCS_TOOLS, docsCall } from './docs-tools'
-import { BUSCAR_NA_WEB, formatResults, LER_PAGINA, readPage, searchWeb, WEB_TOOLS, type WebResult } from './web-tools'
+import { BUSCAR_NA_WEB, formatResults, LER_PAGINA, pagePart, readPage, searchWeb, type WebResult } from './web-tools'
 import { approvalContext, approvalContextSchema, ENTREGAR_RESULTADO, parseResult, withoutContext } from './result-card'
 import { AGENDAR, CANCELAR, outcome, ROUTINE_TOOL_NAMES, whenText, type Routines } from './routines'
 import { CONCLUIR_TAREFA, concludeTask, routineTaskLine, CRIAR_TAREFA, createTask, SUGERIR_TAREFA, suggestTask, TASK_TOOL_NAMES } from './task-tools'
@@ -45,11 +45,12 @@ import { LER_SKILL, PROPOR_SKILL, SKILL_TOOL_NAMES, type Skills } from './skills
 import { availableModels, builderGuide, builderSection, draftFrom, helperSection, PROPOR_AGENTE, PROPOR_TIME, teamFrom } from './tuca'
 import { appliesNow, decidedCards, keepDecided } from './tuca-apply'
 import { LER_GUIA, readGuide } from './guide'
-import { feedbackFrom, pendingAgents, PROPOR_FEEDBACK, proposalFrom, PROPOSAL_TOOLS, VER_ESTADO, workspaceState, type Machine } from './tuca-help'
+import { feedbackFrom, LER_AGENTE, LER_ROTINAS, pendingAgents, PROPOR_FEEDBACK, proposalFrom, PROPOSAL_TOOLS, readAgent, readRoutines, READ_TOOLS, TUCA_PROPOSAL_TOOLS, VER_ESTADO, workspaceState, type Machine, type ReadCtx } from './tuca-help'
 import { covering, FAZER_EU, forRole, freeAsk, freeLeave, kindKey, leaveChoice, leaveDecision, leaveFrom, leaveSection, leavesFor, leaveTask, leaveTools, newLeave, shouldSuggest, suggestNote, timesDone, tucaReach, withLeaves, type LeaveChoice } from './tuca-leave'
 import type { Db } from './db'
 import type { Engine, TurnImage, Usage } from './engines/types'
 import { accountDir } from './engines/detect'
+import { ANTIGRAVITY_TOOL_OUTPUT } from './engines/antigravity'
 import { outOfQuota } from './engines/cli'
 import { leftOf, loginsOf, pickLogin } from '../shared/accounts'
 import { hasAccounts, loginsInOrder, nextLogin, noLoginLeft, Spent, USUAL_LOGIN } from '../shared/primary-login'
@@ -363,7 +364,8 @@ function cleanAnswer(question: Decision, raw: Answer): Answer | undefined {
 export const QUESTION_DEADLINE_HOURS = 4
 
 export interface RunnerDeps {
-  // The web, for agents with no harness's own (an endpoint): a search and a page read (src/core/web-tools.ts).
+  // The web, where the harness has none of its own: a search and a page read on an endpoint, the page read on
+  // Antigravity (src/core/web-tools.ts).
   web?: { search: (query: string, count: number) => Promise<WebResult[]>; read: (url: string) => Promise<string> }
   // What an audio file says, through ffmpeg and dictation: undefined when either is missing or nothing was said.
   speech?: (data: Buffer) => Promise<string | undefined>
@@ -2695,8 +2697,12 @@ ${note}`,
     // Videos I attached, the same way: their index and contact sheet until answered (videoTurn); then by name.
     const watched = this.deps.dataDir && this.deps.video ? db.artifacts().filter((a) => a.agentId === '' && a.kind === 'video' && a.conversationId === conv.id && ids.has(a.messageId)) : []
     const canSeeVideos = !!this.deps.gateway && watched.length > 0
-    // On an endpoint there's no harness to search the web: the app's own search and page read, for an agent with Web on.
-    const ownWeb = !!this.deps.gateway && !!agent.web && engineId === 'endpoint'
+    // The app's own web tools, for an agent with Web on. On an endpoint there's no harness to search the web: the
+    // search and the page read. On Antigravity the page read alone: the CLI searches by itself, and hands the model
+    // nothing that reads a page (engines/antigravity.ts).
+    const ownSearch = !!this.deps.gateway && !!agent.web && engineId === 'endpoint'
+    const ownRead = ownSearch || (!!this.deps.gateway && webOn && engineId === 'antigravity')
+    const pagesRead = new Map<string, string>() // by address: the next part of a long page comes from what this reply read
     // The app's own tools stay in the prompt; the connectors' wait behind tool search (ALWAYS_LOAD).
     const others = db.people()
     const ownTools: ToolDef[] = [
@@ -2716,7 +2722,7 @@ ${note}`,
       ...(canSeeVideos ? [verVideo({ gemini: this.deps.video!.hasKey() })] : []),
       ...(proposes ? [PROPOR_AGENTE, PROPOR_TIME, ...PROPOSAL_TOOLS()] : []),
       ...(plans ? [VER_OBJETIVOS, ...GOAL_PROPOSAL_TOOLS()] : []),
-      ...(helps ? [LER_GUIA, VER_ESTADO, ...(leaveAsks ? [FAZER_EU] : []), ...(this.deps.feedbackOn?.() ? [PROPOR_FEEDBACK] : [])] : []),
+      ...(helps ? [LER_GUIA, VER_ESTADO, ...READ_TOOLS(), ...TUCA_PROPOSAL_TOOLS(), ...(leaveAsks ? [FAZER_EU] : []), ...(this.deps.feedbackOn?.() ? [PROPOR_FEEDBACK] : [])] : []),
       ...(team.length ? DELEGATION_TOOLS : []),
       ...(computers ? computerTools(agent).map((t) => withKeys(t.name === 'bash' ? withRules(t) : t)) : []),
       ...(browser ? browserTools() : []),
@@ -2736,7 +2742,8 @@ ${note}`,
       ...(skills ? [...(mySkills.length ? [LER_SKILL] : []), PROPOR_SKILL] : []),
       ...(wiki ? WIKI_TOOLS : []),
       ...(docs ? DOCS_TOOLS : []),
-      ...(ownWeb ? WEB_TOOLS : [])
+      ...(ownSearch ? [BUSCAR_NA_WEB] : []),
+      ...(ownRead ? [LER_PAGINA] : [])
     ]
     // The connector tools it called lately, by the steps of its replies ("Linear · list_issues").
     const byStep = new Map([...exposed].map(([name, { connector, tool }]) => [`${connector.name} · ${tool.name}`, name]))
@@ -3058,7 +3065,7 @@ ${note}`,
           return textResult(L(`Resposta entregue a ${who}, que continua o pedido [${codeOf(d)}]. O resultado volta pra você. Se não há mais nada a dizer a ${settings.workspaceName}, encerre sem texto.`, `Answer delivered to ${who}, who goes on with request [${codeOf(d)}]. The result comes back to you. If there is nothing else to tell ${settings.workspaceName}, end with no text.`))
         }
 
-        if (name === BUSCAR_NA_WEB.name && ownWeb) {
+        if (name === BUSCAR_NA_WEB.name && ownSearch) {
           const query = typeof args['busca'] === 'string' ? args['busca'].trim() : ''
           if (!query) return textResult(L('Diga o que buscar em "busca".', 'Say what to search for in "busca".'), true)
           const count = typeof args['quantos'] === 'number' ? args['quantos'] : 6
@@ -3074,17 +3081,21 @@ ${note}`,
           }
         }
 
-        if (name === LER_PAGINA.name && ownWeb) {
+        if (name === LER_PAGINA.name && ownRead) {
           const url = typeof args['url'] === 'string' ? args['url'].trim() : ''
           if (!url) return textResult(L('Diga o endereço em "url".', 'Say the address in "url".'), true)
+          const from = typeof args['de'] === 'number' && args['de'] > 0 ? Math.floor(args['de']) : 0
+          const detail = from ? `${url} · ${L('de', 'from')} ${from}` : url
           const t0 = Date.now()
           try {
-            const page = await (this.deps.web?.read ?? readPage)(url)
+            const page = pagesRead.get(url) ?? (await (this.deps.web?.read ?? readPage)(url))
+            pagesRead.set(url, page)
             sawWeb() // a page is someone else's text
-            addSteps({ id: randomUUID(), label: L('Leu a página', 'Read the page'), detail: url, tool: name, status: 'done', ms: Date.now() - t0 })
-            return textResult(page)
+            addSteps({ id: randomUUID(), label: L('Leu a página', 'Read the page'), detail, tool: name, status: 'done', ms: Date.now() - t0 })
+            // Antigravity hands its model a tool's answer only up to a size: there a long page goes in parts, with room to spare.
+            return textResult(pagePart(page, from, engineId === 'antigravity' ? ANTIGRAVITY_TOOL_OUTPUT - 1_240 : undefined))
           } catch (e) {
-            addSteps({ id: randomUUID(), label: L('Leu a página', 'Read the page'), detail: url, tool: name, status: 'error', ms: Date.now() - t0 })
+            addSteps({ id: randomUUID(), label: L('Leu a página', 'Read the page'), detail, tool: name, status: 'error', ms: Date.now() - t0 })
             return textResult(L(`Não consegui ler a página: ${e instanceof Error ? e.message : String(e)}`, `I couldn't read the page: ${e instanceof Error ? e.message : String(e)}`), true)
           }
         }
@@ -3224,9 +3235,24 @@ ${note}`,
           return textResult(r.reply, r.error)
         }
 
+        // What exists, read before changing it: what the person he works for sees of it, as ver_estado.
+        if ((name === LER_ROTINAS.name || name === LER_AGENTE.name) && helps) {
+          const seen = new People(db)
+          const x: ReadCtx = {
+            agents: agentsFor(db, requester, db.agents()).filter((a) => !a.deleted),
+            routines: db.routines().filter((r) => seen.canSeeFrom(requester, r.conversationId)),
+            conversations: db.conversations(requester.id).filter((c) => seen.canSeeConversation(requester, c)),
+            connectors: this.deps.connectors?.list() ?? [],
+            skills: db.skills()
+          }
+          const r = name === LER_ROTINAS.name ? readRoutines(args, x) : readAgent(args, x)
+          if (!r.error) addSteps({ id: randomUUID(), label: name === LER_ROTINAS.name ? L('Leu as rotinas', 'Read the routines') : L('Leu um agente', 'Read an agent'), detail: String(args['agente'] ?? L('todas', 'all')), status: 'done' })
+          return textResult(r.text, r.error)
+        }
+
         const goalCard = plans && GOAL_PROPOSAL_TOOLS().some((t) => t.name === name)
         const boardCard = name === ARRUMAR_QUADRO.name && seesBoard
-        if ((name === PROPOR_TIME.name || goalCard || boardCard || PROPOSAL_TOOLS().some((t) => t.name === name)) && proposes) {
+        if ((name === PROPOR_TIME.name || goalCard || boardCard || PROPOSAL_TOOLS().some((t) => t.name === name) || (helps && TUCA_PROPOSAL_TOOLS().some((t) => t.name === name))) && proposes) {
           const now = await this.deps.settings()
           const usable = (id: string): boolean => { const m = modelInfo(id); return !!m?.id && now.engines[m.engine].loggedIn }
           const r = boardCard
@@ -3235,7 +3261,7 @@ ${note}`,
             ? goalProposalFrom(name, args, { db, owner: requester.id, agents: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && isTeam(a)) }, proposalsOf(msg.run).flatMap((x) => (x.kind === 'goal' && !x.state && !x.goalId && x.goal.title ? [x.goal.title] : [])))
             : name === PROPOR_TIME.name
               ? teamFrom(args, { usable, fallbackModel: (db.agent(agent.id) ?? agent).modelId, connectors: this.deps.connectors?.list() ?? [], channels: db.conversations().filter((c) => c.kind === 'channel').map((c) => c.name) })
-              : proposalFrom(name, args, { agents: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && a.kind !== 'tuca'), conversations: db.conversations().filter((c) => (dmOwner(c, db.ownerId()) ?? requester.id) === requester.id), connectors: this.deps.connectors?.list() ?? [], skills: db.skills(), usable, pending: pendingAgents(msg.run), ...(this.deps.dataDir ? { folder: (path: string) => folderToLend(path, this.deps.dataDir!) } : {}), ...(this.deps.machine ? { machine: this.deps.machine } : {}) })
+              : proposalFrom(name, args, { agents: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && a.kind !== 'tuca'), conversations: db.conversations().filter((c) => (dmOwner(c, db.ownerId()) ?? requester.id) === requester.id), connectors: this.deps.connectors?.list() ?? [], skills: db.skills(), usable, pending: pendingAgents(msg.run), routines: ((seen) => db.routines().filter((r) => seen.canSeeFrom(requester, r.conversationId)))(new People(db)), everyone: db.agents(), renames: proposalsOf(msg.run).flatMap((q) => (q.kind === 'agent' && q.changes.handle && q.state !== 'dismissed' && q.state !== 'undone' ? [{ agentId: q.agentId, to: q.changes.handle }] : [])), ...(this.deps.dataDir ? { folder: (path: string) => folderToLend(path, this.deps.dataDir!) } : {}), ...(this.deps.machine ? { machine: this.deps.machine } : {}) })
           if (!r.proposal) return textResult(r.error!, true)
           // Its cards as they are now: the person may have applied or discarded one meanwhile.
           msg.run = keepDecided(msg.run!, db.message(msg.id)?.run)
@@ -3261,8 +3287,22 @@ ${note}`,
           const draft = msg.run.agentDraft
           if (r.proposal.kind === 'team' && draft && !draft.state && r.proposal.agents.some((a) => a.name.toLowerCase() === draft.name.toLowerCase())) delete msg.run.agentDraft
           const p = r.proposal
-          const what = p.kind === 'agent' ? L(`Propôs mudar ${db.agent(p.agentId)?.name ?? ''}`, `Proposed changing ${db.agent(p.agentId)?.name ?? ''}`) : p.kind === 'routine' ? L('Propôs uma rotina', 'Proposed a routine') : p.kind === 'team' ? L('Propôs um time', 'Proposed a team') : p.kind === 'goal' ? (p.goalId ? L('Propôs mudar um objetivo', 'Proposed changing a goal') : L('Propôs um objetivo', 'Proposed a goal')) : p.kind === 'epic' ? (p.epicId ? L('Propôs mudar um épico', 'Proposed changing an epic') : L('Propôs um épico', 'Proposed an epic')) : p.kind === 'board' ? L('Propôs arrumar o Quadro', 'Proposed tidying the board') : L('Propôs um canal', 'Proposed a channel')
-          const detail = p.kind === 'routine' ? p.routine.name : p.kind === 'channel' ? `#${p.name}` : p.kind === 'team' ? p.agents.map((a) => a.name).join(', ') : p.kind === 'goal' ? (p.goal.title ?? db.goal(p.goalId ?? '')?.title ?? '') : p.kind === 'epic' ? (p.epic.title ?? db.epic(p.epicId ?? '')?.title ?? '') : p.kind === 'board' ? L(`${p.items.length} ${p.items.length === 1 ? 'tarefa' : 'tarefas'}`, `${p.items.length} ${p.items.length === 1 ? 'task' : 'tasks'}`) : Object.keys(p.changes).join(', ')
+          const what =
+            p.kind === 'agent'
+              ? L(`Propôs mudar ${db.agent(p.agentId)?.name ?? ''}`, `Proposed changing ${db.agent(p.agentId)?.name ?? ''}`)
+              : p.kind === 'routine'
+                ? p.replaces
+                  ? L('Propôs mudar uma rotina', 'Proposed changing a routine')
+                  : L('Propôs uma rotina', 'Proposed a routine')
+                : p.kind === 'routines'
+                  ? { delete: L('Propôs apagar rotinas', 'Proposed deleting routines'), enable: L('Propôs ligar rotinas', 'Proposed turning routines on'), disable: L('Propôs desligar rotinas', 'Proposed turning routines off') }[p.action]
+                  : p.kind === 'archive'
+                    ? L('Propôs arquivar agentes', 'Proposed archiving agents')
+                    : p.kind === 'team'
+                      ? L('Propôs um time', 'Proposed a team')
+                      : p.kind === 'goal' ? (p.goalId ? L('Propôs mudar um objetivo', 'Proposed changing a goal') : L('Propôs um objetivo', 'Proposed a goal')) : p.kind === 'epic' ? (p.epicId ? L('Propôs mudar um épico', 'Proposed changing an epic') : L('Propôs um épico', 'Proposed an epic')) : p.kind === 'board' ? L('Propôs arrumar o Quadro', 'Proposed tidying the board')
+                        : L('Propôs um canal', 'Proposed a channel')
+          const detail = p.kind === 'routine' ? p.routine.name : p.kind === 'routines' || p.kind === 'archive' ? p.names.join(', ') : p.kind === 'channel' ? `#${p.name}` : p.kind === 'team' ? p.agents.map((a) => a.name).join(', ') : p.kind === 'goal' ? (p.goal.title ?? db.goal(p.goalId ?? '')?.title ?? '') : p.kind === 'epic' ? (p.epic.title ?? db.epic(p.epicId ?? '')?.title ?? '') : p.kind === 'board' ? L(`${p.items.length} ${p.items.length === 1 ? 'tarefa' : 'tarefas'}`, `${p.items.length} ${p.items.length === 1 ? 'task' : 'tasks'}`) : Object.keys(p.changes).join(', ')
           addSteps({ id: randomUUID(), label: what, detail, status: 'done' })
           const needs = p.needs?.length ? L(` Ela depende de ${p.needs.join(', ')}, proposto antes nesta resposta: o app cria primeiro.`, ` It depends on ${p.needs.join(', ')}, proposed earlier in this reply: the app makes that first.`) : ''
           const access = p.kind === 'team' ? p.agents.some((a) => Object.keys(a.grants).length) : p.kind === 'agent' && Object.keys(p.changes).some(isAccessChange)
@@ -3270,7 +3310,7 @@ ${note}`,
           // what grants access (connectors, the month's limit) always waits on its card.
           const onlyAccess = p.kind === 'agent' && !p.skills?.length && onlyAccessChanges(p.changes)
           // A goal's or an epic's card always waits for its person's click.
-          const auto = !goalCard && !boardCard && helps && !!this.deps.applyNow && appliesNow(now) && !onlyAccess && (isAdmin(requester) || (p.kind !== 'agent' && p.kind !== 'team'))
+          const auto = !goalCard && !boardCard && helps && !!this.deps.applyNow && appliesNow(now) && !onlyAccess && (isAdmin(requester) || (p.kind !== 'agent' && p.kind !== 'team' && p.kind !== 'archive'))
           return textResult(
             auto
               ? L(
@@ -4419,6 +4459,7 @@ ${note}`,
       ...(ownAccounts.mine.length || ownAccounts.others.length ? { ownAccounts: { ...ownAccounts, ...(accountTool ? { ask: true } : {}), ...(followTool ? { follow: true } : {}) } } : {}),
       macFolder: computers?.mac && agent.computerKind === 'mac' ? computers.mac.cwd(agent) : undefined,
       web: webOn,
+      ...(ownRead && !ownSearch ? { pageTool: LER_PAGINA.name } : {}),
       routines: routines?.forAgent(agent.id).filter((r) => visible(r.conversationId)),
       suggests,
       creates,

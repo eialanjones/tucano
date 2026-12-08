@@ -1,6 +1,6 @@
 {
   "name": "tucano",
-  "version": "0.3.4",
+  "version": "0.3.6",
   "private": true,
   "description": "Tucano: your team of AI agents on your computer, with scopes, approvals and budgets.",
   "homepage": "https://tucano.sh",
@@ -155,6 +155,10 @@
       {
         "from": "build/icon.png",
         "to": "icon.png"
+      },
+      {
+        "from": "build/icon-natal.png",
+        "to": "icon-natal.png"
       },
       {
         "from": "build/whisper/${os}-${arch}",
