@@ -1,7 +1,8 @@
 import { CLASSIFIER_JOBS, classifierFor, classifierJobsOf, classifierLabel, classifierList, JEV_CLASSIFIER, jobAbout, jobLabel, jobNotice, PROVIDERS, providerSpec, type ClassifierConfig, type ClassifierJob, type ClassifierProvider } from '../../../shared/classifiers'
 import { squarePicture } from '../picture-file'
 import { useWorkspacePicture } from './PersonPicture'
-import { WorkspaceMark } from './Workspaces'
+import { SidebarParts, WorkspaceMark } from './Workspaces'
+import { isHolidaySeason } from '../../../shared/holiday'
 import { L, locale, type Lang } from '../../../shared/lang'
 import { nodeOf } from '../../../shared/node-link'
 import { hasMonthlyLimit, safeLimit } from '../../../shared/limits'
@@ -244,11 +245,33 @@ export function ColorPicker({ agent, patch }: { agent: Pick<Agent, 'color' | 'cu
   )
 }
 
+// How an agent looks, in words: its color and its face (a drawn character's name, a picture, or the default).
+export function lookSummary(agent: Pick<Agent, 'color' | 'customColor' | 'picture' | 'avatar'>): [color: string, face: string] {
+  return [agent.customColor ? L('Cor própria', 'Own color') : COLOR_NAME()[agent.color], agent.picture ? L('imagem', 'picture') : agent.avatar ? agent.avatar.name : L('rosto padrão', 'default face')]
+}
+
 // How an agent looks, here and in the onboarding: the face, a drawn character or a picture
-// of the person's own (scaled down here). One at a time.
-export function LookPicker({ agent, patch }: { agent: Pick<Agent, 'name' | 'color' | 'customColor' | 'picture' | 'avatar'> & Partial<Pick<Agent, 'avatarFinish'>>; patch: (p: Partial<Agent>) => void }): ReactNode {
+// of the person's own (scaled down here). One at a time. `tile`: the upload is a "+" at the end of
+// the faces (the new-agent screen) instead of a button under them.
+export function LookPicker({ agent, patch, tile = false }: { agent: Pick<Agent, 'name' | 'color' | 'customColor' | 'picture' | 'avatar'> & Partial<Pick<Agent, 'avatarFinish'>>; patch: (p: Partial<Agent>) => void; tile?: boolean }): ReactNode {
   const [error, setError] = useState('')
+  const fileInput = useRef<HTMLInputElement>(null)
+  const tipId = useId()
   const base = { name: agent.name || '?', color: agent.color, customColor: agent.customColor }
+  // What squarePicture takes: any size, cut to a square from the middle.
+  const upload = (
+    <input
+      ref={fileInput}
+      type="file"
+      accept="image/png,image/jpeg,image/webp"
+      hidden
+      onChange={(e) => {
+        const file = e.target.files?.[0]
+        e.target.value = ''
+        if (file) pictureFrom(file).then((picture) => (setError(''), patch({ picture, avatar: undefined })), () => setError(L('Essa imagem não abriu. Tente outra, em PNG ou JPG.', "That image didn't open. Try another one, in PNG or JPG.")))
+      }}
+    />
+  )
   // A drawn character's finish, each shown on the character itself: flat (as always), fur or glass.
   const finishes: { finish?: AvatarFinish; label: string }[] = [
     { label: L('Liso', 'Flat') },
@@ -266,6 +289,23 @@ export function LookPicker({ agent, patch }: { agent: Pick<Agent, 'name' | 'colo
             <AgentAvatar agent={{ ...base, avatar: a }} size={30} />
           </button>
         ))}
+        {tile && agent.picture && (
+          <span className="look is-active" title={L('Sua imagem', 'Your picture')}>
+            <AgentAvatar agent={{ ...base, picture: agent.picture }} size={30} />
+          </span>
+        )}
+        {tile && (
+          <span className="look-add">
+            <button type="button" className="look look--add" aria-label={L('Subir uma imagem', 'Upload an image')} aria-describedby={tipId} onClick={() => fileInput.current?.click()}>
+              <Icon name="plus" size={15} />
+            </button>
+            <span className="look-add__tip" role="tooltip" id={tipId}>
+              <strong>{L('Subir uma imagem', 'Upload an image')}</strong>
+              {L('PNG, JPG ou WebP, de qualquer tamanho. Usa o centro da imagem, cortado em quadrado.', 'PNG, JPG or WebP, any size. It uses the center of the image, cropped to a square.')}
+            </span>
+            {upload}
+          </span>
+        )}
       </div>
       {agent.avatar && !agent.picture && (
         <>
@@ -279,29 +319,22 @@ export function LookPicker({ agent, patch }: { agent: Pick<Agent, 'name' | 'colo
           </div>
         </>
       )}
-      <div className="row row--center">
-        <label className="btn btn--sm">
-          {L('Enviar imagem', 'Upload image')}
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            hidden
-            onChange={(e) => {
-              const file = e.target.files?.[0]
-              e.target.value = ''
-              if (file) pictureFrom(file).then((picture) => (setError(''), patch({ picture, avatar: undefined })), () => setError(L('Essa imagem não abriu. Tente outra, em PNG ou JPG.', "That image didn't open. Try another one, in PNG or JPG.")))
-            }}
-          />
-        </label>
-        {agent.picture && (
-          <>
-            <AgentAvatar agent={{ ...base, picture: agent.picture }} size={30} />
-            <button type="button" className="btn btn--sm btn--ghost" onClick={() => patch({ picture: undefined })}>
-              {L('Tirar a imagem', 'Remove the image')}
-            </button>
-          </>
-        )}
-      </div>
+      {!tile && (
+        <div className="row row--center">
+          <label className="btn btn--sm">
+            {L('Enviar imagem', 'Upload image')}
+            {upload}
+          </label>
+          {agent.picture && (
+            <>
+              <AgentAvatar agent={{ ...base, picture: agent.picture }} size={30} />
+              <button type="button" className="btn btn--sm btn--ghost" onClick={() => patch({ picture: undefined })}>
+                {L('Tirar a imagem', 'Remove the image')}
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {error && <span className="field__error">{error}</span>}
     </>
   )
@@ -748,9 +781,7 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
                 <span className="lrow__key">{L('Aparência', 'Look')}</span>
                 <span className="look-sum">
                   <AgentAvatar agent={{ ...draft, name: draft.name || '?' }} size={24} still />
-                  <span>
-                    {draft.customColor ? L('Cor própria', 'Own color') : COLOR_NAME()[draft.color]} · {draft.picture ? L('imagem', 'picture') : draft.avatar ? draft.avatar.name : L('rosto padrão', 'default face')}
-                  </span>
+                  <span>{lookSummary(draft).join(' · ')}</span>
                 </span>
                 <Popover label={L('Mudar ›', 'Change ›')} title={L('Aparência', 'Look')} className="text-btn" panelClass="popover__panel--end look-pop" disabled={!admin}>
                   {() => (
@@ -823,8 +854,14 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
                   />
                 </Row>
               )}
-              <Row label={L('Limite mensal', 'Monthly limit')} sub={L(`Em milhões de tokens, conferido antes de cada turno. No limite, ${name} para e avisa. Zero é sem limite.`, `In millions of tokens, checked before every turn. At the limit, ${name} stops and tells you. Zero means no limit.`)}>
-                <NumberInput aria-label={L('Limite mensal (milhões de tokens)', 'Monthly limit (millions of tokens)')} min={0} step={0.5} value={draft.limit / 1_000_000} onChange={(n) => patch({ limit: safeLimit(n * 1_000_000) })} onBlur={() => timer.current && void flush()} className="input--short" />
+              <Row label={L('Limite mensal', 'Monthly limit')} sub={L(`Conferido antes de cada turno. No limite, ${name} para e avisa. Zero é sem limite.`, `Checked before every turn. At the limit, ${name} stops and tells you. Zero means no limit.`)}>
+                {/* Still a number in millions: the unit sits inside the same box, after it. */}
+                <span className="unit-input">
+                  <NumberInput aria-label={L('Limite mensal (milhões de tokens)', 'Monthly limit (millions of tokens)')} min={0} step={0.5} value={draft.limit / 1_000_000} onChange={(n) => patch({ limit: safeLimit(n * 1_000_000) })} onBlur={() => timer.current && void flush()} />
+                  <span className="unit-input__unit" aria-hidden>
+                    {L('mi de tokens', 'M tokens')}
+                  </span>
+                </span>
               </Row>
               <Row label={L('Máx. rotinas ligadas', 'Max. enabled routines')} sub={L('Quantas rotinas pode ter ligadas ao mesmo tempo.', 'How many routines it can have enabled at the same time.')}>
                 <NumberInput aria-label={L('Máx. rotinas ligadas', 'Max. enabled routines')} min={1} step={1} value={draft.maxRoutines ?? MAX_AGENT_ROUTINES} onChange={(n) => patch({ maxRoutines: routineCap(n) })} onBlur={() => timer.current && void flush()} className="input--short" />
@@ -2861,13 +2898,19 @@ function AgentSkills({ agentId, name }: { agentId: string; name: string }): Reac
   const [q, setQ] = useState('')
   const [group, setGroup] = useState<string | null>(null)
   const [onlyMine, setOnlyMine] = useState(false)
+  const [error, setError] = useState('')
   const toggle = (k: Skill, on: boolean): void => {
+    setError('')
     // The same list the Tuca's card computes (shared/types.ts), so the two never drift.
-    void saveSkill({ id: k.id, name: k.name, description: k.description, body: k.body, agents: skillAgentsFor(k, agentId, on, everyone), source: k.source })
+    // A refused save leaves the box as it was, so the reason has to show, or the click looks lost.
+    saveSkill({ id: k.id, name: k.name, description: k.description, body: k.body, agents: skillAgentsFor(k, agentId, on, everyone), source: k.source }).catch((e: unknown) =>
+      setError(e instanceof Error ? e.message.replace(/^Error invoking.*?: /, '').replace(/^Error: /, '') : String(e))
+    )
   }
-  // One that only this agent uses can't be unticked here: the last owner is what keeps it in the
-  // library. Archiving it in Skills is the way out, and the tooltip says so.
-  const last = (k: Skill): boolean => skillApplies(k, agentId) && k.agents.length === 1
+  // One that only this agent follows can't be unticked here: taking it off would leave an empty list,
+  // which means everyone. That's the last follower, and also a skill for all when this agent is the
+  // whole team. Archiving it in Skills is the way out, and the tooltip says so.
+  const last = (k: Skill): boolean => skillApplies(k, agentId) && skillAgentsFor(k, agentId, false, everyone).length === 0
   const groupOf = (k: Skill): string => skillGroup(k.source)
   const counts = new Map<string, number>()
   for (const k of skills) counts.set(groupOf(k), (counts.get(groupOf(k)) ?? 0) + 1)
@@ -2936,6 +2979,7 @@ function AgentSkills({ agentId, name }: { agentId: string; name: string }): Reac
               </button>
             </span>
           </div>
+          {error && <p className="note note--error">{error}</p>}
           {shown.length === 0 ? (
             <p className="muted small">{L('Nenhuma skill bate com esse filtro.', 'No skill matches that filter.')}</p>
           ) : (
@@ -4111,6 +4155,17 @@ export function SettingsPage(): ReactNode {
                   ))}
                 </div>
               </div>
+              {/* Only while it lasts: out of season there's nothing to turn off. */}
+              {isHolidaySeason(new Date()) && (
+                <div className="key-row">
+                  <Icon name="spark" />
+                  <div className="grow">
+                    <strong>{L('Decoração de Natal', 'Christmas decoration')}</strong>
+                    <p className="muted small">{L('Gorro no Tuca e nos agentes, luzinhas no alto da conversa e uma neve fininha de vez em quando. Fica até 6 de janeiro e depois sai sozinha.', 'A hat on Tuca and the agents, lights across the top of the conversation and a light snow now and then. It stays until January 6th, then goes away on its own.')}</p>
+                  </div>
+                  <Toggle on={settings.holidayDecor !== false} onChange={(v) => updateSettings({ holidayDecor: v })} label={L('Decoração de Natal', 'Christmas decoration')} />
+                </div>
+              )}
               <div className="key-row">
                 <Icon name="eye" />
                 <div className="grow">
@@ -4125,6 +4180,17 @@ export function SettingsPage(): ReactNode {
                   ))}
                 </div>
               </div>
+              {/* The Completo sidebar's parts, taken out and brought back (sidebar-top.ts): Leve has no such sidebar. */}
+              {settings.viewMode !== 'leve' && (
+                <div className="key-row sidebar-parts-row">
+                  <Icon name="panel" />
+                  <div className="grow">
+                    <strong>{L('Na barra lateral', 'In the sidebar')}</strong>
+                    <p className="muted small">{L('O que aparece na barra. Desmarcado, sai da barra; a página continua lá.', 'What shows in the sidebar. Unticked, it leaves the sidebar; the page is still there.')}</p>
+                    <SidebarParts />
+                  </div>
+                </div>
+              )}
               {/* A Mac's desktop app only: the server's page and Linux or Windows have no Dock. */}
               {platform === 'mac' && defaultWorkspace && !!window.tucano.workspaces && (
                 <div className="key-row">

@@ -27,6 +27,7 @@ const RULES: Partial<Record<keyof Settings, { kind: Kind; max: number; nullable?
   approvalTtlHours: { kind: 'number', max: 30 },
   questionDeadlineHours: { kind: 'number', max: 30, nullable: true },
   theme: { kind: ['system', 'light', 'dark'], max: 20 },
+  holidayDecor: { kind: 'boolean', max: 10, nullable: true },
   language: { kind: ['pt', 'en'], max: 10 },
   viewMode: { kind: ['leve', 'completo'], max: 20, nullable: true },
   openAtLogin: { kind: 'boolean', max: 10, nullable: true },
@@ -49,7 +50,7 @@ const RULES: Partial<Record<keyof Settings, { kind: Kind; max: number; nullable?
   primaryAccounts: { kind: 'object', max: 2_000, nullable: true },
   onboarding: { kind: 'object', max: 2_000, nullable: true },
   folded: { kind: 'array', max: 200_000, nullable: true },
-  sidebarHidden: { kind: 'array', max: 500, nullable: true },
+  sidebarHidden: { kind: 'array', max: 20_000, nullable: true }, // the top items and the channels taken out (by id)
   navOrder: { kind: 'array', max: 500, nullable: true },
   agentOrder: { kind: 'array', max: 100_000, nullable: true },
   sectorOrder: { kind: 'array', max: 100_000, nullable: true },

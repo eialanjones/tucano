@@ -262,7 +262,7 @@ export function LeveArranged({ message }: { message: Message }): ReactNode {
   const items: { key: string; icon: 'clock' | 'doc' | 'user' | 'users'; text: string; undo?: () => void; open?: () => void }[] = [
     ...applied.map(({ p, index }) => ({
       key: `p${index}`,
-      icon: p.kind === 'routine' ? ('clock' as const) : p.kind === 'team' ? ('users' as const) : p.kind === 'goal' || p.kind === 'epic' || p.kind === 'board' ? ('doc' as const) : ('user' as const),
+      icon: p.kind === 'routine' || p.kind === 'routines' ? ('clock' as const) : p.kind === 'team' || p.kind === 'archive' ? ('users' as const) : p.kind === 'goal' || p.kind === 'epic' || p.kind === 'board' ? ('doc' as const) : ('user' as const),
       text:
         p.kind === 'routine'
           ? L(`${capital(describeRoutine(p.routine))}, ${nameOf(p.routine.agentId)} faz: ${firstLine(p.routine.prompt, 80)}`, `${capital(describeRoutine(p.routine))}, ${nameOf(p.routine.agentId)} does: ${firstLine(p.routine.prompt, 80)}`)
@@ -274,7 +274,11 @@ export function LeveArranged({ message }: { message: Message }): ReactNode {
               ? boardProposalLabel(p, true)
             : p.kind === 'team'
               ? L(`Montei o time: ${p.agents.map((a) => a.name).join(', ')}.`, `I put the team together: ${p.agents.map((a) => a.name).join(', ')}.`)
-              : L(`Abri a conversa ${p.name}.`, `I opened the ${p.name} conversation.`),
+              : p.kind === 'routines'
+                ? { delete: L(`Apaguei: ${p.names.join(', ')}.`, `I deleted: ${p.names.join(', ')}.`), enable: L(`Liguei de novo: ${p.names.join(', ')}.`, `I turned back on: ${p.names.join(', ')}.`), disable: L(`Pausei: ${p.names.join(', ')}.`, `I paused: ${p.names.join(', ')}.`) }[p.action]
+                : p.kind === 'archive'
+                  ? L(`Tirei do time por enquanto: ${p.names.join(', ')}.`, `I took off the team for now: ${p.names.join(', ')}.`)
+                  : L(`Abri a conversa ${p.name}.`, `I opened the ${p.name} conversation.`),
       ...(p.undo && Date.now() < p.undo.until ? { undo: () => void undoProposal(message.id, index) } : {})
     })),
     ...routines.map((r) => ({ key: r.id, icon: 'clock' as const, text: L(`${capital(describeRoutine(r))}: ${firstLine(r.prompt, 80) || r.name}`, `${capital(describeRoutine(r))}: ${firstLine(r.prompt, 80) || r.name}`), undo: () => removeRoutine(r.id), open: () => navigate({ kind: 'feito', tab: 'rotinas' }) })),

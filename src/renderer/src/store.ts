@@ -7,7 +7,7 @@ import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } f
 import { L, setLang } from '../../shared/lang'
 import type { Answer } from '../../shared/questions'
 import type { HermesPreview } from '../../shared/hermes-import'
-import type { CoreEvent, Method, Params } from '../../shared/rpc'
+import type { CoreEvent, Method, ModelRefreshResult, Params } from '../../shared/rpc'
 import type { AppProvider } from '../../shared/connector-catalog'
 import type { VideoStatus, VideoUpload } from '../../shared/video'
 import type { GoalsState } from '../../shared/goals'
@@ -85,7 +85,7 @@ export type View =
   | { kind: 'conversation'; id: string; message?: string } // `message`: scroll to it and flash it
   | { kind: 'agent'; id: string; from?: string } // from: the conversation it was opened from (Leve's way back)
   | { kind: 'new-agent'; draft?: Agent; fromMessage?: string } // a draft from a Tuca card, to edit before creating
-  | { kind: 'tuca'; from?: View; making?: boolean } // the Tuca's screen; closing goes back to `from`. making: opened to make an agent, so the proposal is beside the chat
+  | { kind: 'tuca'; from?: View; making?: boolean; byHand?: boolean } // the Tuca's screen; closing goes back to `from`. making: opened to make an agent, so the proposal is beside the chat. byHand: opened on the templates form ("Quem vai trabalhar com você?")
   | { kind: 'approvals' }
   | { kind: 'usage'; executions?: { agentId?: string; days?: number } } // `executions`: go to that list, filtered
   | { kind: 'connectors'; mine?: boolean } // mine: in Leve, the reader's own accounts (Ajustes › Suas contas)
@@ -1172,6 +1172,7 @@ export function setViewMode(mode: 'leve' | 'completo'): void {
 }
 
 export const refreshEngines = (): void => void fire(L('Não consegui conferir os modelos.', "I couldn't check the models."), 'refreshEngines')
+export const refreshModels = (): Promise<ModelRefreshResult> => call('refreshModels')
 export const voiceStatus = (): Promise<VoiceStatus> => call('voiceStatus')
 export const voiceDownload = (model: VoiceModelId): Promise<void> => call('voiceDownload', { model })
 export const voiceCancelDownload = (): Promise<void> => call('voiceCancelDownload')
@@ -1269,6 +1270,8 @@ export const createFromDraft = (messageId: string): Promise<{ agentId: string; c
 export const openTuca = (): void => navigate({ kind: 'tuca', from: state.view?.kind === 'tuca' ? state.view.from : (state.view ?? undefined) })
 // The same screen, opened to make an agent (the + by Agentes): the proposal sits beside the chat from the start.
 export const makeWithTuca = (): void => navigate({ kind: 'tuca', making: true, from: state.view?.kind === 'tuca' ? state.view.from : (state.view ?? undefined) })
+// The same screen, opened straight on the templates form (the + by Agentes): the Tuca is one link away from it.
+export const makeAgent = (): void => navigate({ kind: 'tuca', making: true, byHand: true, from: state.view?.kind === 'tuca' ? state.view.from : (state.view ?? undefined) })
 // One card of a reply (index: which), or every one still open (draft: its new-agent card too).
 export const applyProposal = (messageId: string, index = 0, skip?: string[]): Promise<{ id: string }> => call('applyProposal', { messageId, index, ...(skip ? { skip } : {}) })
 export const dismissProposal = (messageId: string, index = 0): void => void call('dismissProposal', { messageId, index }).catch(() => {})
