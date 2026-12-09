@@ -23,6 +23,12 @@ export function LeveLogins(): ReactNode {
   const [open, setOpen] = useState<VaultLogin | 'new' | null>(null)
   const load = (): void => void vaultLogins().then(setLogins, (e: unknown) => setError(errorText(e)))
   useEffect(load, [])
+  // An agent that saved the login itself (salvar_login): said in the row, even if it is gone by now.
+  const savedBy = (l: VaultLogin): string => {
+    if (!l.byAgent) return ''
+    const by = agents.find((a) => a.id === l.byAgent)
+    return ` · ${by ? L(`salvo por ${by.name}`, `saved by ${by.name}`) : L('salvo por um agente', 'saved by an agent')}`
+  }
   const who = (l: VaultLogin): Agent[] => l.agents.map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => !!a && !a.archived)
   return (
     <div className="lv-page lv-narrow lv-logins">
@@ -66,6 +72,7 @@ export function LeveLogins(): ReactNode {
                     {' · '}
                     {users.length ? L(`usa: ${users.map((a) => a.name).join(', ')}`, `used by ${users.map((a) => a.name).join(', ')}`) : L('ninguém usa ainda', 'no one uses it yet')}
                     {l.usedAt ? ` · ${L(`entrou em ${day(l.usedAt)}`, `signed in ${day(l.usedAt)}`)}` : ''}
+                    {savedBy(l)}
                   </span>
                 </span>
                 <span className="lv-logins__faces">
