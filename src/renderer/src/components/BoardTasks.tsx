@@ -1,7 +1,7 @@
 // The board's own tasks, apart from the agents' work: what an agent suggested, what I do myself, what a
 // routine works on until it's done, and what's done. Board.tsx places them in the columns and moves them;
 // the cards, the suggestion strip and the task panel live here.
-import { useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { MAX_TASK_NOTES, MAX_TASK_TITLE, type Routine, type Schedule, type Task, type TaskInput } from '../../../shared/types'
 import { liveStep, taskKind, type BoardTask, type TaskKind } from '../board'
@@ -208,12 +208,37 @@ interface PanelProps {
   onStart: (t: Task) => Promise<void>
   onRemove: (t: Task) => void
   onDecide?: () => void // a quiet way to decide a delivery before the reviewing agent answers
+  // The open tasks that wait for this one, and the open task this one waits for.
+  waiting: Task[]
+  blocker?: Task
 }
 
-export function TaskPanel({ t, team, conversations, routine, run, now, onClose, save, onStart, onRemove, onDecide }: PanelProps): ReactNode {
+export function TaskPanel({ t, team, conversations, routine, run, now, onClose, save, onStart, onRemove, onDecide, waiting, blocker }: PanelProps): ReactNode {
   const [title, setTitle] = useState(t.title)
   const [notes, setNotes] = useState(t.notes ?? '')
   const [busy, go] = usePending()
+  const [asking, setAsking] = useState(false)
+  // Deleting a task others wait for asks once, inline in the foot; Esc on the question means "keep", and must not also close the panel.
+  const askFirst = waiting.length > 0 && t.state !== 'done'
+  let askText: string
+  if (waiting.length === 1) {
+    const waiter = waiting[0]!.title
+    if (blocker) askText = L(`“${waiter}” espera por esta tarefa. Se apagar, ela passa a esperar “${blocker.title}”.`, `“${waiter}” waits for this task. If you delete it, that one will wait for “${blocker.title}” instead.`)
+    else askText = L(`“${waiter}” espera por esta tarefa. Se apagar, ela fica liberada.`, `“${waiter}” waits for this task. If you delete it, that one is free to start.`)
+  } else {
+    if (blocker) askText = L(`${waiting.length} tarefas esperam por esta. Se apagar, elas passam a esperar “${blocker.title}”.`, `${waiting.length} tasks wait for this one. If you delete it, they will wait for “${blocker.title}” instead.`)
+    else askText = L(`${waiting.length} tarefas esperam por esta. Se apagar, elas ficam liberadas.`, `${waiting.length} tasks wait for this one. If you delete it, they are free to start.`)
+  }
+  useEffect(() => {
+    if (!asking) return
+    const key = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.stopImmediatePropagation()
+      setAsking(false)
+    }
+    addEventListener('keydown', key, true)
+    return () => removeEventListener('keydown', key, true)
+  }, [asking])
   const kind = taskKind(t)
   const clocked = onClock(t, now)
   const [pill, pillText] = clocked ? (['todo', L('No relógio', 'On the clock')] as [string, string]) : PILL[kind]()
@@ -311,6 +336,14 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
             </>
           )}
           {kind === 'todo' && <EpicFields t={t} name={name} save={save} />}
+          {/* A task already in "doing" whose blocker was reopened can't be finished: say why, and let the person drop the wait. */}
+          {kind === 'own' && blocker && (
+            <div className="ep-lock">
+              <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.8" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
+              <span>{L(`Espera “${blocker.title}” ser aceita.`, `Waits for “${blocker.title}” to be accepted.`)}</span>
+              <button className="bd-btn quiet sm" disabled={busy} onClick={() => void go(async () => void (await save({ id: t.id, title: name, blockedBy: null })), L('Não consegui liberar.', "I couldn't free it."))}>{L('Não esperar mais', 'Stop waiting')}</button>
+            </div>
+          )}
           {kind === 'todo' && a && (
             <div className="bd-rep-box">
               <span className="bd-rep-h">{L('Repetir até ficar pronto', "Repeat until it's done")}</span>
@@ -334,14 +367,24 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
         )}
       </div>
       <div className="bd-side-foot">
-        <span className="cost">{kind === 'done' && t.doneAt ? L(`Feita ${ago(t.doneAt)}`, `Done ${ago(t.doneAt)}`) : L(`Criada ${ago(t.createdAt)}`, `Created ${ago(t.createdAt)}`)}</span>
-        <button className="bd-btn quiet danger" disabled={busy} onClick={() => onRemove(t)}>{L('Apagar', 'Delete')}</button>
-        {kind === 'review' && t.reviewStage === 'agent' && onDecide && <button className="bd-btn quiet" onClick={onDecide}>{L('Decidir eu mesmo', 'Decide it myself')}</button>}
-        {kind === 'repeated' && <button className="bd-btn quiet" disabled={busy} onClick={stopRepeat}>{L('Parar de repetir', 'Stop repeating')}</button>}
-        {kind === 'repeated' && routine && <button className="bd-btn soft" onClick={talk}>{L('Abrir a conversa', 'Open the conversation')}</button>}
-        {(kind === 'own' || kind === 'repeated') && <button className="bd-btn ink" disabled={busy} onClick={finish}>{L('Concluir', 'Mark done')}</button>}
-        {kind === 'done' && <button className="bd-btn ink" disabled={busy} onClick={reopen}>{L('Reabrir', 'Reopen')}</button>}
-        {kind === 'todo' && <button className="bd-btn ink" disabled={busy} onClick={() => void go(async () => { const x = await words(); if (x) await onStart(x) }, L('Não consegui começar.', "I couldn't start it."))}>{L('Começar', 'Start')}</button>}
+        {asking && askFirst ? (
+          <>
+            <span className="rv-foot-note" role="alert">{askText}</span>
+            <button className="bd-btn ink" autoFocus disabled={busy} onClick={() => setAsking(false)}>{L('Manter', 'Keep')}</button>
+            <button className="bd-btn quiet danger" disabled={busy} onClick={() => onRemove(t)}>{L('Apagar mesmo assim', 'Delete anyway')}</button>
+          </>
+        ) : (
+          <>
+            <span className="cost">{kind === 'done' && t.doneAt ? L(`Feita ${ago(t.doneAt)}`, `Done ${ago(t.doneAt)}`) : L(`Criada ${ago(t.createdAt)}`, `Created ${ago(t.createdAt)}`)}</span>
+            <button className="bd-btn quiet danger" disabled={busy} onClick={() => (askFirst ? setAsking(true) : onRemove(t))}>{L('Apagar', 'Delete')}</button>
+            {kind === 'review' && t.reviewStage === 'agent' && onDecide && <button className="bd-btn quiet" onClick={onDecide}>{L('Decidir eu mesmo', 'Decide it myself')}</button>}
+            {kind === 'repeated' && <button className="bd-btn quiet" disabled={busy} onClick={stopRepeat}>{L('Parar de repetir', 'Stop repeating')}</button>}
+            {kind === 'repeated' && routine && <button className="bd-btn soft" onClick={talk}>{L('Abrir a conversa', 'Open the conversation')}</button>}
+            {(kind === 'own' || kind === 'repeated') && <button className="bd-btn ink" disabled={busy} onClick={finish}>{L('Concluir', 'Mark done')}</button>}
+            {kind === 'done' && <button className="bd-btn ink" disabled={busy} onClick={reopen}>{L('Reabrir', 'Reopen')}</button>}
+            {kind === 'todo' && <button className="bd-btn ink" disabled={busy} onClick={() => void go(async () => { const x = await words(); if (x) await onStart(x) }, L('Não consegui começar.', "I couldn't start it."))}>{L('Começar', 'Start')}</button>}
+          </>
+        )}
       </div>
     </aside>
   )

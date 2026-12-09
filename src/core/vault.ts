@@ -20,6 +20,9 @@ import type { Secrets } from './secrets'
 
 const secretKey = (id: string): string => `vault:${id}`
 const loginSecret = (id: string): string => `vault-login:${id}`
+// A login an agent asked to save (salvar_login), kept encrypted until a person decides: vault-pending:<approval id>.
+const PENDING = 'vault-pending:'
+const pendingSecret = (id: string): string => `${PENDING}${id}`
 // Where an agent's browser kept its logins before the Cofre: browser-login:<agent>:<origin>.
 const OLD_LOGIN = 'browser-login:'
 type Stored = { username: string; password: string }
@@ -88,6 +91,8 @@ export type Asker = { id: string; admin: boolean; team: boolean }
 export class Vault {
   // Values already opened (an op:// reference as last read), so masking doesn't ask the keychain each time.
   private values = new Map<string, string>()
+  // Login passwords this run has seen (saved or typed), by login id, so they're masked like a key's value.
+  private passwords = new Map<string, ShownKey>()
   constructor(private deps: VaultDeps) {}
 
   private now(): number {
@@ -232,7 +237,18 @@ export class Vault {
   }
 
   private opened(which: (k: VaultKey) => boolean): ShownKey[] {
-    return this.deps.db.vaultKeys().flatMap((k) => (which(k) && this.values.has(k.id) ? [{ name: k.name, value: this.values.get(k.id)! }] : []))
+    const keys = this.deps.db.vaultKeys().flatMap((k) => (which(k) && this.values.has(k.id) ? [{ name: k.name, value: this.values.get(k.id)! }] : []))
+    return [...keys, ...this.passwords.values()]
+  }
+
+  // A login's password becomes known to the masking, as [cofre:login:<host>]; a 1Password reference isn't a password.
+  private seen(id: string, origin: string, password: string): void {
+    if (isOpRef(password)) return
+    let host = origin
+    try {
+      host = new URL(origin).host
+    } catch {}
+    this.passwords.set(id, { name: `login:${host}`, value: password })
   }
 
   private maskWith(text: string, which: (k: VaultKey) => boolean): string {
@@ -273,7 +289,7 @@ export class Vault {
     }
   }
 
-  async saveLogin(who: Asker, input: VaultLoginInput): Promise<VaultLogin> {
+  async saveLogin(who: Asker, input: VaultLoginInput, byAgent?: string): Promise<VaultLogin> {
     const { db } = this.deps
     const origin = loginOrigin(input.site)
     if (!origin) throw new Error(L('Endereço inválido. Use o do site, como conta.exemplo.com.br (só https).', 'Invalid address. Use the site’s, like account.example.com (https only).'))
@@ -290,6 +306,7 @@ export class Vault {
     } else if (!before) throw new Error(L('Falta o usuário ou a senha.', 'The username or the password is missing.'))
     const live = new Set(db.agents().filter((a) => !a.archived && a.kind !== 'tuca').map((a) => a.id))
     const at = this.now()
+    const by = before ? before.byAgent : byAgent
     const login: VaultLogin = {
       id: before?.id ?? randomUUID(),
       origin,
@@ -298,11 +315,15 @@ export class Vault {
       agents: [...new Set(input.agents)].filter((a) => live.has(a) || before?.agents.includes(a)),
       ...(input.note?.trim() ? { note: input.note.trim().slice(0, 300) } : {}),
       createdBy: before?.createdBy ?? who.id,
+      ...(by ? { byAgent: by } : {}),
       createdAt: before?.createdAt ?? at,
       updatedAt: at,
       ...(before?.usedAt ? { usedAt: before.usedAt } : {})
     }
-    if (stored) await this.deps.secrets.set(loginSecret(login.id), JSON.stringify(stored))
+    if (stored) {
+      await this.deps.secrets.set(loginSecret(login.id), JSON.stringify(stored))
+      this.seen(login.id, origin, stored.password)
+    }
     db.saveVaultLogin(login)
     this.takeOff(login, login.agents)
     return login
@@ -314,6 +335,7 @@ export class Vault {
     if (!this.mayChange(who, l)) throw new Error(L('Só um admin apaga os logins do time.', 'Only an admin deletes the team’s logins.'))
     this.deps.db.removeVaultLogin(id)
     await this.deps.secrets.set(loginSecret(id), undefined)
+    this.passwords.delete(id)
     return l
   }
 
@@ -352,6 +374,7 @@ export class Vault {
     const v = l && (await this.stored(l))
     if (!l || !v) return undefined
     const login = { username: await resolveOp(v.username, this.deps.readOp), password: await resolveOp(v.password, this.deps.readOp) }
+    this.seen(l.id, l.origin, login.password)
     this.deps.db.recordVaultUse({ ...use, id: randomUUID(), keyId: l.id, name: l.origin, agentId, via: 'login', at: this.now() })
     return login
   }
@@ -392,6 +415,31 @@ export class Vault {
       if (s && s.username === v.username && s.password === v.password) return l
     }
     return undefined
+  }
+
+  // ---------- salvar_login: a password waiting for a person's decision ----------
+
+  async holdLogin(id: string, v: Stored): Promise<void> {
+    await this.deps.secrets.set(pendingSecret(id), JSON.stringify(v))
+    this.seen(`pending:${id}`, 'held', v.password)
+  }
+
+  // Reads and deletes: whatever the decision, nothing stays behind.
+  async takeHeld(id: string): Promise<Stored | undefined> {
+    const raw = await this.deps.secrets.get(pendingSecret(id)).catch(() => undefined)
+    await this.deps.secrets.set(pendingSecret(id), undefined).catch(() => {})
+    this.passwords.delete(`pending:${id}`)
+    // Never throws (it runs where approvals are decided and expired): a value that can't be read is as good as gone.
+    try {
+      return raw === undefined ? undefined : (JSON.parse(raw) as Stored)
+    } catch {
+      return undefined
+    }
+  }
+
+  // At startup: a held password whose approval is no longer pending (the app closed mid-decision) is dropped.
+  async dropHeldLogins(isPending: (id: string) => boolean): Promise<void> {
+    for (const key of this.deps.db.secretKeys(PENDING)) if (!isPending(key.slice(PENDING.length))) await this.deps.secrets.set(key, undefined)
   }
 
   // ---------- pedir_chave's card ----------

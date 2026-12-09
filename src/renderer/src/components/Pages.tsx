@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom'
 import { InHub } from './hub-context'
 import { DocInboxSections } from './docs/DocInbox'
 import { AgentVaultKeys, AgentVaultLogins } from './Vault'
-import { COFRE } from '../../../shared/vault'
+import { COFRE, COFRE_LOGIN } from '../../../shared/vault'
 import {
   agentById,
   harnessNoticeSeen,
@@ -2037,6 +2037,7 @@ function NothingWaiting({ why }: { why: string }): ReactNode {
 export function approvalWhat(a: Approval): string {
   const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1)
   if (a.connectorId === COFRE) return typeof a.args['nome'] === 'string' ? L(`Chave ${a.args['nome']}`, `Key ${a.args['nome']}`) : L('Login de site', 'Site login')
+  if (a.connectorId === COFRE_LOGIN) return L('Salvar login no Cofre', 'Save a login to the Vault')
   if (a.tool === ACCESS_REQUEST) return L('Pedir acesso', 'Ask for access')
   if (a.tool === LIGAR_CONTA) return L(`Conectar a conta do ${a.connectorName}`, `Connect the ${a.connectorName} account`)
   if (a.connectorId === COMPUTADOR) return shellActions(String(a.args['command'] ?? '')).map(kindLabel).join(', ') || L('Rodar um comando', 'Run a command')

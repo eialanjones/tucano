@@ -786,9 +786,16 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       }} />}
       {deliveryTask && <DeliveryPanel key={deliveryTask.id} t={deliveryTask} allTasks={allTasks} epic={deliveryTask.epicId ? epicsById.get(deliveryTask.epicId) : undefined} agents={agents} onClose={closeDelivery} />}
       {epic && epicGoal && editEpic && <EpicPanel epic={epic} goal={epicGoal} team={team} onClose={() => setEditEpic(false)} onSaved={() => setEditEpic(false)} onRemoved={() => (setEditEpic(false), navigate({ kind: 'board', tab: 'epics' }))} />}
-      {openTask && !deliveryTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} routine={openTask.routineId ? routineById.get(openTask.routineId) : undefined} run={openTask.routineId ? runs.get(openTask.routineId) : undefined} now={now} onClose={() => setOpen(null)} onDecide={() => openDelivery(openTask.id)} save={save} onStart={(t) => start(t)} onRemove={async (t) => {
+      {openTask && !deliveryTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} routine={openTask.routineId ? routineById.get(openTask.routineId) : undefined} run={openTask.routineId ? runs.get(openTask.routineId) : undefined} now={now} onClose={() => setOpen(null)} onDecide={() => openDelivery(openTask.id)} save={save} onStart={(t) => start(t)} waiting={allTasks.filter((x) => x.blockedBy === openTask.id && x.state !== 'done')} blocker={blockerOf(openTask, allTasks)} onRemove={async (t) => {
+        const freed = t.state === 'done' ? [] : allTasks.filter((x) => x.blockedBy === t.id && x.state !== 'done')
+        const above = blockerOf(t, allTasks)
         setOpen(null)
-        await call('removeTask', { id: t.id }).catch(() => toast(L('Não consegui apagar a tarefa.', "Couldn't delete the task.")))
+        const ok = await call('removeTask', { id: t.id }).then(() => true, () => (toast(L('Não consegui apagar a tarefa.', "Couldn't delete the task.")), false))
+        if (!ok || !freed.length) return
+        const one = freed[0]!.title
+        toast(freed.length === 1
+          ? (above ? L(`Tarefa apagada. “${one}” agora espera “${above.title}”.`, `Task deleted. “${one}” now waits for “${above.title}”.`) : L(`Tarefa apagada. “${one}” ficou liberada.`, `Task deleted. “${one}” is free to start.`))
+          : (above ? L(`Tarefa apagada. ${freed.length} tarefas agora esperam “${above.title}”.`, `Task deleted. ${freed.length} tasks now wait for “${above.title}”.`) : L(`Tarefa apagada. ${freed.length} tarefas ficaram liberadas.`, `Task deleted. ${freed.length} tasks are free to start.`)))
       }} />}
 
       {pop && (

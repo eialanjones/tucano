@@ -180,12 +180,15 @@ function EmptyLogins({ onNew }: { onNew: () => void }): ReactNode {
 
 function LoginRow({ l, canChange, onEdit, onRemove }: { l: VaultLogin; canChange: boolean; onEdit: () => void; onRemove: () => void }): ReactNode {
   const agents = useStore((s) => l.agents.map((id) => agentById(s, id)).filter((a): a is Agent => !!a && !a.archived))
+  // An agent that saved this login itself (salvar_login): said in the row, even if it is gone by now.
+  const savedBy = useStore((s) => (l.byAgent ? (agentById(s, l.byAgent)?.name ?? '') : undefined))
   return (
     <div className="table__row vault-key">
       <Icon name="lock" size={14} />
       <span className="grow vault-key__main">
         <span className="vault-key__name">{host(l.origin)}</span>
         <span className="muted small vault-key__hint">{l.username}</span>
+        {savedBy !== undefined && <span className="muted small vault-key__note">{savedBy ? L(`salvo por ${savedBy}`, `saved by ${savedBy}`) : L('salvo por um agente', 'saved by an agent')}</span>}
         {l.note && <span className="muted small vault-key__note">{l.note}</span>}
       </span>
       <span className="vault-key__agents" title={agents.map((a) => a.name).join(', ')}>

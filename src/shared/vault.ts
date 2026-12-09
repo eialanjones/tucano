@@ -57,6 +57,7 @@ export interface VaultLogin {
   agents: string[]
   note?: string
   createdBy?: string
+  byAgent?: string // the agent that saved it (salvar_login)
   createdAt: number
   updatedAt: number
   usedAt?: number
@@ -76,6 +77,9 @@ export interface VaultLoginInput {
 // Cofre's, answered by pasting it in the chat's card or by giving one already saved.
 export const COFRE = 'cofre'
 export const PEDIR_CHAVE = 'pedir_chave'
+// An agent saving a new site login it was given (salvar_login): its approval has an id of its own, apart from COFRE (a card where someone pastes a value).
+export const SALVAR_LOGIN = 'salvar_login'
+export const COFRE_LOGIN = 'cofre_login'
 
 // The answer to that card: a key's value or a login pasted, or one already in the Cofre given.
 export interface KeyRequestAnswer {
