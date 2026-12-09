@@ -66,6 +66,7 @@ import type { Job } from './jobs'
 import { inboxRows, inboxSummary, keepReply, markAllRepliesRead, markReplyRead, readConversationReplies, unreadRepliesIn, type InboxRow } from './db-inbox'
 import * as att from './db-attention'
 import type { AttentionPrefs, Channel, DeviceAttention, Level, NoticeRow, NoticeType } from '../shared/attention'
+import { askOf, closeAsk, keepAsk, openAsks, openAskIn, type AskRow } from './db-asks'
 import type { Delivery, Epic, EpicNote, Goal, GoalState, Measure, Guard, Reading } from '../shared/goals'
 import { isHarnessLevel, type HarnessKey, type HarnessLevel } from '../shared/harness-keys'
 import { AppStore } from './app-channel/store'
@@ -818,6 +819,20 @@ export const MIGRATIONS = [
     at INTEGER NOT NULL,
     PRIMARY KEY (routine_id, delivery)
   );
+  `,
+  // What a person asked from the watch (db-asks.ts): so the watch shows it working and the DONE push says which ask it answers.
+  `
+  CREATE TABLE IF NOT EXISTS watch_asks (
+    message_id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    agent_id TEXT,
+    text TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    reply_id TEXT,
+    closed_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS watch_asks_by_person ON watch_asks (person_id, at);
   `,
   // The attention system's notice log (src/core/db-attention.ts, attention.ts): every notice, who it was for,
   // what was decided and why. The person's settings are people.attention and person_keys.attention (COLUMNS).
@@ -1855,6 +1870,22 @@ export class Db {
   inboxRows(personId: string, o: { before?: number; agentId?: string; unread: boolean; limit: number }): InboxRow[] {
     return inboxRows(this.db, personId, { ...o, now: Date.now() })
   }
+  // ---------- what a person asked from the watch (db-asks.ts) ----------
+  keepAsk(a: { messageId: string; personId: string; conversationId: string; agentId: string | null; text: string }): void {
+    keepAsk(this.db, a, Date.now())
+  }
+  askOf(messageId: string): AskRow | undefined {
+    return askOf(this.db, messageId)
+  }
+  openAsks(personId: string, now = Date.now()): AskRow[] {
+    return openAsks(this.db, personId, now)
+  }
+  closeAsk(messageId: string, replyId: string | null): void {
+    closeAsk(this.db, messageId, replyId, Date.now())
+  }
+  openAskIn(personId: string, conversationId: string): AskRow | undefined {
+    return openAskIn(this.db, personId, conversationId, Date.now())
+  }
   inboxSummary(personId: string): { unread: number; latestId: string | null } {
     return inboxSummary(this.db, personId)
   }
@@ -1893,6 +1924,15 @@ export class Db {
     return !!this.db.prepare('SELECT 1 FROM delegations WHERE root_id = ? AND conversation_id = ? LIMIT 1').get(message.threadId ?? message.id, message.conversationId)
   }
 
+  private automaticInDm(message: Message, phase: string): boolean {
+    const origin = message.run?.origin
+    if (message.author.kind !== 'routine' && origin !== 'board' && origin !== 'routine') return false
+    if (phase !== 'message' && phase !== 'working' && phase !== 'done') return false
+    if (message.run?.raised) return false
+    const c = this.db.prepare('SELECT kind FROM conversations WHERE id = ?').get(message.conversationId) as { kind?: string } | undefined
+    return c?.kind === 'dm'
+  }
+
   // True when this made someone's unread count go up: a new reply, or a running one that finished.
   // A running reply counts once. If it was read while running, its completion is new content, but
   // repeated terminal events and deltas must not count again. The rule is applied for each person
@@ -1913,6 +1953,9 @@ export class Db {
     // between the two, so nobody's count goes up: a question there is for whoever asked, who brings it to
     // the person where they talk. An approval is a person's to give, so that one still counts.
     if (phase !== 'waiting_approval' && this.inRequest(message)) return false
+    // Work the board or a routine set off, in a DM: nobody asked for it by hand, so its reply is not counted as
+    // unread. What needs the person still counts: a question, an approval, a failure, a raised hand (acionar_pessoa).
+    if (this.automaticInDm(message, phase)) return false
     return this.tx(() => {
       const r = this.db.prepare('INSERT OR IGNORE INTO message_notifications (message_id, phase) VALUES (?, ?)').run(message.id, phase)
       if (Number(r.changes) === 0) return false
@@ -3344,6 +3387,7 @@ export class Db {
       this.db.prepare('DELETE FROM read_state WHERE person_id = ?').run(personId)
       this.db.prepare('DELETE FROM unread WHERE person_id = ?').run(personId)
       this.db.prepare('DELETE FROM reply_inbox WHERE person_id = ?').run(personId)
+      this.db.prepare('DELETE FROM watch_asks WHERE person_id = ?').run(personId)
       this.db.prepare('DELETE FROM routine_watchers WHERE person_id = ?').run(personId)
       this.db.prepare('DELETE FROM invites WHERE restore = ? AND used_at IS NULL').run(personId)
       this.db.prepare("UPDATE people SET purged_at = ?, prefs = '{}', about = '', delegate_to = NULL, delegate_until = NULL WHERE id = ? AND removed_at IS NOT NULL").run(now, personId)

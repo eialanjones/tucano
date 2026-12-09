@@ -1,6 +1,7 @@
 // What attention.ts hands to the outside world: its dependencies, and the delivery to the phone, the watch and
 // Telegram of one decided notice (the desktop is the host's, through toMain, and is sent by attention.ts).
 import { NEEDS_YOU_TYPES, reasonWords, typeLabel, type Channel, type DeviceAttention, type Level, type NoticeRow, type NoticeType, type Reason } from '../shared/attention'
+import type { NotifyMeta } from '../shared/watch'
 import { L } from '../shared/lang'
 import type { Approval, Message } from '../shared/types'
 import type { Apns } from './apns'
@@ -36,6 +37,8 @@ export interface AttentionDeps {
   apns: Apns
   telegram: () => Telegram | undefined
   needsPerson?: (text: string) => Promise<boolean | undefined>
+  // A finished reply (or a stop) that answers something asked from the watch: closes that ask and names it in the meta.
+  watchAsk?: (meta: NotifyMeta, conversationId: string | undefined, to: string[]) => NotifyMeta
   legacySounds: (personId: string) => boolean // the old "sounds" setting: seeds a person's first prefs
   available: () => Record<Channel, boolean> // what is connected: { desktop, phone: push.on, watch: apns.on, telegram: !!telegram }
   agentsFor: (personId: string) => string[] // the agent ids that person may see

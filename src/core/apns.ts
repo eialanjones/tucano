@@ -79,7 +79,8 @@ const RELEVANCE: Record<'time-sensitive' | 'call' | 'quiet', number> = { 'time-s
 export function payloadOf(note: ApnsNote, category: ApnsCategory): string {
   const body = note.body.length > BODY_MAX ? `${note.body.slice(0, BODY_MAX - 1)}…` : note.body
   const level: Level = note.level ?? note.meta.level ?? 'call'
-  const interruption = note.interruption ?? (level === 'call' ? 'active' : 'passive')
+  // An answer to something asked from the watch is what the person is waiting for: when it calls, it breaks through.
+  const interruption = note.interruption ?? (level === 'call' ? (note.meta.askId ? 'time-sensitive' : 'active') : 'passive')
   const agentId = note.agentId ?? note.meta.agentId
   const thread = agentId ? `agent:${agentId}` : note.conversationId
   return JSON.stringify({

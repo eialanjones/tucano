@@ -106,6 +106,14 @@ export class Attention {
         console.error('[inbox]', e instanceof Error ? e.message : 'failed')
       }
     }
+    // An answer to a watch ask is tied to it here, once, whatever its level: the watch stops showing it as working.
+    if (this.deps.watchAsk && (n.type === 'done_mine' || n.type === 'done_auto' || n.type === 'failed') && (n.replyId || n.meta?.replyId || n.meta?.askId)) {
+      try {
+        n = { ...n, meta: this.deps.watchAsk({ ...(n.meta ?? {}), ...(n.replyId ? { replyId: n.replyId } : {}) }, n.conversationId, who) }
+      } catch (e) {
+        console.error('[watch-ask]', e instanceof Error ? e.message : 'failed')
+      }
+    }
     const text = n.fullText ?? n.body
     const askJev =
       (n.type === 'done_auto' || n.type === 'routine_result') && !!this.deps.needsPerson && !!text && who.some((id) => this.decideFor(n, id, undefined, extra).d.level !== 'call')

@@ -297,8 +297,9 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
       if (path === 'speech/brief') {
         const id = q.get('reply') ?? ''
         const own = q.get('own')
+        const ask = q.get('ask') === '1' // the brief starts with an echo of the ask it answers
         if (!REPLY_ID_RE.test(id) || (own !== '1' && own !== '0')) return void json(res, 400, { error: 'bad request' })
-        return run(speech(res, who, device, 'watchSpeechBrief', { replyId: id, own: own === '1' }, `brief:${id}`))
+        return run(speech(res, who, device, 'watchSpeechBrief', { replyId: id, own: own === '1', ...(ask ? { ask } : {}) }, `${ask ? 'brief-ask' : 'brief'}:${id}`))
       }
       const agentId = q.get('agentId') ?? ''
       if (!/^[\w-]{1,100}$/.test(agentId)) return void json(res, 400, { error: 'bad request' })
@@ -363,9 +364,9 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
           const locale = b['locale']
           const zoneOk = tz === undefined || (typeof tz === 'string' && /^[A-Za-z0-9_+\-/]{1,64}$/.test(tz))
           const localeOk = locale === undefined || (typeof locale === 'string' && /^[A-Za-z0-9_-]{1,35}$/.test(locale))
-          const ok = path === 'say' ? typeof b['text'] === 'string' && (b['agentId'] === undefined || b['agentId'] === null || typeof b['agentId'] === 'string') : typeof b['token'] === 'string' && (b['env'] === 'production' || b['env'] === 'sandbox') && zoneOk && localeOk
+          const ok = path === 'say' ? typeof b['text'] === 'string' && (b['agentId'] === undefined || b['agentId'] === null || typeof b['agentId'] === 'string') && (b['replyTo'] === undefined || b['replyTo'] === null || (typeof b['replyTo'] === 'string' && /^[\w-]{1,100}$/.test(b['replyTo']))) : typeof b['token'] === 'string' && (b['env'] === 'production' || b['env'] === 'sandbox') && zoneOk && localeOk
           if (!ok) return void json(res, 400, { error: 'bad request' })
-          const params = path === 'say' ? { text: b['text'], ...(typeof b['agentId'] === 'string' ? { agentId: b['agentId'] } : {}) } : { token: b['token'], env: b['env'], ...(typeof tz === 'string' ? { tz } : {}), ...(typeof locale === 'string' ? { locale } : {}) }
+          const params = path === 'say' ? { text: b['text'], ...(typeof b['agentId'] === 'string' ? { agentId: b['agentId'] } : {}), ...(typeof b['replyTo'] === 'string' ? { replyTo: b['replyTo'] } : {}) } : { token: b['token'], env: b['env'], ...(typeof tz === 'string' ? { tz } : {}), ...(typeof locale === 'string' ? { locale } : {}) }
           const a = await call<unknown>(who, device, path === 'say' ? 'watchSay' : 'watchPush', params)
           if (a.ok) json(res, 200, a.result)
           else failed(res, a)

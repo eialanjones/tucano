@@ -12,6 +12,7 @@ import { agentsFor } from './access-policy'
 import type { Db } from './db'
 import { NODE_BASH } from './node-server'
 import type { People } from './people'
+import { asksOf } from './watch-asks'
 import { briefText, repliesSummary } from './watch-inbox'
 import { leadOf, readMinutes, replyBlocks, spokenParts } from './watch-reply'
 import { pendingSkills } from './watch-skill'
@@ -84,7 +85,7 @@ export function watchState(db: Db, people: People, person: Person, hasVoice: (ag
   pending.push(...pendingSkills(db, person))
   const rank = (p: WatchPending): number => (p.type === 'approval' && p.kind === 'risk' ? 0 : 1)
   pending.sort((x, y) => rank(x) - rank(y) || y.at - x.at)
-  return { me: { name: person.name, voice }, agents, pending, replies: repliesSummary(db, people, person), ...(needs ? { needs: needs.map((n) => watchNeed(db, people, person, n)) } : {}) }
+  return { me: { name: person.name, voice }, agents, pending, replies: repliesSummary(db, people, person), asks: asksOf(db, person, Date.now()), ...(needs ? { needs: needs.map((n) => watchNeed(db, people, person, n)) } : {}) }
 }
 
 // A need as the watch lists it: where it is, by the name the person knows it by, only when they can see it there.

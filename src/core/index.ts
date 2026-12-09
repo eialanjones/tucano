@@ -55,6 +55,7 @@ import * as attentionRpc from './attention-rpc'
 import type { Level, NoticeType } from '../shared/attention'
 import { digestReply, digestSpeech, watchGate, watchQuestionGate, watchState } from './watch'
 import { readableMessage, spokenParts, replyBlocks, watchReply } from './watch-reply'
+import { briefFor, warmFor, withAsk } from './watch-asks'
 import { briefText, inboxPage } from './watch-inbox'
 import { watchSkillBody, watchSkillDecide, watchSkillUndo } from './watch-skill'
 import { watchUsage } from './watch-usage'
@@ -834,6 +835,13 @@ const attention = new Attention({
   apns,
   telegram: () => telegram,
   needsPerson: needsPersonJudge(jevDeps),
+  watchAsk: (meta, conversationId, to) => {
+    const note = withAsk(db, meta, conversationId, to)
+    // The server starts making the spoken brief the watch asks for next.
+    const warm = serverMode && note.askId && note.replyId ? warmFor(db, people, note.askId, note.replyId, (id) => calls?.voice(id)?.voiceId) : null
+    if (warm) toMain({ type: 'watch-warm', text: warm.text, ...(warm.voiceId ? { voiceId: warm.voiceId } : {}), tag: `brief-ask:${note.replyId}` })
+    return note
+  },
   // The old "sounds" switch seeds a person's first settings (a member's own display preference).
   legacySounds: (personId) => {
     const p = db.person(personId)
@@ -954,6 +962,7 @@ type ToMain =
   | { type: 'wiki_dir'; path: string } // the wiki's folder, which the app may open
   | { type: 'restart' } // a server: start again, to restore a backup (src/server)
   | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; to?: string[]; level?: Level; noticeType?: NoticeType; noticeId?: string } // to: the people it's for (a server delivers it only to them); unset: everyone. level: only 'call' reaches the desktop (attention.ts)
+  | { type: 'watch-warm'; text: string; voiceId?: string; tag: string } // a server: start making this clip of speech, the watch asks for it next
   | { type: 'auth-result'; id: string; person?: Person; removed?: true } // removed: a key of someone removed since
   | { type: 'join-result'; id: string; data: { key?: string; person?: Person; error?: string } }
   | { type: 'device-key-result'; id: string; data: { key?: string; person?: Person } }
@@ -4910,13 +4919,21 @@ const api: Handlers = {
     bg(runner.answer(id, text, ctx.person), 'watchAnswer')
     return out
   },
-  watchSay: ({ text, agentId }, ctx) => {
+  watchSay: ({ text, agentId, replyTo }, ctx) => {
     if (!text.trim()) throw new UserError(L('Diga alguma coisa.', 'Say something.'))
-    const agent = agentId ? db.agent(agentId) : undefined
-    if (agentId && (!agent || agent.archived || agent.deleted)) throw new UserError(L('Esse agente não existe mais.', 'That agent no longer exists.'))
-    const conversationId = agent ? dmFor(ctx, agent.id) : ensureTuca(undefined, false, ctx.person.id).conversationId
+    // Going on from a reply: the same conversation and thread (when it is gone or not theirs to read, the usual way).
+    const from = replyTo ? readableMessage(db, people, ctx.person, replyTo) : undefined
+    // Only where they may write, as sendMessage checks it; else the usual way.
+    const writable = !!from && !people.conversationError(ctx.person, from.conversationId) && !db.conversationOwner(from.conversationId)?.archived
+    const on = writable && from?.author.kind === 'agent' ? from : undefined
+    const agent = from?.author.kind === 'agent' ? db.agent(from.author.id) : agentId ? db.agent(agentId) : undefined
+    if (!on && (agentId || from?.author.kind === 'agent') && (!agent || agent.archived || agent.deleted)) throw new UserError(L('Esse agente não existe mais.', 'That agent no longer exists.'))
+    const conversationId = on ? on.conversationId : agent ? dmFor(ctx, agent.id) : ensureTuca(undefined, false, ctx.person.id).conversationId
     const messageId = randomUUID()
-    bg(runner.send(conversationId, text, [], undefined, ctx.person.id, { id: messageId }), 'watchSay')
+    db.keepAsk({ messageId, personId: ctx.person.id, conversationId, agentId: agent?.id ?? null, text })
+    // In a DM the follow-up stays in the chat; in a channel it goes in the reply's thread, so it reads as its answer.
+    const threadId = on ? (on.threadId ?? (db.conversation(conversationId)?.kind === 'dm' ? undefined : on.id)) : undefined
+    bg(runner.send(conversationId, text, [], threadId, ctx.person.id, { id: messageId }), 'watchSay')
     return { conversationId, messageId }
   },
   // Who the router picks for a sentence the watch heard with no name in it: among the agents this person sees, the Tuca left out.
@@ -4985,13 +5002,9 @@ const api: Handlers = {
     return { ok: true as const, count }
   },
   // The agent's name and the opening of a reply, to speak (the brief), in the agent's own voice if asked for and set.
-  watchSpeechBrief: ({ replyId, own }, ctx) => {
+  watchSpeechBrief: ({ replyId, own, ask }, ctx) => {
     if (replyId.startsWith('digest:')) return digestSpeech(db, ctx.person, replyId.slice('digest:'.length))
-    const m = readableMessage(db, people, ctx.person, replyId)
-    if (!m || m.author.kind !== 'agent' || !m.text.trim()) return null
-    const text = briefText(db.agent(m.author.id)?.name ?? '', m.text)
-    const voiceId = own ? calls?.voice(m.author.id)?.voiceId : undefined
-    return { text, ...(voiceId ? { voiceId } : {}) }
+    return briefFor(db, people, ctx.person, replyId, ask === true, (id) => calls?.voice(id)?.voiceId, own)
   },
   // A line in an agent's voice, to try it in Settings: only an agent this person sees.
   watchSpeechSample: ({ agentId }, ctx) => {

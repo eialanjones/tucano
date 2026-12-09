@@ -5,6 +5,7 @@ import type { WatchRepliesSummary, WatchReplyItem, WatchReplyPage } from '../sha
 import type { Db } from './db'
 import type { InboxRow } from './db-inbox'
 import type { People } from './people'
+import { L } from '../shared/lang'
 import { leadOf, plainText, readableMessage, readMinutes, replyBlocks, sentences, spokenParts, withoutLinks } from './watch-reply'
 
 const UNREAD_MAX = 50
@@ -67,8 +68,9 @@ export function repliesSummary(db: Db, people: People, person: Person): WatchRep
   return { unread: db.inboxSummary(person.id).unread, latest }
 }
 
-// What a brief says aloud: the agent's name and the first sentences of the first paragraph, up to ~320 characters.
-export function briefText(agentName: string, text: string): string {
+// What a brief says aloud: the agent's name and the first sentences of the first paragraph, up to ~320 characters;
+// `asked` (the person's short ask) goes first: `Junior, sobre "…". ` instead of `Junior. `.
+export function briefText(agentName: string, text: string, asked?: string): string {
   const blocks = replyBlocks(text)
   const first = blocks.find((b) => b.kind === 'p') ?? blocks.find((b) => b.kind !== 'code')
   const all = first ? sentences(plainText(first.text)) : []
@@ -79,5 +81,5 @@ export function briefText(agentName: string, text: string): string {
     body = next
   }
   if (!body && all[0]) body = `${all[0].slice(0, BRIEF_MAX - 1).replace(/\s+\S*$/, '')}…` // one long sentence: cut at a word
-  return withoutLinks(`${agentName}. ${body}`.trim())
+  return withoutLinks((asked ? `${agentName}, ${L('sobre', 'about')} "${asked}". ${body}` : `${agentName}. ${body}`).trim())
 }

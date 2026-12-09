@@ -362,7 +362,7 @@ export interface Api {
   watchUsage(p: { tz: number }): WatchUsage // today's usage of the agents I see and the Claude logins' pace; tz: minutes east of UTC
   watchDecide(p: { id: string; decision: 'approved' | 'refused'; held?: boolean }): WatchDecideResult // held: a long press, which a high-risk approval needs
   watchAnswer(p: { id: string; text: string }): WatchAnswerResult
-  watchSay(p: { text: string; agentId?: string }): { conversationId: string; messageId: string } // to the agent's DM with me (the Tuca when none)
+  watchSay(p: { text: string; agentId?: string; replyTo?: string }): { conversationId: string; messageId: string } // to the agent's DM with me (the Tuca when none); replyTo: a reply's id, to go on in its conversation and thread
   watchRoute(p: { text: string }): Promise<{ agentId: string | null; via?: string }> // who the router picks among the agents I see for a sentence with no name; null: the Tuca
   watchHear(p: { audio: string }): Promise<{ text: string }> // a WAV in base64, turned into text on this machine
   watchReply(p: { id: string }): WatchReply | null // a finished reply cut for the watch; null when it can't be read
@@ -374,7 +374,7 @@ export interface Api {
   watchReplies(p: { before?: number; agentId?: string }): WatchReplyPage // the watch's reply inbox: unread first, then the last week's read ones
   watchReplyRead(p: { id: string }): { ok: true } | { error: 'gone' } // one reply read (also clears the app's unread when it was the last of its conversation)
   watchRepliesReadAll(p: { upTo?: number }): { ok: true; count: number } // the unread replies, or only those up to `upTo` (ms)
-  watchSpeechBrief(p: { replyId: string; own: boolean }): WatchSpeech | null // the agent's name and the opening of a reply, to speak
+  watchSpeechBrief(p: { replyId: string; own: boolean; ask?: boolean }): WatchSpeech | null // the agent's name and the opening of a reply, to speak
   watchPush(p: { token: string; env: 'production' | 'sandbox'; tz?: string; locale?: string }): { ok: true } // this watch's APNs token, on its device key (tz: its IANA time zone)
   // Attention (src/shared/attention.ts): when Tucano calls the person. Each person's own data only.
   attentionPrefs(): { prefs: AttentionPrefs; devices: { id: string; label?: string; override?: DeviceAttention }[]; available: Record<Channel, boolean> }
