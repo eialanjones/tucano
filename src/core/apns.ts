@@ -48,7 +48,7 @@ export function categoryOf(meta: NotifyMeta): ApnsCategory | undefined {
 export function payloadOf(note: ApnsNote, category: ApnsCategory): string {
   const body = note.body.length > BODY_MAX ? `${note.body.slice(0, BODY_MAX - 1)}…` : note.body
   return JSON.stringify({
-    aps: { alert: { title: note.title, body }, category, sound: 'default', ...(note.conversationId ? { 'thread-id': note.conversationId } : {}) },
+    aps: { alert: { title: note.title, body }, category, sound: 'default', ...(note.conversationId ? { 'thread-id': note.conversationId } : {}), ...(note.meta.askId ? { 'interruption-level': 'time-sensitive', 'relevance-score': 1 } : {}) }, // an answer the person is waiting for breaks through
     ...note.meta
   })
 }

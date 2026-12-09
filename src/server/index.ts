@@ -26,6 +26,7 @@ import { htmlPage, pairLinkPage, pairPost, type PairDoor } from './pair-http'
 import { NodeLinkHttp } from './node-link-http'
 import { WatchPairs, watchPairClaim, watchPairPublic } from './pair-watch'
 import { createWatchApi } from './watch-api'
+import { warm } from './watch-speech'
 import { HOOK_PATH, hookRequest } from './hook-http'
 import { Preview } from './preview'
 import { vault } from './vault'
@@ -103,7 +104,7 @@ class Port extends EventEmitter {
   }
 }
 
-type CoreRequest = { type: string; id?: string; op?: string; data?: string; title?: string; body?: string; conversationId?: string; page?: string; to?: string[]; person?: Person; removed?: boolean }
+type CoreRequest = { type: string; id?: string; text?: string; voiceId?: string; tag?: string; op?: string; data?: string; title?: string; body?: string; conversationId?: string; page?: string; to?: string[]; person?: Person; removed?: boolean }
 const parent = new Port((msg) => fromCore(msg as CoreRequest))
 const toCore = (data: unknown, ports: Port[] = []): boolean => parent.emit('message', { data, ports })
 
@@ -158,6 +159,12 @@ function fromCore(msg: CoreRequest): void {
   // Only to the pages of the people it's for.
   if (msg.type === 'notify') {
     streams.deliver(notifyNote(msg as unknown as Record<string, unknown>), Array.isArray(msg.to) ? msg.to : undefined, ownerId)
+    return
+  }
+  // The core made a DONE for a watch ask: start the clip the watch will ask for next.
+  if (msg.type === 'watch-warm') {
+    const key = process.env['ELEVENLABS_API_KEY']?.trim()
+    if (key && msg.text && msg.tag) warm(key, msg.text, msg.voiceId, msg.tag)
     return
   }
   if (msg.type === 'secret') {

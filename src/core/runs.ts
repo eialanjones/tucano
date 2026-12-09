@@ -4917,7 +4917,7 @@ ${note}`,
     const retrying = st === 'failed' && !!msg.run?.retryAt
     const short = !goesOn && !retrying && (st === 'failed' || st === 'limit_reached' || st === 'paused' || st === 'stopped') ? this.handedIn(msg) : undefined
     if (short) this.settle(short, st === 'stopped' ? 'cancelled' : 'failed', msg)
-    else if (!app && !opts.routine && !retrying && (st === 'failed' || st === 'limit_reached')) this.deps.notify?.(L(`${agent.name} parou`, `${agent.name} stopped`), outcome(msg), conv.id, 'done', msg.threadId, [requester.id], { agentId: agent.id })
+    else if (!app && !opts.routine && !retrying && (st === 'failed' || st === 'limit_reached')) this.deps.notify?.(L(`${agent.name} parou`, `${agent.name} stopped`), outcome(msg), conv.id, 'done', msg.threadId, [requester.id], { agentId: agent.id, ...(replyTo ? { askId: replyTo } : {}) }) // askId: the watch ask it may be (the notify dep checks)
 
     if (goesOn) void this.continue(msg.id, 'cap')
 

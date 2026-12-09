@@ -26,10 +26,26 @@ function remember(key: string, mp3: Buffer): void {
   cache.set(key, mp3)
 }
 
+const inFlight = new Map<string, Promise<Buffer | undefined>>() // the same clip asked twice while it is made shares one voice call
+
 // The mp3 of `text`, or undefined (refused, slow, unreachable): the caller answers 502.
-export async function speak(key: string, text: string, voiceId?: string, tag?: string): Promise<Buffer | undefined> {
+export function speak(key: string, text: string, voiceId?: string, tag?: string): Promise<Buffer | undefined> {
   const hit = cachedSpeech(text, voiceId, tag)
-  if (hit) return hit
+  if (hit) return Promise.resolve(hit)
+  const k = cacheKey(text, voiceId, tag)
+  const going = inFlight.get(k)
+  if (going) return going
+  const p = generate(key, text, voiceId, tag).finally(() => inFlight.delete(k))
+  inFlight.set(k, p)
+  return p
+}
+
+// Starts making a clip so it is in the cache when the watch asks; never waits, never throws.
+export function warm(key: string, text: string, voiceId: string | undefined, tag: string): void {
+  void speak(key, text, voiceId, tag).catch(() => undefined)
+}
+
+async function generate(key: string, text: string, voiceId?: string, tag?: string): Promise<Buffer | undefined> {
   try {
     const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceOf(voiceId)}?output_format=${FORMAT}`, {
       method: 'POST',

@@ -64,6 +64,7 @@ import {
 import { stricter } from '../shared/classify'
 import type { Job } from './jobs'
 import { inboxRows, inboxSummary, keepReply, markAllRepliesRead, markReplyRead, readConversationReplies, unreadRepliesIn, type InboxRow } from './db-inbox'
+import { askOf, closeAsk, keepAsk, openAsks, openAskIn, type AskRow } from './db-asks'
 import type { Delivery, Epic, EpicNote, Goal, GoalState, Measure, Guard, Reading } from '../shared/goals'
 import { isHarnessLevel, type HarnessKey, type HarnessLevel } from '../shared/harness-keys'
 import { AppStore } from './app-channel/store'
@@ -816,6 +817,20 @@ export const MIGRATIONS = [
     at INTEGER NOT NULL,
     PRIMARY KEY (routine_id, delivery)
   );
+  `,
+  // What a person asked from the watch (db-asks.ts): so the watch shows it working and the DONE push says which ask it answers.
+  `
+  CREATE TABLE IF NOT EXISTS watch_asks (
+    message_id TEXT PRIMARY KEY,
+    person_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    agent_id TEXT,
+    text TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    reply_id TEXT,
+    closed_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS watch_asks_by_person ON watch_asks (person_id, at);
   `
 ]
 
@@ -1759,6 +1774,22 @@ export class Db {
   }
   inboxRows(personId: string, o: { before?: number; agentId?: string; unread: boolean; limit: number }): InboxRow[] {
     return inboxRows(this.db, personId, { ...o, now: Date.now() })
+  }
+  // ---------- what a person asked from the watch (db-asks.ts) ----------
+  keepAsk(a: { messageId: string; personId: string; conversationId: string; agentId: string | null; text: string }): void {
+    keepAsk(this.db, a, Date.now())
+  }
+  askOf(messageId: string): AskRow | undefined {
+    return askOf(this.db, messageId)
+  }
+  openAsks(personId: string, now = Date.now()): AskRow[] {
+    return openAsks(this.db, personId, now)
+  }
+  closeAsk(messageId: string, replyId: string | null): void {
+    closeAsk(this.db, messageId, replyId, Date.now())
+  }
+  openAskIn(personId: string, conversationId: string): AskRow | undefined {
+    return openAskIn(this.db, personId, conversationId, Date.now())
   }
   inboxSummary(personId: string): { unread: number; latestId: string | null } {
     return inboxSummary(this.db, personId)
@@ -3247,6 +3278,7 @@ export class Db {
       this.db.prepare('DELETE FROM read_state WHERE person_id = ?').run(personId)
       this.db.prepare('DELETE FROM unread WHERE person_id = ?').run(personId)
       this.db.prepare('DELETE FROM reply_inbox WHERE person_id = ?').run(personId)
+      this.db.prepare('DELETE FROM watch_asks WHERE person_id = ?').run(personId)
       this.db.prepare('DELETE FROM routine_watchers WHERE person_id = ?').run(personId)
       this.db.prepare('DELETE FROM invites WHERE restore = ? AND used_at IS NULL').run(personId)
       this.db.prepare("UPDATE people SET purged_at = ?, prefs = '{}', about = '', delegate_to = NULL, delegate_until = NULL WHERE id = ? AND removed_at IS NOT NULL").run(now, personId)

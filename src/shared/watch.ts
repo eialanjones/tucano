@@ -24,11 +24,15 @@ export interface WatchReplyItem { id: string; agentId: string | null; at: number
 export interface WatchReplyPage { items: WatchReplyItem[]; more: boolean } // more: older read ones remain
 export interface WatchRepliesSummary { unread: number; latest: WatchReplyItem | null } // latest = the newest unread
 
+// What this person asked from the watch (POST /say): `id` is the message id /say returned, `text` the ask cut to 80 chars at a word with "…".
+export interface WatchAsk { id: string; agentId: string | null; text: string; at: number; state: 'working' | 'done' | 'stopped'; replyId?: string }
+
 export interface WatchState {
   me: { name: string; voice: boolean } // voice: the server can read aloud (it has an ElevenLabs key)
   agents: WatchAgent[]
   pending: WatchPending[] // newest first, risk on top
   replies: WatchRepliesSummary
+  asks: WatchAsk[] // last 24 h, newest first, max 5: working, or done with the reply still unread, or stopped in the last 10 min
 }
 
 // What the core says to a decision or an answer: the server maps it to a status.
@@ -43,6 +47,8 @@ export interface NotifyMeta {
   agentId?: string
   skillId?: string
   replyId?: string // a finished reply (DONE); never messageId, which means a question
+  askId?: string // the watch ask this DONE (or stop) answers: the message id /say returned
+  asked?: string // that ask, cut to 80 chars
 }
 
 // A reply (or a skill's body) cut into pieces the watch draws; `text` keeps inline Markdown.

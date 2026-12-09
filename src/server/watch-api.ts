@@ -277,8 +277,9 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
       if (path === 'speech/brief') {
         const id = q.get('reply') ?? ''
         const own = q.get('own')
+        const ask = q.get('ask') === '1' // the brief starts with an echo of the ask it answers
         if (!/^[\w-]{1,100}$/.test(id) || (own !== '1' && own !== '0')) return void json(res, 400, { error: 'bad request' })
-        return run(speech(res, who, device, 'watchSpeechBrief', { replyId: id, own: own === '1' }, `brief:${id}`))
+        return run(speech(res, who, device, 'watchSpeechBrief', { replyId: id, own: own === '1', ...(ask ? { ask } : {}) }, `${ask ? 'brief-ask' : 'brief'}:${id}`))
       }
       const agentId = q.get('agentId') ?? ''
       if (!/^[\w-]{1,100}$/.test(agentId)) return void json(res, 400, { error: 'bad request' })
@@ -338,9 +339,9 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
         (async () => {
           const b = await readJson(req)
           if (!b) return void json(res, 400, { error: 'bad request' })
-          const ok = path === 'say' ? typeof b['text'] === 'string' && (b['agentId'] === undefined || b['agentId'] === null || typeof b['agentId'] === 'string') : typeof b['token'] === 'string' && (b['env'] === 'production' || b['env'] === 'sandbox')
+          const ok = path === 'say' ? typeof b['text'] === 'string' && (b['agentId'] === undefined || b['agentId'] === null || typeof b['agentId'] === 'string') && (b['replyTo'] === undefined || b['replyTo'] === null || (typeof b['replyTo'] === 'string' && /^[\w-]{1,100}$/.test(b['replyTo']))) : typeof b['token'] === 'string' && (b['env'] === 'production' || b['env'] === 'sandbox')
           if (!ok) return void json(res, 400, { error: 'bad request' })
-          const params = path === 'say' ? { text: b['text'], ...(typeof b['agentId'] === 'string' ? { agentId: b['agentId'] } : {}) } : { token: b['token'], env: b['env'] }
+          const params = path === 'say' ? { text: b['text'], ...(typeof b['agentId'] === 'string' ? { agentId: b['agentId'] } : {}), ...(typeof b['replyTo'] === 'string' ? { replyTo: b['replyTo'] } : {}) } : { token: b['token'], env: b['env'] }
           const a = await call<unknown>(who, device, path === 'say' ? 'watchSay' : 'watchPush', params)
           if (a.ok) json(res, 200, a.result)
           else failed(res, a)
