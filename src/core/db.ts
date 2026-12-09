@@ -1825,6 +1825,15 @@ export class Db {
     return !!this.db.prepare('SELECT 1 FROM delegations WHERE root_id = ? AND conversation_id = ? LIMIT 1').get(message.threadId ?? message.id, message.conversationId)
   }
 
+  private automaticInDm(message: Message, phase: string): boolean {
+    const origin = message.run?.origin
+    if (message.author.kind !== 'routine' && origin !== 'board' && origin !== 'routine') return false
+    if (phase !== 'message' && phase !== 'working' && phase !== 'done') return false
+    if (message.run?.raised) return false
+    const c = this.db.prepare('SELECT kind FROM conversations WHERE id = ?').get(message.conversationId) as { kind?: string } | undefined
+    return c?.kind === 'dm'
+  }
+
   // True when this made someone's unread count go up: a new reply, or a running one that finished.
   // A running reply counts once. If it was read while running, its completion is new content, but
   // repeated terminal events and deltas must not count again. The rule is applied for each person
@@ -1843,6 +1852,9 @@ export class Db {
     // between the two, so nobody's count goes up: a question there is for whoever asked, who brings it to
     // the person where they talk. An approval is a person's to give, so that one still counts.
     if (phase !== 'waiting_approval' && this.inRequest(message)) return false
+    // Work the board or a routine set off, in a DM: nobody asked for it by hand, so its reply is not counted as
+    // unread. What needs the person still counts: a question, an approval, a failure, a raised hand (acionar_pessoa).
+    if (this.automaticInDm(message, phase)) return false
     return this.tx(() => {
       const r = this.db.prepare('INSERT OR IGNORE INTO message_notifications (message_id, phase) VALUES (?, ?)').run(message.id, phase)
       if (Number(r.changes) === 0) return false
