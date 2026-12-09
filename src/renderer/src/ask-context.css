@@ -218,6 +218,10 @@
 .ctx-preview .ctx {
   margin-bottom: 10px;
 }
+/* On the question card the preview follows the options: give it room so the chips don't touch it. */
+.ask > .ctx-preview {
+  margin-top: 14px;
+}
 .ctx-preview__q {
   margin: 0;
   font-weight: 620;
