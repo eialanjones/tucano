@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { L, locale } from '../shared/lang'
 import { monthlyCeiling } from '../shared/limits'
-import { friendly, toolLabel } from '../shared/errors'
+import { friendly, toolLabel, UserError } from '../shared/errors'
 import { NODE_APPROVED, NODE_BASH } from './node-server'
 import type { NotifyMeta } from './apns'
 import { approvalKind } from './watch'
@@ -11,7 +11,7 @@ import { nodeOf } from '../shared/node-link'
 import type { CoreEvent } from '../shared/rpc'
 import { ErrorCode, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { GrantLevel, LeaveAsk, TucaLeave } from '../shared/types'
-import { ACCESS_REQUEST, reservesOf, LIGAR_CONTA, PEDIR_CONTA, SEGUIR_NA_DM, CACHE_READ_WEIGHT, inChannel, isTeam, describeSchedule, workIn, ENGINES, ERRORS_STOP, usable, modelInfo, PENDING_WAIT_MINUTES, REPEAT_STOP, REPEAT_WARN, SAME_TOOL_STOP, SAME_TOOL_WARN, SLEEPS_FREE, SLEEPS_STOP, RUN_BUDGET_PCT, AUTO_CONTINUES, RUN_STALL_MINUTES, IMAGE_MIMES, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, type FileUpload, type Account, type Agent, type Approval, type Artifact, type ImageUpload, type Connector, type ConnectorTool, type Conversation, type EngineId, type Message, type Quota, type Receipt, type Person, type Question, type Routine, type Run, type RunStatus, type Settings, type Step, wikiAccess, MAX_PROPOSALS, proposalKey, proposalsOf, isAccessChange, onlyAccessChanges } from '../shared/types'
+import { ACCESS_REQUEST, reservesOf, LIGAR_CONTA, PEDIR_CONTA, SEGUIR_NA_DM, CACHE_READ_WEIGHT, inChannel, isTeam, describeSchedule, workIn, ENGINES, ERRORS_STOP, usable, modelInfo, PENDING_WAIT_MINUTES, REPEAT_STOP, REPEAT_WARN, SAME_TOOL_STOP, SAME_TOOL_WARN, SLEEPS_FREE, SLEEPS_STOP, RUN_BUDGET_PCT, AUTO_CONTINUES, RUN_STALL_MINUTES, IMAGE_MIMES, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, type FileUpload, type Account, type Agent, type Approval, type Artifact, type ImageUpload, type Connector, type ConnectorTool, type Conversation, type EngineId, type Message, type Quota, type Receipt, type Person, type Proposal, type Question, type Routine, type Run, type RunStatus, type Settings, type Step, wikiAccess, MAX_PROPOSALS, proposalKey, proposalsOf, isAccessChange, onlyAccessChanges } from '../shared/types'
 import { BUSCAR_THREADS, clock, HISTORY_LIMIT, LER_THREAD, liveContext, mentioned, NO_LIVE, snip, systemPrompt, transcript, transcriptBlocks, type GitHubAccess, type PromptOpts } from './context'
 import { BUSCAR_MEMORIAS, contextWindow, ESQUECER, LEMBRAR, searchThreads, type Memories } from './memory'
 import { WIKI_TOOL_NAMES, WIKI_TOOLS, wikiCall, type Wiki } from './wiki'
@@ -38,12 +38,13 @@ import { ANOTAR_NO_EPICO, GOAL_TOOL_NAMES, noteToEpic, recordMeasure, REGISTRAR_
 import { servedAgents } from './dispatch'
 import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, VER_QUADRO, type Busy } from './board-sight'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startWork } from './board-work'
-import { GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
+import { applyGoalProposal, GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
+import { APAGAR_DO_QUADRO, EDITAR_TAREFA, editTask, GOAL_MANAGE_TOOL_NAMES, GRAVAR_EPICO, GRAVAR_OBJETIVO, removeFromBoard } from './goal-manage'
 import { afterAccept, workingTask, reviewedTask, type DeliveryDeps } from './delivery'
 import { DELIVERY_TOOL_NAMES, deliverWork, ENTREGAR_TAREFA, REVISAR_ENTREGA, reviewWork } from './delivery-tools'
 import { LER_SKILL, PROPOR_SKILL, SKILL_TOOL_NAMES, type Skills } from './skills'
 import { availableModels, builderGuide, builderSection, draftFrom, helperSection, PROPOR_AGENTE, PROPOR_TIME, teamFrom } from './tuca'
-import { appliesNow, decidedCards, keepDecided } from './tuca-apply'
+import { appliesNow, decidedCards, keepDecided, UNDO_MS } from './tuca-apply'
 import { LER_GUIA, readGuide } from './guide'
 import { feedbackFrom, LER_AGENTE, LER_ROTINAS, pendingAgents, PROPOR_FEEDBACK, proposalFrom, PROPOSAL_TOOLS, readAgent, readRoutines, READ_TOOLS, TUCA_PROPOSAL_TOOLS, VER_ESTADO, workspaceState, type Machine, type ReadCtx } from './tuca-help'
 import { covering, FAZER_EU, forRole, freeAsk, freeLeave, kindKey, leaveChoice, leaveDecision, leaveFrom, leaveSection, leavesFor, leaveTask, leaveTools, newLeave, shouldSuggest, suggestNote, timesDone, tucaReach, withLeaves, type LeaveChoice } from './tuca-leave'
@@ -2378,6 +2379,10 @@ export class Runner {
     // where no one else reads the reply: their DM, or a conversation only they see.
     const boardOwner: Person | undefined = (suggests || plans) ? (opts.routine ? routinePerson(db, routineOf) : requester) : undefined
     const seesBoard = !!boardOwner && (conv.kind === 'dm' ? dmOwner(conv, db.ownerId()) === boardOwner.id : readers.length > 0 && readers.every((p) => p.id === boardOwner.id))
+    // Goals and epics for a team agent: it reads them (where the board is read) and proposes them on cards, or, with
+    // "Cria e organiza direto no Quadro" on (`creates`), writes them, edits a task and deletes what is empty (src/core/goal-manage.ts).
+    const managesGoals = suggests && !!board && !!boardOwner
+    const goalsAsCards = plans || (managesGoals && !creates)
     // An agent the dispatcher serves (src/core/dispatch.ts) is handed its tasks by the app: it doesn't pull them.
     const dispatched = !!settings.rhythm && !!settings.rhythmAgents?.includes(agent.id)
     const pulls = seesBoard && agent.pullsTasks === true && isTeam(agent) && !dispatched
@@ -2471,7 +2476,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, NEXT_STEPS.name, ENTREGAR_RESULTADO.name, FAZER_EU.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VER_IMAGEM.name, LER_ANEXO.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, PEDIR_CHAVE, PEDIR_CONTA, SEGUIR_NA_DM, LEMBRAR.name, BUSCAR_THREADS.name, LER_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
+    const taken = new Set<string>([ASK_USER.name, NEXT_STEPS.name, ENTREGAR_RESULTADO.name, FAZER_EU.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VER_IMAGEM.name, LER_ANEXO.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, PEDIR_CHAVE, PEDIR_CONTA, SEGUIR_NA_DM, LEMBRAR.name, BUSCAR_THREADS.name, LER_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     const policy: Policy = policyOf(agent, settings)
@@ -2721,7 +2726,9 @@ ${note}`,
       ...(canDownload ? [BAIXAR_ARQUIVO] : []),
       ...(canSeeVideos ? [verVideo({ gemini: this.deps.video!.hasKey() })] : []),
       ...(proposes ? [PROPOR_AGENTE, PROPOR_TIME, ...PROPOSAL_TOOLS()] : []),
-      ...(plans ? [VER_OBJETIVOS, ...GOAL_PROPOSAL_TOOLS()] : []),
+      ...(plans || (managesGoals && seesBoard) ? [VER_OBJETIVOS] : []),
+      ...(goalsAsCards ? GOAL_PROPOSAL_TOOLS() : []),
+      ...(managesGoals && creates ? [GRAVAR_OBJETIVO, GRAVAR_EPICO, EDITAR_TAREFA, APAGAR_DO_QUADRO] : []),
       ...(helps ? [LER_GUIA, VER_ESTADO, ...READ_TOOLS(), ...TUCA_PROPOSAL_TOOLS(), ...(leaveAsks ? [FAZER_EU] : []), ...(this.deps.feedbackOn?.() ? [PROPOR_FEEDBACK] : [])] : []),
       ...(team.length ? DELEGATION_TOOLS : []),
       ...(computers ? computerTools(agent).map((t) => withKeys(t.name === 'bash' ? withRules(t) : t)) : []),
@@ -3205,9 +3212,9 @@ ${note}`,
           )
         }
 
-        if (name === VER_OBJETIVOS.name && plans) {
+        if (name === VER_OBJETIVOS.name && (plans || (managesGoals && seesBoard))) {
           addSteps({ id: randomUUID(), label: L('Olhou os objetivos', 'Looked at the goals'), status: 'done' })
-          return textResult(goalsReport(db, requester.id))
+          return textResult(goalsReport(db, plans ? requester.id : boardOwner!.id))
         }
 
         if (name === VER_QUADRO.name && seesBoard) {
@@ -3250,7 +3257,47 @@ ${note}`,
           return textResult(r.text, r.error)
         }
 
-        const goalCard = plans && GOAL_PROPOSAL_TOOLS().some((t) => t.name === name)
+        // Written straight on the board by an agent with "Cria e organiza direto no Quadro" on: the card it leaves is already applied, with Desfazer.
+        if (managesGoals && creates && (name === GRAVAR_OBJETIVO.name || name === GRAVAR_EPICO.name || name === EDITAR_TAREFA.name || name === APAGAR_DO_QUADRO.name)) {
+          if ((db.agent(agent.id) ?? agent).createsTasks !== true)
+            return textResult(L('Gravar direto no Quadro foi desligado pra você. Diga isso à pessoa: ela pode ligar de novo na sua página, ou pedir de novo e você propõe num card.', 'Writing straight on the board was turned off for you. Tell the person: they can turn it back on in your page, or ask again and you propose it on a card.'), true)
+          const owner = boardOwner!
+          if (name === EDITAR_TAREFA.name || name === APAGAR_DO_QUADRO.name) {
+            const r = name === EDITAR_TAREFA.name ? editTask(db, emit, owner, args, agentsFor(db, owner, db.agents()).filter((a) => !a.archived && isTeam(a))) : removeFromBoard(board!, owner.id, args)
+            if (!r.error) addSteps({ id: randomUUID(), label: name === EDITAR_TAREFA.name ? L('Mudou uma tarefa', 'Changed a task') : r.label!, detail: r.task?.title ?? r.detail ?? '', status: 'done' })
+            return textResult(r.reply, r.error)
+          }
+          const made = goalProposalFrom(name, args, { db, owner: owner.id, agents: agentsFor(db, owner, db.agents()).filter((a) => !a.archived && isTeam(a)) })
+          if (!made.proposal) return textResult(made.error!.replace(/Nada foi proposto\.|Nothing was proposed\./, ''), true)
+          const p = made.proposal
+          // Checked before anything is written: with the list full there is no card to keep, so nothing is applied.
+          msg.run = keepDecided(msg.run!, db.message(msg.id)?.run)
+          const list = proposalsOf(msg.run)
+          if (list.length >= MAX_PROPOSALS) return textResult(L(`Já são ${MAX_PROPOSALS} propostas nesta resposta: termine aqui e mande o resto na próxima.`, `That's ${MAX_PROPOSALS} proposals in this reply already: finish here and send the rest in the next one.`), true)
+          let done: ReturnType<typeof applyGoalProposal>
+          try {
+            done = applyGoalProposal(board!, p, owner.id)
+          } catch (e) {
+            if (e instanceof UserError) return textResult(L(`${e.message} Nada foi gravado.`, `${e.message} Nothing was saved.`), true)
+            throw e
+          }
+          const kept = p.kind === 'goal' ? (db.goal(done.id)?.title ?? p.goal.title ?? '') : (db.epic(done.id)?.title ?? p.epic.title ?? '')
+          addSteps({ id: randomUUID(), label: p.kind === 'goal' ? (p.goalId ? L('Mudou um objetivo', 'Changed a goal') : L('Criou um objetivo', 'Created a goal')) : p.epicId ? L('Mudou um épico', 'Changed an epic') : L('Criou um épico', 'Created an epic'), detail: kept, status: 'done' })
+          // Its card, already applied: what the person sees, with Desfazer. Never replaced by a later one, never applied again.
+          msg.run = { ...msg.run!, proposals: [...list, { ...p, id: randomUUID(), state: 'applied', auto: true, appliedId: done.id, ...done.patch, undo: { until: Date.now() + UNDO_MS } } as Proposal] }
+          delete msg.run.proposal
+          const tasks = done.patch.taskIds?.length ?? 0
+          const changed = p.kind === 'goal' ? !!p.goalId : !!p.epicId
+          const what = p.kind === 'goal' ? L(`o objetivo "${kept}"`, `the goal "${kept}"`) : L(`o épico "${kept}"`, `the epic "${kept}"`)
+          return textResult(
+            L(
+              `${changed ? 'Mudei' : 'Criei'} ${what}${tasks ? ` com ${tasks} ${tasks === 1 ? 'tarefa' : 'tarefas'}` : ''} no Quadro de ${owner.name}. A pessoa vê um card com Desfazer. Termine com uma frase curta dizendo o que fez, sem repetir o que o card mostra.`,
+              `${changed ? 'I changed' : 'I made'} ${what}${tasks ? ` with ${tasks} ${tasks === 1 ? 'task' : 'tasks'}` : ''} on ${owner.name}'s board. They see a card with Undo. End with one short sentence saying what you did, without repeating what the card shows.`
+            )
+          )
+        }
+
+        const goalCard = goalsAsCards && GOAL_PROPOSAL_TOOLS().some((t) => t.name === name)
         const boardCard = name === ARRUMAR_QUADRO.name && seesBoard
         if ((name === PROPOR_TIME.name || goalCard || boardCard || PROPOSAL_TOOLS().some((t) => t.name === name) || (helps && TUCA_PROPOSAL_TOOLS().some((t) => t.name === name))) && proposes) {
           const now = await this.deps.settings()
@@ -3258,7 +3305,7 @@ ${note}`,
           const r = boardCard
             ? boardProposalFrom(db, boardOwner!.id, args)
             : goalCard
-            ? goalProposalFrom(name, args, { db, owner: requester.id, agents: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && isTeam(a)) }, proposalsOf(msg.run).flatMap((x) => (x.kind === 'goal' && !x.state && !x.goalId && x.goal.title ? [x.goal.title] : [])))
+            ? goalProposalFrom(name, args, { db, owner: (plans ? requester : boardOwner!).id, agents: agentsFor(db, plans ? requester : boardOwner!, db.agents()).filter((a) => !a.archived && isTeam(a)) }, proposalsOf(msg.run).flatMap((x) => (x.kind === 'goal' && !x.state && !x.goalId && x.goal.title ? [x.goal.title] : [])))
             : name === PROPOR_TIME.name
               ? teamFrom(args, { usable, fallbackModel: (db.agent(agent.id) ?? agent).modelId, connectors: this.deps.connectors?.list() ?? [], channels: db.conversations().filter((c) => c.kind === 'channel').map((c) => c.name) })
               : proposalFrom(name, args, { agents: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && a.kind !== 'tuca'), conversations: db.conversations().filter((c) => (dmOwner(c, db.ownerId()) ?? requester.id) === requester.id), connectors: this.deps.connectors?.list() ?? [], skills: db.skills(), usable, pending: pendingAgents(msg.run), routines: ((seen) => db.routines().filter((r) => seen.canSeeFrom(requester, r.conversationId)))(new People(db)), everyone: db.agents(), renames: proposalsOf(msg.run).flatMap((q) => (q.kind === 'agent' && q.changes.handle && q.state !== 'dismissed' && q.state !== 'undone' ? [{ agentId: q.agentId, to: q.changes.handle }] : [])), ...(this.deps.dataDir ? { folder: (path: string) => folderToLend(path, this.deps.dataDir!) } : {}), ...(this.deps.machine ? { machine: this.deps.machine } : {}) })
@@ -4463,6 +4510,7 @@ ${note}`,
       routines: routines?.forAgent(agent.id).filter((r) => visible(r.conversationId)),
       suggests,
       creates,
+      ...(managesGoals ? { goalTools: { direct: creates, reads: seesBoard } } : {}),
       ...(seesBoard ? { boardTools: { tidy: proposes, pulls, works: keepsWork }, board: boardLine(db, boardOwner!.id, db.agent(agent.id) ?? agent, boardOwner!.name) } : {}),
       epicBrief,
       openEpics: suggests ? db.epics(requester.id).filter((e) => e.state === 'open').slice(0, 15).map((e) => e.title) : undefined,

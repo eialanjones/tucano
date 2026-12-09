@@ -93,7 +93,7 @@ export const PROPOR_EPICO: ToolDef = {
 export const GOAL_PROPOSAL_TOOLS = (): ToolDef[] => [PROPOR_OBJETIVO, PROPOR_EPICO]
 export const GOAL_PROPOSAL_TOOL_NAMES = [VER_OBJETIVOS.name, PROPOR_OBJETIVO.name, PROPOR_EPICO.name]
 
-const same = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()
+export const same = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()
 const str = (v: unknown, max: number): string => cleanTaskText(v, max).replace(/\s+/g, ' ')
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const quoted = (titles: string[]): string => titles.map((t) => `"${t}"`).join(', ') || L('nenhum', 'none')
@@ -302,7 +302,8 @@ function epicFrom(args: Record<string, unknown>, ctx: GoalProposalCtx, pendingGo
 }
 
 export function goalProposalFrom(tool: string, args: Record<string, unknown>, ctx: GoalProposalCtx, pendingGoals: string[] = []): Made {
-  return tool === PROPOR_OBJETIVO.name ? goalFrom(args, ctx) : epicFrom(args, ctx, pendingGoals)
+  // `gravar_epico` (src/core/goal-manage.ts) builds the same thing, applied at once; named by string to avoid a cycle.
+  return tool === PROPOR_EPICO.name || tool === 'gravar_epico' ? epicFrom(args, ctx, pendingGoals) : goalFrom(args, ctx)
 }
 
 // ---------- applying and taking back ----------
@@ -348,7 +349,7 @@ export function applyGoalProposal(deps: GoalDeps, p: GoalProposal | EpicProposal
   return { id: saved.id, patch: { ...(before ? { before } : {}), ...(taskIds.length ? { taskIds } : {}) } }
 }
 
-const started = (t: Task): boolean => !!t.workMessageId || (!!t.state && t.state !== 'todo')
+export const started = (t: Task): boolean => !!t.workMessageId || (!!t.state && t.state !== 'todo')
 
 // Whether it can be taken back as things stand: refused, saying why, when work already hangs from it.
 export function checkGoalUndo(db: Db, p: GoalProposal | EpicProposal, personId: string): void {
