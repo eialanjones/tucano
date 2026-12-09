@@ -82,9 +82,9 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'tucano', privileges: { standard
 
 let registry: Workspaces
 // `wikiFolder`: the wiki's folder, as that core says (an Obsidian vault, say): the one folder outside the app's own it may open.
-type Runtime = { child: UtilityProcess; browsers: Browsers; ready: Promise<void>; summary: WorkspaceSummary; busy: boolean; wikiFolder: string }
+type Runtime = { child: UtilityProcess; browsers: Browsers; ready: Promise<void>; summary: WorkspaceSummary; busy: boolean; wikiFolder: string; ownerId?: string }
 const cores = new Map<string, Runtime>()
-const workspaceList = (): WorkspaceList => ({ selected: registry.selected().id, workspaces: registry.list().map((w) => ({ ...(cores.get(w.id)?.summary ?? { id: w.id, name: w.name, isDefault: w.isDefault, paused: false, unread: 0, approvals: 0, status: 'starting' as const }), picture: w.picture })) })
+const workspaceList = (): WorkspaceList => ({ selected: registry.selected().id, workspaces: registry.list().map((w) => ({ ...(cores.get(w.id)?.summary ?? { id: w.id, name: w.name, isDefault: w.isDefault, paused: false, unread: 0, approvals: 0, needs: 0, status: 'starting' as const }), picture: w.picture })) })
 const publishWorkspaces = (): void => { mainWindow?.webContents.send('workspaces', workspaceList()); tellPlaces() }
 // A server's page in this window lists this computer's workspaces and the servers in its own menu
 // (src/preload/server.ts): told when their names or which is on screen change, it asks again.
@@ -114,7 +114,7 @@ function startCore(workspace: Workspace): Runtime {
   const ready = new Promise<void>((yes, no) => { resolve = yes; reject = no })
   // Background startup errors are visible in the switcher, not unhandled rejections.
   void ready.catch(() => {})
-  const runtime: Runtime = { child, ready, busy: false, wikiFolder: '', summary: { id: workspace.id, name: workspace.name, isDefault: workspace.isDefault, paused: false, unread: 0, approvals: 0, status: 'starting' }, browsers: new Browsers((agentId, shown) => child.postMessage({ type: 'browser-shown', agentId, shown }), workspace.isDefault ? '' : `${workspace.id}-`, (agentId) => downloadsFolder(workspace.dataDir, agentId)) }
+  const runtime: Runtime = { child, ready, busy: false, wikiFolder: '', summary: { id: workspace.id, name: workspace.name, isDefault: workspace.isDefault, paused: false, unread: 0, approvals: 0, needs: 0, status: 'starting' }, browsers: new Browsers((agentId, shown) => child.postMessage({ type: 'browser-shown', agentId, shown }), workspace.isDefault ? '' : `${workspace.id}-`, (agentId) => downloadsFolder(workspace.dataDir, agentId)) }
   cores.set(workspace.id, runtime)
   const timer = setTimeout(() => {
     reject(new Error(L('O workspace demorou demais para iniciar.', 'The workspace took too long to start.')))
@@ -135,8 +135,10 @@ function startCore(workspace: Workspace): Runtime {
       if (workspace.isDefault) lendTo()
     } else if (msg.type === 'workspace-summary') {
       registry.rename(workspace.id, msg.name)
-      runtime.summary = { ...runtime.summary, name: msg.name || runtime.summary.name, paused: msg.paused, unread: msg.unread, approvals: msg.approvals }
+      if (msg.ownerId) runtime.ownerId = msg.ownerId
+      runtime.summary = { ...runtime.summary, name: msg.name || runtime.summary.name, paused: msg.paused, unread: msg.unread, approvals: msg.approvals, needs: msg.needs ?? 0 }
       publishWorkspaces()
+      if (registry.selected().id === workspace.id) syncBadge(runtime.summary.needs)
     } else handleCore(child, msg, workspace, runtime)
   })
   child.on('exit', (code) => {
@@ -186,7 +188,7 @@ function startWorkspaces(): void {
 type CoreRequest =
   | { type: 'theme'; theme: Settings['theme']; initial?: boolean }
   | { type: 'ready' }
-  | { type: 'workspace-summary'; name: string; paused: boolean; unread: number; approvals: number }
+  | { type: 'workspace-summary'; name: string; paused: boolean; unread: number; approvals: number; needs?: number; ownerId?: string }
   | { type: 'workspace-cleaned'; agentIds?: string[]; error?: string }
   | { type: 'workspace-duplicated'; error?: string }
   | { type: 'workspace-paused'; error?: string }
@@ -198,7 +200,7 @@ type CoreRequest =
   | { type: 'save_artifact'; path: string }
   | { type: 'wiki_dir'; path: string }
   | { type: 'doc-file-result'; id: string; data: { path: string } | null }
-  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean }
+  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; level?: 'call' | 'quiet' | 'off'; to?: string[] }
   | { type: 'login_item'; open: boolean }
   | { type: 'dock'; hide: boolean }
   | { type: 'menu-bar-usage'; on: boolean }
@@ -249,6 +251,12 @@ const player = ((): ((file: string) => [string, string[]]) | null => {
   if (onPath('aplay')) return (f) => ['aplay', ['-q', f]]
   return null
 })()
+// The dock / taskbar badge: what waits on the person in the workspace on screen. 0 clears it;
+// where the system has no badge, it does nothing.
+function syncBadge(needs: number): void {
+  if (launch.qa) return
+  try { app.setBadgeCount(needs) } catch { /* no badge here */ }
+}
 function chirp(sound: 'chama' | 'pronto'): void {
   if (launch.qa) return
   if (!player || Date.now() - chirpedAt < 1500) return
@@ -473,6 +481,12 @@ function handleCore(child: UtilityProcess, msg: CoreRequest, workspace: Workspac
     const wikiFolder = runtime.wikiFolder
     if (path.startsWith(join(workspace.dataDir, 'computers') + sep) || path === join(workspace.dataDir, 'backups') || (!!wikiFolder && (path === wikiFolder || path.startsWith(join(wikiFolder, 'fontes', 'arquivos') + sep)))) void shell.openPath(path)
   } else if (msg.type === 'notify') {
+    // Only a notice that calls reaches the phone, the banner and the chirp; a quiet one waits in the list
+    // (no level: an older core, which always called). The desktop is its owner's: a notice for other
+    // people only (`to` set, the owner not in it) is not shown here.
+    if (msg.level && msg.level !== 'call') return
+    // Until the owner is known, a notice for named people is dropped: it cannot be told whose it is.
+    if (msg.to && (!runtime.ownerId || !msg.to.includes(runtime.ownerId))) return
     phone?.notify(workspace.id, msg)
     // Already looking at that conversation: nothing to tell.
     if (registry.selected().id === workspace.id && msg.conversationId && msg.conversationId === viewing && mainWindow?.isFocused()) return
@@ -637,6 +651,7 @@ async function switchWorkspace(id: string): Promise<void> {
     cores.get(registry.selected().id)?.child.postMessage({ type: 'viewing', conversationId: null })
     registry.select(id)
     viewing = null
+    syncBadge(cores.get(id)?.summary.needs ?? 0)
     mainWindow?.reload()
   } finally { switching = false }
 }
@@ -1219,6 +1234,7 @@ ipcMain.on('server:notify', (e, raw: unknown) => {
   const recent = (serverNotes.get(id) ?? []).filter((t) => now - t < 60_000)
   if (recent.length >= 20) return
   serverNotes.set(id, [...recent, now])
+  if (note.level && note.level !== 'call') return
   const sound = chirpOf(note.kind, note.sound)
   if (sound) chirp(sound)
   const n = new Notification({ title: note.title, body: note.body, silent: true, ...noteIcon() })

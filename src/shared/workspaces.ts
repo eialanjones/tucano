@@ -43,6 +43,7 @@ export interface WorkspaceSummary {
   paused: boolean
   unread: number
   approvals: number
+  needs: number // what waits on this person here (Inbox.needs)
   status: 'starting' | 'ready' | 'failed'
   picture?: string
 }

@@ -46,7 +46,7 @@ function runner(opts: { reply?: (t: Turn) => string; memory?: boolean; onTurn?: 
     workDir,
     gateway,
     ...(opts.memory ? { memory } : {}),
-    notify: (_t, _b, conversationId, kind, threadId) => void notes.push({ conversationId, kind, threadId })
+    notice: (n) => void notes.push({ conversationId: n.conversationId, kind: n.type, threadId: n.threadId })
   })
 }
 
@@ -87,7 +87,7 @@ describe('sending into a thread', () => {
     await r.idle()
     expect(mine().at(-1)?.threadId).toBe(root.id)
     expect(replies().map((m) => m.threadId)).toEqual([root.id])
-    expect(notes.at(-1)).toEqual({ conversationId: 'd1', kind: 'done', threadId: root.id })
+    expect(notes.at(-1)).toEqual({ conversationId: 'd1', kind: 'done_mine', threadId: root.id })
 
     // Answering the agent's reply (itself in the thread) stays in the thread: one level only.
     await r.send('d1', 'manda outra versão', [], replies()[0]!.id)
@@ -126,7 +126,7 @@ describe('a conversation that answers in it', () => {
     const here = db.messages().filter((m) => m.conversationId === 'p1')
     expect(here.map((m) => m.author.kind)).toEqual(['person', 'system', 'agent'])
     expect(here.every((m) => m.threadId === undefined)).toBe(true)
-    expect(notes.at(-1)).toEqual({ conversationId: 'p1', kind: 'done', threadId: undefined })
+    expect(notes.at(-1)).toEqual({ conversationId: 'p1', kind: 'done_mine', threadId: undefined })
   })
 
   it('a thread opened by hand still takes its answers; switched to threads, every message opens one', async () => {

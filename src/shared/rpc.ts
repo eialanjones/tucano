@@ -2,6 +2,7 @@
 import type { Answer } from './questions'
 import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
+import type { AttentionPrefs, Channel, DeviceAttention, NoticeRow, NoticeType } from './attention'
 import type { HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView } from './types'
 import type { BackupSummary, WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
@@ -334,6 +335,17 @@ export interface Api {
   myDevices(): Device[] // my own keys: the browsers and phones signed in as me
   setPush(p: { handle: string | null; tag?: string }): { on: boolean } // this phone's push handle (the relay's), or none; on: this Tucano sends pushes
   removeDevice(p: { id: string }): void // one of mine signs out now (Device.id)
+  // Attention (src/shared/attention.ts): when Tucano calls the person. Each person's own data only.
+  attentionPrefs(): { prefs: AttentionPrefs; devices: { id: string; label?: string; override?: DeviceAttention }[]; available: Record<Channel, boolean> }
+  setAttentionPrefs(p: Partial<AttentionPrefs>): AttentionPrefs
+  setDeviceAttention(p: { id: string; override: DeviceAttention | null }): void
+  muteAttention(p: { kind: 'agent' | 'conversation' | 'type'; id: string; for: '1h' | 'tomorrow' | 'forever' | null }): AttentionPrefs // for: null = unmute
+  noticeWhy(p: { id: string }): { notice: NoticeRow; words: string[] }
+  noticeRecent(p: { before?: number }): NoticeRow[]
+  noticeStats(): { days: number; byType: Partial<Record<NoticeType, { call: number; quiet: number; off: number }>> }
+  noticeWhatIf(p: { prefs: Partial<AttentionPrefs> }): { days: number; before: number; after: number } // calls in the last 7 days: what happened vs. what these settings would have done
+  attentionSuggestions(): { id: string; kind: 'agent_quiet' | 'routine_mute'; targetId: string; words: string }[]
+  dismissSuggestion(p: { id: string }): void
   // Harnesses connected over MCP (src/core/mcp.ts): my keys, a new one (the key is shown once), one gone.
   harnessKeys(): HarnessKey[]
   createHarnessKey(p: { name: string; level: HarnessLevel }): { key: string; harness: HarnessKey }
@@ -407,12 +419,13 @@ export type CoreEvent =
   | { type: 'wiki' } // a page changed: here, by an agent or in another app
   | { type: 'docs' } // a folder or a document changed: each page reads docs() again (it gets only what it may see)
   | { type: 'people'; people: Person[]; former?: Pick<Person, 'id' | 'name'>[] } // someone joined, left or changed their name
+  | { type: 'attention' } // the notice log or the person's attention settings changed: read them again
   | { type: 'inbox'; inbox?: Inbox } // what waits on this person changed (each gets their own)
   | { type: 'delegations'; delegations?: Delegation[] } // work handed down the tree changed (each gets what they may see)
   | { type: 'leaves'; leaves?: TucaLeave[] } // what a person let the Tuca do himself changed (each gets their own)
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'delegations', 'leaves'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

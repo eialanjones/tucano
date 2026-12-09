@@ -62,8 +62,8 @@ let root: Root
 beforeEach(() => {
   setLang('en')
   list = { selected: '01900000-0000-7000-8000-000000000001', workspaces: [
-    { id: '01900000-0000-7000-8000-000000000001', name: 'Work', isDefault: true, paused: false, unread: 0, approvals: 0, status: 'ready' },
-    { id: '01900000-0000-7000-8000-000000000002', name: 'Home', isDefault: false, paused: false, unread: 0, approvals: 0, status: 'ready' }
+    { id: '01900000-0000-7000-8000-000000000001', name: 'Work', isDefault: true, paused: false, unread: 0, approvals: 0, needs: 0, status: 'ready' },
+    { id: '01900000-0000-7000-8000-000000000002', name: 'Home', isDefault: false, paused: false, unread: 0, approvals: 0, needs: 0, status: 'ready' }
   ] }
   setPicture.mockClear()
   paste.mockClear()

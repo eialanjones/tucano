@@ -8,6 +8,7 @@
 import { L } from '../shared/lang'
 import { WORKLESS_LABELS } from '../shared/run-progress'
 import type { Run } from '../shared/types'
+import type { Origin } from '../shared/attention'
 
 export const IDLE_STOP = 3 // replies in a row that moved nothing
 export const SAME_STOP = 3 // the same reply by the same agent, or the same request to the same agent
@@ -25,6 +26,7 @@ export interface Job {
   conversationId: string
   threadId?: string
   requestedBy?: string // the person it is for
+  origin?: Origin // where the request came from (src/core/origin.ts)
   text: string // what was asked
   state: JobState
   replies: number

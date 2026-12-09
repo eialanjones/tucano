@@ -13,12 +13,14 @@ import { isTeam, MAX_TASK_RESULT, type Agent, type Artifact, type Task } from '.
 import { artifactKind } from './computer'
 import type { Db } from './db'
 import { addNote, dmWith, epicBriefing, settle, type GoalDeps } from './goals'
+import { raiseHandHint } from './raise-hand'
 import { cleanTaskText, taskBody } from './task-tools'
 
 export interface DeliveryDeps extends GoalDeps {
   // Posts a message as a person, in a conversation (and thread); `id`: the message's own.
-  // `fresh`: the app's own message, never taken as the answer to a question left open in that place.
-  send: (conversationId: string, text: string, threadId: string | undefined, by: string, id?: string, fresh?: boolean) => void
+  // `opts.fresh`: the app's own message, never taken as the answer to a question left open in that place.
+  // `opts.origin`: 'board' when the board's machinery sends it (not the person): the run it starts never calls the person.
+  send: (conversationId: string, text: string, threadId: string | undefined, by: string, opts?: { id?: string; fresh?: boolean; origin?: 'board' }) => void
   dataDir?: string | undefined
 }
 
@@ -28,6 +30,8 @@ const MAX_FILE_NAME = 120
 
 const taskGone = (): UserError => new UserError(L('Essa tarefa não existe mais.', 'That task no longer exists.'))
 const firstLine = (s: string): string => s.split('\n').find((l) => l.trim())?.trim() ?? ''
+// The task owner's name, for the line that tells an agent whom to call (raiseHandHint).
+export const ownerName = (db: Db, task: Task): string => db.person(task.owner)?.name ?? L('a pessoa', 'the person')
 const oneLine = (s: string, max: number): string => {
   const t = s.replace(/\s+/g, ' ').trim()
   return t.length > max ? `${t.slice(0, max - 1)}…` : t
@@ -61,7 +65,8 @@ export function reviewedTask(db: Db, owner: string, agentId: string, keys: { thr
 // Work an agent started by itself hangs on its own reply, whose card belongs to what that reply answered (a routine,
 // a question): the answer to this message would open a card of its own. So the work hangs on this message from now
 // on, and its answer is the task's card: one task, one card. `asking`: the person asked for the delivery (askedAt).
-function tellAuthor(deps: DeliveryDeps, task: Task, body: string, asking = false, sent?: { id?: string }): Task {
+// `who`: 'board' when the board's machinery tells it (a nudge, a clock, a review), 'person' when they pressed something just now.
+function tellAuthor(deps: DeliveryDeps, task: Task, body: string, who: 'board' | 'person', asking = false, sent?: { id?: string }): Task {
   const { db, emit } = deps
   const root = task.workMessageId
   const conversationId = root ? db.messageConversation(root) : undefined
@@ -81,9 +86,10 @@ function tellAuthor(deps: DeliveryDeps, task: Task, body: string, asking = false
   }
   // Saved before it is sent: the answer's run finds its task by this message. Undone if it can't be sent.
   if (changed) keep(saved)
+  const opts = { id, ...(who === 'board' ? { origin: 'board' as const } : {}) }
   try {
-    if (moved) deps.send(dmWith(deps, holder.id, task.owner), `${handover(db, task, root, conversationId, conv.kind === 'dm' ? conv.name : undefined)}${body}`, undefined, task.owner, id)
-    else deps.send(conversationId, `${conv?.kind === 'channel' ? `@${holder.handle} ` : ''}${body}`, root, task.owner, id)
+    if (moved) deps.send(dmWith(deps, holder.id, task.owner), `${handover(db, task, root, conversationId, conv.kind === 'dm' ? conv.name : undefined)}${body}`, undefined, task.owner, opts)
+    else deps.send(conversationId, `${conv?.kind === 'channel' ? `@${holder.handle} ` : ''}${body}`, root, task.owner, opts)
   } catch (e) {
     if (changed) keep(task)
     throw e
@@ -95,7 +101,7 @@ function tellAuthor(deps: DeliveryDeps, task: Task, body: string, asking = false
 // saved and the id of the message sent, which the agent's answer will point to (undefined when there was nowhere to send it).
 export function nudgeWork(deps: DeliveryDeps, task: Task, body: string): { task: Task; messageId?: string } {
   const sent: { id?: string } = {}
-  const saved = tellAuthor(deps, task, body, false, sent)
+  const saved = tellAuthor(deps, task, body, 'board', false, sent)
   return { task: saved, ...(sent.id ? { messageId: sent.id } : {}) }
 }
 
@@ -140,7 +146,8 @@ export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = 
         ? L(`Relógio da tarefa "${task.title}": a pessoa pediu para conferir agora, antes da hora marcada.${noted} Confira. Se estiver pronto, entregue com entregar_tarefa; se ainda precisar esperar, diga com andamento_tarefa (volta_em).`, `Clock of the task "${task.title}": the person asked to check now, before the set time.${noted} Check it. If it is ready, hand it in with entregar_tarefa; if it still has to wait, say so with andamento_tarefa (volta_em).`)
         : L(`Relógio da tarefa "${task.title}": chegou a hora marcada.${noted} Confira agora. Se deu certo, entregue com entregar_tarefa, com a prova. Se não, diga onde parou com andamento_tarefa.`, `Clock of the task "${task.title}": the set time came.${noted} Check it now. If it worked, hand it in with entregar_tarefa, with the proof. If not, say where it stopped with andamento_tarefa.`)
   try {
-    return tellAuthor(deps, off, body)
+    // The clock's own time is the board's doing; the person's click ('now' / 'close') is theirs.
+    return tellAuthor(deps, off, why === 'time' ? `${body}\n\n${raiseHandHint(ownerName(deps.db, task))}` : body, why === 'time' ? 'board' : 'person')
   } catch (e) {
     keep(task)
     throw e
@@ -240,7 +247,7 @@ function route(deps: DeliveryDeps, handed: Task, again = false): Task {
   const conversationId = dmWith(deps, reviewer!.id, task.owner)
   // Fresh: the board's own request, never the answer to a question the reviewer left open in that DM.
   const lead = again ? L('Segundo pedido: o anterior ficou sem veredito. Só a chamada de revisar_entrega fecha esta revisão; uma resposta em texto não conta.\n\n', 'Second request: the one before was left without a verdict. Only calling revisar_entrega closes this review; an answer in text does not count.\n\n') : ''
-  deps.send(conversationId, lead + reviewRequest(db, saved, reviewer!), undefined, task.owner, requestId, true)
+  deps.send(conversationId, lead + reviewRequest(db, saved, reviewer!), undefined, task.owner, { id: requestId, fresh: true, origin: 'board' })
   return saved
 }
 
@@ -393,7 +400,8 @@ export function reviewVerdict(deps: DeliveryDeps, task: Task, reviewer: Agent, v
     L(
       `Revisão automática de "${task.title}" (${reviewer.name}): pede ajustes.\n\n${note}\n\nFaça os ajustes e entregue de novo com entregar_tarefa.`,
       `Automatic review of "${task.title}" (${reviewer.name}): changes requested.\n\n${note}\n\nMake the changes and hand it in again with entregar_tarefa.`
-    )
+    ),
+    'board'
   )
 }
 
@@ -413,7 +421,7 @@ export function decideDelivery(deps: DeliveryDeps, p: { taskId: string; decision
   const saved: Task = { ...task, state: 'doing', reviewStage: undefined, reviewRound: (task.reviewRound ?? 0) + 1, reviewNote: note, ...adjustedProgress(task, note, Date.now()) }
   db.saveTask(saved)
   emit({ type: 'tasks', for: owner })
-  tellAuthor(deps, saved, L(`Ajuste pedido na entrega de "${task.title}":\n\n${note}\n\nFaça os ajustes e entregue de novo com entregar_tarefa.`, `Changes requested on the delivery of "${task.title}":\n\n${note}\n\nMake the changes and hand it in again with entregar_tarefa.`))
+  tellAuthor(deps, saved, L(`Ajuste pedido na entrega de "${task.title}":\n\n${note}\n\nFaça os ajustes e entregue de novo com entregar_tarefa.`, `Changes requested on the delivery of "${task.title}":\n\n${note}\n\nMake the changes and hand it in again with entregar_tarefa.`), 'person')
 }
 
 // ---------- the person steps in ----------
@@ -453,5 +461,5 @@ export function askDelivery(deps: DeliveryDeps, taskId: string, owner: string, n
     const min = Math.max(1, Math.round((now - task.askedAt) / 60_000))
     throw new UserError(L(`Você já pediu a entrega há ${min} min. ${name} ainda está respondendo.`, `You already asked for the delivery ${min} min ago. ${name} is still answering.`))
   }
-  tellAuthor(deps, task, L(`Entregue o trabalho da tarefa "${task.title}" com entregar_tarefa: o resultado e, se houver, o arquivo.`, `Hand in the work of the task "${task.title}" with entregar_tarefa: the result and, if there is one, the file.`), true)
+  tellAuthor(deps, task, L(`Entregue o trabalho da tarefa "${task.title}" com entregar_tarefa: o resultado e, se houver, o arquivo.`, `Hand in the work of the task "${task.title}" with entregar_tarefa: the result and, if there is one, the file.`), 'person', true)
 }

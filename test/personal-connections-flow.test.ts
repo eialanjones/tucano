@@ -81,7 +81,7 @@ const runner = (plan: (turn: Turn, tools: string[], n: number) => Act): Runner =
     workDir: join(dir, 'work'),
     gateway,
     connectors,
-    notify: (title, body, conversationId, kind, _thread, to) => void notes.push({ title, body, ...(conversationId ? { conversationId } : {}), ...(kind ? { kind } : {}), ...(to ? { to } : {}) })
+    notice: (n) => void notes.push({ title: n.title, body: n.body, ...(n.conversationId ? { conversationId: n.conversationId } : {}), kind: n.type, ...(n.to ? { to: n.to } : {}) })
   })
 
 beforeEach(async () => {
@@ -149,7 +149,7 @@ describe('asking a person to connect their account (pedir_conta)', () => {
       expect(people.eventFor({ type: 'approval', approval: ap! }, other)).toBeUndefined()
     }
     expect(people.inbox(db.person('carla')!).approvals.map((a) => a.id)).toEqual([ap!.id])
-    expect(notes.filter((n) => n.kind === 'approval')).toMatchObject([{ conversationId: 'dm-carla', to: ['carla'] }])
+    expect(notes.filter((n) => n.kind === 'approval' || n.kind === 'approval_risk')).toMatchObject([{ conversationId: 'dm-carla', to: ['carla'] }])
     expect(server.calls.map((c) => c.user)).toEqual(['ana'])
   })
 
@@ -164,7 +164,7 @@ describe('asking a person to connect their account (pedir_conta)', () => {
     // The second reply waits on nothing of its own: the card stays where it was put.
     expect(replies('dm-carla').map((m) => m.run!.status)).toEqual(['waiting_approval', 'done'])
     expect(replies('dm-carla')[1]!.run!.approvalId).toBeUndefined()
-    expect(notes.filter((n) => n.kind === 'approval')).toHaveLength(1)
+    expect(notes.filter((n) => n.kind === 'approval' || n.kind === 'approval_risk')).toHaveLength(1)
   })
 
   it('goes on by itself when the account is connected, with its tools on that person’s account', async () => {
@@ -295,7 +295,7 @@ describe('from a channel to the DM of whoever asked (seguir_na_dm)', () => {
     expect(inChannel[1]).toMatchObject({ threadId: asked.id, run: { status: 'done' } })
     expect(JSON.stringify(db.messages().filter((m) => m.conversationId === 'geral'))).not.toContain('SEGREDO')
     // Ana is told, where the result is; no one else is.
-    expect(notes.filter((n) => n.kind === 'done')).toMatchObject([{ title: 'Lia terminou', conversationId: 'dm-ana', to: ['ana'] }])
+    expect(notes.filter((n) => n.kind === 'done_mine' || n.kind === 'done_auto')).toMatchObject([{ title: 'Lia terminou', conversationId: 'dm-ana', to: ['ana'] }])
     expect(notes.every((n) => n.to?.every((p) => p === 'ana'))).toBe(true)
     // Asked about it later by someone else, under the same message, the agent has only its own line to go by.
     await r.send('geral', '@lia e o que tinha lá?', [], asked.id, 'bia')
@@ -396,7 +396,7 @@ describe('from a channel to the DM of whoever asked (seguir_na_dm)', () => {
     expect(replies('geral').map((m) => m.text)).toEqual(['Sigo com você na nossa conversa.', 'Não consegui terminar. Os detalhes estão na minha conversa com Ana.'])
     expect(JSON.stringify(db.messages().filter((m) => m.conversationId === 'geral'))).not.toContain('SEGREDO')
     expect(seen.turns).toHaveLength(2)
-    expect(notes.filter((n) => n.kind === 'done')).toMatchObject([{ title: 'Lia parou', conversationId: 'dm-ana', to: ['ana'] }])
+    expect(notes.filter((n) => n.kind === 'done_mine' || n.kind === 'done_auto')).toMatchObject([{ title: 'Lia parou', conversationId: 'dm-ana', to: ['ana'] }])
   })
 
   it('a conversation between two people is a channel here', async () => {

@@ -12,6 +12,8 @@ import { Fragment, useContext, useEffect, useId, useRef, useState, type CSSPrope
 import { createPortal } from 'react-dom'
 import { InHub } from './hub-context'
 import { DocInboxSections } from './docs/DocInbox'
+import { AttentionSettings } from './attention/AttentionSettings'
+import { listedAsCards, NeedsYou } from './attention/NeedsYou'
 import { AgentVaultKeys, AgentVaultLogins } from './Vault'
 import { COFRE } from '../../../shared/vault'
 import {
@@ -2221,7 +2223,7 @@ export function InboxPage(): ReactNode {
   // One answered by someone else while I was typing stays, with what I typed and who answered.
   const gone = (inbox.answered ?? []).filter((q) => questionDrafts.get(q.id)?.trim() && !inbox.questions.some((x) => x.id === q.id))
   const questions = [...inbox.questions.map((q) => ({ q, done: false })), ...gone.map((q) => ({ q, done: true }))]
-  const nothing = inbox.approvals.length + questions.length + proposals.length + (inbox.harness?.length ?? 0) + docsWaiting.length + docDates.length === 0
+  const nothing = inbox.approvals.length + questions.length + proposals.length + (inbox.harness?.length ?? 0) + docsWaiting.length + docDates.length + (inbox.needs?.filter((n) => !listedAsCards(n)).length ?? 0) === 0
   const where = (conversationId: string | undefined, agentId: string): string => {
     const conv = conversations.find((c) => c.id === conversationId)
     const who = agents.find((x) => x.id === agentId)?.name
@@ -2284,6 +2286,7 @@ export function InboxPage(): ReactNode {
         </>
       )}
       <DocInboxSections docs={docsWaiting} dates={docDates} />
+      <NeedsYou hideWhenEmpty skipCards title={L('Também precisa de você', 'Also needs you')} />
       {asked.length > 0 && (
         <>
           <div className="caps-title">{L('Você pediu, esperando outra pessoa', 'You asked, waiting on someone else')}</div>
@@ -4227,16 +4230,8 @@ export function SettingsPage(): ReactNode {
 
         {on('geral') && (
           <SectionAnchor id="app-notifications" sections={structure}>
-            <Card title={L('Notificações', 'Notifications')} section="app-notifications">
-              <div className="key-row">
-                <Icon name="volume" />
-                <div className="grow">
-                  <strong>{L('Sons', 'Sounds')}</strong>
-                  <p className="muted small">{L('O toque quando um agente precisa de você e quando termina. Desligado, as notificações continuam aparecendo, em silêncio.', 'Plays a sound when an agent needs you or finishes. When off, notifications still appear silently.')}</p>
-                </div>
-                <Toggle on={settings.sounds !== false} onChange={(v) => updateSettings({ sounds: v })} />
-              </div>
-              <NotifyTest />
+            <Card title={L('Avisos', 'Notices')} section="app-notifications">
+              <AttentionSettings test={<NotifyTest />} />
             </Card>
           </SectionAnchor>
         )}

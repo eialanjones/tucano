@@ -306,7 +306,7 @@ describe('questions, mentions and memory between people', () => {
     const base = fakeEngine('claude', { delayMs: 1 })
     const claude: Engine = { id: 'claude', async *run(t) { turns.push(t); yield* base.run(t) } }
     const engines = { claude, codex: fakeEngine('codex'), opencode: fakeEngine('opencode'), pi: fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint') } as Record<EngineId, Engine>
-    runner = new Runner({ db, engines, settings: async () => settings, emit: (e) => events.push(e), workDir: dir(), gateway, notify: (title, _b, conversationId, _k, _t, to) => void notes.push({ title, conversationId, to }) })
+    runner = new Runner({ db, engines, settings: async () => settings, emit: (e) => events.push(e), workDir: dir(), gateway, notice: (n) => void notes.push({ title: n.title, conversationId: n.conversationId, to: n.to }) })
     db.saveAgent(agent('a1', 'lia'))
     db.createConversation({ id: 'ch', kind: 'channel', name: 'geral', members: ['a1'] })
     db.createConversation({ id: 'ana-dm', kind: 'dm', name: 'a1', members: ['a1'], owner: ana.id })
@@ -559,7 +559,7 @@ describe('routines of a person and of the team', () => {
     db.createConversation({ id: 'ch', kind: 'channel', name: 'vendas', members: ['a1'] })
     db.createConversation({ id: 'bia-dm', kind: 'dm', name: 'a1', members: ['a1'], owner: bia.id })
     const reply = (r: { conversationId: string }): Message => ({ id: `rep-${Math.random()}`, conversationId: r.conversationId, author: { kind: 'agent', id: 'a1' }, text: 'feito', at: Date.now(), run: { status: 'done', steps: [] } })
-    routines = new Routines({ db, runner: { runRoutine: async (r) => reply(r) }, emit: () => {}, notify: (title, _b, _c, _f, to) => void notes.push({ title, to }) })
+    routines = new Routines({ db, runner: { runRoutine: async (r) => reply(r) }, emit: () => {}, notice: (n) => void notes.push({ title: n.title, to: n.to }) })
   })
 
   it("a person's own routine tells its person; the team's tells only who watches", async () => {

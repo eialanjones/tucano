@@ -300,7 +300,17 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   watchRoutine: { id: 's', on: 'b' },
   sendFeedback: { kind: '[bug,idea,other]', message: 's', image: 's?', lang: '[pt,en]?' },
   survey: { lang: '[pt,en]?' },
-  answerSurvey: { survey: 's', choice: 's?', comment: 's?', dismiss: 'b?', lang: '[pt,en]?' }
+  answerSurvey: { survey: 's', choice: 's?', comment: 's?', dismiss: 'b?', lang: '[pt,en]?' },
+  attentionPrefs: {},
+  setAttentionPrefs: { preset: 's?', types: 'o?', agents: 'o?', mutes: 'a?', quiet: 'o|null?', presence: 'b?', batchMinutes: 'n?', channels: 'o?', sounds: 'b?', digest: 'o|null?', escalateHours: 'n?', dismissed: 'S?' },
+  setDeviceAttention: { id: 's', override: 'o|null' },
+  muteAttention: { kind: '[agent,conversation,type]', id: 's', for: '[1h,tomorrow,forever]|null' },
+  noticeWhy: { id: 's' },
+  noticeRecent: { before: 'n?' },
+  noticeStats: {},
+  noticeWhatIf: { prefs: 'o' },
+  attentionSuggestions: {},
+  dismissSuggestion: { id: 's' }
 }
 
 const fits = (v: unknown, t: string): boolean => {

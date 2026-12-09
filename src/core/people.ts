@@ -9,6 +9,7 @@ import { MENTION } from '../shared/mention-text'
 import { fold, plainWords } from '../shared/continuation'
 import type { CoreEvent, Snapshot, Wire } from '../shared/rpc'
 import type { InboxDoc, InboxDocDate } from '../shared/docs'
+import type { AttentionItem } from '../shared/attention'
 import { CODE_SPANS, scopePerson, type Agent, type Approval, type Artifact, type BrowserView, type ComputerInfo, type Connector, type Conversation, type Delegation, type Inbox, type InboxProposal, type Memory, type Message, type Person, type PersonAccess, type Question, type Role, type Routine, type RoutineInput, type Settings, proposalsOf } from '../shared/types'
 import type { Db } from './db'
 import { can, isAdmin, isPersonalSetting, must } from './policy-people'
@@ -262,6 +263,9 @@ export function personNamed(name: string, people: Person[]): Person | undefined 
 export class People {
   // Documentos' part of the inbox, set by the core once Documentos is open (a People made elsewhere, to check access, has none).
   docsInbox?: (person: Person) => { documents: InboxDoc[]; docDates: InboxDocDate[] }
+  // What waits on a person, ranked (attention-items.ts), set by the core. It reads inbox() itself: it is added
+  // around inbox(), never inside it.
+  needsFor?: (person: Person) => AttentionItem[]
   // A person's own account on a connector that is each person's, set by the core with the connector manager:
   // how its connection is, or nothing when they connected none (a People made elsewhere knows of none).
   accountOf?: (connectorId: string, personId: string) => { status: Connector['status']; error?: string } | undefined
@@ -407,7 +411,10 @@ export class People {
       case 'computer':
         return this.agentHidden(person, event.computer.agentId) ? undefined : { type: 'computer', computer: this.computerFor(person, event.computer) }
       case 'inbox':
-        return { type: 'inbox', inbox: this.inbox(person) }
+        return { type: 'inbox', inbox: this.inboxFor(person) }
+      // A signal only: each reads their own notices and settings again (each person's own, checked there).
+      case 'attention':
+        return event
       case 'delegations':
         return { type: 'delegations', delegations: this.delegations(person) }
       // What each one let the Tuca do himself: their own.
@@ -610,6 +617,23 @@ export class People {
     return { approvals, questions, ...(answered.length ? { answered } : {}), ...(proposals.length ? { proposals } : {}), ...(harness.length ? { harness } : {}), ...(docs?.documents.length ? { documents: docs.documents } : {}), ...(docs?.docDates.length ? { docDates: docs.docDates } : {}) }
   }
 
+  // The inbox with what waits on the person (needs) beside it. Needs never break the inbox: if they can't be
+  // read, they are left out.
+  inboxFor(person: Person): Inbox {
+    const inbox = this.inbox(person)
+    const needs = this.needsOf(person)
+    return needs ? { ...inbox, needs } : inbox
+  }
+
+  needsOf(person: Person): AttentionItem[] | undefined {
+    try {
+      return this.needsFor?.(person)
+    } catch (e) {
+      console.error('[attention] needs', e instanceof Error ? e.message : 'failed')
+      return undefined
+    }
+  }
+
   // What this person's harnesses changed over MCP since they last looked: one line per harness,
   // counting each thing once however often it changed ("Claude Code criou ou mudou 3 agentes e 2 rotinas").
   harnessNotices(person: Pick<Person, 'id'>): NonNullable<Inbox['harness']> {
@@ -684,7 +708,7 @@ export class People {
       people: peopleFor(person, this.db.people()),
       ...(this.db.formerPeople().length ? { former: this.db.formerPeople() } : {}),
       you: person.id,
-      inbox: this.inbox(person),
+      inbox: this.inboxFor(person),
       delegations: this.delegations(person),
       leaves: this.db.tucaLeaves(person.id),
       ...(opts.server && person.role === 'owner' && !this.db.ownerNamed() ? { needsName: true } : {})

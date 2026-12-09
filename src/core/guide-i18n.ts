@@ -15,6 +15,10 @@ export const GUIDE_EN: Record<string, { title: string; summary: string }> = {
     title: 'Approvals',
     summary: 'What waits for your ok, how to decide, always allow, high-risk actions and expiry.'
   },
+  avisos: {
+    title: 'Notices',
+    summary: 'When Tucano calls you and when it stays quiet in the list: the three levels, the packages, silencing, quiet hours, batching, "Needs you", "Why did I get this?", agents calling you, the daily summary, and what the phone and watch receive.'
+  },
   backup: {
     title: 'Team, import and backups',
     summary: 'Exporting and importing the team as a .md file, bringing agents over from OpenBot, Grok Bot or Hermes, and the database backups.'
