@@ -7,6 +7,7 @@ import { L } from '../../../../../shared/lang'
 import { draftAnswer, formatAnswers, isAnswered, type AnswerDraft, type Decision } from '../../../../../shared/questions'
 import { answerQuestion, navigate, personById, personName, toast, useStore, youPerson } from '../../../store'
 import { message as errorText } from '../../Invite'
+import { ContextActions, ContextBlock, StaleBanner } from '../../AskContext'
 import { Face } from '../Home'
 import { Back } from '../Leve'
 import { useNow } from '../hooks'
@@ -132,6 +133,8 @@ export function QuestionPage({ id }: { id: string }): ReactNode {
             send()
           }}
         >
+          <StaleBanner id={q.id} deadlineAt={q.deadlineAt} createdAt={q.createdAt} agentName={name} />
+          <ContextBlock context={q.context} agentName={name} agentId={q.agentId} conversationId={q.conversationId} />
           {decisions.length === 0 ? (
             <div className="lvt-h-question__one">
               <h2 id="lvt-h-q" className="lvt-h-question__title">
@@ -181,6 +184,7 @@ export function QuestionPage({ id }: { id: string }): ReactNode {
               {error}
             </p>
           )}
+          <ContextActions id={q.id} context={q.context} agentName={name} />
           <div className="lvt-h-question__send">
             <button type="submit" className="lv-btn lv-btn--go lv-btn--tall" disabled={!say || busy}>
               {busy ? L('Respondendo…', 'Answering…') : L('Responder', 'Answer')}

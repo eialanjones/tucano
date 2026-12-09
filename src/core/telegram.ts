@@ -7,7 +7,7 @@ import { L } from '../shared/lang'
 import { offline, UserError } from '../shared/errors'
 import { LIGAR_CONTA, type Approval, type Message, type TelegramInfo } from '../shared/types'
 import type { Secrets } from './secrets'
-import { questionsAsText, questionsOf } from '../shared/questions'
+import { INTERNAL_BROWSER_LINK, linkHost, linkRisk, questionsAsText, questionsOf, type AskLink } from '../shared/questions'
 import { COFRE } from '../shared/vault'
 
 const API = 'https://api.telegram.org'
@@ -264,11 +264,45 @@ export class Telegram {
     const questions = questionsOf(msg.run)
     if (!questions.length) return
     const text = questionsAsText(questions)
+    // The context the agent wrote for the card goes first; its web links go as buttons where Telegram takes them (the browser panel is the app's).
+    const context = msg.run?.askContext
+    const links = (context?.links ?? []).filter((l) => l.url !== INTERNAL_BROWSER_LINK && linkHost(l.url))
+    const warnings = [...new Set(links.map((l) => linkRisk(l.label, l.url)).filter((r): r is string => !!r))].map((r) => `⚠ ${r}`)
+    const before = [context?.text.trim(), ...warnings].filter(Boolean).join('\n')
+    const askedIn = msg.threadId ? { threadId: msg.threadId } : {}
+    // A message takes one kind of keyboard: with links, the buttons go on one message and the reply is asked on the next.
+    if (links.length) {
+      const lead = `${L(`${agentName} pergunta (${where}):`, `${agentName} asks (${where}):`)}${before ? `\n\n${before}` : ''}`
+      const asLines = (ls: AskLink[]): string => ls.map((l) => `${riskMark(l)}${l.label}: ${l.url}`).join('\n')
+      const plain = links.filter((l) => !buttonable(l))
+      const id = await this.sendLinks(plain.length ? `${lead}\n\n${asLines(plain)}` : lead, links.filter(buttonable), `${lead}\n\n${asLines(links)}`)
+      if (id) this.questions.set(id, { conversationId: msg.conversationId, ...askedIn })
+      const ask = await this.send(L(`${text}\n\nResponda a esta mensagem.`, `${text}\n\nReply to this message.`), { reply_markup: { force_reply: true, input_field_placeholder: L('Sua resposta', 'Your answer') } })
+      if (ask) this.questions.set(ask, { conversationId: msg.conversationId, ...askedIn })
+      return
+    }
     const id = await this.send(
-      L(`${agentName} pergunta (${where}):\n\n${text}\n\nResponda a esta mensagem.`, `${agentName} asks (${where}):\n\n${text}\n\nReply to this message.`),
+      L(`${agentName} pergunta (${where}):\n\n${before ? `${before}\n\n` : ''}${text}\n\nResponda a esta mensagem.`, `${agentName} asks (${where}):\n\n${before ? `${before}\n\n` : ''}${text}\n\nReply to this message.`),
       { reply_markup: { force_reply: true, input_field_placeholder: L('Sua resposta', 'Your answer') } }
     )
-    if (id) this.questions.set(id, { conversationId: msg.conversationId, ...(msg.threadId ? { threadId: msg.threadId } : {}) })
+    if (id) this.questions.set(id, { conversationId: msg.conversationId, ...askedIn })
+  }
+
+  // Telegram refuses a button it can't take: the same message then goes as text, so the question still arrives.
+  private async sendLinks(text: string, buttons: AskLink[], fallback: string): Promise<number | undefined> {
+    if (!buttons.length) return this.send(text)
+    if (!this.chat) return undefined
+    try {
+      const r = (await this.api('sendMessage', {
+        chat_id: this.chat.id,
+        text: clip(text),
+        reply_markup: { inline_keyboard: buttons.map((l) => [{ text: `${riskMark(l)}${l.label}`, url: l.url }]) }
+      })) as { message_id?: number } | undefined
+      return r?.message_id
+    } catch (e) {
+      console.error('[telegram]', e)
+      return this.send(fallback)
+    }
   }
 
   async notice(title: string, body: string): Promise<void> {
@@ -282,6 +316,19 @@ function approvalText(ap: Approval): string {
 }
 
 const clip = (s: string): string => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s)
+
+// Telegram takes a URL button only for a public https site: a local, bare or IP host goes as a text line instead.
+const buttonable = (l: AskLink): boolean => {
+  let u: URL
+  try {
+    u = new URL(l.url)
+  } catch {
+    return false
+  }
+  const host = u.hostname
+  return u.protocol === 'https:' && host.includes('.') && host !== 'localhost' && !host.endsWith('.localhost') && !/^[\d.]+$/.test(host) && !host.includes(':')
+}
+const riskMark = (l: AskLink): string => (linkRisk(l.label, l.url) ? '⚠ ' : '')
 
 // Cuts at the last line break that fits, and drops it; a line longer than maxLength is cut at maxLength.
 export function splitIntoChunks(text: string, maxLength: number): string[] {

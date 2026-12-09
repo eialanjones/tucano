@@ -347,6 +347,7 @@ export class McpDoor {
       status: state(m.run?.status),
       ...(m.text.trim() ? { text: m.text } : {}),
       ...(m.run?.question ? { question: m.run.question } : {}),
+      ...(m.run?.question && m.run.askContext ? { askContext: m.run.askContext } : {}), // what the agent wrote for whoever answers
       ...(m.run?.error ? { error: m.run.error } : {})
     }))
     const status = each.some((r) => r.status === 'still_running') ? 'still_running' : each.length ? (each.every((r) => r.status === 'done') ? 'done' : each.find((r) => r.status !== 'done')!.status) : notices.length ? 'no_reply' : 'still_running'

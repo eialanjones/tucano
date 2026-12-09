@@ -242,7 +242,7 @@ function HandedRows({ refs }: { refs: DelegationRef[] }): ReactNode {
       )}
       {/* What a colleague waits on from me shows here, in the conversation I'm in, not only on Início. */}
       {rows.map((r) =>
-        r.approval ? <LeveApproval key={`a${r.at.id}`} approval={r.approval} agent={r.agent} /> : r.asking ? <AnswersSummary key={`q${r.at.id}`} message={r.asking} /> : null
+        r.approval ? <LeveApproval key={`a${r.at.id}`} approval={r.approval} agent={r.agent} /> : r.asking ? <AnswersSummary key={`q${r.at.id}`} message={r.asking} agentName={r.agent?.name} /> : null
       )}
     </>
   )

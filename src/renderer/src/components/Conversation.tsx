@@ -134,7 +134,8 @@ import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
 import { AnswersSummary, AskCard, asShown, cardAnswers, NextStepsCard, ReplacedStepsCard } from './Decisions'
 import { AskStrip } from './AskStrip'
-import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../shared/questions'
+import { hasOpenSteps, questionsOf, type Answer, type AskContext, type Decision } from '../../../shared/questions'
+import { ContextActions, ContextBlock } from './AskContext'
 import { AgentCardButton } from './AgentCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { FollowChip, FollowMessageBits, type FollowChipState } from './FollowBits'
@@ -392,7 +393,9 @@ const NO_DELEGATIONS: Delegation[] = []
 export function MessageList({ messages: all, replies, older, conversationId, empty, focus, focusKey, lead }: { messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode }): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
-  const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
+  // The quiet "Falta contexto?" turn (run.contextTurn) only rewrote a card: it is not a message. Dropped here, before
+  // grouping and "latest" are worked out, so the neighbours it leaves behind group and read as if it never happened.
+  const messages = useMemo(() => asShown(all, cardAnswers(everything)).filter((m) => !m.run?.contextTurn), [all, everything])
   // A routine's message rides on its reply, and its runs with nothing new fold into one line (routine-runs.ts).
   const routines = useStore((s) => s.routines)
   const shown = useMemo(() => shownMessages(messages, routines, replies ? (mid) => !!replies.get(mid)?.length : undefined), [messages, routines, replies])
@@ -808,7 +811,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           {words}
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.result && <ResultCard message={message} />}
-          {questionsOf(run).length > 0 && (hasOpenSteps(run) ? <NextStepsCard message={message} agentName={agent?.name} /> : run?.stepsReplaced ? null : run?.status === 'waiting_input' ? <AnswersSummary message={message} /> : <LeveAnswered message={message} />)}
+          {questionsOf(run).length > 0 && (hasOpenSteps(run) ? <NextStepsCard message={message} agentName={agent?.name} /> : run?.stepsReplaced ? null : run?.status === 'waiting_input' ? <AnswersSummary message={message} agentName={agent?.name} /> : <LeveAnswered message={message} />)}
           {approval?.state === 'pending' && <LeveApproval approval={approval} agent={agent} />}
           {(run?.agentDraft || proposalsOf(run).some((p) => p.state !== 'applied')) && <Proposals message={message} />}
           {run?.feedbackDraft && <FeedbackDraftCard message={message} />}
@@ -956,9 +959,9 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           ) : message.run?.stepsReplaced ? (
             <ReplacedStepsCard message={message} />
           ) : team && message.run?.askedTo ? (
-            <QuestionCard id={message.id} agentName={agent?.name} askedTo={message.run.askedTo} question={message.run.question ?? ''} {...(message.run.questions?.length ? { decisions: message.run.questions } : {})} answers={message.run.answers} answeredInText={message.run.answeredInText} cancelled={message.run.cancelled} answered={message.run.status !== 'waiting_input'} answeredBy={message.run.answeredBy} />
+            <QuestionCard id={message.id} agentName={agent?.name} askedTo={message.run.askedTo} question={message.run.question ?? ''} {...(message.run.questions?.length ? { decisions: message.run.questions } : {})} answers={message.run.answers} answeredInText={message.run.answeredInText} cancelled={message.run.cancelled} answered={message.run.status !== 'waiting_input'} answeredBy={message.run.answeredBy} {...(message.run.askContext ? { context: message.run.askContext } : {})} agentId={message.author.id} conversationId={message.conversationId} />
           ) : (
-            <AnswersSummary message={message} />
+            <AnswersSummary message={message} agentName={agent?.name} />
           ))}
         {approval && (approval.state === 'pending' ? <ApprovalCard approval={approval} /> : decidedInSteps ? null : <DecidedApproval approval={approval} />)}
         {(message.run?.agentDraft || proposalsOf(message.run).length > 0) && <Proposals message={message} />}
@@ -2298,11 +2301,11 @@ function RoutineChip({ id }: { id: string }): ReactNode {
 // or the card moves (Pra você drops it), it's still there, with who answered.
 export const questionDrafts = new Map<string, string>()
 
-export function QuestionCard(props: { id: string; agentName?: string; askedTo?: string; question: string; decisions?: Decision[]; answers?: (Answer | null)[]; answeredInText?: boolean; cancelled?: boolean | undefined; answered: boolean; answeredBy?: string; inbox?: boolean }): ReactNode {
+export function QuestionCard(props: { id: string; agentName?: string | undefined; agentId?: string; askedTo?: string; question: string; decisions?: Decision[]; answers?: (Answer | null)[]; answeredInText?: boolean; cancelled?: boolean | undefined; answered: boolean; answeredBy?: string; inbox?: boolean; context?: AskContext; conversationId?: string | undefined }): ReactNode {
   return props.decisions?.length ? <TeamAsk {...props} decisions={props.decisions} /> : <TextQuestion {...props} />
 }
 
-function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, inbox }: { id: string; agentName?: string; askedTo?: string; question: string; answered: boolean; answeredBy?: string; inbox?: boolean }): ReactNode {
+function TextQuestion({ id, agentName, agentId, askedTo, question, answered, answeredBy, inbox, context, conversationId }: { id: string; agentName?: string | undefined; agentId?: string; askedTo?: string; question: string; answered: boolean; answeredBy?: string; inbox?: boolean; context?: AskContext; conversationId?: string | undefined }): ReactNode {
   const team = useStore(teamMode)
   const you = useStore((s) => s.you)
   const admin = useStore(amAdmin)
@@ -2318,10 +2321,12 @@ function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, 
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
   const who = agentName ?? L('O agente', 'The agent')
+  const about = <ContextBlock context={context} agentName={who} agentId={agentId} conversationId={conversationId} />
   if (!team || !target)
     return (
       <div className={`question ${answered ? 'is-answered' : ''}`}>
         <span className="question__label">{answered ? L('Perguntou', 'Asked') : L('Pergunta pra você', 'A question for you')}</span>
+        {about}
         <p>{question}</p>
         {!answered && <span className="hint">{L('Sua próxima mensagem aqui é a resposta.', 'Your next message here is the answer.')}</span>}
       </div>
@@ -2334,6 +2339,7 @@ function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, 
           {toMe ? L('Perguntou', 'Asked') : L(`Perguntou a ${target.name}`, `Asked ${target.name}`)}
           {answerer && ` · ${L(`Respondida por ${answerer.name}`, `Answered by ${answerer.name}`)}`}
         </span>
+        {about}
         <p>{question}</p>
         {/* Answered by someone else while this person was typing: what they wrote stays, and says why it didn't go. */}
         {text.trim() && (
@@ -2348,8 +2354,12 @@ function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, 
     return (
       <div className="question">
         <span className="question__label">{L(`${who} quer perguntar a ${target.name}`, `${who} wants to ask ${target.name}`)}</span>
-        <p>{question}</p>
-        <span className="hint">{L(`${target.name} vê só a pergunta, nunca esta conversa.`, `${target.name} sees the question only, never this conversation.`)}</span>
+        <div className="ctx-preview">
+          <p className="ctx-preview__label">{L(`${target.name} vai ver só isto:`, `${target.name} will see only this:`)}</p>
+          {about}
+          <p className="ctx-preview__q">{question}</p>
+        </div>
+        <span className="hint">{L(`${target.name} nunca vê esta conversa.`, `${target.name} never sees this conversation.`)}</span>
         <div className="row question__actions">
           <button className="btn btn--primary btn--sm" onClick={() => confirmQuestion(id, true)}>
             {L(`Pode perguntar a ${target.name}`, `Go ahead and ask ${target.name}`)}
@@ -2372,6 +2382,7 @@ function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, 
   return (
     <div className="question">
       <span className="question__label">{toMe ? L(`${who} pergunta a você`, `${who} asks you`) : L(`${who} pergunta a ${target.name}`, `${who} asks ${target.name}`)}</span>
+      {about}
       <p>{question}</p>
       {toMe && !inbox ? (
         <span className="hint">{L('Sua próxima mensagem aqui é a resposta.', 'Your next message here is the answer.')}</span>
@@ -2386,15 +2397,15 @@ function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, 
         <span className="hint">{L(`Esperando ${target.name} responder.`, `Waiting for ${target.name} to answer.`)}</span>
       )}
       {error && <span className="note note--error">{error}</span>}
+      {mayAnswer && (toMe || admin) && <ContextActions id={id} context={context} agentName={who} />}
     </div>
   )
 }
 
-
 // A question with decisions, with a team: whom it's for and who asked; answered on the card by
 // whoever may (the person, whoever covers for them or, past the deadline, the requester: those
 // who have it in For you; an admin, after choosing to answer for them); for anyone else, to read.
-function TeamAsk({ id, agentName, askedTo, decisions, answers, answeredInText, cancelled, answered, answeredBy, inbox }: { id: string; agentName?: string; askedTo?: string; decisions: Decision[]; answers?: (Answer | null)[]; answeredInText?: boolean; cancelled?: boolean | undefined; answered: boolean; answeredBy?: string; inbox?: boolean }): ReactNode {
+function TeamAsk({ id, agentName, agentId, askedTo, decisions, answers, answeredInText, cancelled, answered, answeredBy, inbox, context, conversationId }: { context?: AskContext; conversationId?: string | undefined; agentId?: string; id: string; agentName?: string | undefined; askedTo?: string; decisions: Decision[]; answers?: (Answer | null)[]; answeredInText?: boolean; cancelled?: boolean | undefined; answered: boolean; answeredBy?: string; inbox?: boolean }): ReactNode {
   const team = useStore(teamMode)
   const you = useStore((s) => s.you)
   const admin = useStore(amAdmin)
@@ -2403,7 +2414,7 @@ function TeamAsk({ id, agentName, askedTo, decisions, answers, answeredInText, c
   const answerer = useStore((s) => (answeredBy && answeredBy !== s.you ? personById(s, answeredBy) : undefined))
   const [answering, setAnswering] = useState(false)
   const who = agentName ?? L('O agente', 'The agent')
-  const card = { id, questions: decisions, saved: answers }
+  const card = { id, questions: decisions, saved: answers, ...(context ? { context } : {}), agentName: who, agentId, conversationId }
   if (cancelled) return <AskCard {...card} mode="done" badge={L('Cancelada', 'Cancelled')} cancelled />
   if (!team || !target) return <AskCard {...card} mode={answered ? 'done' : 'answer'} badge={answered ? L('Respondida', 'Answered') : L('Esperando você', 'Waiting for you')} answeredInText={!!answeredInText} />
   const toMe = target.id === you
@@ -2412,8 +2423,14 @@ function TeamAsk({ id, agentName, askedTo, decisions, answers, answeredInText, c
     return <AskCard {...card} mode="done" badge={answerer ? L(`Respondida por ${answerer.name}`, `Answered by ${answerer.name}`) : L('Respondida', 'Answered')} byline={toMe ? L(`${who} perguntou a você`, `${who} asked you`) : L(`${who} perguntou a ${target.name}`, `${who} asked ${target.name}`)} answeredInText={!!answeredInText} />
   if (waiting?.confirm === 'pending')
     return (
-      <AskCard {...card} mode="view" badge={L(`${who} quer perguntar a ${target.name}`, `${who} wants to ask ${target.name}`)}>
-        <p className="ask__note">{L(`${target.name} vê só a pergunta, nunca esta conversa.`, `${target.name} sees the question only, never this conversation.`)}</p>
+      <AskCard {...card} context={undefined} mode="view" badge={L(`${who} quer perguntar a ${target.name}`, `${who} wants to ask ${target.name}`)}>
+        {/* Exactly what the other person will get: the context and the question, never the conversation. */}
+        <div className="ctx-preview">
+          <p className="ctx-preview__label">{L(`${target.name} vai ver só isto:`, `${target.name} will see only this:`)}</p>
+          <ContextBlock context={context} agentName={who} agentId={agentId} conversationId={conversationId} />
+          <p className="ctx-preview__q">{decisions.map((d) => d.question).join(' · ')}</p>
+        </div>
+        <p className="ask__note">{L(`${target.name} nunca vê esta conversa.`, `${target.name} never sees this conversation.`)}</p>
         <div className="ask__foot">
           <button className="btn btn--sm" onClick={() => confirmQuestion(id, false)}>
             {L('Não pergunte', "Don't ask")}

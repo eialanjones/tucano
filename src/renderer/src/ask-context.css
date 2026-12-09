@@ -1,0 +1,224 @@
+/* What a question is about, on its card (AskContext.tsx): the context box, its links, and the "missing context?" panels. */
+.ctx {
+  background: var(--hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  margin: 0 0 12px;
+  transition: border-color var(--dur-base, 0.2s) ease, box-shadow var(--dur-base, 0.2s) ease;
+}
+.ctx--fresh {
+  border-color: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+.ctx__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.ctx__fresh {
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.ctx__asked {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-style: italic;
+  color: var(--text-3);
+}
+.ctx__text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ctx__quiet,
+.ctx__pending {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+.ctx__pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ctx__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: ctx-pulse 1.1s ease-in-out infinite;
+}
+@keyframes ctx-pulse {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ctx__dot {
+    animation: none;
+  }
+}
+.ctx__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.ctx-link-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+}
+.ctx-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+.ctx-link:hover {
+  filter: brightness(1.08);
+}
+.ctx-link small {
+  font-weight: 500;
+  color: var(--text-3);
+}
+.ctx-link.is-opened {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+.ctx-link.is-risk {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+.ctx-risk {
+  font-size: 12.5px;
+  color: var(--warn);
+}
+
+.ctx-actions {
+  margin-top: 6px;
+}
+.ctx-actions__row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.ctx-actions__sent {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--ok);
+}
+.ctx-panel {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+.ctx-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ctx-chip,
+.ctx-select {
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.ctx-chip:hover:not(:disabled) {
+  background: var(--hover);
+}
+.ctx-chip.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.ctx-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ctx-panel__text {
+  width: 100%;
+  resize: vertical;
+  min-height: 52px;
+}
+.ctx-panel__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ctx-stale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 13px;
+}
+.ctx-stale__ok {
+  color: var(--ok);
+}
+
+/* Before sending a question to someone else: exactly what they will see. */
+.ctx-preview {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
+}
+.ctx-preview__label {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.ctx-preview .ctx {
+  margin-bottom: 10px;
+}
+.ctx-preview__q {
+  margin: 0;
+  font-weight: 620;
+}
