@@ -3,7 +3,8 @@
 // person (the same port a browser tab opens): the core answers with the same permissions the
 // person has in the app (canDecide, access policy). Wire shapes: src/shared/watch.ts.
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { WatchAnswerResult, WatchDecideResult, WatchReply, WatchReplyPage, WatchSkillBody, WatchSkillDecideResult, WatchSkillUndoResult, WatchSpeech, WatchState, WatchUsage } from '../shared/watch'
+import type { AttentionPrefs, Channel, DeviceAttention, NoticeType } from '../shared/attention'
+import type { WatchAnswerResult, WatchDecideResult, WatchPrefs, WatchReply, WatchReplyPage, WatchSkillBody, WatchSkillDecideResult, WatchSkillUndoResult, WatchSpeech, WatchState, WatchUsage } from '../shared/watch'
 import { BASE_HEADERS, body, sameOrigin } from './guard'
 import type { Who } from './people'
 import { addressee, parseTarget, type VoiceTarget } from './watch-route'
@@ -14,6 +15,13 @@ const MAX_AUDIO = 2 * 1024 * 1024 // a clip of up to 30 s of 16 kHz mono speech 
 const OPENAI_MS = 6_000
 const OPENAI_MODEL = 'gpt-4o-mini-transcribe'
 const CLIPS_PER_MINUTE = 20
+// A reply's id, or the daily summary's (`digest:<noticeId>`), read like a reply.
+const REPLY_ID = '(?:digest(?::|%3[Aa]))?[\\w-]{1,100}'
+const REPLY_ID_RE = new RegExp(`^${REPLY_ID}$`)
+// The colon may come encoded in a path.
+const replyId = (raw: string): string => raw.replace(/^digest%3a/i, 'digest:')
+const MUTE_KINDS = new Set(['agent', 'conversation', 'type'])
+const MUTE_FOR = new Set(['1h', 'tomorrow', 'forever'])
 
 // A port of the core, as src/server/index.ts makes them (Electron's MessagePortMain, as far as the core uses it).
 export interface CorePort {
@@ -125,6 +133,18 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
     return false
   }
   const tooMany = (key: string): boolean => limited(clips, key, CLIPS_PER_MINUTE)
+
+  // The person's notification settings as the watch reads them: theirs, this watch's own override, and how many
+  // notices of each kind reached them this week (switched-off ones left out).
+  async function watchPrefs(who: Who, device: string | undefined): Promise<CoreAnswer<WatchPrefs>> {
+    const p = await call<{ prefs: AttentionPrefs; devices: { id: string; override?: DeviceAttention }[]; available: Record<Channel, boolean> }>(who, device, 'attentionPrefs')
+    if (!p.ok) return p
+    const st = await call<{ byType: Partial<Record<NoticeType, { call: number; quiet: number; off: number }>> }>(who, device, 'noticeStats')
+    const weekCounts: Partial<Record<NoticeType, number>> = {}
+    if (st.ok) for (const [t, c] of Object.entries(st.result.byType)) if (c && c.call + c.quiet > 0) weekCounts[t as NoticeType] = c.call + c.quiet
+    const mine = device ? p.result.devices.find((d) => d.id === device)?.override : undefined
+    return { ok: true, result: { prefs: p.result.prefs, ...(mine ? { device: mine } : {}), ...(st.ok ? { weekCounts } : {}) } }
+  }
 
   // The core's answer to a read of a reply or a skill, or its error mapped: 404 gone, 403 forbidden.
   const answer = <T extends object>(res: ServerResponse, a: CoreAnswer<T | { error: 'gone' | 'forbidden' } | null>, ok: (r: T) => unknown): void => {
@@ -254,15 +274,15 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
         })()
       )
     }
-    const readOne = /^replies\/([\w-]{1,100})\/read$/.exec(path)
+    const readOne = new RegExp(`^replies/(${REPLY_ID})/read$`).exec(path)
     if (readOne) {
       if (!post) return void res.writeHead(405, BASE_HEADERS).end()
-      return run(call<{ ok: true } | { error: 'gone' }>(who, device, 'watchReplyRead', { id: readOne[1] }).then((a) => answer(res, a, () => ({ ok: true }))))
+      return run(call<{ ok: true } | { error: 'gone' }>(who, device, 'watchReplyRead', { id: replyId(readOne[1]!) }).then((a) => answer(res, a, () => ({ ok: true }))))
     }
-    const reply = /^replies\/([\w-]{1,100})$/.exec(path)
+    const reply = new RegExp(`^replies/(${REPLY_ID})$`).exec(path)
     if (reply) {
       if (req.method !== 'GET') return void res.writeHead(405, BASE_HEADERS).end()
-      return run(call<WatchReply | null>(who, device, 'watchReply', { id: reply[1] }).then((a) => answer(res, a, (r: WatchReply) => r)))
+      return run(call<WatchReply | null>(who, device, 'watchReply', { id: replyId(reply[1]!) }).then((a) => answer(res, a, (r: WatchReply) => r)))
     }
     if (path === 'speech' || path === 'speech/sample' || path === 'speech/brief') {
       if (req.method !== 'GET') return void res.writeHead(405, BASE_HEADERS).end()
@@ -271,13 +291,13 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
         const id = q.get('reply') ?? ''
         const part = q.get('part') ?? ''
         const own = q.get('own')
-        if (!/^[\w-]{1,100}$/.test(id) || !/^\d{1,4}$/.test(part) || (own !== '1' && own !== '0')) return void json(res, 400, { error: 'bad request' })
+        if (!REPLY_ID_RE.test(id) || !/^\d{1,4}$/.test(part) || (own !== '1' && own !== '0')) return void json(res, 400, { error: 'bad request' })
         return run(speech(res, who, device, 'watchSpeech', { replyId: id, part: Number(part), own: own === '1' }))
       }
       if (path === 'speech/brief') {
         const id = q.get('reply') ?? ''
         const own = q.get('own')
-        if (!/^[\w-]{1,100}$/.test(id) || (own !== '1' && own !== '0')) return void json(res, 400, { error: 'bad request' })
+        if (!REPLY_ID_RE.test(id) || (own !== '1' && own !== '0')) return void json(res, 400, { error: 'bad request' })
         return run(speech(res, who, device, 'watchSpeechBrief', { replyId: id, own: own === '1' }, `brief:${id}`))
       }
       const agentId = q.get('agentId') ?? ''
@@ -338,12 +358,94 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
         (async () => {
           const b = await readJson(req)
           if (!b) return void json(res, 400, { error: 'bad request' })
-          const ok = path === 'say' ? typeof b['text'] === 'string' && (b['agentId'] === undefined || b['agentId'] === null || typeof b['agentId'] === 'string') : typeof b['token'] === 'string' && (b['env'] === 'production' || b['env'] === 'sandbox')
+          // push: tz (IANA, "Europe/Madrid") and locale ("pt-BR") are optional.
+          const tz = b['tz']
+          const locale = b['locale']
+          const zoneOk = tz === undefined || (typeof tz === 'string' && /^[A-Za-z0-9_+\-/]{1,64}$/.test(tz))
+          const localeOk = locale === undefined || (typeof locale === 'string' && /^[A-Za-z0-9_-]{1,35}$/.test(locale))
+          const ok = path === 'say' ? typeof b['text'] === 'string' && (b['agentId'] === undefined || b['agentId'] === null || typeof b['agentId'] === 'string') : typeof b['token'] === 'string' && (b['env'] === 'production' || b['env'] === 'sandbox') && zoneOk && localeOk
           if (!ok) return void json(res, 400, { error: 'bad request' })
-          const params = path === 'say' ? { text: b['text'], ...(typeof b['agentId'] === 'string' ? { agentId: b['agentId'] } : {}) } : { token: b['token'], env: b['env'] }
+          const params = path === 'say' ? { text: b['text'], ...(typeof b['agentId'] === 'string' ? { agentId: b['agentId'] } : {}) } : { token: b['token'], env: b['env'], ...(typeof tz === 'string' ? { tz } : {}), ...(typeof locale === 'string' ? { locale } : {}) }
           const a = await call<unknown>(who, device, path === 'say' ? 'watchSay' : 'watchPush', params)
           if (a.ok) json(res, 200, a.result)
           else failed(res, a)
+        })()
+      )
+    }
+    if (path === 'prefs') {
+      if (req.method === 'GET') return run(watchPrefs(who, device).then((a) => (a.ok ? json(res, 200, a.result) : failed(res, a))))
+      if (req.method !== 'PUT') return void res.writeHead(405, BASE_HEADERS).end()
+      return run(
+        (async () => {
+          const b = await readJson(req)
+          const prefs = b?.['prefs']
+          const own = b?.['device']
+          const isObject = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v)
+          if (!b || (prefs !== undefined && !isObject(prefs)) || (own !== undefined && own !== null && !isObject(own)) || (own !== undefined && !device)) return void json(res, 400, { error: 'bad request' })
+          if (prefs !== undefined) {
+            const a = await call<AttentionPrefs>(who, device, 'setAttentionPrefs', prefs)
+            if (!a.ok) return failed(res, a)
+          }
+          if (own !== undefined) {
+            const a = await call<void>(who, device, 'setDeviceAttention', { id: device, override: own })
+            if (!a.ok) return failed(res, a)
+          }
+          const a = await watchPrefs(who, device)
+          if (!a.ok) return failed(res, a)
+          json(res, 200, a.result)
+        })()
+      )
+    }
+    if (path === 'mute') {
+      if (!post) return void res.writeHead(405, BASE_HEADERS).end()
+      return run(
+        (async () => {
+          const b = await readJson(req)
+          const kind = b?.['kind']
+          const id = b?.['id']
+          const span = b?.['for']
+          if (!b || typeof kind !== 'string' || !MUTE_KINDS.has(kind) || typeof id !== 'string' || !/^[\w:-]{1,100}$/.test(id) || (span !== null && (typeof span !== 'string' || !MUTE_FOR.has(span)))) return void json(res, 400, { error: 'bad request' })
+          const a = await call<unknown>(who, device, 'muteAttention', { kind, id, for: span })
+          if (!a.ok) return failed(res, a)
+          json(res, 200, { ok: true })
+        })()
+      )
+    }
+    const why = /^notices\/([\w-]{1,100})\/why$/.exec(path)
+    if (why) {
+      if (req.method !== 'GET') return void res.writeHead(405, BASE_HEADERS).end()
+      // Only the person's own notice: someone else's looks the same as one that is gone.
+      return run(call<{ words: string[] }>(who, device, 'noticeWhy', { id: why[1] }).then((a) => (a.ok ? json(res, 200, { words: a.result.words }) : a.userFacing ? json(res, 404, { error: 'gone' }) : failed(res, a))))
+    }
+    const task = /^tasks\/([\w-]{1,100})$/.exec(path)
+    if (task) {
+      if (!post) return void res.writeHead(405, BASE_HEADERS).end()
+      const id = task[1]!
+      return run(
+        (async () => {
+          const b = await readJson(req)
+          if (!b || (b['decision'] !== 'accept' && b['decision'] !== 'dismiss')) return void json(res, 400, { error: 'bad request' })
+          // A task an agent suggested to this person, and only that: dismissing removes the task.
+          const state = await call<WatchState>(who, device, 'watchState')
+          if (!state.ok) return failed(res, state)
+          if (!state.result.needs?.some((n) => n.type === 'task_suggested' && n.ref === id)) return void json(res, 404, { error: 'gone' })
+          const a = await call<unknown>(who, device, b['decision'] === 'accept' ? 'acceptTask' : 'removeTask', { id })
+          if (!a.ok) return a.userFacing ? json(res, 404, { error: 'gone' }) : failed(res, a)
+          json(res, 200, { ok: true })
+        })()
+      )
+    }
+    const delivery = /^deliveries\/([\w-]{1,100})$/.exec(path)
+    if (delivery) {
+      if (!post) return void res.writeHead(405, BASE_HEADERS).end()
+      return run(
+        (async () => {
+          const b = await readJson(req)
+          const note = b?.['note']
+          if (!b || (b['decision'] !== 'accepted' && b['decision'] !== 'adjust') || (note !== undefined && (typeof note !== 'string' || note.length > 4000))) return void json(res, 400, { error: 'bad request' })
+          const a = await call<unknown>(who, device, 'decideDelivery', { taskId: delivery[1], decision: b['decision'], ...(typeof note === 'string' ? { note } : {}) })
+          if (!a.ok) return failed(res, a)
+          json(res, 200, { ok: true })
         })()
       )
     }

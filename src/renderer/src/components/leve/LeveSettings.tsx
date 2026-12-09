@@ -9,6 +9,8 @@ import { windowNow } from '../../../../shared/quota-window'
 import { windowless, amAdmin, amOwner, browserSessions, isPersonal, myAccountOn, navigate, setMyName, setViewMode, sharesConnectors, teamMode, toast, updateSettings, useStore, vaultLogins, youPerson } from '../../store'
 import { message as errorText } from '../Invite'
 import { Toggle } from '../Pages'
+import { savePrefs, useSavedFlash, usePrefsStatus } from '../attention/attention-data'
+import { PRESET_CARDS } from '../attention/AttentionSettings'
 import { Icon, type IconName } from '../ui'
 import { PageHead } from './Leve'
 import { startWithTuca } from './Home'
@@ -108,9 +110,42 @@ function LanguageRow(): ReactNode {
   )
 }
 
+// How much calls me: the three modes of Settings › Avisos, and the sound.
 function SoundRow(): ReactNode {
-  const sounds = useStore((s) => s.settings.sounds)
-  return <Row icon="bell" color="var(--c-rose)" title={L('Som nos avisos', 'Sound on notifications')} sub={L('Quando alguém precisa de você ou termina um pedido', 'When someone needs you or finishes a request')} right={<Toggle on={sounds !== false} label={L('Som nos avisos', 'Sound on notifications')} onChange={(v) => updateSettings({ sounds: v })} />} />
+  const { info, error, retry } = usePrefsStatus()
+  const saved = useSavedFlash()
+  const sounds = info?.prefs.sounds ?? true
+  return (
+    <>
+      <div className="lv-set__row">
+        <span className="lv-set__icon" style={{ background: 'var(--c-rose)' }}>
+          <Icon name="bell" size={16} />
+        </span>
+        <span className="lv-set__text">
+          <span>{L('Quando avisar', 'When to notify')}</span>
+          <span className="lv-muted lv-small">{error ? L('Não consegui carregar.', "Couldn't load.") : (PRESET_CARDS().find((p) => p.id === info?.prefs.preset)?.text ?? L('Carregando…', 'Loading…'))}</span>
+        </span>
+        {error && !info && (
+          <button className="btn btn--sm" onClick={retry}>
+            {L('Tentar de novo', 'Try again')}
+          </button>
+        )}
+        {info && (
+          <div className="segmented" role="radiogroup" aria-label={L('Quando avisar', 'When to notify')}>
+            {PRESET_CARDS().map((p) => (
+              <button key={p.id} type="button" role="radio" aria-checked={info.prefs.preset === p.id} className={info.prefs.preset === p.id ? 'is-active' : ''} onClick={() => void savePrefs({ preset: p.id })}>
+                {p.title}
+              </button>
+            ))}
+          </div>
+        )}
+        <span className={`att-saved ${saved ? 'is-on' : ''}`} role="status" aria-live="polite">
+          {saved ? L('Salvo', 'Saved') : ''}
+        </span>
+      </div>
+      <Row icon="volume" color="var(--c-rose)" title={L('Sons', 'Sounds')} sub={L('Quando alguém precisa de você', 'When someone needs you')} right={<Toggle on={sounds} label={L('Sons', 'Sounds')} disabled={!info} onChange={(v) => void savePrefs({ sounds: v })} />} />
+    </>
+  )
 }
 
 function ThemeRow(): ReactNode {

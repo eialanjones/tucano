@@ -320,7 +320,7 @@ describe('a reply, with people', () => {
       }
     }
     const engines = { claude, codex: fakeEngine('codex'), opencode: fakeEngine('opencode'), pi: fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint') } as Record<EngineId, Engine>
-    runner = new Runner({ db, engines, settings: async () => settings, emit: () => {}, workDir: dir(), notify: (_t, _b, _c, kind, _th, to) => void notes.push({ kind, to }) })
+    runner = new Runner({ db, engines, settings: async () => settings, emit: () => {}, workDir: dir(), notice: (n) => void notes.push({ kind: n.type, to: n.to }) })
     db.saveAgent(agent('a1', 'lia'))
     db.createConversation({ id: 'dm', kind: 'dm', name: 'a1', members: ['a1'] })
   })
@@ -333,7 +333,7 @@ describe('a reply, with people', () => {
     expect(t.system).toContain("You're in a direct conversation (DM) with Ana.")
     expect(t.system).not.toContain('## The people')
     expect(t.prompt).toMatch(/\[Ana · /)
-    expect(notes).toEqual([{ kind: 'done', to: [db.ownerId()] }])
+    expect(notes).toEqual([{ kind: 'done_mine', to: [db.ownerId()] }])
   })
 
   it("someone else's DM: the message is theirs, and the agent knows who they are", async () => {
@@ -349,6 +349,6 @@ describe('a reply, with people', () => {
     expect(t.system).toContain('## The people')
     expect(t.system).toContain('- Bia (member): runs finance')
     expect(t.prompt).toMatch(/\[Bia · /)
-    expect(notes).toEqual([{ kind: 'done', to: [bia.person.id] }])
+    expect(notes).toEqual([{ kind: 'done_mine', to: [bia.person.id] }])
   })
 })

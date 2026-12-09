@@ -7,13 +7,16 @@
 import { createPrivateKey, sign, type KeyObject } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { connect, type ClientHttp2Session } from 'node:http2'
+import type { Level } from '../shared/attention'
 import type { NotifyMeta } from '../shared/watch'
 
 export type { NotifyMeta }
 export type ApnsEnv = 'production' | 'sandbox'
-// APPROVE: Refuse and Approve on the notification (a normal approval only). OPEN: risk, a key or an account:
-// it opens the app. ASK: Reply. DONE: a finished piece of work.
-export type ApnsCategory = 'APPROVE' | 'OPEN' | 'ASK' | 'DONE' | 'SKILL'
+// APPROVE: Refuse and Approve on the notification (a normal approval only). RISK: a risky approval. ASK: Reply.
+// DELIVERY, TASK: a delivery or a suggested task waiting. HAND: an agent raised a hand. FAIL: something went wrong
+// or an account is near its limit. GOAL: a goal with a bad sign. DONE: a finished piece of work. DIGEST: a summary.
+// SKILL: a skill to approve. OPEN: opens the app (a key, an account, a mention, a message).
+export type ApnsCategory = 'APPROVE' | 'RISK' | 'OPEN' | 'ASK' | 'DELIVERY' | 'TASK' | 'HAND' | 'FAIL' | 'GOAL' | 'DONE' | 'DIGEST' | 'SKILL'
 
 export interface ApnsTarget {
   hash: string // the device key's
@@ -26,6 +29,11 @@ export interface ApnsNote {
   body: string
   conversationId?: string
   meta: NotifyMeta
+  // The attention system's (all optional: an older caller sends none and gets what it always got).
+  level?: Level // unset: a call (the sound plays)
+  interruption?: 'passive' | 'active' | 'time-sensitive'
+  agentId?: string // the thread groups an agent's notifications
+  needsChanged?: boolean // the person's "needs you" list changed: the app refreshes it
 }
 
 const HOSTS: Record<ApnsEnv, string> = { production: 'https://api.push.apple.com', sandbox: 'https://api.sandbox.push.apple.com' }
@@ -37,6 +45,26 @@ const BODY_MAX = 600
 
 // The category a note's meta asks for, or none (a note the watch has nothing to do with).
 export function categoryOf(meta: NotifyMeta): ApnsCategory | undefined {
+  if (meta.type === 'approval' && meta.kind && meta.kind !== 'normal') return 'OPEN'
+  switch (meta.type) {
+    case 'approval': return 'APPROVE'
+    case 'approval_risk': return 'RISK'
+    case 'question': return 'ASK'
+    case 'delivery_for_me': return 'DELIVERY'
+    case 'task_suggested': return 'TASK'
+    case 'raised_hand': return 'HAND'
+    case 'failed':
+    case 'account_limit': return 'FAIL'
+    case 'goal_alert': return 'GOAL'
+    case 'done_mine':
+    case 'done_auto':
+    case 'routine_result': return 'DONE'
+    case 'digest': return 'DIGEST'
+    case 'review_for_me': return meta.skillId ? 'SKILL' : 'OPEN'
+    case 'mention':
+    case 'direct_message': return 'OPEN'
+    default: break
+  }
   if (meta.skillId) return 'SKILL'
   if (meta.approvalId) return meta.kind && meta.kind !== 'normal' ? 'OPEN' : 'APPROVE'
   if (meta.messageId) return 'ASK'
@@ -44,11 +72,26 @@ export function categoryOf(meta: NotifyMeta): ApnsCategory | undefined {
   return undefined
 }
 
-// The notification as Apple gets it: the words, the category, the thread, and the ids the app reads.
+const RELEVANCE: Record<'time-sensitive' | 'call' | 'quiet', number> = { 'time-sensitive': 1, call: 0.8, quiet: 0.3 }
+
+// The notification as Apple gets it: the words, the category, the thread, and the ids the app reads. The sound
+// plays only for a call; a quiet one arrives passive.
 export function payloadOf(note: ApnsNote, category: ApnsCategory): string {
   const body = note.body.length > BODY_MAX ? `${note.body.slice(0, BODY_MAX - 1)}…` : note.body
+  const level: Level = note.level ?? note.meta.level ?? 'call'
+  const interruption = note.interruption ?? (level === 'call' ? 'active' : 'passive')
+  const agentId = note.agentId ?? note.meta.agentId
+  const thread = agentId ? `agent:${agentId}` : note.conversationId
   return JSON.stringify({
-    aps: { alert: { title: note.title, body }, category, sound: 'default', ...(note.conversationId ? { 'thread-id': note.conversationId } : {}) },
+    aps: {
+      alert: { title: note.title, body },
+      category,
+      ...(level === 'call' ? { sound: 'default' } : {}),
+      'interruption-level': interruption,
+      'relevance-score': interruption === 'time-sensitive' ? RELEVANCE['time-sensitive'] : level === 'call' ? RELEVANCE.call : RELEVANCE.quiet,
+      ...(thread ? { 'thread-id': thread } : {}),
+      ...(note.needsChanged ? { 'content-available': 1 } : {})
+    },
     ...note.meta
   })
 }
@@ -158,11 +201,12 @@ export class Apns {
   }
 
   // Fire and forget: Apple being down only means no notification this time.
-  async send(note: ApnsNote, to: string[] | undefined): Promise<void> {
+  // `skip`: a watch of those people that this notification must not reach (its own settings turn it off).
+  async send(note: ApnsNote, to: string[] | undefined, skip?: (hash: string) => boolean): Promise<void> {
     const category = categoryOf(note.meta)
     const c = category ? this.read() : null
     if (!category || !c) return
-    const all = this.deps.targets(to)
+    const all = this.deps.targets(to).filter((t) => !skip?.(t.hash))
     if (!all.length) return
     const payload = payloadOf(note, category)
     await Promise.all(

@@ -157,7 +157,11 @@ function fromCore(msg: CoreRequest): void {
   if (personNotice(msg, { signins, grants, viewers, streams })) return
   // Only to the pages of the people it's for.
   if (msg.type === 'notify') {
-    streams.deliver(notifyNote(msg as unknown as Record<string, unknown>), Array.isArray(msg.to) ? msg.to : undefined, ownerId)
+    const note = notifyNote(msg as unknown as Record<string, unknown>)
+    // The level and kind of notice ride along, so the page shows a banner only for a 'call'.
+    const raw = msg as unknown as Record<string, unknown>
+    for (const k of ['level', 'noticeType', 'noticeId']) if (typeof raw[k] === 'string') note.notify[k] = raw[k]
+    streams.deliver(note, Array.isArray(msg.to) ? msg.to : undefined, ownerId)
     return
   }
   if (msg.type === 'secret') {
@@ -772,6 +776,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       heard = Date.now()
       const m = JSON.parse(e.data)
       if (m && m.notify) return notify(m.notify)
+      if (m && m.event && m.event.type === 'inbox') badge(m.event.inbox)
       if (!loaded && m && firstAsk !== null && m.id === firstAsk) loaded = true
       ch.port2.postMessage(m)
     }
@@ -794,7 +799,17 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId) : (n.page === 'skills' || n.page === 'connectors') && toPage(n.page)))
   const notifyState = () =>
     desktop ? 'on' : !('Notification' in window) ? 'unsupported' : !window.isSecureContext ? 'insecure' : Notification.permission === 'granted' ? 'on' : Notification.permission === 'denied' ? 'blocked' : 'ask'
+  // The app icon's badge (installed web apps) counts what waits on this person; nothing waiting clears it.
+  const badge = (inbox) => {
+    if (desktop || !inbox || !Array.isArray(inbox.needs)) return
+    const count = inbox.needs.length
+    if (count > 0 && navigator.setAppBadge) navigator.setAppBadge(count).catch(() => {})
+    else if (navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {})
+  }
   const notify = (n) => {
+    // Only a notice that calls shows a banner (no level: an older core, which always called). A quiet one
+    // waits in the list.
+    if (n.level && n.level !== 'call') return
     if (document.hasFocus() && n.conversationId && n.conversationId === looking) return
     if (desktop) return desktop.notify(n)
     if (notifyState() !== 'on') return

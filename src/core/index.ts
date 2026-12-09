@@ -47,9 +47,14 @@ import { asdfEnv, codexEnv } from './engines/codex'
 import { CATALOG, CATEGORIES, catalogInput, catalogView, defaultScope, entryOf, ownAppGuide } from '../shared/connector-catalog'
 import { LoginTerminal, type LoginKey } from './login-terminal'
 import { Push, pushUrl } from './push'
-import { Apns, type NotifyMeta } from './apns'
-import { watchGate, watchQuestionGate, watchState } from './watch'
-import { readableMessage, spokenParts, replyBlocks, watchPreview, watchReply } from './watch-reply'
+import { Apns } from './apns'
+import { Attention } from './attention'
+import { attentionItems, COVER_KINDS, escalateNeeds, runDigests, sweepNeeds, type ItemsDeps, type RoutineProblem } from './attention-items'
+import { needsPersonJudge, type NeedsPersonDeps } from './attention-jev'
+import * as attentionRpc from './attention-rpc'
+import type { Level, NoticeType } from '../shared/attention'
+import { digestReply, digestSpeech, watchGate, watchQuestionGate, watchState } from './watch'
+import { readableMessage, spokenParts, replyBlocks, watchReply } from './watch-reply'
 import { briefText, inboxPage } from './watch-inbox'
 import { watchSkillBody, watchSkillDecide, watchSkillUndo } from './watch-skill'
 import { watchUsage } from './watch-usage'
@@ -139,7 +144,6 @@ import { checkKey, hasQuota, loginsOf, quotaWindows, spentQuota, STALE_MS } from
 import { readQuota } from './account-check'
 import { outOfQuota } from './engines/cli'
 import { isTheme, workspaceLabel, workspaceParts } from '../shared/workspaces'
-import { isNewQuestion } from '../shared/questions'
 import { companyNetwork } from './network'
 import { flushTelemetry, operationEngines, otelConfig, reloadTelemetry, stopTelemetry, takeOtelEnv, testTelemetry, tracedEngines, tracesWanted, tracing, type OtelConfig } from './telemetry'
 import { endpointError, NO_TRACES, parseHeaders, screenConfig, tracesUrl, type StoredTraces } from './traces-settings'
@@ -757,7 +761,13 @@ function workspaceSummary(): void {
     // The owner's counts: the switcher is on the desktop, the owner's app.
     const owner = db.owner()
     const unread = db.conversations(owner.id).filter((c) => people.canSeeConversation(owner, c)).reduce((n, c) => n + (c.unread ?? 0), 0)
-    const summary = { type: 'workspace-summary', name: workspaceLabel(current), paused: !!current.paused, unread, approvals: db.pendingApprovals() }
+    let needs = 0
+    try {
+      needs = attentionItems(itemsDeps, owner.id).length
+    } catch (e) {
+      console.error('[attention]', e instanceof Error ? e.message : 'failed')
+    }
+    const summary = { type: 'workspace-summary', name: workspaceLabel(current), paused: !!current.paused, unread, approvals: db.pendingApprovals(), needs, ownerId: owner.id }
     const wire = JSON.stringify(summary)
     if (wire !== lastSummary) process.parentPort.postMessage(summary)
     lastSummary = wire
@@ -776,35 +786,14 @@ function emit(event: CoreEvent): void {
   if (event.type === 'message') nameTucaConversation(event.message)
   // An approval asked or decided changes what waits on its deciders.
   if (event.type === 'approval') hub.emit({ type: 'inbox' })
-  toPhone(event)
   // A new unread one: the sidebar's count goes up (each person's own).
   const conversation = more ? db.conversation(event.message.conversationId) : undefined
   if (conversation) hub.emit({ type: 'conversation', conversation })
   if (['message', 'conversation', 'conversation_removed', 'approval', 'settings'].includes(event.type)) workspaceSummary()
 }
 
-// The phone gets each new approval and question as it happens (spec §19).
+// The owner's Telegram (spec §19), made below: the notifier (attention.ts) sends it what calls the owner.
 let telegram: Telegram | undefined
-const sentToPhone = new Set<string>()
-function toPhone(e: CoreEvent): void {
-  // The phone is the owner's: only what the owner may see reaches it.
-  if (!telegram || (e.type !== 'approval' && e.type !== 'message') || !people.eventFor(e, db.owner())) return
-  const name = (id: string): string => db.agent(id)?.name ?? L('Um agente', 'An agent')
-  if (e.type === 'approval' && e.approval.state === 'pending' && !sentToPhone.has(e.approval.id)) {
-    sentToPhone.add(e.approval.id)
-    void telegram.approvalAsked(e.approval, name(e.approval.agentId))
-  } else if (e.type === 'message' && e.message.author.kind === 'agent' && isNewQuestion(e.message) && !sentToPhone.has(e.message.id) && forOwner(e.message.id)) {
-    sentToPhone.add(e.message.id)
-    const conv = db.conversation(e.message.conversationId)
-    void telegram.questionAsked(e.message, name(e.message.author.id), conv?.kind === 'channel' ? `#${conv.name}` : L('na DM', 'in the DM'))
-  }
-}
-
-// A question the owner answers: theirs (or one from before questions were kept).
-const forOwner = (messageId: string): boolean => {
-  const q = db.question(messageId)
-  return !q || (q.confirm === 'pending' ? q.requestedBy : q.askedTo) === db.ownerId()
-}
 
 // The phones that gave this Tucano a push handle get the same notification while the app is closed.
 // The test engines never reach the relay.
@@ -821,39 +810,137 @@ const apns = new Apns({ targets: (to) => (fake ? [] : db.apnsTargets(to)), gone:
 const installDir = process.env['TUCANO_INSTALL_DIR'] || dataDir
 const feedback = new Feedback({ url: feedbackUrl(), dir: installDir, version: appVersion, fresh: db.created && installDir === dataDir, os: osOf() })
 
-// Desktop notification, and the same on the phone.
-// `fullText`: the whole reply, for the phone; `page`: a click opens that screen instead of a conversation.
-// `to`: the people it's for; unset, everyone (but a DM's news only ever reaches its person).
-// `meta`: what the Apple Watch app reads next to the words (approval, question or finished work).
-const notifyAll = (title: string, shortText: string, conversationId?: string, fullText?: string, { meta, ...more }: { kind?: 'approval'; page?: 'skills'; threadId?: string; to?: string[]; meta?: NotifyMeta } = {}): void => {
-  const to = notifyTo(conversationId, more.to)
-  toMain({ type: 'notify', title, body: shortText, conversationId, ...more, ...(to ? { to } : {}), sound: settings().sounds !== false })
-  void push.send({ title, body: shortText, ...(conversationId ? { conversationId } : {}), ...(more.threadId ? { threadId: more.threadId } : {}), ...(more.kind ? { kind: more.kind } : {}) }, to)
-  if (meta) void apns.send({ title, body: shortText, ...(conversationId ? { conversationId } : {}), meta }, watchReaders(meta, conversationId, to))
-  if (!to || to.includes(db.ownerId())) void telegram?.notice(title, fullText ?? shortText)
+// Every notice goes through one place (src/core/attention.ts): who it is for, whether it calls them, and where
+// it goes (the desktop through toMain, the phone, the watch, Telegram). Jev answers whether automatic work needs
+// the person, with the same classifier the runner reads.
+const jevDeps: NeedsPersonDeps = {
+  key: (job) => {
+    // A job reads the classifier chosen for it; with no job, Jev's own classifier, which is also
+    // what an install from before the classifiers keeps using.
+    const c = job ? classifierFor(settings(), job) : JEV_CLASSIFIER
+    return c ? classifierKeyOf(c) : Promise.resolve(undefined)
+  },
+  target: (job) => classifierFor(settings(), job ?? 'routing')
 }
-// The Apple Watch's pushes reach only who may see the item (the iPhone relay is untouched): an approval, the
-// people who can see it and decide it; a question or finished work, the people who can see its conversation
-// (and, for work, its agent). Unset `to` starts from everyone.
-function watchReaders(meta: NotifyMeta, conversationId: string | undefined, to: string[] | undefined): string[] {
-  const approval = meta.approvalId ? db.approval(meta.approvalId) : undefined
-  return (to ?? db.people().map((p) => p.id)).filter((id) => {
-    const person = db.person(id)
-    if (!person) return false
-    if (meta.skillId) return isAdmin(person) // only admins decide skills
-    if (meta.approvalId) return !!approval && people.canSeeApproval(person, approval) && people.canDecide(person, approval)
-    if (meta.messageId) return people.canSeeFrom(person, conversationId)
-    if (meta.agentId) return people.canSeeFrom(person, conversationId) && agentsFor(db, person, db.agents()).some((a) => a.id === meta.agentId)
-    return false
-  })
+// What is connected now: the phone's relay, Apple's pushes for the watch, a paired Telegram.
+const channelsOn = (): Record<'desktop' | 'phone' | 'watch' | 'telegram', boolean> => ({ desktop: true, phone: push.on, watch: apns.on, telegram: !!telegram?.info().chat })
+const attention = new Attention({
+  db,
+  people,
+  ownerId: () => db.ownerId(),
+  viewing,
+  toMain: (m) => toMain(m),
+  push,
+  apns,
+  telegram: () => telegram,
+  needsPerson: needsPersonJudge(jevDeps),
+  // The old "sounds" switch seeds a person's first settings (a member's own display preference).
+  legacySounds: (personId) => {
+    const p = db.person(personId)
+    return !!p && people.settingsFor(p, settings()).sounds !== false
+  },
+  available: () => channelsOn(),
+  agentsFor: (personId) => {
+    const p = db.person(personId)
+    return p ? agentsFor(db, p, db.agents()).map((a) => a.id) : []
+  },
+  emitInbox: () => {
+    emit({ type: 'inbox' })
+    emit({ type: 'attention' })
+    workspaceSummary()
+  }
+})
+// Routines that missed a time, were still running or could not check their connector: the "needs you" list
+// reads them (a day at most), with the ones whose last check failed.
+const routineSkips: { at: number; problem: RoutineProblem }[] = []
+const dayOf = (at: number): string => {
+  const d = new Date(at)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
-function notifyTo(conversationId: string | undefined, to: string[] | undefined): string[] | undefined {
-  const c = conversationId ? db.conversationOwner(conversationId) : undefined
-  const dm = c && dmOwner(c, db.ownerId())
-  if (dm) return to ?? [dm]
-  // A closed channel's news is its people's: never past them, whoever it was meant for.
-  if (c?.people) return to ? to.filter((id) => inChannel(c, id)) : c.people.map((p) => p.id)
-  return to
+// The person a routine tells: its owner; the team's, the workspace's owner.
+const routinePerson = (r: Routine): string => (r.scope === 'channel' ? db.ownerId() : (r.owner ?? db.ownerId()))
+// A routine skipped because its last run is still going is a problem only on the 3rd skip in a row (it resets when it runs).
+const runningSkips = new Map<string, number>()
+const lastRanAt = new Map<string, number | undefined>()
+function routineRan(r: Routine): void {
+  if (lastRanAt.get(r.id) === r.lastAt) return
+  lastRanAt.set(r.id, r.lastAt)
+  runningSkips.delete(r.id)
+}
+function routineSkipped(r: Routine, why: RoutineProblem['why'], detail?: string): void {
+  const now = Date.now()
+  if (why === 'running') {
+    const n = (runningSkips.get(r.id) ?? 0) + 1
+    runningSkips.set(r.id, n)
+    if (n < 3) return
+  }
+  // A poll error is one problem per routine and error text, whatever the day: its day is constant.
+  const problem: RoutineProblem = { routineId: r.id, name: r.name, why, ...(detail ? { detail } : {}), owner: routinePerson(r), day: why === 'poll_error' ? '' : dayOf(now) }
+  // Once per routine, reason and day (a busy routine is skipped at every check).
+  const i = routineSkips.findIndex((x) => x.problem.routineId === r.id && x.problem.why === why && x.problem.day === problem.day)
+  if (i >= 0) routineSkips.splice(i, 1)
+  routineSkips.push({ at: now, problem })
+}
+// A short stable tag of a poll error's text: the same error is told once, a different one again.
+const errorTag = (text: string): string => createHash('sha1').update(text).digest('hex').slice(0, 8)
+function routineProblems(): RoutineProblem[] {
+  const now = Date.now()
+  while (routineSkips.length && routineSkips[0]!.at < now - 86_400_000) routineSkips.shift()
+  const out = new Map<string, RoutineProblem>()
+  for (const { problem } of routineSkips) {
+    const r = db.routine(problem.routineId)
+    if (!r) continue
+    // A poll error goes away when the error does.
+    if (problem.why === 'poll_error' && !(r.enabled && r.trigger?.kind === 'poll' && r.trigger.error === problem.detail)) continue
+    out.set(`${problem.routineId}:${problem.why}:${problem.day}`, problem)
+  }
+  for (const r of db.routines()) {
+    const error = r.enabled && r.trigger?.kind === 'poll' ? r.trigger.error : undefined
+    if (error) out.set(`${r.id}:poll_error:${errorTag(error)}`, { routineId: r.id, name: r.name, why: 'poll_error', detail: error, owner: routinePerson(r), day: errorTag(error) })
+  }
+  return [...out.values()]
+}
+// The board's state, read for who is stuck: kept a few seconds (the list is read often while a reply streams).
+let dispatchCache: { at: number; state: ReturnType<typeof dispatchState> } | undefined
+// What waits on each person (attention-items.ts): the list, the minute's sweep, the nudges, the daily summary.
+const itemsDeps: ItemsDeps = {
+  db,
+  people,
+  settings,
+  // A nudge again (":again") or to whoever covers (":cover") carries its reason. A cover is told only the kinds they can
+  // act on (COVER_KINDS; an account limit only when they are an admin); anything else is not sent to the cover at all.
+  notice: (n) => {
+    if (n.key?.endsWith(':cover')) {
+      const cover = n.to?.[0] ? db.person(n.to[0]) : undefined
+      if (!cover || !COVER_KINDS.includes(n.type) || (n.type === 'account_limit' && !isAdmin(cover))) return
+      const approval = n.meta?.approvalId ? db.approval(n.meta.approvalId) : undefined
+      if ((n.conversationId && !people.canSeeFrom(cover, n.conversationId)) || (n.meta?.approvalId && !(approval && people.canSeeApproval(cover, approval) && people.canDecide(cover, approval)))) return
+      if (n.agentId && !agentsFor(db, cover, db.agents()).some((a) => a.id === n.agentId)) return
+      return attention.notice(n, ['cover'])
+    }
+    attention.notice(n, n.key?.endsWith(':again') ? ['escalated'] : [])
+  },
+  prefsOf: (personId) => attention.prefsOf(personId),
+  dispatchState: () => {
+    const now = Date.now()
+    if (!dispatchCache || now - dispatchCache.at > 5_000) dispatchCache = { at: now, state: dispatchState(db, settings(), db.ownerId(), now) }
+    return dispatchCache.state
+  },
+  routineProblems
+}
+people.needsFor = (person) => attentionItems(itemsDeps, person.id)
+// The attention RPCs' helpers (attention-rpc.ts): each person's own rows only.
+const attentionDeps: attentionRpc.RpcDeps = { db, people, prefsOf: (personId) => attention.prefsOf(personId), available: () => channelsOn() }
+// A notice is read when its person opens its conversation (suggestions count how quickly). A hand an agent raised
+// there is answered by going to it: it leaves the "needs you" list and is not nudged again.
+const readNotices = (personId: string, conversationId: string): void => {
+  try {
+    const now = Date.now()
+    db.noticeActedByConversation(personId, conversationId, now)
+    for (const r of db.openNeeds(personId)) if (r.type === 'raised_hand' && r.conversationId === conversationId) db.noticeActed(personId, r.key ?? r.id, now)
+  } catch (e) {
+    console.error('[attention]', e instanceof Error ? e.message : 'failed')
+  }
 }
 
 // Asks the main process to do what only it can: open the browser or a folder, show a notification.
@@ -866,7 +953,7 @@ type ToMain =
   | { type: 'save_artifact'; path: string } // a copy of an artifact's file, where the person picks
   | { type: 'wiki_dir'; path: string } // the wiki's folder, which the app may open
   | { type: 'restart' } // a server: start again, to restore a backup (src/server)
-  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; to?: string[] } // to: the people it's for (a server delivers it only to them); unset: everyone
+  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; to?: string[]; level?: Level; noticeType?: NoticeType; noticeId?: string } // to: the people it's for (a server delivers it only to them); unset: everyone. level: only 'call' reaches the desktop (attention.ts)
   | { type: 'auth-result'; id: string; person?: Person; removed?: true } // removed: a key of someone removed since
   | { type: 'join-result'; id: string; data: { key?: string; person?: Person; error?: string } }
   | { type: 'device-key-result'; id: string; data: { key?: string; person?: Person } }
@@ -939,6 +1026,7 @@ process.parentPort.on('message', (e) => {
     if (closing) return
     closing = true
     routines.stop()
+    attention.stop()
     telegram?.stop()
     calls?.stop()
     whatsapp?.stop()
@@ -964,7 +1052,7 @@ process.parentPort.on('message', (e) => {
     if (!who) return
     const open = typeof r.conversationId === 'string' && people.canSeeConversation(who, db.conversation(r.conversationId)) ? r.conversationId : null
     viewing.set(who.id, open)
-    if (open) { db.markRead(open, who.id); emitConversations([open]) }
+    if (open) { db.markRead(open, who.id); readNotices(who.id, open); emitConversations([open]) }
     workspaceSummary()
     return
   }
@@ -1399,10 +1487,12 @@ const routines = new Routines({
   // A routine changed or deleted: its address from outside follows (on the relay, off it).
   emit: (e) => {
     emit(e)
+    if (e.type === 'routine') routineRan(e.routine)
     if (e.type === 'routine_removed') void outsideHooks.forget(e.id)
     else if (e.type === 'routine' && e.routine.trigger?.kind !== 'webhook') void outsideHooks.sync()
   },
-  notify: (title, body, conversationId, fullText, to) => notifyAll(title, body, conversationId, fullText, to ? { to } : {})
+  notice: (n) => attention.notice(n),
+  onSkip: (r, why, detail) => routineSkipped(r, why, detail)
 })
 
 // "Receber de fora" (hooks-outside.ts): a server with an https address takes the calls itself
@@ -1416,13 +1506,13 @@ const outsideHooks: OutsideHooks = new OutsideHooks({
     emit({ type: 'routine', routine: r })
   },
   // Its person; the team's routine, the admins (they're who change it).
-  notify: (r, text) => notifyAll(`${db.agent(r.agentId)?.name ?? L('Agente', 'Agent')} · ${r.name}`, text, r.conversationId, undefined, { to: r.scope === 'channel' ? db.people().filter((p) => p.role === 'owner' || p.role === 'admin').map((p) => p.id) : [r.owner ?? db.ownerId()] }),
+  notify: (r, text) => attention.notice({ type: 'failed', origin: 'outside', title: `${db.agent(r.agentId)?.name ?? L('Agente', 'Agent')} · ${r.name}`, body: text, conversationId: r.conversationId, to: r.scope === 'channel' ? db.people().filter((p) => p.role === 'owner' || p.role === 'admin').map((p) => p.id) : [r.owner ?? db.ownerId()], agentId: r.agentId }),
   ...(serverMode && publicUrl?.startsWith('https://') ? { server: publicUrl } : {}),
   relay: relayBase()
 })
 
 // A proposal waits for a decision: the knock at the door, and a click opens Skills.
-const skills = new Skills({ db, emit, notify: (title, body, skill) => notifyAll(title, body, undefined, undefined, { kind: 'approval', page: 'skills', meta: { skillId: skill.id, ...(skill.proposedBy ? { agentId: skill.proposedBy } : {}) } }) })
+const skills = new Skills({ db, emit, notify: (title, body, skill) => attention.notice({ type: 'review_for_me', origin: skill.proposedBy ? 'agent' : 'person', title, body, page: 'skills', to: db.people().filter(isAdmin).map((x) => x.id), ...(skill.proposedBy ? { agentId: skill.proposedBy } : {}), meta: { skillId: skill.id, ...(skill.proposedBy ? { agentId: skill.proposedBy } : {}) } }) })
 // The wiki's folder is the truth (Markdown, as Obsidian opens it); TUCANO_WIKI points it elsewhere.
 // The default folder keeps wiki.db; another folder gets an index of its own, so going back finds the old one.
 const wikiHome = join(dataDir, 'wiki')
@@ -1458,7 +1548,7 @@ const docs = new Docs({
     const folders = docs.index.folders()
     const to = db.people().filter((p) => mayApprove(p, folders, doc.folderId)).map((p) => p.id)
     if (!to.length) return
-    notifyAll(L('Documento esperando aprovação', 'A document is waiting for approval'), L(`"${doc.name}" em ${folder.name} espera a sua aprovação.`, `"${doc.name}" in ${folder.name} is waiting for your approval.`), undefined, undefined, { kind: 'approval', to })
+    attention.notice({ type: 'review_for_me', origin: doc.updatedBy.startsWith('agent:') ? 'agent' : 'person', title: L('Documento esperando aprovação', 'A document is waiting for approval'), body: L(`"${doc.name}" em ${folder.name} espera a sua aprovação.`, `"${doc.name}" in ${folder.name} is waiting for your approval.`), to })
   }
 })
 docs.init() // the folder is read behind: `docs.loaded`
@@ -1586,7 +1676,7 @@ const docsBrain = new DocsBrain({
   llm: (system, prompt, timeoutMs) => backgroundLlm(system, prompt, 'docs', timeoutMs),
   ready: backgroundReady,
   tucaId: () => db.agents().find((a) => a.kind === 'tuca')?.id,
-  notify: (personId, title, text) => notifyAll(title, text, undefined, undefined, { to: [personId] }),
+  notify: (personId, title, text) => attention.notice({ type: 'done_auto', origin: 'agent', title, body: text, to: [personId] }),
   routines,
   // The same limit `agendar_rotina` keeps (Routines.schedule): the agent's own, counting the routines it has on.
   routineRoom: (agentId) => {
@@ -1849,37 +1939,17 @@ const runner = new Runner({
   video,
   models: () => availableModels(settings(), allListed()),
   applyNow: (messageId, personId) => applyNow(messageId, personId),
-  // A routine's reply is kept in its requester's watch inbox without a push.
+  // A routine's reply is kept in its requester's watch inbox without a push (a DM's person; a closed channel's, only a member).
   keepReply: (messageId, conversationId, personId) => {
     try {
-      const who = notifyTo(conversationId, [personId])
+      const c = db.conversationOwner(conversationId)
+      const who = c && !dmOwner(c, db.ownerId()) && c.people && !inChannel(c, personId) ? [] : [personId]
       if (who?.length) db.keepReply(messageId, who, true, who.filter((p) => viewing.get(p) === conversationId))
     } catch (e) { console.error('[inbox]', e instanceof Error ? e.message : 'failed') }
   },
-  // Approvals and questions reach the phone with their buttons, through toPhone; a finished reply stays on the Mac.
-  notify: (title, body, conversationId, kind, threadId, to, meta) => {
-    if (!kind) return notifyAll(title, body, conversationId, undefined, { threadId, ...(to ? { to } : {}) })
-    const who = notifyTo(conversationId, to)
-    // The reply is kept in each person's watch inbox (never for everyone when it wasn't meant for anyone in particular).
-    if (kind === 'done' && meta?.replyId) {
-      const targets = who ?? to ?? []
-      try { db.keepReply(meta.replyId, targets, false, conversationId ? targets.filter((p) => viewing.get(p) === conversationId) : []) } catch (e) { console.error('[inbox]', e instanceof Error ? e.message : 'failed') }
-    }
-    toMain({ type: 'notify', title, body, conversationId, threadId, kind, ...(who ? { to: who } : {}), sound: settings().sounds !== false })
-    void push.send({ title, body, ...(conversationId ? { conversationId } : {}), ...(threadId ? { threadId } : {}), kind }, who)
-    // The watch gets the reply itself (up to 500 chars), not the phone's short line.
-    const reply = meta?.replyId ? db.message(meta.replyId) : undefined
-    if (meta) void apns.send({ title, body: reply ? watchPreview(reply.text) || body : body, ...(conversationId ? { conversationId } : {}), meta }, who)
-  },
-  jev: {
-    key: (job) => {
-      // A job reads the classifier chosen for it; with no job, Jev's own classifier, which is also
-      // what an install from before the classifiers keeps using.
-      const c = job ? classifierFor(settings(), job) : JEV_CLASSIFIER
-      return c ? classifierKeyOf(c) : Promise.resolve(undefined)
-    },
-    target: (job) => classifierFor(settings(), job ?? 'routing')
-  },
+  // Everything told to a person: the notifier decides who is called and where (attention.ts).
+  notice: (n) => attention.notice(n),
+  jev: jevDeps,
   onBusy: (busy) => toMain({ type: 'busy', busy }),
   onQuota: (quota, accountId) => storeQuota(accountId, quota),
   onSpent: storeSpent
@@ -1967,6 +2037,22 @@ void ready.then(async () => {
   setInterval(() => sweepClocks(deliveryDeps), 60_000).unref()
   // The Board's dispatcher: not at boot, and only once the engines are found (a start needs them to answer).
   void enginesReady.then(() => setInterval(() => dispatchTick(deliveryDeps, settings()), 60_000).unref())
+  // The notices: held and batched ones go out, then what waits on each person is told once, nudged, summed up.
+  setInterval(() => {
+    const now = Date.now()
+    const step = (name: string, f: () => void): void => {
+      try {
+        f()
+      } catch (e) {
+        console.error('[attention]', name, e instanceof Error ? e.message : 'failed')
+      }
+    }
+    step('tick', () => attention.tick(now))
+    step('sweep', () => sweepNeeds(itemsDeps, now))
+    step('escalate', () => escalateNeeds(itemsDeps, now))
+    step('digest', () => runDigests(itemsDeps, now))
+    workspaceSummary()
+  }, 60_000).unref()
   if (!fake) {
     // A port taken (another Tucano open, say) is logged and the rest goes on: a call there reaches
     // a server that doesn't know its token, never this workspace's data.
@@ -1988,6 +2074,12 @@ void ready.then(async () => {
       purged(people.sweep())
     } catch (e) {
       console.error('[people]', e)
+    }
+    // The notice log keeps 30 days.
+    try {
+      db.pruneNotices(Date.now() - 30 * 86_400_000)
+    } catch (e) {
+      console.error('[attention]', e)
     }
   }
   daily()
@@ -2075,7 +2167,7 @@ function keepChannel(id: string, to: string, line: string): void {
   db.setChannelKeeper(id, to)
   systemLine(id, line)
   const c = db.conversation(id)
-  notifyAll(L('Agora você cuida de um grupo', 'You look after a group now'), L(`${c?.label ?? `#${c?.name}`}: você põe e tira gente e muda os ajustes.`, `${c?.label ?? `#${c?.name}`}: you add and remove people and change its settings.`), id, undefined, { to: [to] })
+  attention.notice({ type: 'mention', origin: 'person', title: L('Agora você cuida de um grupo', 'You look after a group now'), body: L(`${c?.label ?? `#${c?.name}`}: você põe e tira gente e muda os ajustes.`, `${c?.label ?? `#${c?.name}`}: you add and remove people and change its settings.`), conversationId: id, to: [to] })
 }
 // Someone no longer reads a channel: their open pages drop it, with what was theirs alone there.
 function leftChannel(id: string, personId: string): void {
@@ -2353,7 +2445,7 @@ function applyOne(ctx: Ctx, messageId: string, index: number, batch = false, aut
   if ((p.kind === 'agent' || p.kind === 'team' || p.kind === 'archive') && !isAdmin(ctx.person)) {
     if (auto) throw new Skipped()
     const what = p.kind === 'agent' ? L(`mudar ${db.agent(p.agentId)?.name ?? 'um agente'}`, `change ${db.agent(p.agentId)?.name ?? 'an agent'}`) : p.kind === 'archive' ? L(`arquivar ${p.names.join(', ')}`, `archive ${p.names.join(', ')}`) : L(`criar ${p.agents.map((a) => a.name).join(', ')}`, `create ${p.agents.map((a) => a.name).join(', ')}`)
-    if (!batch) notifyAll(L(`${ctx.person.name} pede pra ${what}`, `${ctx.person.name} asks to ${what}`), p.reason ?? L('Uma proposta do Tuca que só um admin aplica.', 'A Tuca proposal only an admin can apply.'), undefined, undefined, { to: db.people().filter(isAdmin).map((x) => x.id) })
+    if (!batch) attention.notice({ type: 'review_for_me', origin: 'person', title: L(`${ctx.person.name} pede pra ${what}`, `${ctx.person.name} asks to ${what}`), body: p.reason ?? L('Uma proposta do Tuca que só um admin aplica.', 'A Tuca proposal only an admin can apply.'), to: db.people().filter(isAdmin).map((x) => x.id) })
     record(ctx, 'proposal.forwarded', messageId, { kind: p.kind, index })
     if (!batch) emit({ type: 'inbox' })
     throw new Forwarded(L('Só um admin aplica isso: os admins foram avisados.', 'Only an admin can apply this: the admins were told.'))
@@ -2832,7 +2924,7 @@ const deliveryDeps: DeliveryDeps = {
   emit,
   routines,
   dataDir,
-  send: (conversationId, text, threadId, by, id, fresh) => bg(runner.send(conversationId, text, [], threadId, by, { ...(id ? { id } : {}), ...(fresh ? { fresh: true } : {}) }), 'delivery')
+  send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}) }), 'delivery')
 }
 const taskGone = (): UserError => new UserError(L('Essa tarefa não existe mais.', 'That task no longer exists.'))
 
@@ -3078,6 +3170,7 @@ const api: Handlers = {
   markRead: ({ conversationId }, ctx) => {
     reach(ctx, conversationId)
     db.markRead(conversationId, ctx.person.id)
+    readNotices(ctx.person.id, conversationId)
     emitConversations([conversationId])
   },
   // The page loads from file://, which can't fetch tucano:// (CORS); text comes through the core instead.
@@ -3542,7 +3635,7 @@ const api: Handlers = {
     }
     if (out.forwarded.length) {
       const n = out.forwarded.length
-      notifyAll(L(`${ctx.person.name} pede pra aplicar ${n === 1 ? 'uma proposta' : `${n} propostas`} do Tuca`, `${ctx.person.name} asks to apply ${n === 1 ? 'a Tuca proposal' : `${n} Tuca proposals`}`), L('Mudanças em agentes que só um admin aplica.', 'Changes to agents only an admin can apply.'), undefined, undefined, { to: db.people().filter(isAdmin).map((x) => x.id) })
+      attention.notice({ type: 'review_for_me', origin: 'person', title: L(`${ctx.person.name} pede pra aplicar ${n === 1 ? 'uma proposta' : `${n} propostas`} do Tuca`, `${ctx.person.name} asks to apply ${n === 1 ? 'a Tuca proposal' : `${n} Tuca proposals`}`), body: L('Mudanças em agentes que só um admin aplica.', 'Changes to agents only an admin can apply.'), to: db.people().filter(isAdmin).map((x) => x.id) })
       emit({ type: 'inbox' })
     }
     record(ctx, 'proposals.applied', messageId, { applied: out.applied.length, failed: out.failed.length, forwarded: out.forwarded.length })
@@ -4512,7 +4605,7 @@ const api: Handlers = {
     // Text from a DM put back on a page the team could read: the page is held again (never published
     // in silence), and its owner hears why.
     if (reheld) {
-      notifyAll(L('Página guardada pra você', 'Page held for you'), L(`"${page.title}" tem texto que veio de uma conversa privada: ficou só sua até você liberar pro time.`, `"${page.title}" has text from a private conversation: it's yours alone until you release it to the team.`), undefined, undefined, { to: [db.ownerId()] })
+      attention.notice({ type: 'review_for_me', origin: 'person', title: L('Página guardada pra você', 'Page held for you'), body: L(`"${page.title}" tem texto que veio de uma conversa privada: ficou só sua até você liberar pro time.`, `"${page.title}" has text from a private conversation: it's yours alone until you release it to the team.`), to: [db.ownerId()] })
       emit({ type: 'wiki' })
     }
     return page
@@ -4803,7 +4896,7 @@ const api: Handlers = {
     return { on: push.on }
   },
   // ---------- the Apple Watch app (src/server/watch-api.ts; the rules are in watch.ts) ----------
-  watchState: (_, ctx) => watchState(db, people, ctx.person, (id) => !!calls?.voice(id)),
+  watchState: (_, ctx) => watchState(db, people, ctx.person, (id) => !!calls?.voice(id), false, people.needsOf(ctx.person)),
   watchUsage: ({ tz }, ctx) => watchUsage(db, ctx.person, settings(), Date.now(), tz),
   watchDecide: ({ id, decision, held }, ctx) => {
     const out = watchGate(db, people, ctx.person, id, decision, held === true)
@@ -4835,7 +4928,8 @@ const api: Handlers = {
   // A clip from the watch, when OpenAI's transcription wasn't there: whisper on this machine, with a cap on its threads and context.
   watchHear: async ({ audio }) => ({ text: await transcriber.transcribe(`watch-${randomUUID()}`, audio, await dictation(), 'pt', ['-t', '6', '-ac', '512']) }),
   // A finished reply cut for the watch, if this person may read it.
-  watchReply: ({ id }, ctx) => watchReply(db, people, ctx.person, id),
+  // `digest:<noticeId>`: the person's own daily summary, read like a reply.
+  watchReply: ({ id }, ctx) => (id.startsWith('digest:') ? digestReply(db, ctx.person, id.slice('digest:'.length)) : watchReply(db, people, ctx.person, id)),
   // A proposed skill's whole new body (admins).
   watchSkill: ({ id }, ctx) => watchSkillBody(db, ctx.person, id),
   watchSkillDecide: ({ id, approve }, ctx) => {
@@ -4850,6 +4944,7 @@ const api: Handlers = {
   },
   // The text of one part of a reply to speak, and the agent's own voice if asked for and set.
   watchSpeech: ({ replyId, part, own }, ctx) => {
+    if (replyId.startsWith('digest:')) return digestSpeech(db, ctx.person, replyId.slice('digest:'.length), part)
     const m = readableMessage(db, people, ctx.person, replyId)
     const text = m ? spokenParts(replyBlocks(m.text))[part] : undefined
     if (!m || text === undefined) return null
@@ -4860,12 +4955,20 @@ const api: Handlers = {
   watchReplies: ({ before, agentId }, ctx) => inboxPage(db, people, ctx.person, { ...(before !== undefined ? { before } : {}), ...(agentId ? { agentId } : {}) }),
   // One reply read on the watch; when it was the last unread of its conversation, the app's unread clears too.
   watchReplyRead: ({ id }, ctx) => {
+    // The daily summary: its notice is marked read (the person's own only).
+    if (id.startsWith('digest:')) {
+      const row = db.notice(id.slice('digest:'.length))
+      if (!row || row.personId !== ctx.person.id || row.type !== 'digest') return { error: 'gone' as const }
+      db.noticeRead(row.id, Date.now())
+      return { ok: true as const }
+    }
     const conversationId = db.markReplyRead(ctx.person.id, id)
     if (!conversationId) return { error: 'gone' as const }
     // Not readable any more: it is marked read above, but its conversation is left alone.
     if (!readableMessage(db, people, ctx.person, id)) return { error: 'gone' as const }
     if (db.unreadRepliesIn(ctx.person.id, conversationId) === 0) {
       db.markRead(conversationId, ctx.person.id)
+      readNotices(ctx.person.id, conversationId)
       emitConversations([conversationId])
     }
     return { ok: true as const }
@@ -4874,12 +4977,16 @@ const api: Handlers = {
     const { conversations, count } = db.markAllRepliesRead(ctx.person.id, upTo)
     // Same rule as one reply: a conversation clears in the app only when nothing newer is left unread in it.
     const cleared = conversations.filter((c) => db.unreadRepliesIn(ctx.person.id, c) === 0)
-    for (const c of cleared) db.markRead(c, ctx.person.id)
+    for (const c of cleared) {
+      db.markRead(c, ctx.person.id)
+      readNotices(ctx.person.id, c)
+    }
     if (cleared.length) emitConversations(cleared)
     return { ok: true as const, count }
   },
   // The agent's name and the opening of a reply, to speak (the brief), in the agent's own voice if asked for and set.
   watchSpeechBrief: ({ replyId, own }, ctx) => {
+    if (replyId.startsWith('digest:')) return digestSpeech(db, ctx.person, replyId.slice('digest:'.length))
     const m = readableMessage(db, people, ctx.person, replyId)
     if (!m || m.author.kind !== 'agent' || !m.text.trim()) return null
     const text = briefText(db.agent(m.author.id)?.name ?? '', m.text)
@@ -4894,11 +5001,37 @@ const api: Handlers = {
     return { text: L(`Oi, ${ctx.person.name}. Sou ${a.name}. É assim que eu leio as minhas respostas para você.`, `Hi, ${ctx.person.name}. I'm ${a.name}. This is how I read my replies to you.`), ...(voiceId ? { voiceId } : {}) }
   },
   // This watch's APNs token (Apple's own, hex), kept on its device key. The token goes into a path: only hex gets in.
+  // Its time zone and language (tz, locale) have no place on the key yet: they are taken and left aside.
   watchPush: ({ token, env }, ctx) => {
     if (!ctx.device) throw new UserError(L('Só um aparelho conectado com a própria chave recebe avisos.', 'Only a device signed in with its own key gets notifications.'))
     if (!/^[0-9a-f]{16,200}$/i.test(token.trim())) throw new UserError(L('Esse endereço de aviso não vale.', "That notification address isn't valid."))
     db.setKeyApns(ctx.person.id, ctx.device, { token: token.trim(), env })
     return { ok: true as const }
+  },
+  // ---------- attention: when Tucano calls the person (attention-rpc.ts); each person's own rows only ----------
+  attentionPrefs: (_, ctx) => attentionRpc.getPrefs(attentionDeps, ctx.person),
+  setAttentionPrefs: (p, ctx) => {
+    const prefs = attentionRpc.setPrefs(attentionDeps, ctx.person, p)
+    emit({ type: 'attention' })
+    return prefs
+  },
+  setDeviceAttention: (p, ctx) => {
+    attentionRpc.setDevice(attentionDeps, ctx.person, p)
+    emit({ type: 'attention' })
+  },
+  muteAttention: (p, ctx) => {
+    const prefs = attentionRpc.mute(attentionDeps, ctx.person, p)
+    emit({ type: 'attention' })
+    return prefs
+  },
+  noticeWhy: (p, ctx) => attentionRpc.why(attentionDeps, ctx.person, p),
+  noticeRecent: (p, ctx) => attentionRpc.recent(attentionDeps, ctx.person, p),
+  noticeStats: (_, ctx) => attentionRpc.stats(attentionDeps, ctx.person),
+  noticeWhatIf: (p, ctx) => attentionRpc.whatIf(attentionDeps, ctx.person, p),
+  attentionSuggestions: (_, ctx) => attentionRpc.suggestions(attentionDeps, ctx.person),
+  dismissSuggestion: (p, ctx) => {
+    attentionRpc.dismiss(attentionDeps, ctx.person, p)
+    emit({ type: 'attention' })
   },
   removeDevice: ({ id }, ctx) => {
     if (!db.removePersonKey(ctx.person.id, id)) throw new Error(L('Esse aparelho já foi desconectado.', 'That device was already disconnected.'))
@@ -4991,7 +5124,7 @@ const api: Handlers = {
     }, 200)
   },
   activity: ({ personId, kind, before }) => db.activity({ personId, kind, before }),
-  inbox: (_, ctx) => people.inbox(ctx.person),
+  inbox: (_, ctx) => people.inboxFor(ctx.person),
   answerQuestion: ({ id, text }, ctx) => runner.answer(id, text, ctx.person),
   removeTucaLeave: ({ id }, ctx) => {
     if (db.removeTucaLeave(id, ctx.person.id)) emit({ type: 'leaves' })

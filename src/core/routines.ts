@@ -10,6 +10,7 @@ import { cleanTimes, dateAt, describeSchedule, isoDay, MAX_AGENT_ROUTINES, MAX_T
 import type { Db } from './db'
 import { routineCut } from './access-policy'
 import { nodeOf } from '../shared/node-link'
+import type { NoticeInput } from '../shared/attention'
 import { errorReason } from './connectors'
 import type { ToolDef } from './gateway'
 import type { RoutineEvent } from './runs'
@@ -129,7 +130,8 @@ export interface RoutineDeps {
   blocked?: () => boolean // paused, or quiet hours: nothing is due until it ends (then it runs late)
   paused?: () => boolean // paused: a call from outside says so instead of starting a run
   emit: (e: CoreEvent) => void
-  notify?: (title: string, shortText: string, conversationId: string, fullText?: string, to?: string[]) => void // to: the people it's for
+  notice?: (n: NoticeInput) => void // a routine's result (or failure), for the people it's for
+  onSkip?: (r: Routine, why: 'running' | 'missed' | 'poll_error', detail?: string) => void // an occurrence dropped with no run
   now?: () => number
   wait?: (ms: number) => Promise<void> // between tries (tests skip it)
 }
@@ -178,7 +180,10 @@ export class Routines {
       // A one-off with no date that missed its time by too much waits for its next matching day.
       const later = r.schedule.once && scheduledAt === undefined && r.schedule.date === undefined ? nextRun(r.schedule, now) : undefined
       this.store(r.schedule.once && later === undefined ? { ...r, enabled: false, nextAt: undefined } : { ...r, nextAt: later ?? nextRun(r.schedule, now) })
-      if (scheduledAt === undefined) continue
+      if (scheduledAt === undefined) {
+        this.deps.onSkip?.(r, 'missed')
+        continue
+      }
       this.fire(r.id, { scheduledAt, late: now - scheduledAt > LATE_AFTER_MS })
     }
   }
@@ -314,7 +319,12 @@ export class Routines {
       if (next && latest.enabled) this.fire(r.id, { scheduledAt: this.now(), late: false, event: { source, title: next.title, body: next.body } }, fresh.length > 1)
     } catch (e) {
       const latest = this.deps.db.routine(r.id)
-      if (latest?.trigger?.kind === 'poll') this.store({ ...latest, trigger: { ...latest.trigger, checkedAt: this.now(), error: e instanceof Error ? e.message : String(e) } })
+      if (latest?.trigger?.kind === 'poll') {
+        const error = e instanceof Error ? e.message : String(e)
+        const changed = latest.trigger.error !== error
+        this.store({ ...latest, trigger: { ...latest.trigger, checkedAt: this.now(), error } })
+        if (changed) this.deps.onSkip?.(latest, 'poll_error', error)
+      }
     } finally {
       this.checking.delete(r.id)
     }
@@ -533,7 +543,8 @@ export class Routines {
   // `more`: a connector check left new items, so check again when this run ends.
   private fire(id: string, when: { scheduledAt: number; late: boolean; event?: RoutineEvent }, more = false): void {
     const r = this.deps.db.routine(id)
-    if (!r || this.running.has(id)) return
+    if (!r) return
+    if (this.running.has(id)) return void this.deps.onSkip?.(r, 'running')
     if (routineCut(this.deps.db, r)) return // its person can no longer see its agent: it doesn't run (until they can)
     this.running.add(id)
     // The first tick comes before the connectors have connected, with what was missed while the
@@ -549,7 +560,24 @@ export class Routines {
         const fullText = reply.run?.status === 'done' ? reply.text.trim() : ''
         // A person's routine tells them; the team's, only who asked to be told.
         const to = (latest ?? r).scope === 'channel' ? ((latest ?? r).watchers ?? []) : (latest ?? r).owner ? [(latest ?? r).owner!] : undefined
-        if (!to || to.length) this.deps.notify?.(title, outcome(reply), r.conversationId, fullText || undefined, to)
+        if (!to || to.length) {
+          const status = reply.run?.status
+          const bad = status === 'failed' || status === 'limit_reached' || status === 'stopped'
+          this.deps.notice?.({
+            type: bad ? 'failed' : 'routine_result',
+            origin: when.event ? 'outside' : 'routine',
+            title,
+            body: outcome(reply),
+            ...(fullText ? { fullText } : {}),
+            conversationId: r.conversationId,
+            ...(to ? { to } : {}),
+            routine: true,
+            replyId: reply.id,
+            agentId: r.agentId,
+            noNews: !!reply.run?.noNews,
+            meta: { agentId: r.agentId, replyId: reply.id }
+          })
+        }
       })
       .catch((e: unknown) => console.error('[routines]', e))
       .finally(() => {

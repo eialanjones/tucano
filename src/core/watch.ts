@@ -2,16 +2,18 @@
 // and questions in a few plain words, and the same rules the app's card and Telegram apply when one
 // is decided (src/core/telegram.ts): a key or a login is pasted in the app, an account is connected
 // there, a high-risk command needs a deliberate hold. Every answer is a value, never an error text.
+import type { AttentionItem } from '../shared/attention'
 import { L } from '../shared/lang'
 import { ACCESS_REQUEST, LIGAR_CONTA, type Agent, type Approval, type Person } from '../shared/types'
 import { toolLabel } from '../shared/errors'
 import { COFRE } from '../shared/vault'
-import type { WatchAgent, WatchAnswerResult, WatchApprovalKind, WatchDecideResult, WatchPending, WatchState } from '../shared/watch'
+import type { WatchAgent, WatchAnswerResult, WatchApprovalKind, WatchDecideResult, WatchNeed, WatchPending, WatchReply, WatchSpeech, WatchState } from '../shared/watch'
 import { agentsFor } from './access-policy'
 import type { Db } from './db'
 import { NODE_BASH } from './node-server'
 import type { People } from './people'
-import { repliesSummary } from './watch-inbox'
+import { briefText, repliesSummary } from './watch-inbox'
+import { leadOf, readMinutes, replyBlocks, spokenParts } from './watch-reply'
 import { pendingSkills } from './watch-skill'
 
 const COMMAND_MAX = 200
@@ -58,8 +60,9 @@ const commandOf = (a: Pick<Approval, 'tool' | 'args'>): string | undefined => {
   return typeof c === 'string' && c.trim() ? c.slice(0, COMMAND_MAX) : undefined
 }
 
-// `hasVoice`: whether an agent has its own voice in Tucano; `voice`: whether the server can read aloud at all.
-export function watchState(db: Db, people: People, person: Person, hasVoice: (agentId: string) => boolean = () => false, voice = false): WatchState {
+// `hasVoice`: whether an agent has its own voice in Tucano; `voice`: whether the server can read aloud at all;
+// `needs`: what waits on the person, ranked (attention-items.ts), when the caller has it.
+export function watchState(db: Db, people: People, person: Person, hasVoice: (agentId: string) => boolean = () => false, voice = false, needs?: AttentionItem[]): WatchState {
   const working = new Set(db.messagesWithRun(['working']).flatMap((m) => (m.author.kind === 'agent' ? [m.author.id] : [])))
   const agents: WatchAgent[] = agentsFor(db, person, db.agents())
     .filter((a) => !a.archived && !a.deleted)
@@ -81,7 +84,39 @@ export function watchState(db: Db, people: People, person: Person, hasVoice: (ag
   pending.push(...pendingSkills(db, person))
   const rank = (p: WatchPending): number => (p.type === 'approval' && p.kind === 'risk' ? 0 : 1)
   pending.sort((x, y) => rank(x) - rank(y) || y.at - x.at)
-  return { me: { name: person.name, voice }, agents, pending, replies: repliesSummary(db, people, person) }
+  return { me: { name: person.name, voice }, agents, pending, replies: repliesSummary(db, people, person), ...(needs ? { needs: needs.map((n) => watchNeed(db, people, person, n)) } : {}) }
+}
+
+// A need as the watch lists it: where it is, by the name the person knows it by, only when they can see it there.
+function watchNeed(db: Db, people: People, person: Person, n: AttentionItem): WatchNeed {
+  const c = n.conversationId ? db.conversation(n.conversationId, person.id) : undefined
+  if (!c || !people.canSeeConversation(person, c)) {
+    const { conversationId: _c, ...rest } = n
+    return rest
+  }
+  const name = c.kind === 'channel' ? (c.label ?? `#${c.name}`) : (db.agent(c.name)?.name ?? c.label)
+  return { ...n, ...(name ? { conversation: name } : {}) }
+}
+
+// The daily summary, read on the watch as the reply `digest:<noticeId>`: the person's own notice only.
+function digestRow(db: Db, person: Person, noticeId: string): { title: string; body: string; at: number } | undefined {
+  const row = db.notice(noticeId)
+  return row && row.personId === person.id && row.type === 'digest' ? row : undefined
+}
+export function digestReply(db: Db, person: Person, noticeId: string): WatchReply | null {
+  const row = digestRow(db, person, noticeId)
+  if (!row) return null
+  const blocks = replyBlocks(`${row.title}\n\n${row.body}`)
+  const parts = spokenParts(blocks)
+  return { id: `digest:${noticeId}`, agentId: null, at: row.at, lead: leadOf(blocks), blocks, parts, minutes: readMinutes(parts) }
+}
+// A part of the summary to speak (`part`), or its opening (no `part`).
+export function digestSpeech(db: Db, person: Person, noticeId: string, part?: number): WatchSpeech | null {
+  const row = digestRow(db, person, noticeId)
+  if (!row) return null
+  if (part === undefined) return { text: briefText(row.title, row.body) }
+  const text = spokenParts(replyBlocks(`${row.title}\n\n${row.body}`))[part]
+  return text === undefined ? null : { text }
 }
 
 // Whether this decision may go through now, and why not: the same rules the card and Telegram keep.

@@ -153,6 +153,7 @@ export interface State {
   skills: Skill[]
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
+  attentionRev: number // goes up when the notice log or the person's attention settings change: the Avisos screens read again
   docsRev: number // goes up when a folder or a document changes: Documentos reads again
   browserSessionsRev: number // goes up when where the agents' browsers are signed in changes: whoever lists it reads again
   voiceRev: number // goes up when dictation's model changes (downloading, done, removed)
@@ -207,6 +208,7 @@ let state: State = {
   threadSeen: loadSeen(),
   wikiRev: 0,
   whatsappRev: 0,
+  attentionRev: 0,
   docsRev: 0,
   browserSessionsRev: 0,
   voiceRev: 0,
@@ -813,6 +815,8 @@ function apply(e: CoreEvent): void {
         return { ...s, wikiRev: s.wikiRev + 1 }
       case 'whatsapp':
         return { ...s, whatsappRev: s.whatsappRev + 1 }
+      case 'attention':
+        return { ...s, attentionRev: s.attentionRev + 1 }
       case 'docs':
         return { ...s, docsRev: s.docsRev + 1 }
       case 'voice':
@@ -1024,7 +1028,12 @@ export const canDecide = (s: Pick<State, 'people' | 'you' | 'agents'>, a: Pick<A
 // How many things wait on me (approvals I decide, questions, cards members sent).
 // Documents waiting for my yes and dates found in them: they count on my own too, where there is no "Pra você".
 export const docsWaitingCount = (s: Pick<State, 'inbox'>): number => (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0)
-export const inboxCount = (s: Pick<State, 'inbox'>): number => s.inbox.approvals.length + s.inbox.questions.length + (s.inbox.proposals?.length ?? 0) + (s.inbox.documents?.length ?? 0) + (s.inbox.docDates?.length ?? 0)
+// `needs` already holds the approvals, questions and documents to approve (and skills, for admins): they count once, there.
+export const inboxCount = (s: Pick<State, 'inbox'>): number => {
+  const i = s.inbox
+  const rest = (i.proposals?.length ?? 0) + (i.docDates?.length ?? 0)
+  return i.needs ? i.needs.length + rest : i.approvals.length + i.questions.length + (i.documents?.length ?? 0) + rest
+}
 
 export function conversationTitle(s: State, c: Conversation): string {
   // Between two people, it is called by the other one's name.

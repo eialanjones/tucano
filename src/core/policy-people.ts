@@ -392,6 +392,16 @@ export const NEEDS: Record<Method, Need> = {
   watchRepliesReadAll: 'anyone', // their own rows
   watchSpeechBrief: 'anyone', // a message they can read, checked in the handler
   watchPush: 'anyone', // one's own device's (ctx.device)
+  attentionPrefs: 'anyone', // one's own
+  setAttentionPrefs: 'anyone', // one's own
+  setDeviceAttention: 'anyone', // one's own devices only (the core looks only among theirs)
+  muteAttention: 'anyone', // one's own
+  noticeWhy: 'anyone', // one's own notices only
+  noticeRecent: 'anyone', // one's own
+  noticeStats: 'anyone', // one's own
+  noticeWhatIf: 'anyone', // one's own
+  attentionSuggestions: 'anyone', // one's own
+  dismissSuggestion: 'anyone', // one's own
   harnessKeys: 'anyone', // one's own harness keys (src/core/mcp.ts): each acts as its person
   createHarnessKey: 'anyone',
   removeHarnessKey: 'anyone',

@@ -9,6 +9,7 @@ import type { Delivery, Guard, Measure } from './goals'
 import type { Answer, Decision } from './questions'
 import type { InboxDoc, InboxDocDate } from './docs'
 import type { PageSigns } from './wall'
+import type { AttentionItem, Origin } from './attention'
 import { L, lang, locale, type Lang } from './lang'
 
 export type AgentColor = 'sky' | 'indigo' | 'violet' | 'rose' | 'amber' | 'green' | 'teal' | 'graphite'
@@ -271,6 +272,8 @@ export interface FeedbackDraft {
 
 export interface Run {
   status: RunStatus
+  origin?: Origin // where this work came from: decides whether its end calls the person (src/core/origin.ts)
+  raised?: { reason: string; urgent?: boolean; at: number } // the agent raised a hand: it needs the person (raise-hand.ts)
   steps: Step[]
   brief?: true // its steps came without what each sent and got back (src/shared/run-brief.ts): runSteps brings them whole
   endedAt?: number // when this reply ended, however it ended: where the conversation shows it (saidAt)
@@ -657,6 +660,7 @@ export interface Inbox {
   documents?: InboxDoc[] // documents waiting for this person to approve
   docDates?: InboxDocDate[] // dates found in documents they look after, coming up
   harness?: { name: string; text: string; at: number }[] // what my harnesses changed over MCP since I last looked ("Claude Code criou 3 agentes")
+  needs?: AttentionItem[] // everything that waits on this person, ranked (src/core/attention-items.ts)
 }
 
 // A Tuca card a member couldn't apply, sent to the admins: the card alone, not the DM it came from.
@@ -709,6 +713,7 @@ export interface Message {
   threadId?: string // a reply in a thread: the id of the message that started it (threads are one level deep)
   threadSummary?: ThreadSummary // on the message that started a thread: what the thread has covered
   title?: string // on a request: what it's about in a few words, made when work on it starts (src/core/titles.ts)
+  origin?: 'board' // a message the board (a task's start or hand-in) wrote, not a person: its work does not call anyone
   via?: string // a person's message a harness sent over MCP: the harness key's name ("Claude Code"). The agent reads it; the screens don't show it
   stop?: { job: string } // the note left where a job stopped on its brakes (src/core/jobs.ts): it carries Continuar
   // A prompt of mine waiting its turn (its conversation had all its replies at once running, or its agent

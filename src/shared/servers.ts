@@ -110,6 +110,9 @@ export interface ServerNote {
   page?: 'skills' | 'connectors'
   kind?: 'approval' | 'question' | 'done'
   sound?: boolean
+  level?: 'call' | 'quiet' | 'off'
+  noticeType?: string
+  noticeId?: string
 }
 const NOTE_ID = /^[A-Za-z0-9_-]{1,80}$/
 export function serverNote(raw: unknown): ServerNote | null {
@@ -120,6 +123,8 @@ export function serverNote(raw: unknown): ServerNote | null {
   const conversationId = id(n.conversationId)
   const threadId = conversationId ? id(n.threadId) : undefined
   const kind = n.kind === 'approval' || n.kind === 'question' || n.kind === 'done' ? n.kind : undefined
+  const noticeType = typeof n.noticeType === 'string' && NOTE_ID.test(n.noticeType) ? n.noticeType : undefined
+  const noticeId = id(n.noticeId)
   return {
     title: n.title.slice(0, 200),
     body: typeof n.body === 'string' ? n.body.slice(0, 500) : '',
@@ -127,7 +132,10 @@ export function serverNote(raw: unknown): ServerNote | null {
     ...(threadId ? { threadId } : {}),
     ...(n.page === 'skills' || n.page === 'connectors' ? { page: n.page } : {}),
     ...(kind ? { kind } : {}),
-    ...(typeof n.sound === 'boolean' ? { sound: n.sound } : {})
+    ...(typeof n.sound === 'boolean' ? { sound: n.sound } : {}),
+    ...(n.level === 'call' || n.level === 'quiet' || n.level === 'off' ? { level: n.level } : {}),
+    ...(noticeType ? { noticeType } : {}),
+    ...(noticeId ? { noticeId } : {})
   }
 }
 

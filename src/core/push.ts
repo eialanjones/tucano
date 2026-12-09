@@ -33,11 +33,11 @@ export class Push {
     return !!this.deps.url
   }
 
-  // Fire and forget: a relay that's down only means no push this time.
-  send(note: PushNote, to: string[] | undefined): Promise<void> {
+  // Fire and forget: a relay that's down only means no push this time. `skip`: a phone this push must not reach.
+  send(note: PushNote, to: string[] | undefined, skip?: (hash: string) => boolean): Promise<void> {
     const url = this.deps.url
     if (!url) return Promise.resolve()
-    const all = this.deps.targets(to)
+    const all = this.deps.targets(to).filter((t) => !skip?.(t.hash))
     if (!all.length) return Promise.resolve()
     const chunks: PushTarget[][] = []
     for (let i = 0; i < all.length; i += 20) chunks.push(all.slice(i, i + 20))

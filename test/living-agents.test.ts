@@ -58,7 +58,7 @@ function team(script: Record<string, (n: number) => Line>): Runner {
   }
   const engines = { claude, codex: fakeEngine('codex'), opencode: fakeEngine('opencode'), pi: fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint') } as Record<EngineId, Engine>
   const computers = { call: async (_a: Agent, _n: string, args: Record<string, unknown>): Promise<{ result: CallToolResult }> => ({ result: textResult(`ok: ${String(args['command'])}`) }) }
-  return new Runner({ db, engines, settings: async () => settings, emit: () => {}, workDir: mkdtempSync(join(tmpdir(), 'ad-living-')), gateway, computers, notify: (title) => void notes.push(title) })
+  return new Runner({ db, engines, settings: async () => settings, emit: () => {}, workDir: mkdtempSync(join(tmpdir(), 'ad-living-')), gateway, computers, notice: (n) => void notes.push(n.title) })
 }
 
 const said = (): Message[] => db.messages().filter((m) => m.author.kind === 'agent')

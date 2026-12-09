@@ -49,6 +49,8 @@ import { useHoldReorder, type HoldReorder } from '../reorder'
 import { call } from '../rpc'
 import { SurveyLine } from './Feedback'
 import { ContextMenu, confirmDialog, type MenuItem, type MenuState } from './Dialogs'
+import { useMuted } from './attention/attention-data'
+import { MutedMark, muteItems } from './attention/MuteMenu'
 import { FoldToggle, useFold } from './Fold'
 import { MissionsCard, useSidebarParts } from './Missions'
 import { UpdateNote } from './Update'
@@ -404,6 +406,7 @@ export function Sidebar(): ReactNode {
     onDrop: (id, before) => updateSettings({ sectorOrder: moveBefore(groups ?? [], settings.sectorOrder, id, before === 'end:sectors' ? undefined : before) }),
     onNudge: (id, by) => updateSettings({ sectorOrder: nudge(groups ?? [], settings.sectorOrder, id, by) })
   })
+  const muted = useMuted() // what is silenced now: the menus offer "Religar" for it, the rows carry a small mark
   // Its "•••", on hover like the top items': open it, or take it out of the sidebar (or put it back).
   const channelShort = (c: (typeof channels)[number]): MenuItem[] => [
     { label: L('Abrir', 'Open'), icon: 'expand', onClick: () => navigate({ kind: 'conversation', id: c.id }) },
@@ -449,6 +452,7 @@ export function Sidebar(): ReactNode {
     { label: L('Configurações do canal…', 'Channel settings…'), icon: 'gear', onClick: () => openDialog({ kind: 'settings', id: c.id }) },
     ...(team && (canEditChannel({ people, you }, c) || c.people) ? [{ label: L('Quem lê este canal…', 'Who reads this channel…'), icon: 'lock' as const, onClick: () => openDialog({ kind: 'channel-people', id: c.id }) }] : []),
     ...(c.unread ? [{ label: L('Marcar como lido', 'Mark as read'), icon: 'check' as const, onClick: () => markRead(c.id) }] : []),
+    ...muteItems('conversation', c.id, `#${c.name}`, muted),
     ...(canEditChannel({ people, you }, c) ? [wikiItem(c.id, c.wikiCapture !== false), proactiveItem(c.id, c.proactive !== false)] : []),
     channelHide(c),
     ...channelMenuRest(c)
@@ -488,6 +492,7 @@ export function Sidebar(): ReactNode {
     admin && !agent.archived
       ? { label: L('Editar', 'Edit'), icon: 'edit', onClick: () => navigate({ kind: 'agent', id: agent.id }) }
       : { label: L(`Ver ${agent.name}`, `See ${agent.name}`), icon: 'eye', onClick: () => navigate({ kind: 'agent', id: agent.id }) },
+    ...muteItems('agent', agent.id, agent.name, muted),
     ...(dm ? dmMenu(dm, agent.name) : []),
     ...(admin && !agent.archived ? agentArchive(agent.id, agent.name) : [])
   ]
@@ -773,6 +778,7 @@ const ChannelItem = memo(function ChannelItem({ id, name, unread, closed, person
     <button className={`nav-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''} ${attention ? 'is-attention' : ''}`} onClick={() => navigate({ kind: 'conversation', id })}>
       <Icon name={person ? 'user' : closed ? 'lock' : 'hash'} />
       <span className="nav-item__label">{name}</span>
+      <MutedMark kind="conversation" id={id} />
       {waiting ? <WaitingMark title={waiting} /> : <LiveDot working={working} />}
       {unread ? <span key={unread} className="badge badge--soft">{unread}</span> : null}
     </button>
@@ -835,6 +841,7 @@ const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string;
       <button className={`nav-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''} ${attention ? 'is-attention' : ''}`} onClick={() => (dm ? navigate({ kind: 'conversation', id: dm }) : agent.archived ? navigate({ kind: 'agent', id }) : void openDm(id))}>
         <AgentAvatar agent={agent} size={18} busy={working} />
         <span className="nav-item__label">{agent.name}</span>
+        <MutedMark kind="agent" id={id} />
         <RoleMeta role={agent.role} owner={owner} />
         {pct !== undefined && pct >= 0.8 && <span className={`dot ${pct >= 1 ? 'dot--danger' : 'dot--warn'}`} title={pct >= 1 ? L('Bateu o limite do mês', 'Hit the monthly limit') : L('Já usou mais de 80% do limite', 'Over 80% of the limit used')} />}
         {waits > 0 ? <WaitingPill count={waits} title={waiting} /> : <WorkingDots working={working} where={at || undefined} />}

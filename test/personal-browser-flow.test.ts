@@ -94,7 +94,7 @@ const runner = (plan: (turn: Turn, tools: string[], n: number) => Act): Runner =
     gateway,
     browser,
     vault,
-    notify: (title, _body, conversationId, kind, _thread, to) => void notes.push({ title, ...(conversationId ? { conversationId } : {}), ...(kind ? { kind } : {}), ...(to ? { to } : {}) })
+    notice: (n) => void notes.push({ title: n.title, ...(n.conversationId ? { conversationId: n.conversationId } : {}), kind: n.type, ...(n.to ? { to: n.to } : {}) })
   })
 // Opens a page and clicks what publishes: the click is the one that may wait.
 const publishes = (turn: Turn): Act => (turn.prompt.includes('aprovou') || turn.prompt.includes('recusou') ? { say: 'Feito.' } : { calls: [{ tool: 'navegador_abrir', args: { url: 'https://studio.example/video' } }, { tool: 'navegador_clicar', args: { alvo: 'Publicar' } }], say: 'Pedi pra publicar.' })
@@ -152,7 +152,7 @@ describe('a click that waits, in someone’s own profile', () => {
       expect(people.eventFor({ type: 'approval', approval: ap! }, other), other.name).toBeUndefined()
     }
     expect(people.inbox(db.person('ana')!).approvals.map((a) => a.id)).toEqual([ap!.id])
-    expect(notes.filter((n) => n.kind === 'approval')).toMatchObject([{ conversationId: 'dm-ana', to: ['ana'] }])
+    expect(notes.filter((n) => n.kind === 'approval' || n.kind === 'approval_risk')).toMatchObject([{ conversationId: 'dm-ana', to: ['ana'] }])
     // Someone else's yes does nothing.
     await r.decide(ap!.id, 'approved', undefined, false, 'carla')
     await r.decide(ap!.id, 'approved', undefined, false, db.ownerId())

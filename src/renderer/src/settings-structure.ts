@@ -30,7 +30,7 @@ export function settingsStructure({ admin, owner, team, servers }: SettingsAcces
   return [
     { id: 'workspace-context', page: 'geral', label: L('Geral', 'General'), icon: 'gear', color: 'var(--c-graphite)', keys: ['workspaceLabel', 'workspaceName', 'context', 'onboarding'], scope: 'workspace', visible: admin },
     { id: 'app-appearance', page: 'geral', label: L('Aparência', 'Appearance'), icon: 'sun', color: 'var(--c-amber)', keys: ['theme', 'holidayDecor', 'language', 'viewMode', 'menuBarOnly', 'sidebarHidden'], scope: 'mixed', visible: true },
-    { id: 'app-notifications', page: 'geral', label: L('Notificações', 'Notifications'), icon: 'bell', color: 'var(--c-rose)', keys: ['sounds'], scope: 'personal', visible: true },
+    { id: 'app-notifications', page: 'geral', label: L('Avisos', 'Notices'), icon: 'bell', color: 'var(--c-rose)', keys: ['sounds'], scope: 'personal', visible: true },
     { id: 'app-dictation', page: 'geral', label: L('Ditado', 'Dictation'), icon: 'mic', color: 'var(--c-sky)', keys: ['voice'], scope: 'mixed', visible: admin },
     { id: 'app-video', page: 'geral', label: L('Vídeo', 'Video'), icon: 'play', color: 'var(--c-violet)', keys: ['videoGemini'], scope: 'workspace', visible: true },
     { id: 'app-conversation', page: 'geral', label: L('Conversas', 'Conversations'), icon: 'thread', color: 'var(--c-indigo)', keys: ['stepsOpen', 'showThinking'], scope: 'personal', visible: true },
@@ -104,7 +104,7 @@ function settingsTerms(): Readonly<Record<SettingsSectionId, readonly string[]>>
   return {
     'workspace-context': [L('Nome do workspace', 'Workspace name'), L('Como os agentes te chamam', 'What the agents call you'), L('Idioma', 'Language'), L('Contexto', 'Context'), L('Rever a introdução', 'See the introduction again'), L('Mostrar as missões', 'Show the missions'), L('Mostrar a barra lateral inteira', 'Show the whole sidebar')],
     'app-appearance': [L('Tema claro ou escuro', 'Light or dark theme'), L('Decoração de Natal', 'Christmas decoration'), L('Idioma', 'Language'), L('Jeito de ver: Leve ou Completo', 'How it looks: Simple or Complete'), L('Modo simples', 'Simple mode'), L('Barra de menus', 'Menu bar'), 'Dock', L('Na barra lateral', 'In the sidebar'), L('Tirar da barra', 'Take out of the sidebar'), L('Itens escondidos', 'Hidden items')],
-    'app-notifications': [L('Sons', 'Sounds'), L('Testar uma notificação', 'Test a notification')],
+    'app-notifications': [L('Avisos', 'Notices'), L('Notificações', 'Notifications'), L('Silenciar', 'Mute'), L('Foco', 'Focus'), L('Horário de silêncio', 'Quiet hours'), L('Resumo do dia', 'Daily summary'), L('Relógio', 'Watch'), L('Sons', 'Sounds'), L('Não perturbe', 'Do not disturb'), L('Testar uma notificação', 'Test a notification')],
     'app-dictation': [L('Modelo do ditado', 'Dictation model'), L('Microfone', 'Microphone'), L('Detectar o idioma', 'Detect the language'), 'whisper'],
     'app-video': [L('Anexar vídeo', 'Attach a video'), L('Chave do Gemini', 'Gemini key'), L('Vídeos grandes', 'Big videos'), L('Gravação de tela', 'Screen recording')],
     'app-conversation': [L('Mostrar os passos do agente', 'Show the agent’s steps'), L('O que o modelo pensa', "Show reasoning"), L('Raciocínio', 'Reasoning'), L('Pesquisas', 'Surveys'), L('Enviar feedback', 'Send feedback')],

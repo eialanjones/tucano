@@ -47,7 +47,7 @@ describe('routines', () => {
   let runner: Runner
   let routines: Routines
   let clock: number
-  let notes: { title: string; body: string; conversationId: string }[]
+  let notes: { title: string; body: string; conversationId?: string }[]
 
   beforeEach(async () => {
     db = new Db(join(mkdtempSync(join(tmpdir(), 'ad-routines-')), 'test.db'))
@@ -69,7 +69,7 @@ describe('routines', () => {
       runner: { runRoutine: (r, when) => runner.runRoutine(r, when) },
       emit,
       now: () => clock,
-      notify: (title, body, conversationId) => notes.push({ title, body, conversationId })
+      notice: (n) => notes.push({ title: n.title, body: n.body, conversationId: n.conversationId })
     })
     runner = new Runner({ db, engines, settings: async () => settings, emit, workDir: mkdtempSync(join(tmpdir(), 'ad-w-')), gateway, routines })
   })
@@ -332,7 +332,7 @@ describe('routine retries', () => {
       emit: () => {},
       now: () => clock,
       wait: async (ms) => (waits.push(ms), onWait()),
-      notify: (_title, shortText, _conversationId, fullText) => (notes.push(shortText), fullTexts.push(fullText))
+      notice: (n) => (notes.push(n.body), fullTexts.push(n.fullText))
     })
     runner = new Runner({ db, engines, settings: async () => settings, emit: () => {}, workDir: mkdtempSync(join(tmpdir(), 'ad-retry-w-')), gateway, routines })
   })

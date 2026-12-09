@@ -37,7 +37,8 @@ import { accessSummary, covers, restricted } from '../../../shared/access'
 import { toolWords } from './Conversation'
 import { confirmDialog } from './Dialogs'
 import { Modal } from './Modal'
-import { Card, Field } from './Pages'
+import { Card, Field, Toggle } from './Pages'
+import { setDevice, usePrefs } from './attention/attention-data'
 import { PersonAvatar, useMyPicture } from './PersonPicture'
 import { CopyLink, InviteCard, message } from './Invite'
 import { PersonAccessDialog } from './PersonAccess'
@@ -431,6 +432,17 @@ export function MyDevices({ count, lead, refresh }: { count: number; lead?: stri
       danger: true
     }).then((ok) => ok && go())
   }
+  const attention = usePrefs()
+  // Whether notices come to this device: off holds back the phone and the watch (the core says which one it is).
+  const receives = (id: string): boolean | undefined => {
+    const d = attention?.devices.find((x) => x.id === id)
+    return d ? d.override?.phone !== false && d.override?.watch !== false : undefined
+  }
+  const receive = (id: string, on: boolean): void => {
+    const { phone: _p, watch: _w, ...rest } = attention?.devices.find((x) => x.id === id)?.override ?? {}
+    const next = on ? rest : { ...rest, phone: false, watch: false }
+    void setDevice(id, Object.keys(next).length ? next : null)
+  }
   return (
     <>
       <p className="muted small">{lead ?? L(`Você está conectado em ${count} aparelho${count > 1 ? 's' : ''}.`, `You're signed in on ${count} device${count > 1 ? 's' : ''}.`)}</p>
@@ -447,6 +459,12 @@ export function MyDevices({ count, lead, refresh }: { count: number; lead?: stri
                   {[L(`adicionado ${ago(d.createdAt)}`, `added ${ago(d.createdAt)}`), d.seenAt ? L(`visto ${ago(d.seenAt)}`, `seen ${ago(d.seenAt)}`) : L('nunca usado', 'never used')].join(' · ')}
                 </span>
               </div>
+              {receives(d.id) !== undefined && (
+                <div className="row" style={{ gap: 8 }}>
+                  <span className="muted small">{L('Receber avisos neste aparelho', 'Get notices on this device')}</span>
+                  <Toggle on={receives(d.id) === true} label={L('Receber avisos neste aparelho', 'Get notices on this device')} onChange={(on) => receive(d.id, on)} />
+                </div>
+              )}
               <button className="btn btn--ghost btn--sm" onClick={() => disconnect(d)}>
                 {L('Desconectar', 'Disconnect')}
               </button>

@@ -4,6 +4,7 @@ import { L, locale } from '../../shared/lang'
 import { memorySystem } from '../memory'
 import { titleSystem } from '../titles'
 import { shortTitle } from '../../shared/titles'
+import { noNewsPhrase } from '../../shared/routine-news'
 import { curatorSystem } from '../wiki-curator'
 import { answerSystem, catalogSystem } from '../docs-brain'
 import { chimeSystem, handoffSystem, routerSystem } from '../router'
@@ -285,6 +286,13 @@ export function fakeEngine(id: Engine['id'], opts: { delayMs?: number; reply?: (
         // "sugira: responder os comentários" (or "sugira pra nina: …"): work it noticed, left for the person to accept on the board.
         const [, who, what] = /(?:sugira|suggest)(?: (?:pr[ao]|to) @?([\w-]+))?: ([^\n]+)/i.exec(last)!
         reply = textOf(await callTool(turn.mcpUrl, 'sugerir_tarefa', { titulo: what!, ...(who ? { para: who } : {}) }))
+      } else if (turn.mcpUrl && /^(?:acione|call me)(?: (urgente|urgent))?: ([^\n]+)/i.test(last)) {
+        // "acione: preciso da sua decisão" (or "acione urgente: …"): the agent raises a hand, calling the person.
+        const [, urgent, why] = /^(?:acione|call me)(?: (urgente|urgent))?: ([^\n]+)/i.exec(last)!
+        reply = textOf(await callTool(turn.mcpUrl, 'acionar_pessoa', { motivo: why!, ...(urgent ? { urgente: true } : {}) }))
+      } else if (/^(?:sem novidade|nothing new)\.?$/i.test(last.trim())) {
+        // A routine run with nothing to say: the fixed phrase the core marks as no news.
+        reply = noNewsPhrase()
       } else if (turn.mcpUrl && /^(?:conclua|conclude): ([^\n]+)/im.test(turn.prompt)) {
         // "conclua: os 8 pagaram" in a task's notes: the routine working on it ends it with that result. Read off
         // the whole prompt: the task's words are followed there by the line that says which task it is.

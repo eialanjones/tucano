@@ -64,6 +64,8 @@ import {
 import { stricter } from '../shared/classify'
 import type { Job } from './jobs'
 import { inboxRows, inboxSummary, keepReply, markAllRepliesRead, markReplyRead, readConversationReplies, unreadRepliesIn, type InboxRow } from './db-inbox'
+import * as att from './db-attention'
+import type { AttentionPrefs, Channel, DeviceAttention, Level, NoticeRow, NoticeType } from '../shared/attention'
 import type { Delivery, Epic, EpicNote, Goal, GoalState, Measure, Guard, Reading } from '../shared/goals'
 import { isHarnessLevel, type HarnessKey, type HarnessLevel } from '../shared/harness-keys'
 import { AppStore } from './app-channel/store'
@@ -816,6 +818,23 @@ export const MIGRATIONS = [
     at INTEGER NOT NULL,
     PRIMARY KEY (routine_id, delivery)
   );
+  `,
+  // The attention system's notice log (src/core/db-attention.ts, attention.ts): every notice, who it was for,
+  // what was decided and why. The person's settings are people.attention and person_keys.attention (COLUMNS).
+  `
+  CREATE TABLE IF NOT EXISTS notice_log (
+    id TEXT PRIMARY KEY, person_id TEXT NOT NULL, at INTEGER NOT NULL,
+    type TEXT NOT NULL, origin TEXT NOT NULL, agent_id TEXT, conversation_id TEXT, thread_id TEXT,
+    title TEXT NOT NULL, body TEXT NOT NULL, key TEXT,
+    level TEXT NOT NULL, reasons TEXT NOT NULL, inputs TEXT NOT NULL,
+    channels TEXT NOT NULL DEFAULT '[]', meta TEXT,
+    hold_until INTEGER, batch INTEGER NOT NULL DEFAULT 0, sent_at INTEGER,
+    escalated INTEGER NOT NULL DEFAULT 0, acted_at INTEGER, read_at INTEGER);
+  CREATE INDEX IF NOT EXISTS notice_by_person ON notice_log (person_id, at);
+  CREATE UNIQUE INDEX IF NOT EXISTS notice_key ON notice_log (person_id, key) WHERE key IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS notice_pending ON notice_log (sent_at) WHERE sent_at IS NULL AND level != 'off';
+  CREATE INDEX IF NOT EXISTS notice_unescalated ON notice_log (at) WHERE escalated = 0 AND acted_at IS NULL;
+  CREATE INDEX IF NOT EXISTS notice_raises ON notice_log (person_id, agent_id, type, at);
   `
 ]
 
@@ -961,7 +980,12 @@ const COLUMNS: [string, string, string][] = [
   // A request an agent hands to itself, in its DM with whoever asked (seguir_na_dm): nothing of it goes back (1).
   ['delegations', 'private', 'INTEGER NOT NULL DEFAULT 0'],
   // Custom per-call timeout in seconds (custom connectors only); unset falls back to CALL_TIMEOUT_MS (120 s).
-  ['connectors', 'timeout_seconds', 'INTEGER']
+  ['connectors', 'timeout_seconds', 'INTEGER'],
+  // When to call a person (src/shared/attention.ts AttentionPrefs, JSON), a device's own overrides (DeviceAttention, JSON),
+  // and where a message came from when it was the board (Message.origin: only 'board' is kept).
+  ['people', 'attention', 'TEXT'],
+  ['person_keys', 'attention', 'TEXT'],
+  ['messages', 'origin', 'TEXT']
 ]
 
 // What a file that ran every migration has, read once per process from the list run on an empty
@@ -1753,6 +1777,77 @@ export class Db {
     })
   }
 
+  // ---------- attention (db-attention.ts) ----------
+  attentionPrefs(personId: string): AttentionPrefs | undefined {
+    return att.attentionPrefs(this.db, personId)
+  }
+  setAttentionPrefs(personId: string, prefs: AttentionPrefs): void {
+    att.setAttentionPrefs(this.db, personId, prefs)
+  }
+  deviceAttention(hash: string): DeviceAttention | undefined {
+    return att.deviceAttention(this.db, hash)
+  }
+  setDeviceAttention(hash: string, v: DeviceAttention | null): void {
+    att.setDeviceAttention(this.db, hash, v)
+  }
+  logNotice(row: NoticeRow): boolean {
+    return att.logNotice(this.db, row)
+  }
+  notice(id: string): NoticeRow | undefined {
+    return att.notice(this.db, id)
+  }
+  noticesFor(personId: string, o: { before?: number; limit: number }): NoticeRow[] {
+    return att.noticesFor(this.db, personId, o)
+  }
+  noticeSent(id: string, channels: Channel[], at: number): void {
+    att.noticeSent(this.db, id, channels, at)
+  }
+  noticeActed(personId: string, keyOrId: string, at: number): void {
+    att.noticeActed(this.db, personId, keyOrId, at)
+  }
+  noticeRead(id: string, at: number): void {
+    att.noticeRead(this.db, id, at)
+  }
+  noticeActedByConversation(personId: string, conversationId: string, at: number): void {
+    att.noticeActedByConversation(this.db, personId, conversationId, at)
+  }
+  forgetActed(personId: string, key: string): void {
+    att.forgetActed(this.db, personId, key)
+  }
+  pendingHeld(now: number): NoticeRow[] {
+    return att.pendingHeld(this.db, now)
+  }
+  pendingBatch(personId: string): NoticeRow[] {
+    return att.pendingBatch(this.db, personId)
+  }
+  openNeeds(personId: string): NoticeRow[] {
+    return att.openNeeds(this.db, personId)
+  }
+  noticeByKey(personId: string, key: string): NoticeRow | undefined {
+    return att.noticeByKey(this.db, personId, key)
+  }
+  unescalated(olderThanAt: number): NoticeRow[] {
+    return att.unescalated(this.db, olderThanAt)
+  }
+  markEscalated(id: string): void {
+    att.markEscalated(this.db, id)
+  }
+  noticeStats(personId: string, since: number): { type: NoticeType; level: Level; n: number }[] {
+    return att.noticeStats(this.db, personId, since)
+  }
+  noticesSince(personId: string, since: number): NoticeRow[] {
+    return att.noticesSince(this.db, personId, since)
+  }
+  raisesToday(agentId: string, personId: string, sinceAt: number): number {
+    return att.raisesToday(this.db, agentId, personId, sinceAt)
+  }
+  pruneNotices(before: number): number {
+    return att.pruneNotices(this.db, before)
+  }
+  forgetUnread(messageIds: string[]): void {
+    att.forgetUnread(this.db, messageIds)
+  }
+
   // ---------- the watch's reply inbox (db-inbox.ts) ----------
   keepReply(messageId: string, personIds: string[], routine: boolean, seen: string[] = []): void {
     keepReply(this.db, messageId, personIds, routine, Date.now(), seen)
@@ -1854,6 +1949,7 @@ export class Db {
       ...(r['send_mode'] === 'queue' ? { sendMode: 'queue' as const } : {}),
       ...(r['title'] ? { title: str(r['title']) } : {}),
       ...(r['via'] ? { via: str(r['via']) } : {}),
+      ...(r['origin'] === 'board' ? { origin: 'board' as const } : {}),
       ...(r['stop_job'] ? { stop: { job: str(r['stop_job']) } } : {})
     }
   }
@@ -2014,7 +2110,7 @@ export class Db {
   saveMessage(m: Message): void {
     this.db
       .prepare(
-        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, run, routine, thread_id, call, via, stop_job, send_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, run, routine, thread_id, call, via, stop_job, send_mode, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET text = excluded.text, run = excluded.run, call = excluded.call, stop_job = excluded.stop_job, send_mode = excluded.send_mode`
       )
       .run(
@@ -2030,7 +2126,8 @@ export class Db {
         m.call ? JSON.stringify(m.call) : null,
         m.via ?? null,
         m.stop?.job ?? null,
-        m.sendMode ?? null
+        m.sendMode ?? null,
+        m.origin === 'board' ? 'board' : null
       )
   }
 

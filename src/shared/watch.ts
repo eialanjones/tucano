@@ -1,6 +1,7 @@
 // The wire shapes of the Apple Watch app (src/server/watch-api.ts, src/core/watch.ts). The watch
 // codes against the same names (tucano-watch/TucanoWatch/Shared/Contract.swift): do not rename.
 import type { AvatarDefinition } from 'open-bot-avatar'
+import type { AttentionItem, AttentionPrefs, DeviceAttention, Level, NoticeType } from './attention'
 
 export type WatchApprovalKind = 'normal' | 'risk' | 'paste' | 'account'
 
@@ -28,6 +29,7 @@ export interface WatchState {
   me: { name: string; voice: boolean } // voice: the server can read aloud (it has an ElevenLabs key)
   agents: WatchAgent[]
   pending: WatchPending[] // newest first, risk on top
+  needs?: WatchNeed[] // everything that waits on the person, ranked
   replies: WatchRepliesSummary
 }
 
@@ -43,7 +45,17 @@ export interface NotifyMeta {
   agentId?: string
   skillId?: string
   replyId?: string // a finished reply (DONE); never messageId, which means a question
+  type?: NoticeType
+  level?: Level
+  why?: string
+  noticeId?: string
+  taskId?: string
 }
+
+// One thing that waits on the person, as the watch lists it.
+export type WatchNeed = AttentionItem & { conversation?: string }
+// The person's notification settings as the watch reads and changes them.
+export type WatchPrefs = { prefs: AttentionPrefs; device?: DeviceAttention; weekCounts?: Partial<Record<NoticeType, number>> }
 
 // A reply (or a skill's body) cut into pieces the watch draws; `text` keeps inline Markdown.
 export interface WatchBlock {
