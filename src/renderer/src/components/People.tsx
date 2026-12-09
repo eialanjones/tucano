@@ -637,6 +637,12 @@ export function activityText(e: ActivityEntry, s: Pick<State, 'people' | 'agents
       return named ? L(`mudou quem vê a pasta “${named}” em Documentos`, `changed who sees the folder “${named}” in Documents`) : L('mudou quem vê uma pasta em Documentos', 'changed who sees a folder in Documents')
     case 'dm.deleted':
       return L('apagou uma conversa privada', 'deleted a private conversation')
+    case 'vault_login.created': {
+      // An agent saved it with salvar_login: the server records which one in detail.agentId (as for approval.decided).
+      if (typeof d['agentId'] !== 'string') break
+      const site = String(d['name'] ?? '').replace(/^https?:\/\//, '').replace(/\/.*$/, '')
+      return L(`${agent(d['agentId'])} salvou o login ${site} no Cofre`, `${agent(d['agentId'])} saved the login ${site} to the Vault`)
+    }
     case 'vault_key.imported':
       return L(`importou ${String(d['count'] ?? '')} chaves pro Cofre`, `imported ${String(d['count'] ?? '')} keys into the Vault`)
     case 'document.deleted':

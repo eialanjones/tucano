@@ -1,11 +1,11 @@
 // What an approval asks, as Leve says it: the app's own words for its special actions (a key, a
 // command, a click), else the service's action in plain Portuguese ("Apagar a tarefa"), else the tool's words.
-import { lang } from '../../../../shared/lang'
+import { L, lang } from '../../../../shared/lang'
 import { LIGAR_CONTA, type Approval } from '../../../../shared/types'
 import { approvalWhat } from '../Pages'
 import { innerActions, isRunner } from '../../../../shared/composio'
 import { toolActions, type ActionKind } from '../../../../shared/actions'
-import { COFRE } from '../../../../shared/vault'
+import { COFRE, COFRE_LOGIN } from '../../../../shared/vault'
 import { plainTool } from './leve-data'
 
 // What signing in through Composio links, by the app's name: "Ligar o Gmail".
@@ -82,6 +82,12 @@ export function verbOf(a: Approval): string | undefined {
 export function leveArgs(a: Approval): Record<string, unknown> {
   // A colleague asking for a service: the title already says which one and what for ("pra ler e mudar").
   if (a.tool === 'pedir_acesso' || asksAccount(a)) return {}
+  // A login to keep in the Cofre: the site and the user, under plain labels (the card's title already says the action).
+  if (a.connectorId === COFRE_LOGIN) {
+    const site = typeof a.args['site'] === 'string' ? a.args['site'].replace(/^https?:\/\//, '').replace(/\/.*$/, '') : ''
+    const usuario = typeof a.args['usuario'] === 'string' ? a.args['usuario'] : ''
+    return { [L('Site', 'Site')]: site, [L('Usuário', 'User')]: usuario }
+  }
   if (!isRunner(a.tool)) return a.args
   const tools = a.args['tools']
   const first = Array.isArray(tools) ? (tools[0] as Record<string, unknown> | undefined) : undefined

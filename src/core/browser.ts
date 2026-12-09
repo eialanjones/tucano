@@ -862,12 +862,12 @@ export class Browser {
         result: textResult(
           teams
             ? L(
-                `Não há login no Cofre pra ${origin ?? 'esta página'}. ${saved} Este é o perfil do time: se quem pediu entra aqui com a própria conta, siga na sua conversa direta com essa pessoa (com ${SEGUIR_NA_DM}, se você tiver); se o login é do time, peça com pedir_chave (site).`,
-                `There's no login in the Cofre for ${origin ?? 'this page'}. ${saved} This is the team's profile: if whoever asked signs in here with their own account, carry on in your direct conversation with them (with ${SEGUIR_NA_DM}, if you have it); if the login is the team's, ask for it with pedir_chave (site).`
+                `Não há login no Cofre pra ${origin ?? 'esta página'}. ${saved} Este é o perfil do time: se quem pediu entra aqui com a própria conta, siga na sua conversa direta com essa pessoa (com ${SEGUIR_NA_DM}, se você tiver); se o login é do time, peça com pedir_chave (site). Se a conta é sua (você acabou de criar), guarde com salvar_login.`,
+                `There's no login in the Cofre for ${origin ?? 'this page'}. ${saved} This is the team's profile: if whoever asked signs in here with their own account, carry on in your direct conversation with them (with ${SEGUIR_NA_DM}, if you have it); if the login is the team's, ask for it with pedir_chave (site). If the account is yours (you just created it), keep it with salvar_login.`
               )
             : L(
-                `Não há login no Cofre pra ${origin ?? 'esta página'}. ${saved} Pra entrar aqui, peça o login com pedir_chave (site), ou use ask_user pedindo pra ${this.driver(id)} assumir o navegador.`,
-                `There's no login in the Cofre for ${origin ?? 'this page'}. ${saved} To sign in here, ask for the login with pedir_chave (site), or use ask_user asking ${this.driver(id)} to take the browser over.`
+                `Não há login no Cofre pra ${origin ?? 'esta página'}. ${saved} Pra entrar aqui, peça o login com pedir_chave (site), ou use ask_user pedindo pra ${this.driver(id)} assumir o navegador. Se a conta é sua (você acabou de criar), guarde com salvar_login.`,
+                `There's no login in the Cofre for ${origin ?? 'this page'}. ${saved} To sign in here, ask for the login with pedir_chave (site), or use ask_user asking ${this.driver(id)} to take the browser over. If the account is yours (you just created it), keep it with salvar_login.`
               ),
           true
         )

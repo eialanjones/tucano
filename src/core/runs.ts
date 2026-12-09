@@ -20,7 +20,8 @@ import { APP_TOOL_NAMES, APPS, appStep, appTools, type DesktopApps } from './app
 import { WHATSAPP, WHATSAPP_TOOL_NAMES, type WhatsApp } from './whatsapp'
 import { artifactKind, COMPUTER_TOOL_NAMES, computerTools, folderToLend, stepFor, type Computers } from './computer'
 import type { Vault } from './vault'
-import { COFRE, keyNameError, loginOrigin, PEDIR_CHAVE } from '../shared/vault'
+import { COFRE, COFRE_LOGIN, keyNameError, loginOrigin, PEDIR_CHAVE, SALVAR_LOGIN } from '../shared/vault'
+import { drawerAsker, MAX_PENDING_SAVES, MAX_SAVES_PER_REPLY, readSave, salvarLoginTool, saveForAgent, settleSave } from './login-tools'
 import { extractFile } from './wiki-extract'
 import { safeFetch } from './safe-fetch'
 import type { VideoService } from './video'
@@ -381,7 +382,7 @@ export interface RunnerDeps {
   connectors?: Connectors
   memory?: Memories // without it, agents get no memory and see the last HISTORY_LIMIT messages
   computers?: Pick<Computers, 'call'> & Partial<Pick<Computers, 'mac' | 'unavailable'>> // without it, no agent has a computer
-  vault?: Pick<Vault, 'usable' | 'pick' | 'open' | 'mask' | 'maskAll' | 'warm' | 'loginSites'> // the Cofre's keys, for bash and start_service, and its logins (src/core/vault.ts)
+  vault?: Pick<Vault, 'usable' | 'pick' | 'open' | 'mask' | 'maskAll' | 'warm' | 'loginSites' | 'saveLogin' | 'holdLogin' | 'takeHeld'> // the Cofre's keys, for bash and start_service, and its logins (src/core/vault.ts)
   traceText?: (reply: Pick<Message, 'conversationId' | 'at'>) => boolean // Settings › Traces: whether this reply's text goes with its trace
   browser?: Pick<Browser, 'call' | 'approved'> & Partial<Pick<Browser, 'loginSites'>> // without it, no agent has a browser
   apps?: Pick<DesktopApps, 'call' | 'approved'> // without it, no agent uses the person's apps
@@ -2471,12 +2472,13 @@ export class Runner {
     let proposed: Decision | undefined // the card of next_steps: it goes on the reply only if the reply ends well and waits on nothing
     let confirming = false // in a DM, a question to someone else waits for the DM's person's yes first
     let approval: Approval | undefined
+    let savedLogins = 0 // logins this reply saved on its own (salvar_login), capped at MAX_SAVES_PER_REPLY
     const memoryIds: string[] = []
     const artifactIds: string[] = []
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, NEXT_STEPS.name, ENTREGAR_RESULTADO.name, FAZER_EU.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VER_IMAGEM.name, LER_ANEXO.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, PEDIR_CHAVE, PEDIR_CONTA, SEGUIR_NA_DM, LEMBRAR.name, BUSCAR_THREADS.name, LER_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
+    const taken = new Set<string>([ASK_USER.name, NEXT_STEPS.name, ENTREGAR_RESULTADO.name, FAZER_EU.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VER_IMAGEM.name, LER_ANEXO.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, PEDIR_CHAVE, SALVAR_LOGIN, PEDIR_CONTA, SEGUIR_NA_DM, LEMBRAR.name, BUSCAR_THREADS.name, LER_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     const policy: Policy = policyOf(agent, settings)
@@ -2567,6 +2569,8 @@ export class Runner {
             }
           }
         : undefined
+    // salvar_login: an agent with its own browser saves a new login it made or was given (not the Tuca).
+    const saveTool: ToolDef | undefined = this.deps.gateway && browser && this.deps.vault && !isTuca ? salvarLoginTool(settings.workspaceName) : undefined
     // pedir_conta: the person this reply is for hasn't connected their own account on a connector this agent is
     // granted (their DM). It asks in a card of the chat, where they connect it; nothing is said yes to: the
     // request is settled when the account connects (accountConnected), and the work goes on then.
@@ -2716,6 +2720,7 @@ ${note}`,
       ...(boss || opts.routine || routineAskId ? [] : [NEXT_STEPS, ENTREGAR_RESULTADO]),
       ...(accessTool ? [accessTool] : []),
       ...(keyTool ? [keyTool] : []),
+      ...(saveTool ? [saveTool] : []),
       ...(accountTool ? [accountTool] : []),
       ...(followTool ? [followTool] : []),
       ...(canRemember ? [LEMBRAR, ESQUECER] : []),
@@ -4133,6 +4138,73 @@ ${note}`,
           )
         }
 
+        if (name === SALVAR_LOGIN && saveTool) {
+          const vault = this.deps.vault!
+          const read = readSave(args)
+          if ('error' in read) return textResult(read.error, true)
+          const { origin, username, password, why } = read
+          const host = new URL(origin).host
+          // Never overwrites a login the agent has, and one request per site at a time.
+          if (vault.loginSites(agent.id, vaultLoginsOf).includes(origin)) return textResult(L(`Você já tem o login de ${origin} no Cofre: use navegador_login.`, `You already have the login for ${origin} in the Cofre: use navegador_login.`), true)
+          if (db.approvals().some((a) => a.state === 'pending' && a.agentId === agent.id && a.connectorId === COFRE_LOGIN && a.args['site'] === origin)) return textResult(L('Já existe um pedido pra salvar esse login esperando decisão.', 'There is already a request to save that login waiting for a decision.'), true)
+          if (questions || approval) return textResult(L('Já existe um pedido esperando decisão nesta mensagem. Encerre agora.', 'There is already a request waiting for a decision in this message. End now.'), true)
+          if (db.approvals().filter((a) => a.state === 'pending' && a.agentId === agent.id && a.connectorId === COFRE_LOGIN).length >= MAX_PENDING_SAVES) return textResult(L('Você já tem pedidos demais pra salvar login esperando decisão. Espere uma resposta.', 'You already have too many requests to save a login waiting for a decision. Wait for an answer.'), true)
+          // By the agent's autonomy, and held when this reply read something from outside; and held too when this person can't write in that drawer.
+          const p = await policyNow()
+          let v = verdict({ cls: 'write', kinds: [], p, outside })
+          // verdict() only holds outbound kinds after outside content; a login saved on a page's say-so is the risk here, so this holds it too.
+          if (v.run && outside && p.guard !== false) v = { run: false, why: 'guard', kinds: [] }
+          if (v.run && !drawerAsker(db, vaultLoginsOf, requester.id)) v = { run: false, why: 'rule', kinds: [] }
+          if (v.off) return textResult(L('Não rodei: salvar no Cofre está desligado pra você agora.', "I didn't run it: saving to the Cofre is turned off for you now."), true)
+          if (v.run) {
+            if (savedLogins >= MAX_SAVES_PER_REPLY) return textResult(L('Você já salvou logins demais nesta resposta.', 'You already saved too many logins in this reply.'), true)
+            const saved = await saveForAgent({ db, vault }, agent.id, vaultLoginsOf, requester.id, { origin, username, password })
+            if (!saved.ok) return textResult(L(`Não salvou: ${saved.reason}`, `Didn't save: ${saved.reason}`), true)
+            savedLogins++
+            addSteps({ id: randomUUID(), label: L('Salvou um login no Cofre', 'Saved a login to the Vault'), detail: `${host} · ${username}`, status: 'done', unasked: 'autonomy' as const })
+            return textResult(L('Salvo no Cofre. Entre com navegador_login na página de login. Não repita a senha na sua resposta.', 'Saved to the Cofre. Sign in with navegador_login on the sign-in page. Do not repeat the password in your reply.'))
+          }
+          // Asks: the password waits encrypted in the Cofre (never in the card), until a person decides.
+          const id = randomUUID()
+          await vault.holdLogin(id, { username, password })
+          const what = { site: origin, usuario: username }
+          const created: Approval = {
+            id,
+            hash: approvalHash(COFRE_LOGIN, SALVAR_LOGIN, what),
+            agentId: agent.id,
+            conversationId: conv.id,
+            messageId: msg.id,
+            connectorId: COFRE_LOGIN,
+            connectorName: L('Cofre', 'Vault'),
+            tool: SALVAR_LOGIN,
+            args: what,
+            why,
+            highRisk: false,
+            state: 'pending',
+            createdAt: Date.now(),
+            expiresAt: Date.now() + settings.approvalTtlHours * 3_600_000,
+            requestedBy: requester.id,
+            ...(behalf ? { behalf } : {})
+          }
+          try {
+            db.createApproval(created)
+          } catch (e) {
+            await vault.takeHeld(id)
+            throw e
+          }
+          approval = created
+          emit({ type: 'approval', approval: created })
+          msg.run = { ...msg.run!, approvalId: id }
+          addSteps({ id: randomUUID(), label: L('Pediu pra salvar um login', 'Asked to save a login'), detail: `${host} · ${username}`, ...(v.why === 'guard' ? { note: guardNote() } : {}), approvalId: id, status: 'done' })
+          notifyApproval(L(`${agent.name} quer salvar um login`, `${agent.name} wants to save a login`), `${host}${why ? `: ${why}` : ''}`, created)
+          return textResult(
+            L(
+              `Pedido de aprovação criado. O login ainda NÃO foi salvo. Encerre sua resposta agora com uma frase curta dizendo pra que precisa dele; não repita a senha nem diga que pediu aprovação, o cartão já mostra isso a quem decide. ${okFrom(created).pt}, você recebe o resultado numa nova mensagem.`,
+              `Approval request created. The login has NOT been saved yet. End your reply now with one short sentence saying what you need it for; don't repeat the password or say you asked for approval, the card already shows that to whoever decides. ${okFrom(created).en}, you get the result in a new message.`
+            ) + askedBecause(v)
+          )
+        }
+
         if (name === PEDIR_CONTA && accountTool && accountOf) {
           const me = settings.workspaceName
           const c = unlinked.find((x) => x.name === args['conector'])
@@ -4951,9 +5023,12 @@ ${note}`,
     // for good: the rule would be the agent's, for everyone it works for.
     if (ap?.account && decision !== 'expired' && decider !== ap.account) return
     if (ap?.account) always = false
+    if (ap?.connectorId === COFRE_LOGIN) always = false // a save of a login is never allowed for good
     // A request to connect an account (pedir_conta) is never said yes to: only the account itself, connected, settles it.
     if (ap?.tool === LIGAR_CONTA && decision === 'approved' && !(ap.account && this.accountLinked(ap.connectorId, ap.account))) return
     if (!ap || ap.state !== 'pending' || !db.decideApproval(id, decision, reason, decider)) return
+    // A login an agent asked to save (salvar_login): its password waited in the Cofre, and is taken out on every decision, saved or not.
+    const held = ap.connectorId === COFRE_LOGIN ? await this.deps.vault?.takeHeld(ap.id) : undefined
     // Everyone who sees the card learns it's decided (and by whom) now, not after the call it allowed.
     emit({ type: 'approval', approval: db.approval(id)! })
     // The reply the decision was holding is over: it asked, and it got an answer. Closing it here
@@ -5132,6 +5207,29 @@ ${note}`,
         task = L(
           `${me} ${decision === 'refused' ? `recusou ${what}${reason ? `: "${reason}"` : ''}` : `não respondeu ao pedido pra ${what}`}. ${rings ? 'Ninguém foi ligado. Responda considerando isso e não tente ligar de novo pelo mesmo motivo.' : 'Nada foi enviado. Responda considerando isso e não tente enviar de novo o mesmo texto.'}`,
           `${me} ${decision === 'refused' ? `turned down ${what}${reason ? `: "${reason}"` : ''}` : `didn't answer the request for ${what}`}. ${rings ? "No one was called. Reply with that in mind and don't try to call again for the same reason." : "Nothing was sent. Reply with that in mind and don't try to send the same text again."}`
+        )
+      }
+    } else if (ap.connectorId === COFRE_LOGIN) {
+      // A new login the agent asked to save: saved now, in the drawer its browser uses, if it still holds.
+      const site = typeof ap.args['site'] === 'string' ? ap.args['site'] : ''
+      const what = L(`o login de ${site}`, `the login for ${site}`)
+      const vault = this.deps.vault
+      if (decision === 'approved') {
+        attempted = true
+        const r = vault && decider ? await settleSave({ db, vault }, ap, held, decider) : { ok: false as const, reason: L('o Cofre não está disponível aqui.', "the Vault isn't available here.") }
+        ok = r.ok
+        outcome = r.ok ? L('Salvo no Cofre.', 'Saved to the Vault.') : L(`Não salvou: ${r.reason}`, `Didn't save: ${r.reason}`)
+        task = r.ok
+          ? L(
+              `${me} aprovou e o app salvou ${what} no Cofre. Na página de login, use navegador_login: o app digita, e você não vê a senha. Não repita a senha. Continue de onde parou.`,
+              `${me} approved and the app saved ${what} in the Cofre. On the sign-in page, use navegador_login: the app types it, and you don't see the password. Do not repeat the password. Pick up where you left off.`
+            )
+          : L(`${me} aprovou ${what}, mas não salvou: ${r.reason} Avise ${me} em uma frase.`, `${me} approved ${what}, but it wasn't saved: ${r.reason} Tell ${me} in one sentence.`)
+      } else {
+        outcome = decision === 'refused' ? L('Nada foi salvo.', 'Nothing was saved.') : expired
+        task = L(
+          `${me} ${decision === 'refused' ? `não quis guardar ${what}${reason ? `: "${reason}"` : ''}` : `não respondeu ao pedido pra guardar ${what}`}. Nada foi salvo. Continue sem ele, se der, ou diga o que fica faltando.`,
+          `${me} ${decision === 'refused' ? `didn't want ${what} kept${reason ? `: "${reason}"` : ''}` : `didn't answer the request to save ${what}`}. Nothing was saved. Go on without it, if you can, or say what's missing.`
         )
       }
     } else if (ap.connectorId === COFRE) {

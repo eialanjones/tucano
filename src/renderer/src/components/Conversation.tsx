@@ -123,7 +123,7 @@ import { CallMessage } from './CallParts'
 import { KeyRequestCard } from './Vault'
 import { ConnectAccountCard, isConnectRequest } from './ConnectorStore'
 import { historyStatus } from '../approval-history'
-import { COFRE } from '../../../shared/vault'
+import { COFRE, COFRE_LOGIN } from '../../../shared/vault'
 import { PanelResize } from './SidebarResize'
 import { canRecord, NoSound, record, type Recording } from '../voice'
 import { useVoice, VoicePopover } from './VoiceSetup'
@@ -1519,7 +1519,7 @@ function DecidedApproval({ approval }: { approval: Approval }): ReactNode {
   const team = useStore(teamMode)
   // The same words as the card it opens: a call that failed never reads as a green "approved".
   const status = approvalStatus(approval, false)
-  const what = approval.connectorId === COFRE ? (typeof approval.args['nome'] === 'string' ? L(`a chave ${approval.args['nome']}`, `the ${approval.args['nome']} key`) : L(`o login de ${String(approval.args['site'] ?? '')}`, `the login for ${String(approval.args['site'] ?? '')}`)) : approval.tool === ACCESS_REQUEST ? L(`acesso ao ${approval.connectorName}`, `access to ${approval.connectorName}`) : isConnectRequest(approval) ? L(`a conta do ${approval.connectorName}`, `the ${approval.connectorName} account`) : approval.connectorId === COMPUTADOR ? L('comando no computador', 'command on the computer') : toolWords(approval.tool)
+  const what = approval.connectorId === COFRE_LOGIN ? L(`o login de ${loginHost(approval.args)}`, `the login for ${loginHost(approval.args)}`) : approval.connectorId === COFRE ? (typeof approval.args['nome'] === 'string' ? L(`a chave ${approval.args['nome']}`, `the ${approval.args['nome']} key`) : L(`o login de ${String(approval.args['site'] ?? '')}`, `the login for ${String(approval.args['site'] ?? '')}`)) : approval.tool === ACCESS_REQUEST ? L(`acesso ao ${approval.connectorName}`, `access to ${approval.connectorName}`) : isConnectRequest(approval) ? L(`a conta do ${approval.connectorName}`, `the ${approval.connectorName} account`) : approval.connectorId === COMPUTADOR ? L('comando no computador', 'command on the computer') : toolWords(approval.tool)
   return (
     <div className={`approval-line approval-line--${status.tone === 'error' ? 'refused' : status.tone === 'muted' ? 'expired' : approval.state} ${open ? 'is-open' : ''}`}>
       <button className="approval-line__head" aria-expanded={open} title={`${approval.connectorName} · ${approval.tool}`} onClick={() => setOpen(!open)}>
@@ -2947,6 +2947,9 @@ const capital = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1)
 // What the card leads with (issue #252, direction A): the action, and the one thing it lands on.
 // Where the app can't name a target reliably it says only the action — the exact arguments are
 // still below, so nothing is invented to fill the line.
+// The host of a login an agent wants to keep in the Cofre, without the scheme or the path: "https://site.com/login" → "site.com".
+const loginHost = (args: Record<string, unknown>): string => (typeof args['site'] === 'string' ? args['site'].replace(/^https?:\/\//, '').replace(/\/.*$/, '') : '')
+
 function approvalFace(approval: Approval): { action: string; target?: string } {
   const s = (k: string): string => (typeof approval.args[k] === 'string' ? String(approval.args[k]) : typeof approval.args[k] === 'number' ? String(approval.args[k]) : '')
   if (approval.tool === ACCESS_REQUEST) {
@@ -2959,6 +2962,8 @@ function approvalFace(approval: Approval): { action: string; target?: string } {
     const kinds = shellActions(s('command'))
     return { action: kinds.length ? capital(kinds.map(actionVerb).join(L(' e ', ' and '))) : L('Rodar um comando', 'Run a command') }
   }
+  // A login an agent wants to keep in the Cofre: the site is the target, the username is shown in the metadata row.
+  if (approval.connectorId === COFRE_LOGIN) return { action: L('Guardar no Cofre o login de', 'Keep in the Vault the login for'), target: loginHost(approval.args) || undefined }
   if (approval.tool === 'abrir_pr') return { action: L('Abrir um pull request em', 'Open a pull request in'), target: s('repo') || undefined }
   if (approval.connectorId === 'apps') {
     const app = s('app')
@@ -3073,7 +3078,7 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   // "Sempre permitir": a connector tool for good, or, for a command or a PR, that kind of action on the agent's page.
   // A WhatsApp send: shown as the message itself. "Always" means that conversation's sends go alone, never for a first contact.
   const whatsapp = approval.connectorId === 'whatsapp'
-  const canAlways = !approval.account && approval.tool !== ACCESS_REQUEST && approval.tool !== 'abrir_pr' && approval.connectorId !== 'navegador' && approval.connectorId !== 'apps' && !runner && !neverAllowedForGood(approval.tool) && (!command || kinds.length > 0) && !(whatsapp && !whatsappCanAlways(approval))
+  const canAlways = !approval.account && approval.tool !== ACCESS_REQUEST && approval.tool !== 'abrir_pr' && approval.connectorId !== COFRE_LOGIN && approval.connectorId !== 'navegador' && approval.connectorId !== 'apps' && !runner && !neverAllowedForGood(approval.tool) && (!command || kinds.length > 0) && !(whatsapp && !whatsappCanAlways(approval))
   const alwaysTitle = whatsapp
     ? L(`Daqui pra frente ${agent?.name ?? 'o agente'} envia sozinho nesta conversa, sem pedir. Dá pra mudar em Configurações › Celular.`, `From now on ${agent?.name ?? 'the agent'} sends on its own in this conversation, without asking. You can change it in Settings › Phone.`)
     : command
@@ -3083,7 +3088,10 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   const status = approvalStatus(approval, mayDecide)
   const idArg = typeof approval.args['id'] === 'string' || typeof approval.args['id'] === 'number' ? String(approval.args['id']) : ''
   // The same target without the quotation marks, with its id: "what exactly" in the metadata row.
-  const targetMeta = [face.target?.replace(/[“”]/g, ''), idArg ? `ID ${idArg}` : ''].filter(Boolean).join(', ')
+  // A login's card says the host in its headline, so its target row carries only the user.
+  const targetMeta = approval.connectorId === COFRE_LOGIN
+    ? (typeof approval.args['usuario'] === 'string' ? approval.args['usuario'] : '')
+    : [face.target?.replace(/[“”]/g, ''), idArg ? `ID ${idArg}` : ''].filter(Boolean).join(', ')
   const bound = [
     L('A aprovação cobre só esta chamada, com estes valores. Se mudar qualquer coisa, o agente pede de novo.', 'The approval covers only this call, with these values. If anything changes, the agent asks again.'),
     approval.state === 'pending' ? until(approval.expiresAt) : ''
@@ -3143,14 +3151,14 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
       ) : null}
       {(!onComputer || targetMeta) && (
         <p className="approval__meta">
-          {!onComputer && (
+          {!onComputer && approval.connectorId !== COFRE_LOGIN && (
             <span>
               <span className="muted">{L('Conector:', 'Connector:')}</span> {approval.connectorName}
             </span>
           )}
           {targetMeta && (
             <span>
-              <span className="muted">{L('Alvo:', 'Target:')}</span> {targetMeta}
+              <span className="muted">{approval.connectorId === COFRE_LOGIN ? L('Usuário:', 'User:') : L('Alvo:', 'Target:')}</span> {targetMeta}
             </span>
           )}
         </p>
@@ -3175,7 +3183,7 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
       {(team || approval.account) && <ApprovalRoute approval={approval} agent={agent} requester={requester} decider={decider} you={you} {...(approval.account ? { account: accountOf?.name ?? L('outra pessoa', 'someone else') } : {})} />}
       {/* The title already says it all for an access request, an app or the browser. */}
       {onComputer && <pre className="approval__command">{String(approval.args['command'] ?? '')}</pre>}
-      {approval.tool !== ACCESS_REQUEST && approval.connectorId !== 'apps' && approval.connectorId !== 'navegador' && !whatsapp && !runner && !onComputer && summary.shown.length > 0 && (
+      {approval.tool !== ACCESS_REQUEST && approval.connectorId !== 'apps' && approval.connectorId !== 'navegador' && approval.connectorId !== COFRE_LOGIN && !whatsapp && !runner && !onComputer && summary.shown.length > 0 && (
         <div className="approval__args small">
           {summary.shown.map(([k, v], i) => (
             <p key={i}>
