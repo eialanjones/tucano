@@ -1640,6 +1640,9 @@ export const setRole = (id: string, role: 'admin' | 'member'): Promise<void> => 
 export const purgePerson = (id: string): Promise<void> => call('purgePerson', { id })
 export const loadActivity = (f: { personId?: string; kind?: string; before?: number }): Promise<ActivityEntry[]> => call('activity', f)
 export const answerQuestion = (id: string, text: string): Promise<void> => call('answerQuestion', { id, text })
+// "Falta contexto?": the agent rewrites the card's context, the question stays open. "Não é comigo": to that person, or back to the agent.
+export const askForContext = (id: string, request: string): Promise<void> => call('askForContext', { id, request })
+export const redirectQuestion = (id: string, to?: string): Promise<void> => call('redirectQuestion', to ? { id, to } : { id })
 export const confirmQuestion = (id: string, ok: boolean): void => void fire(L('Não consegui responder.', "I couldn't answer."), 'confirmQuestion', { id, ok })
 export const watchRoutine = (id: string, on: boolean): void => void fire(L('Não consegui mudar o aviso.', "I couldn't change the notice."), 'watchRoutine', { id, on })
 // The link an invite's code makes: this page's address (a server's) with ?invite=.

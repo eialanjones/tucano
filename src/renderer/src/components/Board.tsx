@@ -1169,7 +1169,7 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
         {approval && <div className="bd-box">{q !== c && <div className="bd-box-who">{L(`${qAgent?.name ?? ''} pediu`, `${qAgent?.name ?? ''} asks`)}</div>}<ApprovalCard approval={approval} /></div>}
         {question && q.last && (
           <div className="bd-box">
-            <QuestionCard id={q.last.id} agentName={qAgent?.name} askedTo={question.askedTo} question={question.text} {...(question.decisions ? { decisions: question.decisions, ...(question.answers ? { answers: question.answers } : {}) } : {})} answered={false} inbox />
+            <QuestionCard id={q.last.id} agentName={qAgent?.name} {...(qAgent ? { agentId: qAgent.id } : {})} {...(question.conversationId ? { conversationId: question.conversationId } : {})} {...(question.context ? { context: question.context } : {})} askedTo={question.askedTo} question={question.text} {...(question.decisions ? { decisions: question.decisions, ...(question.answers ? { answers: question.answers } : {}) } : {})} answered={false} inbox />
           </div>
         )}
         {c.column === 'stuck' && run?.error && <div className="bd-box bad"><b>{c.state === 'paused' ? L('Pausou:', 'Paused:') : L('Parou:', 'Stopped:')}</b> {run.error}</div>}

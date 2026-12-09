@@ -3290,7 +3290,7 @@ export class Db {
       .prepare(
         `INSERT INTO questions (id, conversation_id, thread_id, agent_id, text, asked_to, requested_by, confirm_state, state, deadline_at, told_at, answered_by, answered_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET confirm_state = excluded.confirm_state, state = excluded.state, deadline_at = excluded.deadline_at, told_at = excluded.told_at, answered_by = excluded.answered_by, answered_at = excluded.answered_at`
+         ON CONFLICT (id) DO UPDATE SET asked_to = excluded.asked_to, confirm_state = excluded.confirm_state, state = excluded.state, deadline_at = excluded.deadline_at, told_at = excluded.told_at, answered_by = excluded.answered_by, answered_at = excluded.answered_at`
       )
       .run(q.id, q.conversationId, q.threadId ?? null, q.agentId, q.text, q.askedTo, q.requestedBy, q.confirm ?? null, q.state, q.deadlineAt, q.toldAt ?? null, q.answeredBy ?? null, q.answeredAt ?? null, q.createdAt)
   }

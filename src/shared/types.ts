@@ -6,7 +6,7 @@ import type { ActionKind, ActionRules, Autonomy } from './actions'
 import type { ClassifierConfig, ClassifierJob } from './classifiers'
 import type { ChannelLayout } from './channel-layout'
 import type { Delivery, Guard, Measure } from './goals'
-import type { Answer, Decision } from './questions'
+import type { Answer, AskContext, Decision } from './questions'
 import type { InboxDoc, InboxDocDate } from './docs'
 import type { PageSigns } from './wall'
 import { L, lang, locale, type Lang } from './lang'
@@ -289,6 +289,8 @@ export interface Run {
   answeredBy?: string // who answered its question (another person than the one asked, maybe)
   question?: string // asked with ask_user, as plain text (every decision, numbered); answered by the next human message here
   questions?: Decision[] // the same decisions, structured (one to four, with options): read them with questionsOf
+  askContext?: AskContext // what the question is about, written for whoever answers (ask_user's contexto and links)
+  contextTurn?: true // the quiet turn that rewrote a question's context ("Falta contexto?"): not shown as a message
   answers?: (Answer | null)[] // what was answered on the card so far, by decision, before sending
   stepsOpen?: true // its next-steps card can still be answered; the reply itself is done and waits on no one
   stepsReplaced?: true // the same agent proposed a newer card in the same place: this one closed unanswered, and nobody dismissed it
@@ -651,8 +653,8 @@ export interface Question {
 export interface Inbox {
   approvals: Approval[]
   // With the decisions asked (ask_user's options) and what was answered on the card so far.
-  questions: (Omit<Question, 'conversationId' | 'threadId'> & { conversationId?: string; threadId?: string; decisions?: Decision[]; answers?: (Answer | null)[] })[]
-  answered?: (Omit<Question, 'conversationId' | 'threadId'> & { conversationId?: string; threadId?: string; decisions?: Decision[]; answers?: (Answer | null)[] })[] // to me, answered by someone else a moment ago (the page keeps what I was typing)
+  questions: (Omit<Question, 'conversationId' | 'threadId'> & { conversationId?: string; threadId?: string; decisions?: Decision[]; answers?: (Answer | null)[]; context?: AskContext })[]
+  answered?: (Omit<Question, 'conversationId' | 'threadId'> & { conversationId?: string; threadId?: string; decisions?: Decision[]; answers?: (Answer | null)[]; context?: AskContext })[] // to me, answered by someone else a moment ago (the page keeps what I was typing)
   proposals?: InboxProposal[] // admins: what a member asked to apply (agents and teams are theirs)
   documents?: InboxDoc[] // documents waiting for this person to approve
   docDates?: InboxDocDate[] // dates found in documents they look after, coming up

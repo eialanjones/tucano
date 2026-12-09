@@ -5009,6 +5009,9 @@ const api: Handlers = {
   answerDecision: ({ messageId, index, answer }, ctx) => runner.answerDecision(messageId, index, answer, ctx.person),
   submitDecisions: ({ messageId }, ctx) => runner.submitDecisions(messageId, ctx.person),
   cancelQuestion: ({ messageId }, ctx) => runner.cancelQuestion(messageId, ctx.person),
+  // "Falta contexto?" and "Não é comigo": by whoever may answer the question (Runner.decidable), the question staying open meanwhile.
+  askForContext: ({ id, request }, ctx) => runner.askForContext(id, request, ctx.person),
+  redirectQuestion: ({ id, to }, ctx) => runner.redirectQuestion(id, to, ctx.person),
   runRoutine: ({ id }, ctx) => {
     const r = db.routine(id)
     if (!r) throw new Error(L('Essa rotina não existe mais.', 'That routine no longer exists.'))
