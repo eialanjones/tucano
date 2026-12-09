@@ -973,6 +973,8 @@ const COLUMNS: [string, string, string][] = [
   // What the agent checked before asking, and where it got that from (JSON), shown on the approval (src/core/result-card.ts).
   ['approvals', 'checked', 'TEXT'],
   ['approvals', 'sources', 'TEXT'],
+  // The agent that saved a Cofre login on its own (salvar_login).
+  ['vault_logins', 'by_agent', 'TEXT'],
   // The picture a connector wears: a small image as a data URL (src/renderer/src/connector-icon.ts).
   // Empty: the store's mark, or the icon of its kind.
   ['connectors', 'icon', 'TEXT'],
@@ -1137,6 +1139,7 @@ export class Db {
           DELETE FROM messages;
           DELETE FROM memories;
           DELETE FROM approvals;
+          DELETE FROM secrets WHERE key LIKE 'vault-pending:%';
           DELETE FROM receipts;
           DELETE FROM artifacts;
           DELETE FROM services;
@@ -2863,6 +2866,7 @@ export class Db {
       agents: JSON.parse(str(r['agents']) || '[]') as string[],
       ...(r['note'] ? { note: str(r['note']) } : {}),
       ...(r['created_by'] ? { createdBy: str(r['created_by']) } : {}),
+      ...(r['by_agent'] ? { byAgent: str(r['by_agent']) } : {}),
       createdAt: Number(r['created_at']),
       updatedAt: Number(r['updated_at']),
       ...(r['used_at'] ? { usedAt: Number(r['used_at']) } : {})
@@ -2881,10 +2885,10 @@ export class Db {
   saveVaultLogin(l: VaultLogin): void {
     this.db
       .prepare(
-        `INSERT INTO vault_logins (id, origin, username, owner, agents, note, created_by, created_at, updated_at, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO vault_logins (id, origin, username, owner, agents, note, created_by, by_agent, created_at, updated_at, used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET origin = excluded.origin, username = excluded.username, agents = excluded.agents, note = excluded.note, updated_at = excluded.updated_at`
       )
-      .run(l.id, l.origin, l.username, l.owner ?? '', JSON.stringify(l.agents), l.note ?? null, l.createdBy ?? null, l.createdAt, l.updatedAt, l.usedAt ?? null)
+      .run(l.id, l.origin, l.username, l.owner ?? '', JSON.stringify(l.agents), l.note ?? null, l.createdBy ?? null, l.byAgent ?? null, l.createdAt, l.updatedAt, l.usedAt ?? null)
   }
 
   removeVaultLogin(id: string): void {
@@ -3427,7 +3431,7 @@ export class Db {
       .prepare(
         `INSERT INTO questions (id, conversation_id, thread_id, agent_id, text, asked_to, requested_by, confirm_state, state, deadline_at, told_at, answered_by, answered_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET confirm_state = excluded.confirm_state, state = excluded.state, deadline_at = excluded.deadline_at, told_at = excluded.told_at, answered_by = excluded.answered_by, answered_at = excluded.answered_at`
+         ON CONFLICT (id) DO UPDATE SET asked_to = excluded.asked_to, confirm_state = excluded.confirm_state, state = excluded.state, deadline_at = excluded.deadline_at, told_at = excluded.told_at, answered_by = excluded.answered_by, answered_at = excluded.answered_at`
       )
       .run(q.id, q.conversationId, q.threadId ?? null, q.agentId, q.text, q.askedTo, q.requestedBy, q.confirm ?? null, q.state, q.deadlineAt, q.toldAt ?? null, q.answeredBy ?? null, q.answeredAt ?? null, q.createdAt)
   }

@@ -9,6 +9,7 @@ import { L, locale } from '../shared/lang'
 import { bossOf, channelsOf, directReports, entriesOf, headsOf, looseColleaguesOf, peersOf, reportsOf, sectorName, sectorOf, type AskKind } from '../shared/org'
 import type { Agent, Connector, Conversation, Delegation } from '../shared/types'
 import type { ToolDef } from './gateway'
+import type { AskContext as QuestionContext } from '../shared/questions'
 import { describeAgent } from './router'
 
 export const MAX_DELEGATIONS_PER_REPLY = 5
@@ -199,8 +200,8 @@ export function askTask(from: Agent, me: string, done?: string, kind: AskKind = 
       : L(`um pedido de ${me}, que chegou por ${from.name} (ele recebe os pedidos de ${me} e passa a quem faz). Faça o que ela pede.`, `a request from ${me}, which came through ${from.name} (he takes ${me}'s requests and passes each to whoever does it). Do what it asks.`)
   }[kind]
   return L(
-    `A mensagem acima é ${intro} Quando terminar, sua resposta final nesta thread volta sozinha pra ${from.name}, que não leu o resto daqui: escreva nela o resultado inteiro, com o que fez, o que achou e o que falta. Não mencione ${from.name} pra avisar, nem deixe um recado à parte pra ele: a resposta é uma só, e ${me} também a lê. Não pare pra confirmar o que dá pra decidir: o que estiver em aberto e tiver um jeito sensato de fazer, decida, siga e diga na resposta o que escolheu. Pergunte só o que impede de continuar de verdade. Aí use ask_user: a pergunta vai pra ${from.name}, não pra ${me}; uma pergunta só, com a sua recomendação, e escreva na resposta o que você já tem antes de perguntar, porque isso volta junto com a pergunta. O que pedir aprovação continua pedindo, como sempre.`,
-    `The message above is ${intro} When you finish, your final reply in this thread goes back to ${from.name} by itself, and they did not read the rest of it: write the whole result there, with what you did, what you found and what is left. Do not mention ${from.name} to let them know, nor leave a separate note for them: there is one answer, and ${me} reads it too. Don't stop to confirm what you can decide: what is open and has a sensible way of doing it, decide, go on and say in the reply what you chose. Ask only what really keeps you from going on. Then use ask_user: the question goes to ${from.name}, not to ${me}; one question, with your recommendation, and write what you already have in the reply before asking, because it goes back with the question. What asks for approval still asks, as always.`
+    `A mensagem acima é ${intro} Quando terminar, sua resposta final nesta thread volta sozinha pra ${from.name}, que não leu o resto daqui: escreva nela o resultado inteiro, com o que fez, o que achou e o que falta. Não mencione ${from.name} pra avisar, nem deixe um recado à parte pra ele: a resposta é uma só, e ${me} também a lê. Não pare pra confirmar o que dá pra decidir: o que estiver em aberto e tiver um jeito sensato de fazer, decida, siga e diga na resposta o que escolheu. Pergunte só o que impede de continuar de verdade. Aí use ask_user: a pergunta vai pra ${from.name}, não pra ${me}; uma pergunta só, com a sua recomendação. ${from.name} não leu esta thread: o que precisa saber pra decidir vai em contexto (até 2 frases simples, sem "acima" nem "como eu disse") e os links que ajudam vão em links. O que pedir aprovação continua pedindo, como sempre.`,
+    `The message above is ${intro} When you finish, your final reply in this thread goes back to ${from.name} by itself, and they did not read the rest of it: write the whole result there, with what you did, what you found and what is left. Do not mention ${from.name} to let them know, nor leave a separate note for them: there is one answer, and ${me} reads it too. Don't stop to confirm what you can decide: what is open and has a sensible way of doing it, decide, go on and say in the reply what you chose. Ask only what really keeps you from going on. Then use ask_user: the question goes to ${from.name}, not to ${me}; one question, with your recommendation. ${from.name} did not read this thread: what they need to know to decide goes in contexto (up to 2 plain sentences, no "above" or "as I said") and the links that help go in links. What asks for approval still asks, as always.`
   ) + until + (context ? askContext(context) : '')
 }
 
@@ -254,6 +255,7 @@ export interface Returned {
   why?: string // a failure's reason
   text?: string // what it ended with (done), or what it wrote before asking (asking)
   question?: string // what it asks (asking)
+  context?: QuestionContext // what it wrote for whoever answers its question (asking): ask_user's contexto and links
 }
 
 // What came back, quoted in the asker's task: nothing of it is a message where the asker works.
@@ -283,9 +285,11 @@ export function returnTask(returned: Returned[], open: { d: Delegation; to: stri
     if (r.what === 'late') return `${head}: ${L(`passou do prazo e ainda não terminou. Diga a ${me}; pra desistir, use cancelar_pedido`, `is past its deadline and has not finished. Tell ${me}; to give up, use cancelar_pedido`)}.`
     const so = r.text?.trim() ? `\n${L('O que escreveu até agora', 'What it wrote so far')}:\n${quoted(r.text)}` : ''
     const q = r.question?.trim() ? `\n${L('A pergunta', 'The question')}:\n${quoted(r.question)}` : ''
+    const links = r.context?.links?.filter((l) => /^https?:/i.test(l.url)) ?? []
+    const why = r.context?.text.trim() || links.length ? `\n${L('O contexto da pergunta', 'The question’s context')}:\n${quoted([r.context?.text.trim() ?? '', ...links.map((l) => `${l.label}: ${l.url}`)].filter(Boolean).join('\n'))}` : ''
     return `${head}: ${L(
-      `deixou uma pergunta e espera.${so}${q}\nSe você sabe a resposta por esta conversa ou pela sua memória, responda com responder_pedido e encerre sem texto: ${me} não precisa ler nada disso. Se é decisão de ${me}, pergunte a ${me} com ask_user, dizendo o que ${r.to} recomenda, e quando ${me} responder repasse com responder_pedido`,
-      `left a question and waits.${so}${q}\nIf you know the answer from this conversation or your memory, answer with responder_pedido and end with no text: ${me} needs to read none of it. If it is ${me}'s decision, ask ${me} with ask_user, saying what ${r.to} recommends, and when ${me} answers pass it on with responder_pedido`
+      `deixou uma pergunta e espera.${so}${q}${why}\nSe você sabe a resposta por esta conversa ou pela sua memória, responda com responder_pedido e encerre sem texto: ${me} não precisa ler nada disso. Se é decisão de ${me}, pergunte a ${me} com ask_user, dizendo o que ${r.to} recomenda e pondo em contexto e links o que ${me} precisa pra decidir, e quando ${me} responder repasse com responder_pedido`,
+      `left a question and waits.${so}${q}${why}\nIf you know the answer from this conversation or your memory, answer with responder_pedido and end with no text: ${me} needs to read none of it. If it is ${me}'s decision, ask ${me} with ask_user, saying what ${r.to} recommends and putting in contexto and links what ${me} needs to decide, and when ${me} answers pass it on with responder_pedido`
     )}.`
   }
   const still = open.length ? `\n\n${L('Ainda em andamento', 'Still going')}: ${open.map((o) => `[${codeOf(o.d)}] ${o.to}, ${o.channel}${o.parked ? ` (${L(`parado numa aprovação que espera ${me}, que ${me} vê embaixo da sua mensagem`, `held on an approval that waits for ${me}, which ${me} sees under your message`)})` : ''}`).join('; ')}.` : ''
@@ -301,8 +305,8 @@ export function returnTask(returned: Returned[], open: { d: Delegation; to: stri
             : `Deliver to ${me}. What ${me} asked to have in hand (a text, a number, a list) goes whole in your reply, as the colleague made it: ${me} need not open the colleague's conversation to see it. The rest, in a few lines: what matters from each answer and what needs a decision. Do not repeat what you have already said in this conversation. If a detail is missing to close it, deliver what is ready first and only then ask: never trade the delivery for a question.`
         )}`
       : `\n\n${L(
-        `${open.length ? `Diga a ${me} o que já voltou, em poucas linhas, e o que ainda está andando.` : `Feche o assunto com ${me}: diga o resultado em poucas linhas, com o que importa de cada resposta, e o que precisa de decisão. Não copie as respostas inteiras: cada uma fica na thread do pedido, que ${me} abre pela linha embaixo da sua mensagem. Se falta ${me} escolher algo pra você seguir, pergunte com ask_user (com as opções), não no texto.`}`,
-        `${open.length ? `Tell ${me} what has come back, in a few lines, and what is still going.` : `Close the subject with ${me}: say the result in a few lines, with what matters from each answer, and what needs a decision. Do not copy the answers whole: each stays in the request's thread, which ${me} opens from the line under your message. If ${me} has to choose something for you to go on, ask with ask_user (with the options), not in the text.`}`
+        `${open.length ? `Diga a ${me} o que já voltou, em poucas linhas, e o que ainda está andando.` : `Feche o assunto com ${me}: diga o resultado em poucas linhas, com o que importa de cada resposta, e o que precisa de decisão. Não copie as respostas inteiras: cada uma fica na thread do pedido, que ${me} abre pela linha embaixo da sua mensagem. Se falta ${me} escolher algo pra você seguir, pergunte com ask_user (com as opções e, em contexto, o que ${me} precisa saber pra decidir), não no texto.`}`,
+        `${open.length ? `Tell ${me} what has come back, in a few lines, and what is still going.` : `Close the subject with ${me}: say the result in a few lines, with what matters from each answer, and what needs a decision. Do not copy the answers whole: each stays in the request's thread, which ${me} opens from the line under your message. If ${me} has to choose something for you to go on, ask with ask_user (with the options and, in contexto, what ${me} needs to know to decide), not in the text.`}`
       )}`
   return `${L('Voltou do que você pediu ao seu time', 'Back from what you asked of your team')}:\n${returned.map(line).join('\n')}${still}${close}`
 }

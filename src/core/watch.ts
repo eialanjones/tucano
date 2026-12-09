@@ -6,7 +6,7 @@ import type { AttentionItem } from '../shared/attention'
 import { L } from '../shared/lang'
 import { ACCESS_REQUEST, LIGAR_CONTA, type Agent, type Approval, type Person } from '../shared/types'
 import { toolLabel } from '../shared/errors'
-import { COFRE } from '../shared/vault'
+import { COFRE, COFRE_LOGIN } from '../shared/vault'
 import type { WatchAgent, WatchAnswerResult, WatchApprovalKind, WatchDecideResult, WatchNeed, WatchPending, WatchReply, WatchSpeech, WatchState } from '../shared/watch'
 import { agentsFor } from './access-policy'
 import type { Db } from './db'
@@ -48,6 +48,7 @@ export function approvalTitle(a: Pick<Approval, 'connectorId' | 'connectorName' 
     const nome = typeof a.args['nome'] === 'string' ? a.args['nome'] : ''
     return nome ? L(`Pede a chave ${nome}`, `Asks for the ${nome} key`) : L('Pede um login', 'Asks for a login')
   }
+  if (a.connectorId === COFRE_LOGIN) return L('Quer guardar um login no Cofre', 'Wants to keep a login in the Vault')
   if (a.tool === LIGAR_CONTA) return L(`Pede pra ligar a conta do ${a.connectorName}`, `Asks you to connect your ${a.connectorName} account`)
   if (a.tool === ACCESS_REQUEST) return L(`Pede acesso a ${a.connectorName}`, `Asks for access to ${a.connectorName}`)
   if (BASH_TOOLS.has(a.tool)) return L('Rodar um comando no computador', 'Run a command on the computer')

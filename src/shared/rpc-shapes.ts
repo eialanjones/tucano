@@ -332,6 +332,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   answerDecision: { messageId: 's', index: 'n', answer: 'o|null' },
   submitDecisions: { messageId: 's' },
   cancelQuestion: { messageId: 's' },
+  askForContext: { id: 's', request: 's' },
+  redirectQuestion: { id: 's', to: 's?' },
   watchRoutine: { id: 's', on: 'b' },
   sendFeedback: { kind: '[bug,idea,other]', message: 's', image: 's?', lang: '[pt,en]?' },
   survey: { lang: '[pt,en]?' },
@@ -390,6 +392,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   createHarnessKey: { name: 200 },
   sendMessage: { text: MB },
   answerQuestion: { text: MB },
+  askForContext: { request: 1_000 }, // the core says the real limit (MAX_CONTEXT_LENGTH) in the person's words
   setTopic: { topic: 500 },
   renameChannel: { name: 200, label: 200 },
   createChannel: { name: 200, label: 200, topic: 500 },

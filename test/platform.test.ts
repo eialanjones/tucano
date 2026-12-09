@@ -130,7 +130,7 @@ describe('opening at login on Linux', () => {
 describe('Docker on Linux', () => {
   it('gives back to the person what root wrote in the shared folders, keeping the exit code', () => {
     const s = ownedBack("'timeout' '-k' '5' '120' 'bash' '-lc' 'npm i'", ['/work', '/projetos/loja'], 1000, 1000)
-    expect(s).toBe("'timeout' '-k' '5' '120' 'bash' '-lc' 'npm i'; s=$?; find '/work' '/projetos/loja' -xdev -uid 0 -exec chown -h 1000:1000 {} + 2>/dev/null; exit $s")
+    expect(s).toBe("'timeout' '-k' '5' '120' 'bash' '-lc' 'npm i'; s=$?; (flock -n 9 || exit 0; nice -n 10 find '/work' '/projetos/loja' -xdev -uid 0 -exec chown -h 1000:1000 {} +) 9>/tmp/tucano-owned.lock </dev/null >/dev/null 2>&1 & exit $s")
   })
 
   it('says what is wrong with Docker itself', () => {

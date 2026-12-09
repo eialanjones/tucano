@@ -324,6 +324,11 @@ export function blockerOf(db: Db, task: Pick<Task, 'blockedBy'>): Task | undefin
   return b && b.state !== 'done' ? b : undefined
 }
 export const isBlocked = (db: Db, task: Pick<Task, 'blockedBy'>): boolean => !!blockerOf(db, task)
+// Refuses to move a task that still waits for another: the lock holds in every way of starting or finishing it.
+export function assertFree(db: Db, task: Pick<Task, 'blockedBy'>): void {
+  const blocker = blockerOf(db, task)
+  if (blocker) throw new UserError(L(`Essa tarefa espera por "${blocker.title}", que ainda não foi aceita.`, `This task waits for "${blocker.title}", which has not been accepted yet.`))
+}
 
 // What `saveTask` takes from outside about epics, links and who looks at the work, checked. Left out keeps
 // what the task had; null clears.
@@ -332,6 +337,8 @@ export function taskLinks(db: Db, owner: string, prev: Task | undefined, input: 
   if (epicId && epicId !== prev?.epicId) mineEpic(db, epicId, owner)
   const blockedBy = input.blockedBy === undefined ? prev?.blockedBy : input.blockedBy || undefined
   if (blockedBy && blockedBy !== prev?.blockedBy) {
+    // A task that already left "to do" can't be put on hold: its work has begun or ended.
+    if (prev?.state === 'doing' || prev?.state === 'review' || prev?.state === 'done') throw new UserError(L('Essa tarefa já começou. Só dá para fazer esperar uma tarefa que ainda está em “A fazer”.', 'This task has already started. Only a task still in “To do” can be made to wait.'))
     const b = db.task(blockedBy)
     if (!b || b.owner !== owner) throw new UserError(L('Essa tarefa não existe mais.', 'That task no longer exists.'))
     // Neither itself nor a loop of tasks waiting on each other.
@@ -364,8 +371,7 @@ export function carriedWork(prev: Task | undefined, state: TaskState | undefined
 // Starting an epic's task keeps its row (the work's dates draw the burndown): it goes to "doing" with the id of the
 // message that opens the work. Returns that id, for `runner.send` to use.
 export function beginEpicWork(db: Db, task: Task): string {
-  const blocker = blockerOf(db, task)
-  if (blocker) throw new UserError(L(`Essa tarefa espera por "${blocker.title}", que ainda não foi aceita.`, `This task waits for "${blocker.title}", which has not been accepted yet.`))
+  assertFree(db, task)
   if (task.state === 'done') throw new UserError(L('Essa tarefa já foi aceita.', 'This task was already accepted.'))
   if (task.state === 'review') throw new UserError(L('Essa tarefa já foi entregue e está esperando o ok.', 'This task was already handed in and is waiting for the ok.'))
   // Started already: a second start would open another conversation for the same work, with the first still going.

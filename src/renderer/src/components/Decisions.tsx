@@ -7,13 +7,14 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { L } from '../../../shared/lang'
-import { answerLabel, draftAnswer, firstUnanswered, isAnswered, isNextSteps, MAX_QUESTION_LENGTH, questionsOf, recommendedAnswers, type Answer, type AnswerDraft, type Decision } from '../../../shared/questions'
+import { answerLabel, draftAnswer, firstUnanswered, isAnswered, isNextSteps, MAX_QUESTION_LENGTH, questionsOf, recommendedAnswers, type Answer, type AnswerDraft, type AskContext, type Decision } from '../../../shared/questions'
 import { covers } from '../../../shared/access'
 import { amAdmin, answerDecision, cancelQuestion, personById, submitDecisions, teamMode, useStore, type Message } from '../store'
 import { Icon } from './ui'
 import { RecordingClock, useDictation, VoiceButton } from './Conversation'
 import { canRecord } from '../voice'
 import { decisionKey } from './decision-keys'
+import { ContextActions, ContextBlock } from './AskContext'
 
 type Step = number | 'review'
 
@@ -50,6 +51,10 @@ export function AskCard({
   answeredInText,
   cancelled,
   closedAs,
+  context,
+  agentName,
+  agentId,
+  conversationId,
   children
 }: {
   id: string
@@ -61,14 +66,21 @@ export function AskCard({
   answeredInText?: boolean
   cancelled?: boolean | undefined
   closedAs?: string // what a closed card says in place of "(cancelled)"
+  context?: AskContext | undefined // what it is about, for whoever can't see the conversation
+  agentName?: string | undefined
+  agentId?: string | undefined
+  conversationId?: string | undefined
   children?: ReactNode
 }): ReactNode {
   // A next-steps card is a to-do, not a menu: it says so, in every mode.
   const steps = questions.some(isNextSteps)
-  if (mode === 'answer') return <Answering id={id} questions={questions} saved={saved} badge={badge} byline={byline} steps={steps} extra={children} />
+  const who = agentName ?? L('O agente', 'The agent')
+  const about = <ContextBlock context={context} agentName={who} agentId={agentId} conversationId={conversationId} />
+  if (mode === 'answer') return <Answering id={id} questions={questions} saved={saved} badge={badge} byline={byline} steps={steps} extra={children} about={about} context={context} agentName={who} />
   return (
     <section className={`ask ask--${mode}${steps ? ' ask--steps' : ''}`} aria-label={badge}>
       <Head badge={badge} byline={byline} done={mode === 'done'} cancelled={cancelled} steps={steps} />
+      {about}
       {mode === 'done' ? <Summary questions={questions} answers={saved} answeredInText={answeredInText} cancelled={cancelled} closedAs={closedAs} /> : <Asked questions={questions} />}
       {children}
     </section>
@@ -133,7 +145,7 @@ function Summary({ questions, answers, answeredInText, cancelled, closedAs }: { 
   )
 }
 
-function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: string; questions: Decision[]; saved?: (Answer | null)[] | undefined; badge: string; byline?: string | undefined; steps?: boolean; extra?: ReactNode }): ReactNode {
+function Answering({ id, questions, saved, badge, byline, steps, extra, about, context, agentName }: { about?: ReactNode; context?: AskContext | undefined; agentName: string; id: string; questions: Decision[]; saved?: (Answer | null)[] | undefined; badge: string; byline?: string | undefined; steps?: boolean; extra?: ReactNode }): ReactNode {
   // Answers given here show at once, before the core echoes them back.
   const [answers, setAnswers] = useState<(Answer | null)[]>(() => questions.map((_, i) => saved?.[i] ?? null))
   useEffect(() => setAnswers(questions.map((_, i) => saved?.[i] ?? null)), [saved])
@@ -230,6 +242,7 @@ function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: 
   return (
     <section className={`ask ask--answer${steps ? ' ask--steps' : ''}`} aria-label={badge}>
       <Head badge={badge} byline={byline} nav={nav} steps={steps} />
+      {about}
       {questions.length > 1 && (
         <div className="ask__progress" aria-hidden>
           {questions.map((_, i) => (
@@ -242,6 +255,8 @@ function Answering({ id, questions, saved, badge, byline, steps, extra }: { id: 
       ) : (
         <DecisionStep key={step} draftId={draftKey(id, step)} question={questions[step]!} answer={answers[step] ?? null} last={questions.length === 1} takeFocus={engaged} onAnswer={(a) => commit(step, a)} onCancel={cancelAsk} recommend={recommend} />
       )}
+      {/* A next-steps card is a to-do, not a question: there is no context to ask about. */}
+      {!steps && <ContextActions id={id} context={context} agentName={agentName} />}
       {extra}
     </section>
   )
@@ -457,12 +472,12 @@ function Review({ takeFocus, questions, answers, onEdit, onSend, onCancel, sendi
 }
 
 // Alone, on the agent's message: my question, to answer here, or what I chose.
-export function AnswersSummary({ message }: { message: Message }): ReactNode {
+export function AnswersSummary({ message, agentName, agentId }: { message: Message; agentName?: string | undefined; agentId?: string | undefined }): ReactNode {
   const questions = questionsOf(message.run)
   if (!questions.length) return null
   const waiting = message.run?.status === 'waiting_input'
   const cancelled = !!message.run?.cancelled
-  return <AskCard id={message.id} questions={questions} saved={message.run?.answers} mode={waiting ? 'answer' : 'done'} badge={waiting ? L('Esperando você', 'Waiting for you') : cancelled ? L('Cancelada', 'Cancelled') : L('Respondida', 'Answered')} answeredInText={!!message.run?.answeredInText} cancelled={cancelled} />
+  return <AskCard id={message.id} questions={questions} saved={message.run?.answers} mode={waiting ? 'answer' : 'done'} badge={waiting ? L('Esperando você', 'Waiting for you') : cancelled ? L('Cancelada', 'Cancelled') : L('Respondida', 'Answered')} answeredInText={!!message.run?.answeredInText} cancelled={cancelled} context={message.run?.askContext} agentName={agentName} agentId={agentId ?? (message.author.kind === 'agent' ? message.author.id : undefined)} conversationId={message.conversationId} />
 }
 
 // Next steps still open, under a reply that's done: a suggestion, so it says "optional" and never
@@ -477,7 +492,7 @@ export function NextStepsCard({ message, agentName }: { message: Message; agentN
   const mine = !team || !target || target.id === you || admin || covers(target, me)
   const who = agentName ?? L('O agente', 'The agent')
   const byline = team && target ? (target.id === you ? L(`${who} sugere a você`, `${who} suggests to you`) : L(`${who} sugere a ${target.name}`, `${who} suggests to ${target.name}`)) : undefined
-  return <AskCard id={message.id} questions={questionsOf(message.run)} saved={message.run?.answers} mode={mine ? 'answer' : 'view'} badge={L('Opcional', 'Optional')} {...(byline ? { byline } : {})} />
+  return <AskCard id={message.id} questions={questionsOf(message.run)} saved={message.run?.answers} mode={mine ? 'answer' : 'view'} badge={L('Opcional', 'Optional')} {...(byline ? { byline } : {})} context={message.run?.askContext} agentName={agentName} agentId={message.author.kind === 'agent' ? message.author.id : undefined} conversationId={message.conversationId} />
 }
 
 // Next steps a newer card took the place of: closed, and neither answered nor dismissed by anyone.

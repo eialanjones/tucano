@@ -267,6 +267,8 @@ export const NEEDS: Record<Method, Need> = {
   answerDecision: 'target', // who may answer the question (Runner.decidable)
   submitDecisions: 'target',
   cancelQuestion: 'target',
+  askForContext: 'target', // who may answer the question (Runner.decidable)
+  redirectQuestion: 'target',
   // agents, skills and the team
   setAgentModels: 'admin',
   saveAgent: 'admin',

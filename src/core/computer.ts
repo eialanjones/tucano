@@ -266,8 +266,11 @@ export function dockerProblem(stderr: string, late = false): string | undefined 
 // Docker map it to the person instead): after each command, what root created in the
 // folders shared with this computer goes back to the person, so they can open, edit and
 // erase it. Agents still run as root inside, so apt keeps working.
+// The sweep runs in the background, after the command has answered: in a folder with millions of
+// files (clones with node_modules) it takes minutes, and waiting on it killed every command at its
+// limit. One sweep at a time (flock); a command that ends during a sweep is caught by the next one.
 export function ownedBack(command: string, dirs: string[], uid: number, gid: number): string {
-  return `${command}; s=$?; find ${dirs.map(q).join(' ')} -xdev -uid 0 -exec chown -h ${uid}:${gid} {} + 2>/dev/null; exit $s`
+  return `${command}; s=$?; (flock -n 9 || exit 0; nice -n 10 find ${dirs.map(q).join(' ')} -xdev -uid 0 -exec chown -h ${uid}:${gid} {} +) 9>/tmp/tucano-owned.lock </dev/null >/dev/null 2>&1 & exit $s`
 }
 export const badName = (): string => L('Nome inválido: use letras, números, - ou _.', 'Invalid name: use letters, numbers, - or _.')
 export const portTaken = (port: number, name: string): string => L(`A porta ${port} já é do serviço "${name}". Pare ele ou use outra porta.`, `Port ${port} already belongs to the service "${name}". Stop it or use another port.`)
@@ -295,8 +298,9 @@ export function clipOutput(text: string, max = MAX_OUTPUT): string {
 
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g
 
-export function formatExec(r: { code: number; stdout: string; stderr: string }, timeoutSeconds: number): string {
-  const timedOut = r.code === 124
+// `late`: the docker client was killed by its own limit (computer.ts docker()), which leaves no exit code.
+export function formatExec(r: { code: number; stdout: string; stderr: string; late?: boolean }, timeoutSeconds: number): string {
+  const timedOut = r.code === 124 || r.late === true
   const out = r.stdout.replace(ANSI, '').trimEnd()
   const err = r.stderr.replace(ANSI, '').trimEnd()
   return clipOutput(

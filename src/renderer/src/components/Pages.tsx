@@ -15,7 +15,7 @@ import { DocInboxSections } from './docs/DocInbox'
 import { AttentionSettings } from './attention/AttentionSettings'
 import { listedAsCards, NeedsYou } from './attention/NeedsYou'
 import { AgentVaultKeys, AgentVaultLogins } from './Vault'
-import { COFRE } from '../../../shared/vault'
+import { COFRE, COFRE_LOGIN } from '../../../shared/vault'
 import {
   agentById,
   harnessNoticeSeen,
@@ -117,6 +117,7 @@ import { directReports, possibleBosses } from '../../../shared/org'
 import { ruleTool } from '../../../shared/classify'
 import { perCallTool } from '../../../shared/composio'
 import { accountLabel, ApprovalCard, QuestionCard, questionDrafts, toolWords } from './Conversation'
+import { StaleBanner } from './AskContext'
 import { ProposalCard } from './Tuca'
 import { confirmDeleteAgent, confirmDialog, ContextMenu, type MenuItem, type MenuState } from './Dialogs'
 import { Modal } from './Modal'
@@ -2043,6 +2044,7 @@ function NothingWaiting({ why }: { why: string }): ReactNode {
 export function approvalWhat(a: Approval): string {
   const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1)
   if (a.connectorId === COFRE) return typeof a.args['nome'] === 'string' ? L(`Chave ${a.args['nome']}`, `Key ${a.args['nome']}`) : L('Login de site', 'Site login')
+  if (a.connectorId === COFRE_LOGIN) return L('Salvar login no Cofre', 'Save a login to the Vault')
   if (a.tool === ACCESS_REQUEST) return L('Pedir acesso', 'Ask for access')
   if (a.tool === LIGAR_CONTA) return L(`Conectar a conta do ${a.connectorName}`, `Connect the ${a.connectorName} account`)
   if (a.connectorId === COMPUTADOR) return shellActions(String(a.args['command'] ?? '')).map(kindLabel).join(', ') || L('Rodar um comando', 'Run a command')
@@ -2266,7 +2268,8 @@ export function InboxPage(): ReactNode {
             {questions.map(({ q, done }) => (
               <div key={q.id}>
                 {meta(q.conversationId, q.agentId, q.createdAt)}
-                <QuestionCard id={q.id} agentName={agents.find((x) => x.id === q.agentId)?.name} askedTo={q.askedTo} question={q.text} {...(q.decisions ? { decisions: q.decisions, ...(q.answers ? { answers: q.answers } : {}) } : {})} answered={done} {...(q.answeredBy ? { answeredBy: q.answeredBy } : {})} inbox />
+                {!done && <StaleBanner id={q.id} deadlineAt={q.deadlineAt} createdAt={q.createdAt} agentName={agents.find((x) => x.id === q.agentId)?.name ?? L('O agente', 'The agent')} />}
+                <QuestionCard id={q.id} agentName={agents.find((x) => x.id === q.agentId)?.name} agentId={q.agentId} conversationId={q.conversationId} {...(q.context ? { context: q.context } : {})} askedTo={q.askedTo} question={q.text} {...(q.decisions ? { decisions: q.decisions, ...(q.answers ? { answers: q.answers } : {}) } : {})} answered={done} {...(q.answeredBy ? { answeredBy: q.answeredBy } : {})} inbox />
               </div>
             ))}
           </div>

@@ -18,7 +18,7 @@ import { harnessSummary } from './mcp'
 import { agentsFor, assertAgentVisible, pairLabelFor, peopleFor, viewedConversations, withinAccess } from './access-policy'
 import { cleanAccess, covers, EVERYTHING, restricted, seesAgent } from '../shared/access'
 import { requesterDecides } from '../shared/actions'
-import { questionEnded } from '../shared/questions'
+import { fallbackContext, INTERNAL_BROWSER_LINK, questionEnded, type AskContext } from '../shared/questions'
 
 export { isAdmin }
 
@@ -258,6 +258,19 @@ export function personNamed(name: string, people: Person[]): Person | undefined 
   const fulls = handles.filter((x) => x.full === want.full)
   const firsts = handles.filter((x) => x.first === want.full || x.first === want.first)
   return (fulls.length === 1 ? fulls[0] : !fulls.length && firsts.length === 1 ? firsts[0] : undefined)?.p
+}
+
+// A question's context as one person's card shows it. The agent's own, when it wrote one; else, only for someone who
+// sees the conversation, what its message said (a question from before contexts). The conversation's browser panel
+// opens only for who sees it. One with no text yet (more context was asked for) shows the message meanwhile.
+function cardContext(own: AskContext | undefined, messageText: string, sees: boolean): AskContext | undefined {
+  const fallback = sees ? fallbackContext(messageText) : undefined
+  if (!own) return fallback
+  const base: AskContext = !own.text && !own.links?.length && fallback ? { ...own, text: fallback.text, ...(fallback.links ? { links: fallback.links } : {}), fallback: true } : own
+  if (sees || !base.links?.some((l) => l.url === INTERNAL_BROWSER_LINK)) return base
+  const { links, ...rest } = base
+  const open = links!.filter((l) => l.url !== INTERNAL_BROWSER_LINK)
+  return open.length ? { ...rest, links: open } : rest
 }
 
 export class People {
@@ -590,11 +603,15 @@ export class People {
 
   inbox(person: Person, now = Date.now()): Inbox {
     const approvals = this.db.approvals().filter((a) => a.state === 'pending' && this.canDecide(person, a) && this.canSeeApproval(person, a))
-    // A question from a DM that isn't theirs comes without where it was asked.
+    // A question from a DM that isn't theirs comes without where it was asked, and with only the context
+    // the agent wrote for the card: never what its message said there.
     const shown = (q: Question): Inbox['questions'][number] => {
-      if (this.canSeeConversation(person, this.conversationOf(q.conversationId))) return q
+      const message = this.db.message(q.id)
+      const sees = this.canSeeConversation(person, this.conversationOf(q.conversationId))
+      const context = cardContext(message?.run?.askContext, message?.text ?? '', sees)
+      if (sees) return { ...q, ...(context ? { context } : {}) }
       const { conversationId: _c, threadId: _t, ...only } = q
-      return only
+      return { ...only, ...(context ? { context } : {}) }
     }
     const questions = this.db.openQuestions().flatMap((q) => {
       const waiting =

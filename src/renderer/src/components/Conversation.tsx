@@ -124,7 +124,7 @@ import { MuteButton } from './attention/MuteMenu'
 import { KeyRequestCard } from './Vault'
 import { ConnectAccountCard, isConnectRequest } from './ConnectorStore'
 import { historyStatus } from '../approval-history'
-import { COFRE } from '../../../shared/vault'
+import { COFRE, COFRE_LOGIN } from '../../../shared/vault'
 import { PanelResize } from './SidebarResize'
 import { canRecord, NoSound, record, type Recording } from '../voice'
 import { useVoice, VoicePopover } from './VoiceSetup'
@@ -136,7 +136,8 @@ import { Proposals } from './Tuca'
 import { FoldToggle } from './Fold'
 import { AnswersSummary, AskCard, asShown, cardAnswers, NextStepsCard, ReplacedStepsCard } from './Decisions'
 import { AskStrip } from './AskStrip'
-import { hasOpenSteps, questionsOf, type Answer, type Decision } from '../../../shared/questions'
+import { hasOpenSteps, questionsOf, type Answer, type AskContext, type Decision } from '../../../shared/questions'
+import { ContextActions, ContextBlock } from './AskContext'
 import { AgentCardButton } from './AgentCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { FollowChip, FollowMessageBits, type FollowChipState } from './FollowBits'
@@ -394,7 +395,9 @@ const NO_DELEGATIONS: Delegation[] = []
 export function MessageList({ messages: all, replies, older, conversationId, empty, focus, focusKey, lead }: { messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode }): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
-  const messages = useMemo(() => asShown(all, cardAnswers(everything)), [all, everything])
+  // The quiet "Falta contexto?" turn (run.contextTurn) only rewrote a card: it is not a message. Dropped here, before
+  // grouping and "latest" are worked out, so the neighbours it leaves behind group and read as if it never happened.
+  const messages = useMemo(() => asShown(all, cardAnswers(everything)).filter((m) => !m.run?.contextTurn), [all, everything])
   // A routine's message rides on its reply, and its runs with nothing new fold into one line (routine-runs.ts).
   const routines = useStore((s) => s.routines)
   const shown = useMemo(() => shownMessages(messages, routines, replies ? (mid) => !!replies.get(mid)?.length : undefined), [messages, routines, replies])
@@ -817,7 +820,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           {words}
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
           {run?.result && <ResultCard message={message} />}
-          {questionsOf(run).length > 0 && (hasOpenSteps(run) ? <NextStepsCard message={message} agentName={agent?.name} /> : run?.stepsReplaced ? null : run?.status === 'waiting_input' ? <AnswersSummary message={message} /> : <LeveAnswered message={message} />)}
+          {questionsOf(run).length > 0 && (hasOpenSteps(run) ? <NextStepsCard message={message} agentName={agent?.name} /> : run?.stepsReplaced ? null : run?.status === 'waiting_input' ? <AnswersSummary message={message} agentName={agent?.name} /> : <LeveAnswered message={message} />)}
           {approval?.state === 'pending' && <LeveApproval approval={approval} agent={agent} />}
           {(run?.agentDraft || proposalsOf(run).some((p) => p.state !== 'applied')) && <Proposals message={message} />}
           {run?.feedbackDraft && <FeedbackDraftCard message={message} />}
@@ -965,9 +968,9 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           ) : message.run?.stepsReplaced ? (
             <ReplacedStepsCard message={message} />
           ) : team && message.run?.askedTo ? (
-            <QuestionCard id={message.id} agentName={agent?.name} askedTo={message.run.askedTo} question={message.run.question ?? ''} {...(message.run.questions?.length ? { decisions: message.run.questions } : {})} answers={message.run.answers} answeredInText={message.run.answeredInText} cancelled={message.run.cancelled} answered={message.run.status !== 'waiting_input'} answeredBy={message.run.answeredBy} />
+            <QuestionCard id={message.id} agentName={agent?.name} askedTo={message.run.askedTo} question={message.run.question ?? ''} {...(message.run.questions?.length ? { decisions: message.run.questions } : {})} answers={message.run.answers} answeredInText={message.run.answeredInText} cancelled={message.run.cancelled} answered={message.run.status !== 'waiting_input'} answeredBy={message.run.answeredBy} {...(message.run.askContext ? { context: message.run.askContext } : {})} agentId={message.author.id} conversationId={message.conversationId} />
           ) : (
-            <AnswersSummary message={message} />
+            <AnswersSummary message={message} agentName={agent?.name} />
           ))}
         {approval && (approval.state === 'pending' ? <ApprovalCard approval={approval} /> : decidedInSteps ? null : <DecidedApproval approval={approval} />)}
         {(message.run?.agentDraft || proposalsOf(message.run).length > 0) && <Proposals message={message} />}
@@ -1521,7 +1524,7 @@ function DecidedApproval({ approval }: { approval: Approval }): ReactNode {
   const team = useStore(teamMode)
   // The same words as the card it opens: a call that failed never reads as a green "approved".
   const status = approvalStatus(approval, false)
-  const what = approval.connectorId === COFRE ? (typeof approval.args['nome'] === 'string' ? L(`a chave ${approval.args['nome']}`, `the ${approval.args['nome']} key`) : L(`o login de ${String(approval.args['site'] ?? '')}`, `the login for ${String(approval.args['site'] ?? '')}`)) : approval.tool === ACCESS_REQUEST ? L(`acesso ao ${approval.connectorName}`, `access to ${approval.connectorName}`) : isConnectRequest(approval) ? L(`a conta do ${approval.connectorName}`, `the ${approval.connectorName} account`) : approval.connectorId === COMPUTADOR ? L('comando no computador', 'command on the computer') : toolWords(approval.tool)
+  const what = approval.connectorId === COFRE_LOGIN ? L(`o login de ${loginHost(approval.args)}`, `the login for ${loginHost(approval.args)}`) : approval.connectorId === COFRE ? (typeof approval.args['nome'] === 'string' ? L(`a chave ${approval.args['nome']}`, `the ${approval.args['nome']} key`) : L(`o login de ${String(approval.args['site'] ?? '')}`, `the login for ${String(approval.args['site'] ?? '')}`)) : approval.tool === ACCESS_REQUEST ? L(`acesso ao ${approval.connectorName}`, `access to ${approval.connectorName}`) : isConnectRequest(approval) ? L(`a conta do ${approval.connectorName}`, `the ${approval.connectorName} account`) : approval.connectorId === COMPUTADOR ? L('comando no computador', 'command on the computer') : toolWords(approval.tool)
   return (
     <div className={`approval-line approval-line--${status.tone === 'error' ? 'refused' : status.tone === 'muted' ? 'expired' : approval.state} ${open ? 'is-open' : ''}`}>
       <button className="approval-line__head" aria-expanded={open} title={`${approval.connectorName} · ${approval.tool}`} onClick={() => setOpen(!open)}>
@@ -2307,11 +2310,11 @@ function RoutineChip({ id }: { id: string }): ReactNode {
 // or the card moves (Pra você drops it), it's still there, with who answered.
 export const questionDrafts = new Map<string, string>()
 
-export function QuestionCard(props: { id: string; agentName?: string; askedTo?: string; question: string; decisions?: Decision[]; answers?: (Answer | null)[]; answeredInText?: boolean; cancelled?: boolean | undefined; answered: boolean; answeredBy?: string; inbox?: boolean }): ReactNode {
+export function QuestionCard(props: { id: string; agentName?: string | undefined; agentId?: string; askedTo?: string; question: string; decisions?: Decision[]; answers?: (Answer | null)[]; answeredInText?: boolean; cancelled?: boolean | undefined; answered: boolean; answeredBy?: string; inbox?: boolean; context?: AskContext; conversationId?: string | undefined }): ReactNode {
   return props.decisions?.length ? <TeamAsk {...props} decisions={props.decisions} /> : <TextQuestion {...props} />
 }
 
-function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, inbox }: { id: string; agentName?: string; askedTo?: string; question: string; answered: boolean; answeredBy?: string; inbox?: boolean }): ReactNode {
+function TextQuestion({ id, agentName, agentId, askedTo, question, answered, answeredBy, inbox, context, conversationId }: { id: string; agentName?: string | undefined; agentId?: string; askedTo?: string; question: string; answered: boolean; answeredBy?: string; inbox?: boolean; context?: AskContext; conversationId?: string | undefined }): ReactNode {
   const team = useStore(teamMode)
   const you = useStore((s) => s.you)
   const admin = useStore(amAdmin)
@@ -2327,10 +2330,12 @@ function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, 
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
   const who = agentName ?? L('O agente', 'The agent')
+  const about = <ContextBlock context={context} agentName={who} agentId={agentId} conversationId={conversationId} />
   if (!team || !target)
     return (
       <div className={`question ${answered ? 'is-answered' : ''}`}>
         <span className="question__label">{answered ? L('Perguntou', 'Asked') : L('Pergunta pra você', 'A question for you')}</span>
+        {about}
         <p>{question}</p>
         {!answered && <span className="hint">{L('Sua próxima mensagem aqui é a resposta.', 'Your next message here is the answer.')}</span>}
       </div>
@@ -2343,6 +2348,7 @@ function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, 
           {toMe ? L('Perguntou', 'Asked') : L(`Perguntou a ${target.name}`, `Asked ${target.name}`)}
           {answerer && ` · ${L(`Respondida por ${answerer.name}`, `Answered by ${answerer.name}`)}`}
         </span>
+        {about}
         <p>{question}</p>
         {/* Answered by someone else while this person was typing: what they wrote stays, and says why it didn't go. */}
         {text.trim() && (
@@ -2357,8 +2363,12 @@ function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, 
     return (
       <div className="question">
         <span className="question__label">{L(`${who} quer perguntar a ${target.name}`, `${who} wants to ask ${target.name}`)}</span>
-        <p>{question}</p>
-        <span className="hint">{L(`${target.name} vê só a pergunta, nunca esta conversa.`, `${target.name} sees the question only, never this conversation.`)}</span>
+        <div className="ctx-preview">
+          <p className="ctx-preview__label">{L(`${target.name} vai ver só isto:`, `${target.name} will see only this:`)}</p>
+          {about}
+          <p className="ctx-preview__q">{question}</p>
+        </div>
+        <span className="hint">{L(`${target.name} nunca vê esta conversa.`, `${target.name} never sees this conversation.`)}</span>
         <div className="row question__actions">
           <button className="btn btn--primary btn--sm" onClick={() => confirmQuestion(id, true)}>
             {L(`Pode perguntar a ${target.name}`, `Go ahead and ask ${target.name}`)}
@@ -2381,6 +2391,7 @@ function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, 
   return (
     <div className="question">
       <span className="question__label">{toMe ? L(`${who} pergunta a você`, `${who} asks you`) : L(`${who} pergunta a ${target.name}`, `${who} asks ${target.name}`)}</span>
+      {about}
       <p>{question}</p>
       {toMe && !inbox ? (
         <span className="hint">{L('Sua próxima mensagem aqui é a resposta.', 'Your next message here is the answer.')}</span>
@@ -2395,15 +2406,15 @@ function TextQuestion({ id, agentName, askedTo, question, answered, answeredBy, 
         <span className="hint">{L(`Esperando ${target.name} responder.`, `Waiting for ${target.name} to answer.`)}</span>
       )}
       {error && <span className="note note--error">{error}</span>}
+      {mayAnswer && (toMe || admin) && <ContextActions id={id} context={context} agentName={who} />}
     </div>
   )
 }
 
-
 // A question with decisions, with a team: whom it's for and who asked; answered on the card by
 // whoever may (the person, whoever covers for them or, past the deadline, the requester: those
 // who have it in For you; an admin, after choosing to answer for them); for anyone else, to read.
-function TeamAsk({ id, agentName, askedTo, decisions, answers, answeredInText, cancelled, answered, answeredBy, inbox }: { id: string; agentName?: string; askedTo?: string; decisions: Decision[]; answers?: (Answer | null)[]; answeredInText?: boolean; cancelled?: boolean | undefined; answered: boolean; answeredBy?: string; inbox?: boolean }): ReactNode {
+function TeamAsk({ id, agentName, agentId, askedTo, decisions, answers, answeredInText, cancelled, answered, answeredBy, inbox, context, conversationId }: { context?: AskContext; conversationId?: string | undefined; agentId?: string; id: string; agentName?: string | undefined; askedTo?: string; decisions: Decision[]; answers?: (Answer | null)[]; answeredInText?: boolean; cancelled?: boolean | undefined; answered: boolean; answeredBy?: string; inbox?: boolean }): ReactNode {
   const team = useStore(teamMode)
   const you = useStore((s) => s.you)
   const admin = useStore(amAdmin)
@@ -2412,7 +2423,7 @@ function TeamAsk({ id, agentName, askedTo, decisions, answers, answeredInText, c
   const answerer = useStore((s) => (answeredBy && answeredBy !== s.you ? personById(s, answeredBy) : undefined))
   const [answering, setAnswering] = useState(false)
   const who = agentName ?? L('O agente', 'The agent')
-  const card = { id, questions: decisions, saved: answers }
+  const card = { id, questions: decisions, saved: answers, ...(context ? { context } : {}), agentName: who, agentId, conversationId }
   if (cancelled) return <AskCard {...card} mode="done" badge={L('Cancelada', 'Cancelled')} cancelled />
   if (!team || !target) return <AskCard {...card} mode={answered ? 'done' : 'answer'} badge={answered ? L('Respondida', 'Answered') : L('Esperando você', 'Waiting for you')} answeredInText={!!answeredInText} />
   const toMe = target.id === you
@@ -2421,8 +2432,14 @@ function TeamAsk({ id, agentName, askedTo, decisions, answers, answeredInText, c
     return <AskCard {...card} mode="done" badge={answerer ? L(`Respondida por ${answerer.name}`, `Answered by ${answerer.name}`) : L('Respondida', 'Answered')} byline={toMe ? L(`${who} perguntou a você`, `${who} asked you`) : L(`${who} perguntou a ${target.name}`, `${who} asked ${target.name}`)} answeredInText={!!answeredInText} />
   if (waiting?.confirm === 'pending')
     return (
-      <AskCard {...card} mode="view" badge={L(`${who} quer perguntar a ${target.name}`, `${who} wants to ask ${target.name}`)}>
-        <p className="ask__note">{L(`${target.name} vê só a pergunta, nunca esta conversa.`, `${target.name} sees the question only, never this conversation.`)}</p>
+      <AskCard {...card} context={undefined} mode="view" badge={L(`${who} quer perguntar a ${target.name}`, `${who} wants to ask ${target.name}`)}>
+        {/* Exactly what the other person will get: the context and the question, never the conversation. */}
+        <div className="ctx-preview">
+          <p className="ctx-preview__label">{L(`${target.name} vai ver só isto:`, `${target.name} will see only this:`)}</p>
+          <ContextBlock context={context} agentName={who} agentId={agentId} conversationId={conversationId} />
+          <p className="ctx-preview__q">{decisions.map((d) => d.question).join(' · ')}</p>
+        </div>
+        <p className="ask__note">{L(`${target.name} nunca vê esta conversa.`, `${target.name} never sees this conversation.`)}</p>
         <div className="ask__foot">
           <button className="btn btn--sm" onClick={() => confirmQuestion(id, false)}>
             {L('Não pergunte', "Don't ask")}
@@ -2949,6 +2966,9 @@ const capital = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1)
 // What the card leads with (issue #252, direction A): the action, and the one thing it lands on.
 // Where the app can't name a target reliably it says only the action — the exact arguments are
 // still below, so nothing is invented to fill the line.
+// The host of a login an agent wants to keep in the Cofre, without the scheme or the path: "https://site.com/login" → "site.com".
+const loginHost = (args: Record<string, unknown>): string => (typeof args['site'] === 'string' ? args['site'].replace(/^https?:\/\//, '').replace(/\/.*$/, '') : '')
+
 function approvalFace(approval: Approval): { action: string; target?: string } {
   const s = (k: string): string => (typeof approval.args[k] === 'string' ? String(approval.args[k]) : typeof approval.args[k] === 'number' ? String(approval.args[k]) : '')
   if (approval.tool === ACCESS_REQUEST) {
@@ -2961,6 +2981,8 @@ function approvalFace(approval: Approval): { action: string; target?: string } {
     const kinds = shellActions(s('command'))
     return { action: kinds.length ? capital(kinds.map(actionVerb).join(L(' e ', ' and '))) : L('Rodar um comando', 'Run a command') }
   }
+  // A login an agent wants to keep in the Cofre: the site is the target, the username is shown in the metadata row.
+  if (approval.connectorId === COFRE_LOGIN) return { action: L('Guardar no Cofre o login de', 'Keep in the Vault the login for'), target: loginHost(approval.args) || undefined }
   if (approval.tool === 'abrir_pr') return { action: L('Abrir um pull request em', 'Open a pull request in'), target: s('repo') || undefined }
   if (approval.connectorId === 'apps') {
     const app = s('app')
@@ -3075,7 +3097,7 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   // "Sempre permitir": a connector tool for good, or, for a command or a PR, that kind of action on the agent's page.
   // A WhatsApp send: shown as the message itself. "Always" means that conversation's sends go alone, never for a first contact.
   const whatsapp = approval.connectorId === 'whatsapp'
-  const canAlways = !approval.account && approval.tool !== ACCESS_REQUEST && approval.tool !== 'abrir_pr' && approval.connectorId !== 'navegador' && approval.connectorId !== 'apps' && !runner && !neverAllowedForGood(approval.tool) && (!command || kinds.length > 0) && !(whatsapp && !whatsappCanAlways(approval))
+  const canAlways = !approval.account && approval.tool !== ACCESS_REQUEST && approval.tool !== 'abrir_pr' && approval.connectorId !== COFRE_LOGIN && approval.connectorId !== 'navegador' && approval.connectorId !== 'apps' && !runner && !neverAllowedForGood(approval.tool) && (!command || kinds.length > 0) && !(whatsapp && !whatsappCanAlways(approval))
   const alwaysTitle = whatsapp
     ? L(`Daqui pra frente ${agent?.name ?? 'o agente'} envia sozinho nesta conversa, sem pedir. Dá pra mudar em Configurações › Celular.`, `From now on ${agent?.name ?? 'the agent'} sends on its own in this conversation, without asking. You can change it in Settings › Phone.`)
     : command
@@ -3085,7 +3107,10 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   const status = approvalStatus(approval, mayDecide)
   const idArg = typeof approval.args['id'] === 'string' || typeof approval.args['id'] === 'number' ? String(approval.args['id']) : ''
   // The same target without the quotation marks, with its id: "what exactly" in the metadata row.
-  const targetMeta = [face.target?.replace(/[“”]/g, ''), idArg ? `ID ${idArg}` : ''].filter(Boolean).join(', ')
+  // A login's card says the host in its headline, so its target row carries only the user.
+  const targetMeta = approval.connectorId === COFRE_LOGIN
+    ? (typeof approval.args['usuario'] === 'string' ? approval.args['usuario'] : '')
+    : [face.target?.replace(/[“”]/g, ''), idArg ? `ID ${idArg}` : ''].filter(Boolean).join(', ')
   const bound = [
     L('A aprovação cobre só esta chamada, com estes valores. Se mudar qualquer coisa, o agente pede de novo.', 'The approval covers only this call, with these values. If anything changes, the agent asks again.'),
     approval.state === 'pending' ? until(approval.expiresAt) : ''
@@ -3145,14 +3170,14 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
       ) : null}
       {(!onComputer || targetMeta) && (
         <p className="approval__meta">
-          {!onComputer && (
+          {!onComputer && approval.connectorId !== COFRE_LOGIN && (
             <span>
               <span className="muted">{L('Conector:', 'Connector:')}</span> {approval.connectorName}
             </span>
           )}
           {targetMeta && (
             <span>
-              <span className="muted">{L('Alvo:', 'Target:')}</span> {targetMeta}
+              <span className="muted">{approval.connectorId === COFRE_LOGIN ? L('Usuário:', 'User:') : L('Alvo:', 'Target:')}</span> {targetMeta}
             </span>
           )}
         </p>
@@ -3177,7 +3202,7 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
       {(team || approval.account) && <ApprovalRoute approval={approval} agent={agent} requester={requester} decider={decider} you={you} {...(approval.account ? { account: accountOf?.name ?? L('outra pessoa', 'someone else') } : {})} />}
       {/* The title already says it all for an access request, an app or the browser. */}
       {onComputer && <pre className="approval__command">{String(approval.args['command'] ?? '')}</pre>}
-      {approval.tool !== ACCESS_REQUEST && approval.connectorId !== 'apps' && approval.connectorId !== 'navegador' && !whatsapp && !runner && !onComputer && summary.shown.length > 0 && (
+      {approval.tool !== ACCESS_REQUEST && approval.connectorId !== 'apps' && approval.connectorId !== 'navegador' && approval.connectorId !== COFRE_LOGIN && !whatsapp && !runner && !onComputer && summary.shown.length > 0 && (
         <div className="approval__args small">
           {summary.shown.map(([k, v], i) => (
             <p key={i}>

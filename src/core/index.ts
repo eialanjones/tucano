@@ -99,7 +99,7 @@ import { defaultCallSettings, VOICE_PROVIDERS, type CallCard } from '../shared/c
 import { accessFor } from '../shared/whatsapp'
 import { mainCipher, plainCipher, Secrets } from './secrets'
 import { Vault } from './vault'
-import { COFRE, pageOrigin } from '../shared/vault'
+import { COFRE, COFRE_LOGIN, pageOrigin } from '../shared/vault'
 import { Browser, BROWSER_OWNER, browserTools, CHAT_ONLY_BROWSER_TOOLS, laneOf, type BrowserHost } from './browser'
 import { ENVIAR, sweepUploads } from './browser-upload'
 import { downloadsFolder } from './downloads'
@@ -121,7 +121,7 @@ import { findLocalSkills, unpackSkill } from './local-skills'
 import { Routines } from './routines'
 import { cleanSchedule, cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, taskBody, taskState, topPosition } from './task-tools'
 import { receiveFeed } from './goal-feed'
-import { addReading, beginEpicWork, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
+import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
 import { returnWork } from './board-work'
 import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
@@ -1354,6 +1354,8 @@ const desktopApps = new DesktopApps(undefined, {
 const vault = new Vault({ db, secrets })
 // The logins saved on an agent's page before the Cofre: moved into it once, as the team's.
 bg(vault.moveOldLogins(), 'moveOldLogins')
+// A password a salvar_login request held whose approval is no longer pending (the app closed mid-way): dropped.
+bg(vault.dropHeldLogins((id) => db.approval(id)?.state === 'pending'), 'dropHeldLogins')
 const browser = new Browser({
   host,
   db,
@@ -2683,6 +2685,7 @@ function dropConversation(ctx: Ctx, c: Conversation): void {
   record(ctx, c.kind === 'channel' ? 'channel.deleted' : 'dm.deleted', id, c.kind === 'channel' ? (c.people ? { closed: true } : { name: c.name }) : undefined)
   for (const m of db.messagesWithRun(['working', 'waiting_approval'])) if (m.conversationId === id) runner.stop(m.id)
   for (const r of db.routines()) if (r.conversationId === id) routines.remove(r.id)
+  for (const a of db.approvals()) if (a.conversationId === id && a.connectorId === COFRE_LOGIN) bg(vault.takeHeld(a.id), 'takeHeld') // its held password goes with it
   for (const a of db.approvals()) if (a.conversationId === id && a.state === 'pending' && db.decideApproval(a.id, 'expired', L('O canal foi excluído.', 'The channel was deleted.'))) emit({ type: 'approval', approval: db.approvals().find((x) => x.id === a.id)! })
   runner.forgetSessions({ conversationId: id })
   db.deleteConversation(id)
@@ -3089,6 +3092,7 @@ function purged(all: Purged[]): void {
     wiki.scrub() // what those sources proposed leaves the index's file too
     emit({ type: 'wiki' })
   }
+  bg(vault.dropHeldLogins((id) => db.approval(id)?.state === 'pending'), 'dropHeldLogins') // the purged approvals' held passwords go with them
 }
 // The Tucano gets its second person (its first invite, or someone joining): what was one person's
 // becomes a team's. Once. The channels' summaries (and their threads') are made again from what was
@@ -3728,6 +3732,8 @@ const api: Handlers = {
     const finishing = state.state === 'done' && prev?.state !== 'done'
     const routineId = finishing ? undefined : prev?.routineId
     const links = taskLinks(db, ctx.person.id, prev, task)
+    // Moving into "doing" or "done" by hand is no way around the wait; it checks the new dependency, so clearing it and moving in one go works.
+    if ((state.state === 'doing' || state.state === 'done') && state.state !== prev?.state) assertFree(db, links)
     if (links.reviewerAgentId && links.reviewerAgentId !== prev?.reviewerAgentId) assertAgentVisible(db, ctx.person, links.reviewerAgentId)
     // A person marking epic work done by hand accepts it.
     const acceptedByHand = finishing && !!links.epicId
@@ -3754,8 +3760,9 @@ const api: Handlers = {
     if (t?.owner !== ctx.person.id) return
     db.removeTask(id)
     if (t.routineId) routines.remove(t.routineId) // its routine goes with it
-    // Tasks that waited on this one are no longer blocked by it.
-    for (const other of db.tasks(ctx.person.id)) if (other.blockedBy === id) db.saveTask({ ...other, blockedBy: undefined })
+    // Tasks that waited on this one move up to what this one waited on, if that is still open: deleting the middle of a chain must not free the end of it.
+    const inherited = t.state !== 'done' ? blockerOf(db, t)?.id : undefined
+    for (const other of db.tasks(ctx.person.id)) if (other.blockedBy === id) db.saveTask({ ...other, blockedBy: inherited })
     emit({ type: 'tasks', for: ctx.person.id })
   },
   // Posted as the person's own message: in the agent's DM, or in the channel set, addressed to it.
@@ -3765,6 +3772,7 @@ const api: Handlers = {
     if (t.suggestedBy) throw new UserError(L('Aceite essa sugestão antes de começar.', 'Accept this suggestion before starting it.'))
     if (t.routineId) throw new UserError(L('Uma rotina já trabalha nessa tarefa. Pare de repetir antes de começar agora.', 'A routine already works on this task. Stop repeating before starting it now.'))
     if (!t.agentId) throw new UserError(L('Escolha quem faz antes de começar.', 'Pick who does it before starting.'))
+    assertFree(db, t)
     const { agent, conversationId, channel } = taskTarget(ctx, t, t.agentId)
     const body = taskBody(t)
     const text = conversationId === channel?.id ? `@${agent.handle} ${body}` : body
@@ -5147,6 +5155,9 @@ const api: Handlers = {
   answerDecision: ({ messageId, index, answer }, ctx) => runner.answerDecision(messageId, index, answer, ctx.person),
   submitDecisions: ({ messageId }, ctx) => runner.submitDecisions(messageId, ctx.person),
   cancelQuestion: ({ messageId }, ctx) => runner.cancelQuestion(messageId, ctx.person),
+  // "Falta contexto?" and "Não é comigo": by whoever may answer the question (Runner.decidable), the question staying open meanwhile.
+  askForContext: ({ id, request }, ctx) => runner.askForContext(id, request, ctx.person),
+  redirectQuestion: ({ id, to }, ctx) => runner.redirectQuestion(id, to, ctx.person),
   runRoutine: ({ id }, ctx) => {
     const r = db.routine(id)
     if (!r) throw new Error(L('Essa rotina não existe mais.', 'That routine no longer exists.'))
