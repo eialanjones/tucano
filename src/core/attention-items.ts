@@ -41,7 +41,7 @@ const nowOf = (deps: ItemsDeps): number => deps.now?.() ?? Date.now()
 
 // How urgent each kind is on the list: smaller first. Inside a kind, the oldest first.
 export const NEED_RANK: Record<string, number> = {
-  approval_risk: 0, approval: 1, question: 2, delivery_for_me: 3, review_for_me: 4, raised_hand: 5, failed: 6, account_limit: 7, goal_alert: 8, task_suggested: 9
+  approval_risk: 0, approval: 1, question: 2, delivery_for_me: 3, review_for_me: 4, raised_hand: 5, task_waiting: 5, failed: 6, account_limit: 7, goal_alert: 8, task_suggested: 9
 }
 const rankOf = (t: NoticeType): number => NEED_RANK[t] ?? 10
 
@@ -260,8 +260,8 @@ export function attentionItems(deps: ItemsDeps, personId: string): AttentionItem
     const key = r.key!
     if (key.endsWith(':again') || key.endsWith(':knock')) continue
     const cover = key.endsWith(':cover')
-    // A hand raised or something that failed (not one the live state keeps); a nudge to the person who covers.
-    const mine = !cover && !MANAGED.test(key) && (r.type === 'raised_hand' || r.type === 'failed')
+    // A hand raised, a wait that got stuck or something that failed (not one the live state keeps); a nudge to the person who covers.
+    const mine = !cover && !MANAGED.test(key) && (r.type === 'raised_hand' || r.type === 'task_waiting' || r.type === 'failed')
     const nudge = cover && !INBOX_KINDS.includes(r.type)
     if (!mine && !nudge) continue
     // A row whose conversation the person can no longer see is not listed (access that went away).

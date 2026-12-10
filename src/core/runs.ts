@@ -43,7 +43,7 @@ import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, b
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startWork } from './board-work'
 import { applyGoalProposal, GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
 import { APAGAR_DO_QUADRO, EDITAR_TAREFA, editTask, GOAL_MANAGE_TOOL_NAMES, GRAVAR_EPICO, GRAVAR_OBJETIVO, removeFromBoard } from './goal-manage'
-import { afterAccept, workingTask, reviewedTask, type DeliveryDeps } from './delivery'
+import { afterAccept, releaseDependents, workingTask, reviewedTask, type DeliveryDeps } from './delivery'
 import { DELIVERY_TOOL_NAMES, deliverWork, ENTREGAR_TAREFA, REVISAR_ENTREGA, reviewWork } from './delivery-tools'
 import { LER_SKILL, PROPOR_SKILL, SKILL_TOOL_NAMES, type Skills } from './skills'
 import { availableModels, builderGuide, builderSection, draftFrom, helperSection, PROPOR_AGENTE, PROPOR_TIME, teamFrom } from './tuca'
@@ -3281,7 +3281,7 @@ ${note}`,
           return textResult(r.reply, r.error)
         }
         if (name === ANDAMENTO_TAREFA.name && keepsWork) {
-          const r = reportProgress(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, Date.now(), dispatched ? { ownerName: boardOwner!.name } : undefined, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), new Set(settings.rhythm ? (settings.rhythmAgents ?? []) : []))
+          const r = reportProgress(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, Date.now(), dispatched ? { ownerName: boardOwner!.name } : undefined, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), new Set(settings.rhythm ? (settings.rhythmAgents ?? []) : []), (n) => this.deps.notice?.(n))
           if (r.task) addSteps({ id: randomUUID(), label: L('Deu notícia de uma tarefa', 'Gave news on a task'), detail: r.task.title, status: 'done' })
           return textResult(r.reply, r.error)
         }
@@ -3741,6 +3741,8 @@ ${note}`,
             : name === CRIAR_TAREFA.name
               ? createTask(db, emit, fresh, requester, args, team(), routineOf)
               : concludeTask(db, emit, routines, routineOf && db.routine(routineOf.id), args, Date.now(), board ? (t, by) => afterAccept(board, t, by) : undefined)
+          // A routine's task that is not an epic's closes here without a delivery: what waited on it is free.
+          if (name === CONCLUIR_TAREFA.name && board && r.task && !r.error && !r.task.epicId) releaseDependents(board, r.task)
           const label = name === SUGERIR_TAREFA.name ? L('Sugeriu tarefa', 'Suggested a task') : name === CRIAR_TAREFA.name ? L('Criou tarefa', 'Created a task') : L('Concluiu tarefa', 'Finished a task')
           if (r.task) addSteps({ id: randomUUID(), label, detail: r.task.title, status: 'done' })
           return textResult(r.reply, r.error)
@@ -6046,6 +6048,7 @@ ${note}`,
       emit,
       routines,
       dataDir,
+      notice: (n) => this.deps.notice?.(n),
       send: (conversationId, text, threadId, by, opts) => void this.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}) }).catch((e: unknown) => console.error('[core] delivery', e))
     }
   }

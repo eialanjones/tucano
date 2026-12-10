@@ -12,6 +12,7 @@ import { isTeam, type Agent, type BoardAction, type BoardCard as BoardProposal, 
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
 import { cleanTaskText } from './task-tools'
+import { releaseDependents, type DeliveryDeps } from './delivery'
 
 export const MAX_BOARD_ITEMS = 40 // on one card: past that the person can't really check each one
 const MAX_LINES = 60 // per column, in ver_quadro
@@ -213,7 +214,7 @@ function teamSection(all: Task[], agents: Agent[], busy: ReadonlyMap<string, Bus
         : L(`O app entrega as tarefas a ${agents.filter((a) => served.ids.has(a.id)).map((a) => a.name).join(', ')} sozinho, no ritmo que a pessoa escolheu. Não peça a eles para começar tarefas do Quadro.`, `The app hands tasks to ${agents.filter((a) => served.ids.has(a.id)).map((a) => a.name).join(', ')} by itself, at the pace the person chose. Do not ask them to start board tasks.`))
     : ''
   if (!lines.length) return `\n## ${L('Time', 'Team')}\n${L('Ninguém do time tem tarefa no Quadro.', 'No one on the team has a task on the board.')}`
-  return `\n## ${L('Time: quem pode pegar mais', 'Team: who can take more')}\n${lines.join('\n')}\n${L('Para passar trabalho a alguém livre, peça com pedir que ele comece uma das tarefas de "dá pra começar" (a referência) com comecar_tarefa. Tarefa de épico não aparece ali: só a pessoa começa pelo Quadro. Ninguém começa tarefa por outro.', 'To hand work to someone free, ask them with pedir to start one of the tasks under "can be started" (its reference) with comecar_tarefa. An epic\'s task is not listed there: only the person starts it from the board. No one starts a task for someone else.')}${dispatch}`
+  return `\n## ${L('Time: quem pode pegar mais', 'Team: who can take more')}\n${lines.join('\n')}\n${L('Para passar trabalho a alguém livre, peça com pedir que ele comece uma das tarefas de "dá pra começar" (a referência) com comecar_tarefa. Tarefa de épico não aparece ali: só a pessoa começa pelo Quadro. Ninguém começa tarefa por outro. Quem espera algo deve dizer do que depende (andamento_tarefa, depende_de: tarefa, evento, colega, fora ou decisao): a ordem da fila é do app.', 'To hand work to someone free, ask them with pedir to start one of the tasks under "can be started" (its reference) with comecar_tarefa. An epic\'s task is not listed there: only the person starts it from the board. No one starts a task for someone else. Whoever waits on something says what it depends on (andamento_tarefa, depende_de: tarefa, evento, colega, fora or decisao): the order of the queue is the app\'s.')}${dispatch}`
 }
 
 // The board, as `ver_quadro` gives it back. `agents`: the team as the owner sees it, for `de`.
@@ -359,7 +360,8 @@ export function boardProposalFrom(db: Db, ownerId: string, args: Record<string, 
 
 // Applying the card, as its person clicked it: each item still there and still movable changes; one that
 // changed meanwhile is left as it is. `skip`: the items they unchecked. Returns what to keep on the card.
-export function applyBoardProposal(db: Db, emit: (e: CoreEvent) => void, p: BoardProposal, personId: string, skip: string[] = [], now = Date.now()): { patch: Pick<BoardProposal, 'before' | 'taskIds' | 'skipped' | 'missed'>; id: string } {
+export function applyBoardProposal(deps: DeliveryDeps, p: BoardProposal, personId: string, skip: string[] = [], now = Date.now()): { patch: Pick<BoardProposal, 'before' | 'taskIds' | 'skipped' | 'missed'>; id: string } {
+  const { db, emit } = deps
   if (p.for !== personId) throw new UserError(L('Só a dona ou o dono deste Quadro aplica esse card.', 'Only this board’s owner applies this card.'))
   const left = p.items.filter((i) => !skip.includes(i.taskId))
   if (!left.length) throw new UserError(L('Nenhum item marcado: marque ao menos um, ou descarte o card.', 'No item checked: check at least one, or discard the card.'))
@@ -385,7 +387,11 @@ export function applyBoardProposal(db: Db, emit: (e: CoreEvent) => void, p: Boar
       continue
     }
     if (i.action === 'done') {
-      db.saveTask({ ...t, state: 'done', doneAt: now, result: [i.why, i.proof].filter(Boolean).join('\n') })
+      const closed: Task = { ...t, state: 'done', doneAt: now, result: [i.why, i.proof].filter(Boolean).join('\n') }
+      db.saveTask(closed)
+      // What waited on it is free, and the agent that parked work on it is woken: kept first, to put back on undo.
+      for (const other of db.tasks(personId)) if (other.blockedBy === t.id && other.state !== 'done') keep(other)
+      releaseDependents(deps, closed)
       continue
     }
     // Tasks that waited on this one no longer do; kept, to put back on undo.

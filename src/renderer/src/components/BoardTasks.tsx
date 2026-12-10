@@ -11,7 +11,7 @@ import { firstLine, nextOf, nextWords, routineWords } from './routines-view'
 import { ago, AgentAvatar, MeAvatar } from './ui'
 import { EpicFields } from './epics/EpicFields'
 import { ClockLine, WorkActions, WorkStatus } from './epics/WorkStatus'
-import { onClock } from '../../../shared/board-work'
+import { onClock, stuckWait } from '../../../shared/board-work'
 
 type Save = (t: TaskInput) => Promise<Task | undefined>
 
@@ -291,10 +291,10 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
         <div className="bd-form">
           <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('Título', 'Title')} />
           {epicLine && <div className="ep-status">{epicLine}</div>}
-          {kind === 'working' && t.startedBy && (
+          {kind === 'working' && (t.startedBy || stuckWait(t)) && (
             <>
               <WorkStatus t={t} agents={agentsById} now={now} />
-              <WorkActions t={t} agents={agentsById} epic={!!t.epicId} />
+              {!stuckWait(t) && <WorkActions t={t} agents={agentsById} epic={!!t.epicId} />}
             </>
           )}
           {kind === 'todo' && clocked && <ClockLine t={t} now={now} todo />}

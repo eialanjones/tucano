@@ -52,7 +52,8 @@ export function categoryOf(meta: NotifyMeta): ApnsCategory | undefined {
     case 'question': return 'ASK'
     case 'delivery_for_me': return 'DELIVERY'
     case 'task_suggested': return 'TASK'
-    case 'raised_hand': return 'HAND'
+    case 'raised_hand':
+    case 'task_waiting': return 'HAND'
     case 'failed':
     case 'account_limit': return 'FAIL'
     case 'goal_alert': return 'GOAL'

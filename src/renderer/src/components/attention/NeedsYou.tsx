@@ -17,6 +17,7 @@ const TAG = (t: NoticeType): { label: string; tone: string } => {
     case 'review_for_me': return { label: L('Para aprovar', 'To approve'), tone: 'ok' }
     case 'task_suggested': return { label: L('Sugestão', 'Suggestion'), tone: 'ok' }
     case 'raised_hand': return { label: L('Chamou você', 'Called you'), tone: 'warn' }
+    case 'task_waiting': return { label: L('Tarefa travada', 'Stuck task'), tone: 'warn' }
     case 'failed': return { label: L('Deu errado', 'Went wrong'), tone: 'risk' }
     case 'goal_alert': return { label: L('Meta', 'Goal'), tone: 'warn' }
     case 'account_limit': return { label: L('Limite', 'Limit'), tone: 'warn' }
