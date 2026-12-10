@@ -144,6 +144,14 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
       )
       .finally(() => setBusy(null))
   }
+  // An account limit or a goal alert has nothing to do but look: opening it takes it off the list (until it comes back).
+  const go = (n: AttentionItem): void => {
+    if (n.type === 'account_limit' || n.type === 'goal_alert') {
+      setGone((g) => new Set(g).add(n.id))
+      call('noticeSeen', { key: n.id }).catch(() => undefined)
+    }
+    open(n)
+  }
   const shown = more ? needs : needs.slice(0, FIRST)
   return (
     <section className="att-needs" aria-label={heading}>
@@ -175,7 +183,7 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
                   {L('Agora não', 'Not now')}
                 </button>
               )}
-              <button className="btn btn--sm btn--primary" disabled={busy === n.id} onClick={() => (n.type === 'task_suggested' ? accept(n) : open(n))}>
+              <button className="btn btn--sm btn--primary" disabled={busy === n.id} onClick={() => (n.type === 'task_suggested' ? accept(n) : go(n))}>
                 {BUTTON(n.type)}
               </button>
             </div>

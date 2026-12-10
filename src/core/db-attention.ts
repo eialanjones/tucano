@@ -116,6 +116,17 @@ export function forgetActed(db: DatabaseSync, personId: string, key: string): vo
   db.prepare('DELETE FROM notice_log WHERE acted_at IS NOT NULL AND ((person_id = ? AND key IN (?, ?)) OR key = ?)').run(personId, key, `${key}:again`, `${key}:cover`)
 }
 
+// An episode that ended (its item went away): done, and its key let go so the row stays in the history but no longer
+// stands for the live item. Only an acted row that keeps its key means "the person saw it" (seenNeeds).
+export function closeNotice(db: DatabaseSync, id: string, at: number): void {
+  db.prepare('UPDATE notice_log SET acted_at = COALESCE(acted_at, ?), key = NULL WHERE id = ?').run(at, id)
+}
+
+// The person's rows already acted on that still hold their key: items they opened while the item is still live.
+export function seenNeeds(db: DatabaseSync, personId: string): NoticeRow[] {
+  return rows(db, `SELECT * FROM notice_log WHERE person_id = ? AND key IS NOT NULL AND acted_at IS NOT NULL AND type IN (${NEEDS_SQL})`, personId)
+}
+
 // The person's notice with this key (the unique index says there is at most one).
 export function noticeByKey(db: DatabaseSync, personId: string, key: string): NoticeRow | undefined {
   return rows(db, 'SELECT * FROM notice_log WHERE person_id = ? AND key = ?', personId, key)[0]

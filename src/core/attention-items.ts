@@ -256,7 +256,10 @@ export function attentionItems(deps: ItemsDeps, personId: string): AttentionItem
   // What the log says is still open: the row gives the item its first-told time and its notice.
   const open = db.openNeeds(person.id)
   const row = new Map(open.map((r): [string, NoticeRow] => [r.key!, r]))
+  // Opened already (noticeSeen): the item stays out of the list until it goes away and comes back.
+  const seen = new Set(db.seenNeeds(person.id).map((r) => r.key!))
   for (const k of keyedFor(deps, person, now)) {
+    if (seen.has(k.key)) continue
     const r = row.get(k.key)
     add({ id: k.key, type: k.type, ...(k.agentId ? { agentId: k.agentId } : {}), title: k.title, why: k.body, at: r?.at ?? (k.at || now), ref: k.ref, ...(k.conversationId ? { conversationId: k.conversationId } : {}), ...(r ? { noticeId: r.id } : {}) })
   }
@@ -359,6 +362,8 @@ export function sweepNeeds(deps: ItemsDeps, now: number): void {
       }
       if (told.has(mark)) continue
       told.add(mark)
+      // Seen by the person while live: not told again, also after a restart (the row keeps its key while the item lives).
+      if (db.noticeByKey(p.id, key)?.actedAt) continue
       // The item came back after its old episode was acted on: that row goes, so the new episode is told.
       db.forgetActed(p.id, key)
       deps.notice({ type: k.type, origin: k.origin, title: k.title, body: k.body, key, to: [p.id], ...(k.agentId ? { agentId: k.agentId } : {}), ...(k.conversationId ? { conversationId: k.conversationId } : {}), ...(k.meta ? { meta: k.meta } : {}) })
@@ -384,7 +389,14 @@ export function sweepNeeds(deps: ItemsDeps, now: number): void {
       const base = key.replace(SUFFIX, '')
       // A cover's row lives while the covered person's item does.
       if (cover ? all.has(base) : keyed.has(base)) continue
-      db.noticeActed(p.id, key, now)
+      db.closeNotice(r.id, now)
+    }
+    for (const r of db.seenNeeds(p.id)) {
+      const key = r.key!
+      if (!MANAGED.test(key)) continue
+      const base = key.replace(SUFFIX, '')
+      if (key.endsWith(':cover') ? all.has(base) : keyed.has(base)) continue
+      db.closeNotice(r.id, now)
     }
   }
   for (const mark of told) if (!current.has(mark)) told.delete(mark)

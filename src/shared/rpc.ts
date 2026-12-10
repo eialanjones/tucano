@@ -342,6 +342,7 @@ export interface Api {
   setDeviceAttention(p: { id: string; override: DeviceAttention | null }): void
   muteAttention(p: { kind: 'agent' | 'conversation' | 'type'; id: string; for: '1h' | 'tomorrow' | 'forever' | null }): AttentionPrefs // for: null = unmute
   noticeWhy(p: { id: string }): { notice: NoticeRow; words: string[] }
+  noticeSeen(p: { key: string }): void // an account limit or goal alert opened from the list: it leaves the list
   noticeRecent(p: { before?: number }): NoticeRow[]
   noticeStats(): { days: number; byType: Partial<Record<NoticeType, { call: number; quiet: number; off: number }>> }
   noticeWhatIf(p: { prefs: Partial<AttentionPrefs> }): { days: number; before: number; after: number } // calls in the last 7 days: what happened vs. what these settings would have done

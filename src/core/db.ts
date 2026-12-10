@@ -1781,6 +1781,12 @@ export class Db {
   noticeByKey(personId: string, key: string): NoticeRow | undefined {
     return att.noticeByKey(this.db, personId, key)
   }
+  closeNotice(id: string, at: number): void {
+    att.closeNotice(this.db, id, at)
+  }
+  seenNeeds(personId: string): NoticeRow[] {
+    return att.seenNeeds(this.db, personId)
+  }
   unescalated(olderThanAt: number): NoticeRow[] {
     return att.unescalated(this.db, olderThanAt)
   }
