@@ -400,6 +400,7 @@ export const NEEDS: Record<Method, Need> = {
   setDeviceAttention: 'anyone', // one's own devices only (the core looks only among theirs)
   muteAttention: 'anyone', // one's own
   noticeWhy: 'anyone', // one's own notices only
+  noticeSeen: 'anyone', // one's own notices only
   noticeRecent: 'anyone', // one's own
   noticeStats: 'anyone', // one's own
   noticeWhatIf: 'anyone', // one's own

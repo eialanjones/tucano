@@ -946,7 +946,14 @@ const readNotices = (personId: string, conversationId: string): void => {
   try {
     const now = Date.now()
     db.noticeActedByConversation(personId, conversationId, now)
-    for (const r of db.openNeeds(personId)) if (r.type === 'raised_hand' && r.conversationId === conversationId) db.noticeActed(personId, r.key ?? r.id, now)
+    let acted = false
+    for (const r of db.openNeeds(personId)) {
+      if (r.type !== 'raised_hand' || r.conversationId !== conversationId) continue
+      db.noticeActed(personId, r.key ?? r.id, now)
+      acted = true
+    }
+    // The row left the person's "needs you" list: the open screens read it again.
+    if (acted) emit({ type: 'inbox' })
   } catch (e) {
     console.error('[attention]', e instanceof Error ? e.message : 'failed')
   }
@@ -5052,6 +5059,13 @@ const api: Handlers = {
     return prefs
   },
   noticeWhy: (p, ctx) => attentionRpc.why(attentionDeps, ctx.person, p),
+  // An account limit or a goal alert opened from the list: nothing else to do about it, so it leaves the list until
+  // it goes away and comes back (attention-items.ts). Only these kinds: the others leave when their thing is done.
+  noticeSeen: ({ key }, ctx) => {
+    if (!/^(limit|goal):[^]+$/.test(key) || /:(again|cover|knock)$/.test(key)) return
+    db.noticeActed(ctx.person.id, key, Date.now())
+    emit({ type: 'inbox' })
+  },
   noticeRecent: (p, ctx) => attentionRpc.recent(attentionDeps, ctx.person, p),
   noticeStats: (_, ctx) => attentionRpc.stats(attentionDeps, ctx.person),
   noticeWhatIf: (p, ctx) => attentionRpc.whatIf(attentionDeps, ctx.person, p),
