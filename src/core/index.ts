@@ -110,8 +110,9 @@ import { cleanSchedule, cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, taskBody, t
 import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
 import { returnWork } from './board-work'
 import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
-import { afterAccept, askDelivery, decideDelivery, deliverTask, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
+import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { extendWait } from './board-wait'
+import { assignTo, closeLeaverNotices, closeTaskNotices, forAssignee, myTaskCant, myTaskDone, myTaskPass, notifyReleased, sweepHumanTasks } from './human-tasks'
 import { applyGoalProposal, checkGoalUndo, undoGoalProposal } from './goal-proposals'
 import { applyBoardProposal, checkBoardUndo, undoBoardProposal } from './board-sight'
 import { OutsideHooks } from './hooks-outside'
@@ -1805,6 +1806,14 @@ void ready.then(async () => {
   // A task on the clock whose time came wakes its agent, in the task's thread.
   sweepClocks(deliveryDeps)
   setInterval(() => sweepClocks(deliveryDeps), 60_000).unref()
+  // A task given to a person: one reminder after a day, and the one who asked is told after three.
+  setInterval(() => {
+    try {
+      sweepHumanTasks(deliveryDeps)
+    } catch (e) {
+      console.error('[human-tasks]', e)
+    }
+  }, 60_000).unref()
   // The Board's dispatcher: not at boot, and only once the engines are found (a start needs them to answer).
   void enginesReady.then(() => setInterval(() => dispatchTick(deliveryDeps, settings()), 60_000).unref())
   // The notices: held and batched ones go out, then what waits on each person is told once, nudged, summed up.
@@ -3449,20 +3458,32 @@ const api: Handlers = {
   openDm: ({ agentId }, ctx) => dmFor(ctx, agentId),
 
   // ---------- the board's to-dos (Quadro) ----------
-  tasks: (_p, ctx) => db.tasks(ctx.person.id),
+  // Their own board, and what other people gave them (as the assignee sees it: no agent conversation, no delivery).
+  // Own tasks whole (a request an agent made to them is one of these too); other boards' tasks given to them as the assignee sees them.
+  tasks: (_p, ctx) => [...db.tasks(ctx.person.id), ...db.assignedTo(ctx.person.id).filter((t) => t.owner !== ctx.person.id).map((t) => forAssignee(db, t, ctx.person))],
   saveTask: ({ task }, ctx) => {
     const prev = task.id ? db.task(task.id) : undefined
     if (task.id && prev?.owner !== ctx.person.id) throw taskGone()
     const title = cleanTaskTitle(task.title)
     if (!title) throw new UserError(L('Escreva o que é pra fazer.', 'Write what is to be done.'))
     const notes = task.notes === undefined ? prev?.notes : cleanTaskText(task.notes, MAX_TASK_NOTES) || undefined
-    const agentId = task.agentId === undefined ? prev?.agentId : task.agentId || undefined
+    // A person does it: never with an agent, a reviewer, a routine or a wait. The board's owner is no one's "person", except a
+    // request an agent made to them (it keeps them). An agent set here, with no person sent, takes the task from its person.
+    const wantedPerson = task.personId === undefined ? (task.agentId ? undefined : prev?.personId) : task.personId || undefined
+    const personId = (wantedPerson === ctx.person.id && prev?.personId !== ctx.person.id) ? undefined : wantedPerson
+    const givenNow = !!personId && personId !== prev?.personId
+    if (givenNow) {
+      if (!db.people().some((p) => p.id === personId)) throw new UserError(L('Essa pessoa não está mais aqui.', 'That person is no longer here.'))
+      if (prev && prev.state && prev.state !== 'todo') throw new UserError(L('Essa tarefa já começou ou terminou: só dá para passar a uma pessoa uma tarefa que ainda está em “A fazer”.', 'This task has already started or ended: only a task still in “To do” can be given to a person.'))
+      if (prev?.routineId) throw new UserError(L('Uma rotina trabalha nessa tarefa. Pare de repetir antes de passar a uma pessoa.', 'A routine works on this task. Stop repeating before giving it to a person.'))
+    }
+    const agentId = personId ? undefined : task.agentId === undefined ? prev?.agentId : task.agentId || undefined
     if (agentId) {
       assertAgentVisible(db, ctx.person, agentId)
       const a = db.agent(agentId)
       if (!a || !isTeam(a)) throw new UserError(L('Escolha um agente do time.', 'Pick one of the team’s agents.'))
     }
-    const conversationId = task.conversationId === undefined ? prev?.conversationId : task.conversationId || undefined
+    const conversationId = personId ? undefined : task.conversationId === undefined ? prev?.conversationId : task.conversationId || undefined
     if (conversationId) {
       reach(ctx, conversationId)
       const conv = db.conversation(conversationId)
@@ -3479,14 +3500,21 @@ const api: Handlers = {
     // What marks a task as someone's suggestion or a routine's is never set from here: it comes from the stored one.
     const finishing = state.state === 'done' && prev?.state !== 'done'
     const routineId = finishing ? undefined : prev?.routineId
-    const links = taskLinks(db, ctx.person.id, prev, task)
+    const links = personId ? { ...taskLinks(db, ctx.person.id, prev, task), reviewerAgentId: undefined, personOk: undefined } : taskLinks(db, ctx.person.id, prev, task)
+    if (personId && links.blockedBy) throw new UserError(L('Uma tarefa de uma pessoa não espera outra. Tire a espera antes de passá-la a uma pessoa.', 'A person’s task does not wait on another. Clear the wait before giving it to a person.'))
+    if (personId && links.epicId) throw new UserError(L('Tarefa de épico não vai para uma pessoa.', 'An epic’s task does not go to a person.'))
     // Moving into "doing" or "done" by hand is no way around the wait; it checks the new dependency, so clearing it and moving in one go works.
     if ((state.state === 'doing' || state.state === 'done') && state.state !== prev?.state) assertFree(db, links)
     if (links.reviewerAgentId && links.reviewerAgentId !== prev?.reviewerAgentId) assertAgentVisible(db, ctx.person, links.reviewerAgentId)
     // A person marking epic work done by hand accepts it.
     const acceptedByHand = finishing && !!links.epicId
-    const saved: Task = { id: prev?.id ?? randomUUID(), owner: ctx.person.id, title, position, createdAt: prev?.createdAt ?? now, ...(notes ? { notes } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(dueAt ? { dueAt } : {}), ...state, ...(prev?.suggestedBy ? { suggestedBy: prev.suggestedBy } : {}), ...(prev?.fromRoutine ? { fromRoutine: prev.fromRoutine } : {}), ...(prev?.createdBy ? { createdBy: prev.createdBy } : {}), ...(routineId ? { routineId } : {}), ...links, ...carriedWork(prev, state.state), ...(acceptedByHand ? { acceptedAt: now, acceptedBy: ctx.person.id } : {}) }
+    const saved: Task = { id: prev?.id ?? randomUUID(), owner: ctx.person.id, title, position, createdAt: prev?.createdAt ?? now, ...(notes ? { notes } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(dueAt ? { dueAt } : {}), ...state, ...(prev?.suggestedBy ? { suggestedBy: prev.suggestedBy } : {}), ...(prev?.fromRoutine ? { fromRoutine: prev.fromRoutine } : {}), ...(prev?.createdBy ? { createdBy: prev.createdBy } : {}), ...(routineId ? { routineId } : {}), ...links, ...carriedWork(prev, state.state), ...(personId && !givenNow ? { personId, ...(prev?.assignedAt ? { assignedAt: prev.assignedAt } : {}) } : {}), ...(acceptedByHand ? { acceptedAt: now, acceptedBy: ctx.person.id } : {}) }
     db.saveTask(saved)
+    // Done, or given to someone else (or to no one): what was asked of the old person, or left for the owner about it, is stale.
+    if (prev && (finishing || prev.personId !== personId)) closeTaskNotices(db, prev, now)
+    // Given to a person (or to another): saved again as theirs, with the time it reached them, and they are told.
+    if (givenNow) assignTo(deliveryDeps, saved, personId!, { name: ctx.person.name, agentId: null })
+    if (prev?.personId && prev.personId !== personId) emit({ type: 'tasks', for: prev.personId }) // taken back or given to another: it leaves their list
     // An epic's task goes through the delivery's after-accept; any other task done by hand only frees what waited on it.
     if (acceptedByHand) afterAccept(deliveryDeps, saved, ctx.person.id)
     else if (finishing) releaseDependents(deliveryDeps, saved)
@@ -3503,22 +3531,39 @@ const api: Handlers = {
       }
     }
     emit({ type: 'tasks', for: ctx.person.id })
-    return saved
+    if (prev?.personId && personId === prev.personId) emit({ type: 'tasks', for: prev.personId }) // edited or done by hand: their copy changes too
+    return db.task(saved.id) ?? saved
   },
   removeTask: ({ id }, ctx) => {
     const t = db.task(id)
     if (t?.owner !== ctx.person.id) return
     db.removeTask(id)
+    closeTaskNotices(db, t, Date.now()) // what was asked of its person, and what the owner was told about it, is stale now
     if (t.routineId) routines.remove(t.routineId) // its routine goes with it
     // Tasks that waited on this one move up to what this one waited on, if that is still open: deleting the middle of a chain must not free the end of it.
     const inherited = t.state !== 'done' ? blockerOf(db, t)?.id : undefined
-    for (const other of db.tasks(ctx.person.id)) if (other.blockedBy === id) db.saveTask({ ...other, blockedBy: inherited })
+    for (const other of db.tasks(ctx.person.id)) {
+      if (other.blockedBy !== id) continue
+      // An agent waiting on a request that is gone is told, so it does not wait for an answer that will never come: its wait is over, so the card is its work again.
+      const wake = !inherited && other.state === 'doing' && !!other.workMessageId && !!t.personId
+      db.saveTask({ ...other, blockedBy: inherited, ...(wake ? { progress: { text: other.progress?.text ?? '', at: Date.now() } } : {}) })
+      if (wake) {
+        const body = L(`${ctx.person.name} tirou o pedido “${t.title}”; decida o próximo passo: siga sem ele, ou diga com andamento_tarefa o que você espera agora.`, `${ctx.person.name} took back the request “${t.title}”; decide the next step: go on without it, or say with andamento_tarefa what you wait on now.`)
+        try {
+          nudgeWork(deliveryDeps, db.task(other.id) ?? other, body)
+        } catch (e) {
+          console.error('[human-tasks]', other.id, e)
+        }
+      }
+    }
     emit({ type: 'tasks', for: ctx.person.id })
+    if (t.personId) emit({ type: 'tasks', for: t.personId }) // it leaves their list
   },
   // Posted as the person's own message: in the agent's DM, or in the channel set, addressed to it.
   startTask: ({ id }, ctx) => {
     const t = db.task(id)
     if (t?.owner !== ctx.person.id) throw taskGone()
+    if (t.personId) throw new UserError(L('Essa tarefa é de uma pessoa: ela marca como feito quando terminar.', 'This task is a person’s: they mark it done when finished.'))
     if (t.suggestedBy) throw new UserError(L('Aceite essa sugestão antes de começar.', 'Accept this suggestion before starting it.'))
     if (t.routineId) throw new UserError(L('Uma rotina já trabalha nessa tarefa. Pare de repetir antes de começar agora.', 'A routine already works on this task. Stop repeating before starting it now.'))
     if (!t.agentId) throw new UserError(L('Escolha quem faz antes de começar.', 'Pick who does it before starting.'))
@@ -3547,6 +3592,7 @@ const api: Handlers = {
   repeatTask: ({ id, schedule }, ctx) => {
     const t = db.task(id)
     if (t?.owner !== ctx.person.id) throw taskGone()
+    if (t.personId) throw new UserError(L('Essa tarefa é de uma pessoa: não dá para repeti-la.', 'This task is a person’s: it cannot be repeated.'))
     if (t.suggestedBy) throw new UserError(L('Aceite essa sugestão antes de repetir.', 'Accept this suggestion before repeating it.'))
     if (schedule === null) {
       // Nothing repeats it: leave the task as it is, so a done one stays done (clearing its state would send it back to "to do").
@@ -3600,6 +3646,10 @@ const api: Handlers = {
   // A wait that got stuck (src/core/board-wait.ts): the person keeps waiting one more day.
   extendWait: ({ taskId }, ctx) => extendWait(deliveryDeps, taskId, ctx.person.id),
   wakeTask: ({ taskId, close }, ctx) => wakeTask(deliveryDeps, taskId, ctx.person.id, close === true),
+  // The person a task was given to: done (with a note), can't (with why), or passing it on. Each checks that the task is theirs.
+  myTaskDone: ({ taskId, note }, ctx) => myTaskDone(deliveryDeps, taskId, ctx.person.id, note),
+  myTaskCant: ({ taskId, reason }, ctx) => myTaskCant(deliveryDeps, taskId, ctx.person.id, reason),
+  myTaskPass: ({ taskId, personId }, ctx) => myTaskPass(deliveryDeps, taskId, ctx.person.id, personId),
   dispatchState: (_p, ctx) => dispatchState(db, settings(), ctx.person.id),
   retryDispatch: ({ agentId }, ctx) => {
     // Only an agent the dispatcher serves and this person can use: the stop it clears is the agent's, for everyone.
@@ -4657,7 +4707,10 @@ const api: Handlers = {
   // routines go to the owner; their DMs and memories wait 30 days for a re-invite (the daily sweep).
   removePerson: ({ id }, ctx) => {
     const gone = db.formerPeople().find((p) => p.id === id)?.name ?? db.person(id)?.name ?? ''
-    const { agents, routines: given, channels } = people.remove(ctx.person, id)
+    const held = db.assignedTo(id)
+    const { agents, routines: given, channels, released } = people.remove(ctx.person, id)
+    closeLeaverNotices(db, id, held)
+    notifyReleased(deliveryDeps, released) // what others had given them goes back to its owner, told
     // The accounts they connected went with their access (Db.removePerson); what was open of them closes now.
     bg(connectors.forgetPerson(id), 'forgetPerson')
     bg(browser.forgetPerson(id), 'forgetPerson') // and their own profile of every agent's browser, with what they signed in to
@@ -4693,7 +4746,10 @@ const api: Handlers = {
   // the answer, so the app hears that it worked.
   leave: (_, ctx) => {
     const id = ctx.person.id
-    const { agents, routines: given, channels, purged: gone } = people.leave(ctx.person)
+    const held = db.assignedTo(id)
+    const { agents, routines: given, channels, purged: gone, released } = people.leave(ctx.person)
+    closeLeaverNotices(db, id, held)
+    notifyReleased(deliveryDeps, released)
     bg(connectors.forgetPerson(id), 'forgetPerson') // the accounts they connected, with their credentials
     bg(browser.forgetPerson(id), 'forgetPerson') // their own profile of every agent's browser
     purged([gone])

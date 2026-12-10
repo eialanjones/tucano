@@ -16,7 +16,7 @@ export const MAX_ABOUT = 60
 const DAY_MS = 24 * 60 * 60 * 1000
 
 // depende_de (what the agent says) -> the kind stored. "voce" is the person: that is a question to ask, not a wait.
-export const WAIT_KIND_OF: Record<string, WaitKind | 'person'> = { tarefa: 'task', evento: 'event', colega: 'teammate', fora: 'outside', voce: 'person', decisao: 'decision' }
+export const WAIT_KIND_OF: Record<string, WaitKind | 'person'> = { tarefa: 'task', evento: 'event', colega: 'teammate', fora: 'outside', pessoa: 'task', voce: 'person', decisao: 'decision' }
 
 // What `about` is compared by: case, accents and spacing never make a wait look new.
 export const normAbout = (s: string | undefined): string => (s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()

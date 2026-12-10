@@ -6,16 +6,19 @@
 // The agents' cards are read off the conversations (../board.ts); only the person's tasks are kept for the board.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { L, locale } from '../../../shared/lang'
-import { LIGAR_CONTA, MAX_TASK_TITLE, type Approval, type Inbox, type Task, type TaskInput } from '../../../shared/types'
+import { LIGAR_CONTA, MAX_TASK_TITLE, type Approval, type Inbox, type Person, type Task, type TaskInput } from '../../../shared/types'
 import type { Epic } from '../../../shared/goals'
 import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, taskKind, tasksOf, withoutRoutines, type BoardCard, type TaskKind, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
-import { amAdmin, answerDecision, cancelQuestion, continueRun, isTeam, loadGoals, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
+import { amAdmin, answerDecision, initials, cancelQuestion, continueRun, isTeam, loadGoals, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
 import { ApprovalCard, QuestionCard, ReplyText, StepsLoading } from './Conversation'
 import { Check, DoneTaskCard, Face, OwnCard, StandingCard, Suggestions, TaskPanel } from './BoardTasks'
 import { ArtifactCard } from './Panel'
+import { MyLane } from './MyLane'
+import { PersonAvatar } from './PersonPicture'
+import { foldText, resolveWho, whoHits, whoToken, WhoAvatar, WhoPicker, type Who } from './WhoPicker'
 import { ago, AgentAvatar, MeAvatar, tokens as tokenWords } from './ui'
 import { DocBoardLine } from './docs/DocBoardLine'
 import { BoardSeg } from './epics/BoardSeg'
@@ -71,7 +74,7 @@ const span = (ms: number): string => {
 }
 const names = (list: string[]): string => (list.length > 1 ? `${list.slice(0, -1).join(', ')} ${L('e', 'and')} ${list.at(-1)}` : (list[0] ?? ''))
 const firstLine = (text: string): string => text.split('\n').map((l) => l.replace(/[*_`#>]+/g, '').trim()).find(Boolean) ?? ''
-const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const fold = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
 function Where({ conv }: { conv: Conversation | undefined }): ReactNode {
   if (!conv) return null
@@ -121,6 +124,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const conversations = useStore((s) => s.conversations)
   const routines = useStore((s) => s.routines)
   const allTasks = useStore((s) => s.tasks) ?? NO_TASKS
+  const forMe = useStore((s) => s.forMe)
   const goalsState = useStore((s) => s.goals)
   // An epic's page works on that epic's tasks only.
   const tasks = useMemo(() => (epic ? allTasks.filter((t) => t.epicId === epic.id) : allTasks), [allTasks, epic])
@@ -230,7 +234,8 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const visible = (c: BoardTask): boolean => matches(c.title, c.agentId) || (!!only && c.crew.some((m) => m.agentId === only) && matches(c.title))
   const shownCards = tasksAll.filter((c) => c.column !== 'stuck' && visible(c))
   // My tasks by what they are; done ones show for today only.
-  const shownTasks = sortedTasks.filter((t) => matches(`${t.title} ${t.notes ?? ''}`, t.suggestedBy ?? t.agentId))
+  // A task given to me is in my "Comigo" lane, not in the columns (it would show twice). Epic pages have no lane: they keep it.
+  const shownTasks = sortedTasks.filter((t) => (epic || !(you && t.personId === you)) && matches(`${t.title} ${t.notes ?? ''}`, t.suggestedBy ?? t.agentId))
   const taskOf = (kind: TaskKind): Task[] => shownTasks.filter((t) => taskKind(t) === kind && (kind !== 'done' || epic || doneTime(t) >= dayStart(now)))
   // Epic work: every handed-in task goes to Revisão (mine on top, the ones with the reviewer below);
   // a started task shows itself only when its agent's card isn't up.
@@ -301,6 +306,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     }
   }
   const start = async (t: Task, anchor?: HTMLElement | null): Promise<void> => {
+    if (t.personId) return void toast(L('Essa tarefa é de uma pessoa: ela mesma marca quando terminar.', 'This task is for a person: they mark it done themselves.'))
     const waitsOn = blockerOf(t, allTasks)
     if (waitsOn) return void toast(L(`Ainda não dá: espera “${waitsOn.title}” ser aceita.`, `Not yet: it waits for “${waitsOn.title}” to be accepted.`))
     if (!t.agentId) {
@@ -316,28 +322,31 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       toast(e instanceof Error ? e.message : L('Não consegui começar.', "Couldn't start the task."))
     }
   }
-  const create = async (text: string): Promise<boolean> => {
+  // `picks`: who the field's own picker chose for each "@" token, so a picked person is never lost to a name clash.
+  const create = async (text: string, picks: Map<string, Who>): Promise<boolean> => {
     let agentId: string | undefined
+    let personId: string | undefined
     const title = text
       .replace(/@([\p{L}\p{N}_.-]+)/gu, (all, n: string) => {
-        const a = team.find((x) => fold(x.name) === fold(n) || fold(x.handle) === fold(n))
-        if (!a) return all
-        agentId = a.id
+        const w = picks.get(foldText(n)) ?? resolveWho(n, people, team)
+        if (!w) return all
+        if (w.kind === 'agent') agentId = w.agent.id
+        else if (w.person.id !== you) personId = w.person.id // myself is the task with no agent
         return ''
       })
       .replace(/\s+/g, ' ')
       .trim()
     if (!title) return false
-    const t = await save({ title: title.charAt(0).toUpperCase() + title.slice(1), ...(agentId ? { agentId } : {}), ...(epic ? { epicId: epic.id } : {}) })
+    const t = await save({ title: title.charAt(0).toUpperCase() + title.slice(1), ...(agentId ? { agentId } : {}), ...(personId ? { personId } : {}), ...(epic ? { epicId: epic.id } : {}) })
     return !!t
   }
 
   // ---------- dragging a to-do: to Fazendo starts it, onto an agent gives it, within A fazer moves it; one of mine goes to Feito or back ----------
-  const drag = useRef<{ id: string; el: HTMLElement; x0: number; y0: number; on: boolean; own: boolean; dx: number; dy: number; clone?: HTMLElement } | null>(null)
+  const drag = useRef<{ id: string; el: HTMLElement; x0: number; y0: number; on: boolean; own: boolean; person: boolean; dx: number; dy: number; clone?: HTMLElement } | null>(null)
   const justDragged = useRef(false)
   const onTaskDown = (e: ReactPointerEvent, t: Task): void => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return
-    drag.current = { id: t.id, el: e.currentTarget as HTMLElement, x0: e.clientX, y0: e.clientY, on: false, own: taskKind(t) === 'own', dx: 0, dy: 0 }
+    drag.current = { id: t.id, el: e.currentTarget as HTMLElement, x0: e.clientX, y0: e.clientY, on: false, own: taskKind(t) === 'own', person: !!t.personId, dx: 0, dy: 0 }
   }
   useEffect(() => {
     const target = (x: number, y: number): { who?: string; col?: string; el: Element | null } => {
@@ -366,7 +375,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       d.clone!.style.left = `${e.clientX - d.dx}px`
       d.clone!.style.top = `${e.clientY - d.dy}px`
       const { who, col, el } = target(e.clientX, e.clientY)
-      setOver(who ? `who:${who}` : col === 'todo' || (col === 'doing' && !d.own) || (col === 'done' && d.own) ? col : null)
+      setOver(who ? `who:${who}` : col === 'todo' || (col === 'doing' && !d.own && !d.person) || (col === 'done' && d.own) ? col : null)
       if (col === 'todo' && !who) {
         const others = [...(el?.closest('[data-col]')?.querySelectorAll<HTMLElement>('[data-card^="t:"]') ?? [])].filter((x) => x.dataset.card !== `t:${d.id}`)
         const after = others.find((o) => {
@@ -399,6 +408,8 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       if (!t) return land()
       if (who) {
         land()
+        // A person's task never gets an agent: the same answer as the Start button.
+        if (d.person) return void toast(L('Essa tarefa é de uma pessoa: ela mesma marca quando terminar.', 'This task is for a person: they mark it done themselves.'))
         void save({ id: t.id, title: t.title, agentId: who, ...(d.own ? { state: 'todo' as const } : {}) }).then((x) => x && toast(L(`Agora é ${agents.get(who)?.name ? `de ${agents.get(who)!.name}` : 'dele'}.`, `It's ${agents.get(who)?.name ?? 'theirs'} now.`)))
         return
       }
@@ -584,13 +595,15 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     if (kind === 'working') return <UnfinishedCard key={t.id} {...card} agents={agents} tag={tag} now={now} auto={dispatch.rhythm === 'normal' || dispatch.rhythm === 'fast' ? dispatch.state?.agents.find((x) => x.agentId === t.agentId && x.nowTaskId === t.id && (x.askedAt !== undefined || x.nudgeAt !== undefined)) : undefined} starting={!eb.cardOf.has(t.id) && justStarted(t, now, !!t.workMessageId && messageIds.has(t.workMessageId))} ask={askState(t, eb.cardOf.has(t.id) ? byId.get(eb.cardOf.get(t.id)!) : undefined, now)} />
     if (kind === 'done' && t.acceptedAt !== undefined) return <AcceptedCard key={t.id} {...card} agents={agents} you={you} tag={tag} />
     const blocker = kind === 'todo' ? blockerOf(t, allTasks) : undefined
-    if (kind === 'own') return <OwnCard key={t.id} {...card} onDown={(e) => onTaskDown(e, t)} save={save} />
+    const who = t.personId ? people.find((p) => p.id === t.personId) ?? { id: t.personId, name: personName({ you, people, me, former }, t.personId) } : undefined
+    if (kind === 'own' && !t.personId) return <OwnCard key={t.id} {...card} onDown={(e) => onTaskDown(e, t)} save={save} />
     if (kind === 'repeated') return <StandingCard key={t.id} {...card} routine={routine} run={t.routineId ? runs.get(t.routineId) : undefined} agent={a} now={now} />
     if (kind === 'done') return <DoneTaskCard key={t.id} {...card} />
     return (
       <div key={t.id} data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${focus === `t:${t.id}` ? 'focus' : ''}`} onPointerDown={(e) => onTaskDown(e, t)} onClick={() => !justDragged.current && openCard(`t:${t.id}`)} aria-label={t.title}>
-        <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('Sem agente', 'No agent')}</span><span className="time">{ago(t.createdAt)}</span></div>
+        <div className="bd-c-top">{who ? <><span className="bd-pav"><PersonAvatar id={who.id} initials={initials(who.name)} size={22} /></span><span className="nm">{who.name}</span><span className="bd-pe-tag">· {L('pessoa', 'person')}</span></> : <><Face agent={a} /><span className="nm">{a?.name ?? L('Sem agente', 'No agent')}</span></>}<span className="time">{ago(t.createdAt)}</span></div>
         <div className="bd-c-title">{t.title}</div>
+        {!t.agentId && !t.personId && !t.state && t.progress?.text && <div className="bd-back-note"><b>{L('Voltou para você', 'Back to you')}</b>{t.progress.text}</div>}
         <EpicExtras epic={epicOf} blocker={t.epicId ? blocker : undefined} showTag={!epic} />
         {blocker && !t.epicId && (
           <div className="wk-after-task">
@@ -601,7 +614,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
         {onClock(t, now) && !(blocker && !t.epicId) && <ClockLine t={t} now={now} todo />}
         {t.createdBy && <div className="bd-made">{L(`Criada por ${agents.get(t.createdBy)?.name ?? 'um agente'}`, `Created by ${agents.get(t.createdBy)?.name ?? 'an agent'}`)}{t.fromRoutine ? L(` · rotina “${t.fromRoutine}”`, ` · routine “${t.fromRoutine}”`) : ''}</div>}
         <div className="bd-c-foot">{t.dueAt ? <span>{L('até', 'by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('Você', 'You')}</span>}{conv?.kind === 'channel' && <Where conv={conv} />}</div>
-        {!blocker && !onClock(t, now) && <button className="bd-go" onClick={(e) => (t.epicId && e.stopPropagation(), void start(t, e.currentTarget))}>{L('Começar', 'Start')} <kbd>S</kbd></button>}
+        {!blocker && !t.personId && !onClock(t, now) && <button className="bd-go" onClick={(e) => (t.epicId && e.stopPropagation(), void start(t, e.currentTarget))}>{L('Começar', 'Start')} <kbd>S</kbd></button>}
       </div>
     )
   }
@@ -626,7 +639,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     const mineHere = col === 'you' ? tasksShown.length - withReviewer.length + list.length : 0
     return (
       <div key={`${lane.key}:${col}`} className={`bd-col ${col === 'you' && mineHere ? 'wait-col' : ''} ${over === col && first ? 'over' : ''}`} data-col={col}>
-        {col === 'todo' && first && <QuickAdd team={team} inputRef={addRef} onCreate={create} />}
+        {col === 'todo' && first && <QuickAdd team={team} people={people} tasks={[...new Map([...allTasks, ...(forMe ?? [])].map((t) => [t.id, t])).values()]} you={you} inputRef={addRef} onCreate={create} />}
         {tasksShown.filter((t) => (col !== 'doing' || !onClock(t, now)) && (col !== 'you' || mineReview(t))).map(renderTask)}
         {list.map(renderCard)}
         {withReviewer.length > 0 && <div className="bd-clock-h">{reviewerName ? L(`Com ${reviewerName} · ${withReviewer.length}`, `With ${reviewerName} · ${withReviewer.length}`) : L(`Em conferência · ${withReviewer.length}`, `Being checked · ${withReviewer.length}`)}</div>}
@@ -751,6 +764,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
             <div className="bd-tools">{tools}</div>
           </div>
         )}
+        {!epic && <MyLane />}
         <div className={`bd-cols ${hover ? 'hovering' : ''}`} ref={colsRef}>
           {COLS.map((col) => {
             const n = taskCol[col.id].length + shownCards.filter((c) => c.column === col.id).length
@@ -864,29 +878,32 @@ function Pop({ x, y, onClose, children }: { x: number; y: number; onClose: () =>
 
 // ---------- quick add, with @ for the agent ----------
 
-function QuickAdd({ team, inputRef, onCreate }: { team: Agent[]; inputRef: RefObject<HTMLInputElement | null>; onCreate: (text: string) => Promise<boolean> }): ReactNode {
+function QuickAdd({ team, people, tasks, you, inputRef, onCreate }: { team: Agent[]; people: Person[]; tasks: Task[]; you: string; inputRef: RefObject<HTMLInputElement | null>; onCreate: (text: string, picks: Map<string, Who>) => Promise<boolean> }): ReactNode {
   const [text, setText] = useState('')
-  const [mention, setMention] = useState<{ at: number; hits: Agent[]; sel: number } | null>(null)
+  const [mention, setMention] = useState<{ at: number; hits: Who[]; sel: number } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [picks, setPicks] = useState<Map<string, Who>>(() => new Map())
   const tagged = (() => {
     const m = /@([\p{L}\p{N}_.-]+)/u.exec(text)
-    return m ? team.find((a) => fold(a.name) === fold(m[1]!) || fold(a.handle) === fold(m[1]!)) : undefined
+    return m ? picks.get(foldText(m[1]!)) ?? resolveWho(m[1]!, people, team) : undefined
   })()
   const look = (value: string, caret: number): void => {
     const m = /@([\p{L}\p{N}_.-]*)$/u.exec(value.slice(0, caret))
     if (!m) return setMention(null)
-    const hits = team.filter((a) => fold(a.name).startsWith(fold(m[1]!)) || fold(a.handle).startsWith(fold(m[1]!)))
+    const hits = whoHits(m[1]!, people, team)
     setMention(hits.length ? { at: caret - m[0].length, hits, sel: 0 } : null)
   }
-  const pick = (a: Agent): void => {
+  const pick = (w: Who): void => {
     const el = inputRef.current!
     const caret = el.selectionStart ?? text.length
-    const next = `${text.slice(0, mention!.at)}@${a.name} ${text.slice(caret).trimStart()}`
+    const token = whoToken(w, people, team)
+    const next = `${text.slice(0, mention!.at)}@${token} ${text.slice(caret).trimStart()}`
+    setPicks((p) => new Map(p).set(foldText(token), w))
     setText(next)
     setMention(null)
     requestAnimationFrame(() => {
       el.focus()
-      const at = mention!.at + a.name.length + 2
+      const at = mention!.at + token.length + 2
       el.setSelectionRange(at, at)
     })
   }
@@ -907,23 +924,20 @@ function QuickAdd({ team, inputRef, onCreate }: { team: Agent[]; inputRef: RefOb
     if (e.key === 'Enter' && !e.nativeEvent.isComposing && text.trim() && !busy) {
       e.preventDefault()
       setBusy(true)
-      const ok = await onCreate(text)
+      const ok = await onCreate(text, picks)
       setBusy(false)
-      if (ok) setText('')
+      if (ok) {
+        setText('')
+        setPicks(new Map())
+      }
     }
   }
   return (
     <label className="bd-add">
       <span className="plus">+</span>
       <input ref={inputRef} value={text} maxLength={MAX_TASK_TITLE + 40} placeholder={L('Nova tarefa, @ pra escolher quem faz', 'New task, @ to pick who does it')} aria-label={L('Nova tarefa', 'New task')} autoComplete="off" onChange={(e) => (setText(e.target.value), look(e.target.value, e.target.selectionStart ?? e.target.value.length))} onKeyDown={(e) => void key(e)} onBlur={() => setTimeout(() => setMention(null), 120)} />
-      {tagged && <span className="bd-who-tag"><AgentAvatar agent={tagged} size={18} />{tagged.name}</span>}
-      {mention && (
-        <div className="bd-mention" onMouseDown={(e) => e.preventDefault()}>
-          {mention.hits.map((a, i) => (
-            <button key={a.id} type="button" aria-selected={i === mention.sel} onClick={() => pick(a)}><AgentAvatar agent={a} size={26} />{a.name}<small>{a.role}</small></button>
-          ))}
-        </div>
-      )}
+      {tagged && <span className={`bd-who-tag ${tagged.kind}`}><WhoAvatar who={tagged} size={18} />{tagged.kind === 'person' ? tagged.person.name : tagged.agent.name}</span>}
+      {mention && <WhoPicker hits={mention.hits} sel={mention.sel} tasks={tasks} you={you} onPick={pick} />}
     </label>
   )
 }

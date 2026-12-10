@@ -62,6 +62,7 @@ import {
   MAX_RESERVES
 } from '../shared/types'
 import { stricter } from '../shared/classify'
+import { L } from '../shared/lang'
 import type { Job } from './jobs'
 import * as att from './db-attention'
 import type { AttentionPrefs, Channel, DeviceAttention, Level, NoticeRow, NoticeType } from '../shared/attention'
@@ -926,6 +927,9 @@ const COLUMNS: [string, string, string][] = [
   ['tasks', 'progress', 'TEXT'],
   // When the person last asked the agent to hand the task in (Task.askedAt).
   ['tasks', 'asked_at', 'INTEGER'],
+  // The person a task was given to (Task.personId) and when it reached them (Task.assignedAt).
+  ['tasks', 'person_id', 'TEXT'],
+  ['tasks', 'assigned_at', 'INTEGER'],
   // What became of an approved call: 'done', 'error' or 'not_run' (src/shared/types.ts).
   ['approvals', 'result', 'TEXT'],
   // What the agent checked before asking, and where it got that from (JSON), shown on the approval (src/core/result-card.ts).
@@ -963,6 +967,9 @@ const COLUMNS: [string, string, string][] = [
   ['messages', 'origin', 'TEXT']
 ]
 
+// Indexes on a column COLUMNS adds: they come after it, in a new file and in an old one alike.
+const INDEXES_AFTER_COLUMNS = ['CREATE INDEX IF NOT EXISTS tasks_by_person ON tasks (person_id) WHERE person_id IS NOT NULL']
+
 // What a file that ran every migration has, read once per process from the list run on an empty
 // database in memory (a few ms): each table and index with the statement SQLite keeps for it. SQLite
 // rewrites a table's statement on each ADD COLUMN, so a table made from it comes with the columns later
@@ -976,6 +983,7 @@ export function freshSchema(): Shape {
     for (const sql of MIGRATIONS) mem.exec(sql)
     for (const [table, column, type] of COLUMNS)
       if (!(mem.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column)) mem.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+    for (const sql of INDEXES_AFTER_COLUMNS) mem.exec(sql)
     const rows = mem.prepare("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all() as { type: string; name: string; sql: string }[]
     const tables = new Map(rows.filter((r) => r.type === 'table').map((r) => [r.name, r.sql]))
     freshShape = {
@@ -1204,6 +1212,7 @@ export class Db {
     for (const [table, column, type] of COLUMNS) {
       if (!columnsOf(table).includes(column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
     }
+    for (const sql of INDEXES_AFTER_COLUMNS) this.db.exec(sql)
     for (const [table, columns] of shape.columns) {
       const has = columnsOf(table)
       for (const c of columns)
@@ -1777,6 +1786,9 @@ export class Db {
   }
   openNeeds(personId: string): NoticeRow[] {
     return att.openNeeds(this.db, personId)
+  }
+  openKeyedWith(personId: string, prefix: string): NoticeRow[] {
+    return att.openKeyedWith(this.db, personId, prefix)
   }
   noticeByKey(personId: string, key: string): NoticeRow | undefined {
     return att.noticeByKey(this.db, personId, key)
@@ -2987,8 +2999,16 @@ export class Db {
   }
 
   // Their access ends: keys go now; what they own is handed over by the caller.
-  removePerson(id: string): void {
-    this.tx(() => {
+  // Returns what they held for others, now back with its owner: the caller tells those owners.
+  removePerson(id: string): Task[] {
+    return this.tx(() => {
+      const left = this.assignedTo(id)
+      const name = (this.db.prepare('SELECT name FROM people WHERE id = ?').get(id) as Row | undefined)?.['name']
+      const now = Date.now()
+      for (const t of left) {
+        const { personId: _p, assignedAt: _a, ...rest } = t
+        this.saveTask({ ...rest, progress: { text: L(`${str(name) || 'A pessoa'} saiu`, `${str(name) || 'They'} left`), at: now } })
+      }
       this.db.prepare("UPDATE people SET removed_at = ? WHERE id = ? AND role <> 'owner'").run(Date.now(), id)
       // Only the hashes stay, to tell their browsers "you no longer have access" instead of counting a guess.
       this.db.prepare('INSERT OR IGNORE INTO removed_keys (hash, person_id, removed_at) SELECT hash, person_id, ? FROM person_keys WHERE person_id = ?').run(Date.now(), id)
@@ -3007,6 +3027,7 @@ export class Db {
       this.db.prepare('DELETE FROM tuca_leaves WHERE person = ?').run(id) // what they let the Tuca do himself
       if (id !== this.ownerId()) this.removeConnectorAccountsOf(id) // the accounts they connected, and their credentials, never outlast their access
       if (id !== this.ownerId()) this.removeBrowserSites({ personId: id }) // nor does the list of where they signed in (the profiles themselves: Browser.forgetPerson)
+      return left.map((t) => this.task(t.id)!)
     })
   }
 
@@ -3435,8 +3456,26 @@ export class Db {
       ...(r['accepted_from'] ? { acceptedFrom: str(r['accepted_from']) } : {}),
       ...(r['started_by'] ? { startedBy: str(r['started_by']) } : {}),
       ...(progress ? { progress } : {}),
-      ...(r['asked_at'] ? { askedAt: Number(r['asked_at']) } : {})
+      ...(r['asked_at'] ? { askedAt: Number(r['asked_at']) } : {}),
+      ...(r['person_id'] ? { personId: str(r['person_id']) } : {}),
+      ...(r['assigned_at'] ? { assignedAt: Number(r['assigned_at']) } : {})
     }
+  }
+
+  // Every open task given to this person, from any board (their own included, when the board's owner asked them: a
+  // request an agent made to the owner). What is theirs to do: the reminders, their "Comigo" and the notices read it.
+  assignedTo(personId: string): Task[] {
+    return (this.db.prepare("SELECT * FROM tasks WHERE person_id = ? AND (state IS NULL OR state <> 'done') ORDER BY assigned_at, created_at").all(personId) as Row[]).map((r) => this.toTask(r))
+  }
+
+  // Every open task given to a person, on any board: what the reminders sweep reads.
+  openPersonTasks(): Task[] {
+    return (this.db.prepare("SELECT * FROM tasks WHERE person_id IS NOT NULL AND (state IS NULL OR state <> 'done')").all() as Row[]).map((r) => this.toTask(r))
+  }
+
+  // Whether this person has an open task from that board: who may hear that board's task changes.
+  isAssignedFrom(personId: string, ownerId: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM tasks WHERE person_id = ? AND owner = ? AND (state IS NULL OR state <> 'done') LIMIT 1").get(personId, ownerId)
   }
 
   task(id: string): Task | undefined {
@@ -3448,16 +3487,16 @@ export class Db {
     this.db
       .prepare(
         `INSERT INTO tasks (id, owner, title, notes, agent_id, conversation_id, due_at, position, created_at, state, done_at, result, suggested_by, from_routine, routine_id, created_by,
-           epic_id, work_message_id, started_at, blocked_by, reviewer_agent_id, person_ok, review_stage, delivery, review_round, review_note, accepted_at, accepted_by, accepted_from, started_by, progress, asked_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           epic_id, work_message_id, started_at, blocked_by, reviewer_agent_id, person_ok, review_stage, delivery, review_round, review_note, accepted_at, accepted_by, accepted_from, started_by, progress, asked_at, person_id, assigned_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET title = excluded.title, notes = excluded.notes, agent_id = excluded.agent_id, conversation_id = excluded.conversation_id, due_at = excluded.due_at, position = excluded.position,
            state = excluded.state, done_at = excluded.done_at, result = excluded.result, suggested_by = excluded.suggested_by, from_routine = excluded.from_routine, routine_id = excluded.routine_id, created_by = excluded.created_by,
            epic_id = excluded.epic_id, work_message_id = excluded.work_message_id, started_at = excluded.started_at, blocked_by = excluded.blocked_by, reviewer_agent_id = excluded.reviewer_agent_id, person_ok = excluded.person_ok,
-           review_stage = excluded.review_stage, delivery = excluded.delivery, review_round = excluded.review_round, review_note = excluded.review_note, accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by, accepted_from = excluded.accepted_from, started_by = excluded.started_by, progress = excluded.progress, asked_at = excluded.asked_at`
+           review_stage = excluded.review_stage, delivery = excluded.delivery, review_round = excluded.review_round, review_note = excluded.review_note, accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by, accepted_from = excluded.accepted_from, started_by = excluded.started_by, progress = excluded.progress, asked_at = excluded.asked_at, person_id = excluded.person_id, assigned_at = excluded.assigned_at`
       )
       .run(
         t.id, t.owner, t.title, t.notes ?? null, t.agentId ?? null, t.conversationId ?? null, t.dueAt ?? null, t.position, t.createdAt, t.state ?? null, t.doneAt ?? null, t.result ?? null, t.suggestedBy ?? null, t.fromRoutine ?? null, t.routineId ?? null, t.createdBy ?? null,
-        t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null, t.acceptedFrom ?? null, t.startedBy ?? null, t.progress ? JSON.stringify(t.progress) : null, t.askedAt ?? null
+        t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null, t.acceptedFrom ?? null, t.startedBy ?? null, t.progress ? JSON.stringify(t.progress) : null, t.askedAt ?? null, t.personId ?? null, t.assignedAt ?? null
       )
   }
 

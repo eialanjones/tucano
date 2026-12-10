@@ -472,6 +472,8 @@
    stopped and needs a person; a dashed ring when it only waits for another task to be accepted. */
 .wk-chip.after { display: block; width: fit-content; margin-top: 8px; white-space: normal; border-radius: 12px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .wk-chip.ext { background: color-mix(in srgb, #4a8fd6 16%, transparent); color: color-mix(in srgb, #4a8fd6 78%, var(--text)); }
+/* A wait on a person (the same violet as their avatar). */
+.wk-chip.person { background: color-mix(in srgb, #b28be8 18%, transparent); color: color-mix(in srgb, #b28be8 80%, var(--text)); }
 .wk-chip.warn { background: var(--warn-soft); color: var(--bd-warn-ink); }
 .bd-card.stuck { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 34%, transparent); }
 .wk-stuck { display: grid; gap: 0; }

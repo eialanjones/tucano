@@ -137,7 +137,7 @@ function taskLine(db: Db, t: Task, all: Task[], now: number): string {
   const quiet = quietFor(t, now) !== undefined
   const blocker = t.blockedBy ? all.find((x) => x.id === t.blockedBy) : undefined
   const bits = [
-    t.agentId ? L(`faz: ${name(t.agentId) ?? '?'}`, `does it: ${name(t.agentId) ?? '?'}`) : L('sem agente', 'no agent'),
+    t.agentId ? L(`faz: ${name(t.agentId) ?? '?'}`, `does it: ${name(t.agentId) ?? '?'}`) : t.personId ? L(`com ${db.person(t.personId)?.name ?? '?'} (pessoa)`, `with ${db.person(t.personId)?.name ?? '?'} (person)`) : L('sem agente', 'no agent'),
     t.suggestedBy ? L(`sugerida por ${name(t.suggestedBy) ?? '?'}`, `suggested by ${name(t.suggestedBy) ?? '?'}`) : t.acceptedFrom ? L(`sugerida por ${name(t.acceptedFrom) ?? '?'}`, `suggested by ${name(t.acceptedFrom) ?? '?'}`) : t.createdBy ? L(`criada por ${name(t.createdBy) ?? '?'}`, `created by ${name(t.createdBy) ?? '?'}`) : '',
     col === 'done' ? L(`feita ${daysWords(days(since, now))}`, `done ${daysWords(days(since, now))}`) : col === 'doing' ? L(`começou ${daysWords(days(since, now))}`, `started ${daysWords(days(since, now))}`) : L(`entrou ${daysWords(days(since, now))}`, `added ${daysWords(days(since, now))}`),
     t.epicId ? L(`épico "${db.epic(t.epicId)?.title ?? '?'}"`, `epic "${db.epic(t.epicId)?.title ?? '?'}"`) : '',
@@ -282,6 +282,7 @@ export function boardLine(db: Db, ownerId: string, me: Agent, ownerName: string,
 
 // What may go on a tidying card: a task its owner moves by hand, as the board's own rules allow.
 function tidyable(t: Task): string | undefined {
+  if (t.personId) return L('está com uma pessoa do time: só ela e a dona ou o dono do Quadro mexem nela', 'it is with a person on the team: only they and the board’s owner touch it')
   if (t.suggestedBy) return L('é uma sugestão: a pessoa aceita ou descarta no Quadro', 'it is a suggestion: the person accepts or dismisses it on the board')
   if (t.epicId) return L('é de um épico: ela fecha quando a entrega é aceita', 'it belongs to an epic: it closes when its delivery is accepted')
   if (t.routineId) return L('uma rotina trabalha nela: a rotina fecha com concluir_tarefa', 'a routine works on it: the routine closes it with concluir_tarefa')

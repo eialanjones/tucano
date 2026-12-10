@@ -16,7 +16,7 @@ const oneLine = (text: string): string => text.split('\n').map((l) => l.replace(
 
 // What the wait depends on, in one short line (the agent's kind/about/waitingOn). `ext`: it depends on someone outside.
 // Old data without a kind keeps the plain "Esperando: …".
-export function waitWords(p: WorkProgress | undefined): { text: string; ext: boolean } | undefined {
+export function waitWords(p: WorkProgress | undefined): { text: string; ext: boolean; person?: boolean } | undefined {
   if (!p?.waitingOn) return p?.kind === 'decision' && p.about ? { text: L(`Data decidida por ${p.about}`, `Date decided by ${p.about}`), ext: false } : undefined
   const on = p.waitingOn
   switch (p.kind) {
@@ -24,7 +24,10 @@ export function waitWords(p: WorkProgress | undefined): { text: string; ext: boo
     case 'teammate': return { text: p.about ? L(`Espera ${p.about}: ${on}`, `Waits for ${p.about}: ${on}`) : L(`Espera ${on}`, `Waits for ${on}`), ext: false }
     case 'outside': return { text: p.about ? L(`Depende de fora: ${p.about} · ${on}`, `Depends on someone outside: ${p.about} · ${on}`) : L(`Depende de fora: ${on}`, `Depends on someone outside: ${on}`), ext: true }
     case 'decision': return { text: p.about ? L(`Data decidida por ${p.about}`, `Date decided by ${p.about}`) : L(`Esperando: ${on}`, `Waiting: ${on}`), ext: false }
-    case 'task': return { text: p.about ? L(`Espera “${p.about}” ser aceita`, `Waits for “${p.about}” to be accepted`) : L(`Esperando: ${on}`, `Waiting: ${on}`), ext: false }
+    // A wait on a person ("Alan: responder X", written by the core): their name, in the person's violet.
+    case 'task':
+      if (p.about && on.startsWith(`${p.about}:`)) return { text: L(`Espera ${on}`, `Waits on ${on}`), ext: false, person: true }
+      return { text: p.about ? L(`Espera “${p.about}” ser aceita`, `Waits for “${p.about}” to be accepted`) : L(`Esperando: ${on}`, `Waiting: ${on}`), ext: false }
     default: return { text: L(`Esperando: ${on}`, `Waiting: ${on}`), ext: false }
   }
 }
@@ -32,7 +35,7 @@ export function waitWords(p: WorkProgress | undefined): { text: string; ext: boo
 // The reason chip. `after`: it sits under the clock line.
 export function WaitChip({ p, after = false }: { p: WorkProgress | undefined; after?: boolean }): ReactNode {
   const w = waitWords(p)
-  return w ? <span className={`wk-chip${w.ext ? ' ext' : ''}${after ? ' after' : ''}`} title={w.text}>{w.text}</span> : null
+  return w ? <span className={`wk-chip${w.ext ? ' ext' : ''}${w.person ? ' person' : ''}${after ? ' after' : ''}`} title={w.text}>{w.text}</span> : null
 }
 
 // ---------- the clock ----------

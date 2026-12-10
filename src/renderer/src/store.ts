@@ -132,6 +132,8 @@ export interface State {
   delegations: Delegation[] // work handed down the tree (src/shared/org.ts): open, or ended in the last day
   leaves: TucaLeave[] // what I let the Tuca do himself (src/core/tuca-leave.ts)
   tasks: Task[] | null // my to-dos on the board (Quadro), in order; null until the board first asks
+  forMe: Task[] | null // what is given to me (personId = me, from any board, mine included, not done): my "Comigo" lane; null until first loaded
+  forMeError: boolean // the last read of the tasks failed (the lane says so and offers a retry)
   goals: GoalsState | null // my goals, their epics, notes and readings (components/epics); null until the board first asks
   followOffers: Record<string, { agentId: string; conversationId: string; at: number }> // my message id → the agent that may have been meant ("Era pra Nina?"); gone after a minute, and not kept
   needsName: boolean // a server's first access: the owner says what the agents call them
@@ -222,6 +224,8 @@ let state: State = {
   delegations: [],
   leaves: [],
   tasks: null,
+  forMe: null,
+  forMeError: false,
   goals: null,
   followOffers: {},
   needsName: false,
@@ -511,8 +515,19 @@ export function loadOlder(conversationId: string, through?: string): Promise<voi
 // A thread from before what's here (a notification about it, say): the message that started it, and its replies.
 // My to-dos, read again: when the board opens, and whenever they change (here or on another device).
 export async function loadTasks(): Promise<void> {
-  const tasks = await call('tasks').catch(() => null)
-  if (tasks) set((s) => ({ ...s, tasks }))
+  const all = await call('tasks').catch(() => null)
+  if (!all) return void set((s) => ({ ...s, forMeError: true }))
+  // The answer also carries tasks given to me (personId = me), from any board: they are my "Comigo" lane.
+  // Other people's boards stay out of my own list; my own board's ones stay in it, and the board hides them.
+  const you = getState().you
+  const given = (t: Task): boolean => !!you && t.owner !== you && t.personId === you
+  const forMe = all.filter((t) => !!you && t.personId === you && t.state !== 'done')
+  set((s) => ({ ...s, tasks: all.filter((t) => !given(t)), forMe, forMeError: false }))
+}
+
+// A task given to me is done or passed on: it leaves the lane at once (the reload comes after).
+export function dropForMe(id: string): void {
+  set((s) => ({ ...s, forMe: s.forMe?.filter((t) => t.id !== id) ?? null }))
 }
 
 // My goals read again (same moments as the to-dos, plus when a delivery changes them). false: it couldn't, so a screen can say so.
@@ -1662,7 +1677,7 @@ export const routineCalls = (id: string): Promise<RoutineCalls> => call('routine
 export const slug = (name: string): string =>
   name
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9_-]/g, '')
     .slice(0, 32)

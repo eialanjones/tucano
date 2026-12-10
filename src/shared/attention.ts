@@ -6,13 +6,13 @@ import { L } from './lang'
 export type Origin = 'person' | 'board' | 'routine' | 'agent' | 'outside'
 export type NoticeType =
   | 'approval_risk' | 'approval' | 'question' | 'review_for_me' | 'delivery_for_me' | 'task_suggested'
-  | 'raised_hand' | 'failed' | 'goal_alert' | 'account_limit' | 'mention' | 'direct_message' | 'done_mine' | 'done_auto' | 'routine_result' | 'digest' | 'task_waiting'
+  | 'raised_hand' | 'failed' | 'goal_alert' | 'account_limit' | 'mention' | 'direct_message' | 'done_mine' | 'done_auto' | 'routine_result' | 'digest' | 'task_waiting' | 'task_for_me'
 export const NOTICE_TYPES: readonly NoticeType[] = [
   'approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_suggested',
-  'raised_hand', 'failed', 'goal_alert', 'account_limit', 'mention', 'direct_message', 'done_mine', 'done_auto', 'routine_result', 'digest', 'task_waiting'
+  'raised_hand', 'failed', 'goal_alert', 'account_limit', 'mention', 'direct_message', 'done_mine', 'done_auto', 'routine_result', 'digest', 'task_waiting', 'task_for_me'
 ]
 // What waits on the person until they act (a key that stays open in their list).
-export const NEEDS_YOU_TYPES: readonly NoticeType[] = ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_suggested', 'raised_hand', 'failed', 'goal_alert', 'account_limit', 'task_waiting']
+export const NEEDS_YOU_TYPES: readonly NoticeType[] = ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_suggested', 'raised_hand', 'failed', 'goal_alert', 'account_limit', 'task_waiting', 'task_for_me']
 
 export type Level = 'call' | 'quiet' | 'off'
 export type Channel = 'desktop' | 'phone' | 'watch' | 'telegram'
@@ -58,7 +58,7 @@ const preset = (call: NoticeType[], quiet: NoticeType[], rest: Level): Record<No
 }
 export const PRESETS: Record<Preset, Record<NoticeType, Level>> = {
   needs_me: preset(
-    ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'raised_hand', 'failed', 'account_limit', 'direct_message', 'mention', 'done_mine'],
+    ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_for_me', 'raised_hand', 'failed', 'account_limit', 'direct_message', 'mention', 'done_mine'],
     ['task_suggested', 'goal_alert', 'digest', 'task_waiting'],
     'off'
   ),
@@ -383,6 +383,7 @@ export function typeLabel(t: NoticeType): string {
     case 'task_suggested': return L('Tarefa sugerida', 'Suggested task')
     case 'raised_hand': return L('Agente chamou você', 'An agent called you')
     case 'task_waiting': return L('Tarefa travada', 'Stuck task')
+    case 'task_for_me': return L('Tarefa para você', 'Task for you')
     case 'failed': return L('Deu errado', 'Something went wrong')
     case 'goal_alert': return L('Meta com sinal ruim', 'Goal with a bad sign')
     case 'account_limit': return L('Conta perto do limite', 'Account near its limit')

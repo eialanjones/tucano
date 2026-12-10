@@ -10,7 +10,7 @@ import { Seg } from './attention-parts'
 export const NEVER_OFF: readonly NoticeType[] = ['approval_risk', 'question']
 
 const GROUPS = (): { title: string; types: NoticeType[] }[] => [
-  { title: L('Precisa de você', 'Needs you'), types: ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_suggested', 'raised_hand', 'task_waiting'] },
+  { title: L('Precisa de você', 'Needs you'), types: ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_suggested', 'raised_hand', 'task_waiting', 'task_for_me'] },
   { title: L('Deu errado', 'Went wrong'), types: ['failed', 'goal_alert', 'account_limit'] },
   { title: L('Terminou', 'Finished'), types: ['done_mine', 'done_auto', 'routine_result'] },
   { title: L('Conversa', 'Conversation'), types: ['mention', 'direct_message'] },
@@ -21,6 +21,7 @@ const SUB = (t: NoticeType): string | undefined => {
   switch (t) {
     case 'delivery_for_me': return L('Uma entrega que só você pode aceitar.', 'A delivery only you can accept.')
     case 'raised_hand': return L('O agente levanta a mão quando precisa de você.', 'The agent raises a hand when it needs you.')
+    case 'task_for_me': return L('Alguém passou uma tarefa para você: ela fica na raia "Comigo" do Quadro.', 'Someone gave you a task: it sits in the "With me" lane of the Board.')
     case 'task_waiting': return L('Uma tarefa esperou três vezes pela mesma coisa e parou.', 'A task waited three times for the same thing and stopped.')
     case 'done_auto': return L('Quadro, revisão e pedidos entre agentes.', 'Board, review and requests between agents.')
     case 'routine_result': return L('"Sem novidade." nunca avisa.', '"Nothing new." never notifies.')
