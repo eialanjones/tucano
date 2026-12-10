@@ -1,6 +1,6 @@
 // "Precisa de você · N": what waits on this person, in the order the core ranked it. Each row has one
 // button that goes where the thing is, and a quiet link to why it reached them.
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { typeLabel, type AttentionItem, type NoticeType } from '../../../../shared/attention'
 import { call } from '../../rpc'
@@ -109,6 +109,14 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
   const [busy, setBusy] = useState<string | null>(null)
   const [more, setMore] = useState(false)
   const [why, setWhy] = useState<string | null>(null)
+  // A row hidden here is forgotten once the core's list no longer has it, so the same item coming back later shows.
+  useEffect(() => {
+    setGone((g) => {
+      const live = new Set((all ?? []).map((n) => n.id))
+      const kept = [...g].filter((id) => live.has(id))
+      return kept.length === g.size ? g : new Set(kept)
+    })
+  }, [all])
   const needs = (skipCards ? all?.filter((n) => !listedAsCards(n)) : all)?.filter((n) => !gone.has(n.id))
   // "Também" only makes sense when the page shows other waiting things above this list.
   const heading = (skipCards && !all?.some(listedAsCards) ? undefined : title) ?? L('Precisa de você', 'Needs you')
@@ -148,7 +156,14 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
   const go = (n: AttentionItem): void => {
     if (n.type === 'account_limit' || n.type === 'goal_alert') {
       setGone((g) => new Set(g).add(n.id))
-      call('noticeSeen', { key: n.id }).catch(() => undefined)
+      // If the core didn't take it, the row comes back rather than hiding something still open.
+      call('noticeSeen', { key: n.id }).catch(() =>
+        setGone((g) => {
+          const next = new Set(g)
+          next.delete(n.id)
+          return next
+        })
+      )
     }
     open(n)
   }
