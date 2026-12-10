@@ -5061,10 +5061,19 @@ const api: Handlers = {
   noticeWhy: (p, ctx) => attentionRpc.why(attentionDeps, ctx.person, p),
   // An account limit or a goal alert opened from the list: nothing else to do about it, so it leaves the list until
   // it goes away and comes back (attention-items.ts). Only these kinds: the others leave when their thing is done.
+  // Only the person's own rows: the item and its "again" nudge, or the cover's own copy when they open that one.
   noticeSeen: ({ key }, ctx) => {
-    if (!/^(limit|goal):[^]+$/.test(key) || /:(again|cover|knock)$/.test(key)) return
-    db.noticeActed(ctx.person.id, key, Date.now())
-    emit({ type: 'inbox' })
+    const base = key.replace(/:cover$/, '')
+    if (!/^(limit|goal):[^]+$/.test(base) || /:(again|cover|knock)$/.test(base)) return
+    const now = Date.now()
+    let acted = false
+    for (const k of key === base ? [base, `${base}:again`] : [key]) {
+      const r = db.noticeByKey(ctx.person.id, k)
+      if (!r || r.actedAt) continue
+      db.noticeActed(ctx.person.id, r.id, now)
+      acted = true
+    }
+    if (acted) emit({ type: 'inbox' })
   },
   noticeRecent: (p, ctx) => attentionRpc.recent(attentionDeps, ctx.person, p),
   noticeStats: (_, ctx) => attentionRpc.stats(attentionDeps, ctx.person),
