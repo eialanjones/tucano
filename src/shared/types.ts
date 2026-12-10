@@ -370,6 +370,11 @@ export interface Task {
   workMessageId?: string // the message that opened the work: the agent's card is `m:<id>`
   startedAt?: number
   blockedBy?: string // the task that has to be accepted first
+  // A person who does it (src/core/human-tasks.ts), never with agentId: the task stays on its owner's board and also
+  // shows on that person's ("Comigo"). Never the owner itself, except a request an agent made to the owner. `assignedAt`: when it
+  // reached them, for the reminders. A person's task never has blockedBy.
+  personId?: string
+  assignedAt?: number
   reviewerAgentId?: string // the agent that looks at the delivery before the person
   personOk?: boolean // the person has to say ok too
   reviewStage?: 'agent' | 'person' // who the delivery waits on
@@ -423,6 +428,7 @@ export type TaskInput = Pick<Task, 'title'> &
   Partial<Pick<Task, 'id' | 'notes' | 'agentId' | 'conversationId' | 'dueAt' | 'position' | 'state'>> & {
     epicId?: string | null
     blockedBy?: string | null
+    personId?: string | null
     reviewerAgentId?: string | null
     personOk?: boolean | null
   }

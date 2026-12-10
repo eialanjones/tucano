@@ -156,6 +156,11 @@ export function openNeeds(db: DatabaseSync, personId: string): NoticeRow[] {
   return rows(db, `SELECT * FROM notice_log WHERE person_id = ? AND key IS NOT NULL AND acted_at IS NULL AND type IN (${NEEDS_SQL}) ORDER BY at DESC`, personId)
 }
 
+// The person's open notices whose key starts with this prefix (one task's rows, e.g. `cant:<id>:`).
+export function openKeyedWith(db: DatabaseSync, personId: string, prefix: string): NoticeRow[] {
+  return rows(db, 'SELECT * FROM notice_log WHERE person_id = ? AND acted_at IS NULL AND substr(key, 1, ?) = ?', personId, prefix.length, prefix)
+}
+
 export function unescalated(db: DatabaseSync, olderThanAt: number): NoticeRow[] {
   return rows(db, `SELECT * FROM notice_log WHERE key IS NOT NULL AND acted_at IS NULL AND escalated = 0 AND at < ? AND type IN (${NEEDS_SQL}) ORDER BY at`, olderThanAt)
 }

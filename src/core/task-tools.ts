@@ -48,6 +48,7 @@ export const CRIAR_TAREFA: ToolDef = {
       ...base,
       properties: {
         ...base.properties,
+        para: { type: 'string', description: L('Quem faz: o @handle ou o nome de outro agente do time, ou o nome de uma pessoa do time (a tarefa vai direto para ela, avisada). Sem isto, é você.', 'Who does it: the @handle or name of another agent on the team, or the name of a person on the team (the task goes straight to them, told). Left out, it is you.') },
         comeca_em: { type: 'string', description: L('Opcional: se a tarefa só pode começar depois de uma hora (esperar uma janela de observação, uma data), essa hora em ISO com fuso (ex.: 2026-12-04T15:35:00Z), até 14 dias. Ela fica no relógio em “A fazer” e ninguém a começa antes.', 'Optional: if the task can only start after a time (waiting out an observation window, a date), that time in ISO with its zone (e.g. 2026-12-04T15:35:00Z), up to 14 days. It stays on the clock in “A fazer” and no one starts it before.') }
       }
     }

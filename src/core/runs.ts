@@ -35,6 +35,7 @@ import { BUSCAR_NA_WEB, formatResults, LER_PAGINA, pagePart, readPage, searchWeb
 import { approvalContext, approvalContextSchema, ENTREGAR_RESULTADO, parseResult, withoutContext } from './result-card'
 import { AGENDAR, CANCELAR, outcome, ROUTINE_TOOL_NAMES, whenText, type Routines } from './routines'
 import { CONCLUIR_TAREFA, concludeTask, routineTaskLine, CRIAR_TAREFA, createTask, SUGERIR_TAREFA, suggestTask, TASK_TOOL_NAMES } from './task-tools'
+import { createForPerson } from './human-tasks'
 import { noNewsPhrase, noNewsRun } from '../shared/routine-news'
 import { epicBriefing, goalOfRoutine } from './goals'
 import { ANOTAR_NO_EPICO, GOAL_TOOL_NAMES, noteToEpic, recordMeasure, REGISTRAR_MEDIDA } from './goal-tools'
@@ -3739,7 +3740,7 @@ ${note}`,
           const r = name === SUGERIR_TAREFA.name
             ? suggestTask(db, emit, fresh, requester, args, team(), routineOf)
             : name === CRIAR_TAREFA.name
-              ? createTask(db, emit, fresh, requester, args, team(), routineOf)
+              ? (createForPerson({ db, emit, notice: (n) => this.deps.notice?.(n) }, fresh, requester, args, team(), routineOf) ?? createTask(db, emit, fresh, requester, args, team(), routineOf))
               : concludeTask(db, emit, routines, routineOf && db.routine(routineOf.id), args, Date.now(), board ? (t, by) => afterAccept(board, t, by) : undefined)
           // A routine's task that is not an epic's closes here without a delivery: what waited on it is free.
           if (name === CONCLUIR_TAREFA.name && board && r.task && !r.error && !r.task.epicId) releaseDependents(board, r.task)

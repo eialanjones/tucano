@@ -10,7 +10,7 @@ import { fold, plainWords } from '../shared/continuation'
 import type { CoreEvent, Snapshot, Wire } from '../shared/rpc'
 import type { InboxDoc, InboxDocDate } from '../shared/docs'
 import type { AttentionItem } from '../shared/attention'
-import { CODE_SPANS, scopePerson, type Agent, type Approval, type Artifact, type BrowserView, type ComputerInfo, type Connector, type Conversation, type Delegation, type Inbox, type InboxProposal, type Memory, type Message, type Person, type PersonAccess, type Question, type Role, type Routine, type RoutineInput, type Settings, proposalsOf } from '../shared/types'
+import { CODE_SPANS, scopePerson, type Agent, type Approval, type Artifact, type BrowserView, type ComputerInfo, type Connector, type Conversation, type Delegation, type Inbox, type InboxProposal, type Memory, type Message, type Person, type PersonAccess, type Question, type Role, type Routine, type RoutineInput, type Settings, type Task, proposalsOf } from '../shared/types'
 import type { Db } from './db'
 import { can, isAdmin, isPersonalSetting, must } from './policy-people'
 import { maskSecrets } from './step-text'
@@ -433,8 +433,9 @@ export class People {
       // What each one let the Tuca do himself: their own.
       case 'leaves':
         return { type: 'leaves', leaves: this.db.tucaLeaves(person.id) }
-      // One's own to-dos: theirs alone.
+      // One's own to-dos: theirs alone; and a board's tasks also reach whoever was given one of that board's.
       case 'tasks':
+        return event.for === person.id || (event.for !== undefined && this.db.isAssignedFrom(person.id, event.for)) ? event : undefined
       case 'goals':
       case 'follow_offer':
         return event.for === person.id ? event : undefined
@@ -849,7 +850,7 @@ export class People {
 
   // Their access ends now: keys go (open connections are the caller's to close). Their agents and
   // routines go to the owner; their DMs and memories wait KEEP_REMOVED_DAYS for a re-invite.
-  remove(by: Person, id: string, now = Date.now()): { person: Person; agents: string[]; routines: string[]; channels: { id: string; to: string }[] } {
+  remove(by: Person, id: string, now = Date.now()): { person: Person; agents: string[]; routines: string[]; channels: { id: string; to: string }[]; released: Task[] } {
     const p = this.db.person(id)
     if (!p) throw new Error(L('Essa pessoa não está mais aqui.', 'That person is no longer here.'))
     if (p.role === 'owner') throw new Error(L('O dono do Tucano não pode ser removido.', "The Tucano's owner can't be removed."))
@@ -858,10 +859,10 @@ export class People {
       must(by, { kind: 'person', target: p })
     }
     return this.db.tx(() => {
-      this.db.removePerson(id)
+      const released = this.db.removePerson(id) // what others had given them goes back to its board
       const given = this.db.handOver(id)
       this.db.addActivity({ personId: by.id, kind: 'person.removed', target: id, detail: { name: p.name, agents: given.agents.length, routines: given.routines.length }, at: now })
-      return { person: p, ...given }
+      return { person: p, ...given, released }
     })
   }
 
@@ -870,14 +871,14 @@ export class People {
   // DMs, memories, own routines). What they made for the team (agents, a channel's routines) goes
   // to the owner, as when someone is removed; what they said in channels stays the channel's. The
   // owner can't leave their own Tucano.
-  leave(by: Person, now = Date.now()): { agents: string[]; routines: string[]; channels: { id: string; to: string }[]; purged: Purged } {
+  leave(by: Person, now = Date.now()): { agents: string[]; routines: string[]; channels: { id: string; to: string }[]; purged: Purged; released: Task[] } {
     if (by.role === 'owner') throw new Error(L('O dono não sai do próprio Tucano. Pra apagar tudo, desligue o servidor e apague a pasta de dados dele.', "The owner can't leave their own Tucano. To delete everything, stop the server and delete its data folder."))
     const out = this.db.tx(() => {
-      this.db.removePerson(by.id)
+      const released = this.db.removePerson(by.id)
       const given = this.db.handOver(by.id)
       const purged = { person: by.id, ...this.db.purgePerson(by.id, now) }
       this.db.addActivity({ personId: by.id, kind: 'person.left', target: by.id, detail: { name: by.name, agents: given.agents.length, routines: given.routines.length }, at: now })
-      return { ...given, purged }
+      return { ...given, purged, released }
     })
     this.db.scrub()
     return out

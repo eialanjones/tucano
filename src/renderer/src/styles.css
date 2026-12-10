@@ -21147,3 +21147,48 @@ button.relay-node:hover,
   text-transform: uppercase;
   color: var(--text-3);
 }
+
+/* People on the board: violet is a person (agents stay as they are). */
+.bd { --bd-vio: #b28be8; --bd-vio-soft: color-mix(in srgb, #b28be8 14%, var(--panel)); --bd-vio-line: color-mix(in srgb, #b28be8 45%, transparent); }
+.bd-pav { display: inline-flex; flex: none; }
+.bd-pav .avatar--me:not(.has-photo) { background: var(--bd-vio-soft); color: var(--bd-vio); box-shadow: inset 0 0 0 1px var(--bd-vio-line); font-weight: 600; }
+.bd-who-tag.person { background: var(--bd-vio-soft); }
+.bd-who-list { max-height: 340px; overflow: auto; }
+.bd-who-h { padding: 8px 9px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
+.bd-who-list button .nm { font-weight: 500; }
+.bd-who-list button small { margin-left: 0; flex: 1; min-width: 0; text-align: left; }
+.bd-who-list button em { font-style: normal; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; flex: none; }
+.bd-who-list button em.free { color: var(--ok); }
+.bd-pe-tag { font-size: 11.5px; color: var(--bd-vio); font-weight: 500; }
+.bd-with { margin-top: 8px; }
+.bd-with span { display: inline-block; padding: 3px 10px; border-radius: 20px; background: var(--bd-vio-soft); color: var(--bd-vio); font-size: 12px; font-weight: 600; }
+.bd-back-note { margin-top: 8px; padding: 7px 10px; border-radius: 9px; background: var(--bd-warn-card); color: var(--bd-warn-ink); font-size: 12.5px; line-height: 1.4; }
+.bd-back-note b { display: block; margin-bottom: 2px; font-weight: 650; }
+
+/* "Comigo": one thing in focus, the rest short rows. */
+.bd-my { margin: 0 0 22px; max-width: 760px; }
+.bd-my-h { display: flex; align-items: baseline; gap: 10px; padding: 4px 6px 10px; }
+.bd-my-h b { font-size: 15px; font-weight: 600; }
+.bd-my-h span { color: var(--text-3); font-size: 12.5px; }
+.bd-my-focus { padding: 18px 20px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--bd-vio-line), var(--bd-shadow2); display: flex; flex-direction: column; gap: 10px; animation: bd-drop 0.3s var(--bd-spring); }
+.bd-my-now { align-self: flex-start; padding: 2px 9px; border-radius: 20px; background: var(--bd-vio-soft); color: var(--bd-vio); font-size: 11.5px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; }
+.bd-my-who { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.bd-my-who span { color: var(--text-3); }
+.bd-my-title { font-size: 17px; font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; }
+.bd-my-notes p { margin: 0 0 4px; font-size: 13.5px; line-height: 1.5; color: var(--text-2); }
+.bd-my-notes b { color: var(--text); font-weight: 600; }
+.bd-my-note, .bd-my-select { width: 100%; padding: 10px 12px; border-radius: 11px; background: var(--bd-bg2); box-shadow: inset 0 0 0 1px var(--bd-line); color: var(--text); font: inherit; font-size: 13.5px; resize: vertical; }
+.bd-my-note:focus, .bd-my-select:focus { outline: none; box-shadow: inset 0 0 0 1.5px var(--bd-vio); }
+.bd-my-ask { display: flex; flex-direction: column; gap: 8px; }
+.bd-my-ask label { font-size: 13px; font-weight: 600; }
+.bd-my-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.bd-my-link { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--text-3); font: inherit; font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.bd-my-link:hover { color: var(--text-2); }
+.bd-my-err { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 0 6px 10px; font-size: 13px; color: var(--text-2); }
+.bd-my-row { display: flex; width: 100%; align-items: center; gap: 10px; margin-top: 6px; padding: 9px 12px; border-radius: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--bd-line); text-align: left; transition: box-shadow 0.2s; }
+.bd-my-row:hover { box-shadow: inset 0 0 0 1px var(--bd-vio-line); }
+.bd-my-row .t { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-my-row small { color: var(--text-3); font-size: 12px; flex: none; }
+.bd-my-empty { display: flex; flex-direction: column; gap: 2px; padding: 14px 18px; border-radius: 14px; background: var(--bd-bg2); }
+.bd-my-empty b { font-size: 14px; font-weight: 600; }
+.bd-my-empty span { color: var(--text-3); font-size: 13px; }

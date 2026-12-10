@@ -63,6 +63,7 @@ export function categoryOf(meta: NotifyMeta): ApnsCategory | undefined {
     case 'digest': return 'DIGEST'
     case 'review_for_me': return meta.skillId ? 'SKILL' : 'OPEN'
     case 'mention':
+    case 'task_for_me': // a task given to them: just opens the app (TASK's buttons are for a suggestion to accept)
     case 'direct_message': return 'OPEN'
     default: break
   }

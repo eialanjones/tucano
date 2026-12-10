@@ -14,6 +14,7 @@ import type { People } from './people'
 import { isAdmin } from './policy-people'
 import { approvalTitle } from './watch'
 import { humanize } from './watch-skill'
+import { assignedWhen, assignmentWords } from './human-tasks'
 
 export interface RoutineProblem {
   routineId: string
@@ -41,13 +42,15 @@ const nowOf = (deps: ItemsDeps): number => deps.now?.() ?? Date.now()
 
 // How urgent each kind is on the list: smaller first. Inside a kind, the oldest first.
 export const NEED_RANK: Record<string, number> = {
-  approval_risk: 0, approval: 1, question: 2, delivery_for_me: 3, review_for_me: 4, raised_hand: 5, task_waiting: 5, failed: 6, account_limit: 7, goal_alert: 8, task_suggested: 9
+  approval_risk: 0, approval: 1, question: 2, delivery_for_me: 3, review_for_me: 4, raised_hand: 5, task_waiting: 5, task_for_me: 5, failed: 6, account_limit: 7, goal_alert: 8, task_suggested: 9
 }
 const rankOf = (t: NoticeType): number => NEED_RANK[t] ?? 10
 
-// The keys the sweep owns: its items come from the live state, never from the log.
-const MANAGED = /^(delivery|suggest|stuck|goal|limit|routine):/
-const SUFFIX = /:(again|cover|knock)$/
+// The keys the sweep owns: its items come from the live state, never from the log. A task_for_me's 24 h reminder is one
+// of them (its task is still the person's while it is open). The owner's 72 h row is not: the owner's list does not hold
+// that task, so the sweep would close it at once; human-tasks closes it when the task closes.
+const MANAGED = /^(delivery|suggest|stuck|goal|limit|routine):|^task_for_me:[^:]+:\d+(:again|:cover|:knock|:24h)?$/
+const SUFFIX = /:(again|cover|knock|24h)$/
 const DECIDED = /^(approval|question):/ // closed when the inbox no longer lists them (decided, answered)
 const BASELINE = 'baseline' // the marker row: this person's existing items were taken as already told
 // Of these kinds a cover only gets the nudge row; the inbox already lists them for whoever may decide.
@@ -115,6 +118,20 @@ function suggestions(db: Db, tasks: Task[]): Keyed[] {
       ref: t.id,
       at: t.createdAt
     }))
+}
+
+// What other people (or agents on their behalf) gave this person to do: told once, and closed when it is done or passed on.
+// The key is the one the assignment's own notice uses (human-tasks assignTo), so the two are one row.
+function assignedToMe(db: Db, person: Person): Keyed[] {
+  return db.assignedTo(person.id).map((t) => ({
+    key: `task_for_me:${t.id}:${assignedWhen(t)}`,
+    type: 'task_for_me' as const,
+    origin: 'board' as const,
+    ...assignmentWords(db, t, person),
+    meta: { taskId: t.id },
+    ref: t.id,
+    at: assignedWhen(t)
+  }))
 }
 
 // An agent the board stopped asking: it tried twice and nothing changed on the task. The task's owner, or an admin
@@ -216,7 +233,7 @@ function keyedFor(deps: ItemsDeps, person: Person, now: number): Keyed[] {
   const tasks = deps.db.tasks(person.id)
   // The same visibility the log's rows get: the conversation is the person's and the agent is not hidden from them.
   const visible = (k: Keyed): boolean => (!k.conversationId || deps.people.canSeeFrom(person, k.conversationId)) && (!k.agentId || !deps.people.agentHidden(person, k.agentId))
-  return [...deliveries(deps.db, tasks).filter(visible), ...suggestions(deps.db, tasks).filter(visible), ...stuck(deps, person), ...goalsOf(deps.db, person, tasks), ...limits(deps, person, now), ...routines(deps, person)]
+  return [...deliveries(deps.db, tasks).filter(visible), ...suggestions(deps.db, tasks).filter(visible), ...assignedToMe(deps.db, person), ...stuck(deps, person), ...goalsOf(deps.db, person, tasks), ...limits(deps, person, now), ...routines(deps, person)]
 }
 
 // ---------- the list ----------
