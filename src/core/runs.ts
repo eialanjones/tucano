@@ -3281,7 +3281,7 @@ ${note}`,
           return textResult(r.reply, r.error)
         }
         if (name === ANDAMENTO_TAREFA.name && keepsWork) {
-          const r = reportProgress(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, Date.now(), dispatched ? { ownerName: boardOwner!.name } : undefined)
+          const r = reportProgress(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, Date.now(), dispatched ? { ownerName: boardOwner!.name } : undefined, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), new Set(settings.rhythm ? (settings.rhythmAgents ?? []) : []))
           if (r.task) addSteps({ id: randomUUID(), label: L('Deu notícia de uma tarefa', 'Gave news on a task'), detail: r.task.title, status: 'done' })
           return textResult(r.reply, r.error)
         }
