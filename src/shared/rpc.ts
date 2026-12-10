@@ -97,6 +97,7 @@ export interface Api {
   addReading(p: { goalId: string; value: number; note?: string; guardValue?: number }): Reading
   decideDelivery(p: { taskId: string; decision: 'accepted' | 'adjust'; note?: string }): void // the person accepts a delivery or sends it back
   deliverTask(p: { taskId: string }): void // the person counts a finished task as delivered
+  extendWait(p: { taskId: string }): void // the person gives a task that stopped checking (progress.stuckAt) one more day on the clock
   returnTask(p: { taskId: string }): void // the person puts work an agent started by itself back in A fazer (an epic's task stays)
   askDelivery(p: { taskId: string }): void // the person asks the agent to hand it in
   dispatchState(): DispatchState // the board's dispatcher: who works, who is free, what each gets next

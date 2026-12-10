@@ -7,18 +7,19 @@ import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import { activeWork, clockWords, MAX_PROGRESS_TEXT, MAX_WAITING_ON, onClock, parseClock, quietFor } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
-import type { Agent, Task } from '../shared/types'
+import type { Agent, Task, WaitKind, WorkProgress } from '../shared/types'
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
 import { columnOf, fenced, findTask, notFound, taskRef } from './board-sight'
 import { cleanTaskText, taskBody } from './task-tools'
+import { blockerError, MAX_ABOUT, normAbout, outsideNotice, WAIT_KIND_OF, type Notify } from './board-wait'
 
 export const ANDAMENTO_TAREFA: ToolDef = {
   name: 'andamento_tarefa',
   get description() {
     return L(
-      'Diz onde uma tarefa que você começou parou: o que já foi feito e, se está esperando alguém ou alguma coisa, quem ou o quê. A pessoa lê isso no Quadro. Use quando a tarefa vai demorar ou depende de outra pessoa; quando terminar, entregue com entregar_tarefa. Se o trabalho está feito e só falta o tempo passar (observar 24h, esperar o DNS propagar, ver se o pagamento cai amanhã), diga em volta_em a hora de conferir: a tarefa vai para o relógio, ninguém cobra antes, e o app chama você nela nessa hora. Não crie uma rotina para isso. Em onde_parou, diga o que vai conferir. Se o trabalho é de outro agente do time, passe a tarefa a ele com passar_para. Se você ainda não começou e ela só pode começar depois de uma data, devolva para A fazer com comeca_em.',
-      'Says where a task you started stopped: what is already done and, if it is waiting on someone or something, who or what. The person reads it on the board. Use it when the task will take a while or depends on someone else; when it is finished, hand it in with entregar_tarefa. If the work is done and only time has to pass (watch for 24h, wait for DNS to spread, see whether a payment lands tomorrow), give the time to check in volta_em: the task goes on the clock, no one presses you before, and the app calls you on it at that time. Do not create a routine for it. In onde_parou, say what you will check. If the work belongs to another team agent, pass the task to them with passar_para. If you have not started and it can only start after a date, give it back to To do with comeca_em.'
+      'Diz onde uma tarefa que você começou parou: o que já foi feito e, se está esperando alguém ou alguma coisa, quem ou o quê. A pessoa lê isso no Quadro. Use quando a tarefa vai demorar ou depende de outra pessoa; quando terminar, entregue com entregar_tarefa. Se o trabalho está feito e só falta o tempo passar (observar 24h, esperar o DNS propagar, ver se o pagamento cai amanhã), diga em volta_em a hora de conferir: a tarefa vai para o relógio, ninguém cobra antes, e o app chama você nela nessa hora. Não crie uma rotina para isso. Em onde_parou, diga o que vai conferir. Se o trabalho é de outro agente do time, passe a tarefa a ele com passar_para. Se você ainda não começou e ela só pode começar depois de uma data de fora, devolva para A fazer com comeca_em. Sempre que disser esperando, volta_em ou comeca_em, diga também depende_de (tarefa, evento, colega, fora ou decisao): se espera outra tarefa do Quadro, use depende_de tarefa com tarefa_antes, sem relógio; a ordem das suas tarefas é do app.',
+      'Says where a task you started stopped: what is already done and, if it is waiting on someone or something, who or what. The person reads it on the board. Use it when the task will take a while or depends on someone else; when it is finished, hand it in with entregar_tarefa. If the work is done and only time has to pass (watch for 24h, wait for DNS to spread, see whether a payment lands tomorrow), give the time to check in volta_em: the task goes on the clock, no one presses you before, and the app calls you on it at that time. Do not create a routine for it. In onde_parou, say what you will check. If the work belongs to another team agent, pass the task to them with passar_para. If you have not started and it can only start after a date from outside, give it back to To do with comeca_em. Whenever you give esperando, volta_em or comeca_em, also give depende_de (tarefa, evento, colega, fora or decisao): if it waits on another board task, use depende_de tarefa with tarefa_antes, no clock; the order of your tasks is the app\'s.'
     )
   },
   get inputSchema() {
@@ -30,7 +31,10 @@ export const ANDAMENTO_TAREFA: ToolDef = {
         esperando: { type: 'string', maxLength: MAX_WAITING_ON, description: L('Opcional: quem ou o quê a tarefa espera. Vazio tira o "esperando".', 'Optional: who or what the task waits on. Empty clears the "waiting".') },
         volta_em: { type: 'string', description: L('Opcional: quando conferir de novo, em data e hora ISO com fuso (ex.: 2026-12-04T15:35:00Z), até 14 dias. A tarefa fica no relógio até lá e o app chama você nela nessa hora. Sem este campo, o relógio que ela já tem continua; vazio tira do relógio.', 'Optional: when to check again, as an ISO date and time with its zone (e.g. 2026-12-04T15:35:00Z), up to 14 days. The task stays on the clock until then and the app calls you on it at that time. Left out, the clock it already has stays; empty takes it off the clock.') },
         passar_para: { type: 'string', description: L('Opcional: o @handle ou o nome do agente do time que faz este trabalho, quando não é você (quem escreve o código, abre o PR ou confere em produção). A tarefa passa para ele como está, com o relógio e o que você anotou, e só ele a entrega. Não fique com uma cópia só para acompanhar o trabalho de outro.', 'Optional: the @handle or name of the team agent who does this work, when it is not you (who writes the code, opens the PR or checks in production). The task passes to them as it is, with the clock and what you noted, and only they hand it in. Do not keep a copy only to follow someone else’s work.') },
-        comeca_em: { type: 'string', description: L('Opcional: se você ainda não fez nada dela e o trabalho só pode começar numa data (outra tarefa ou entrega vem antes), essa hora em ISO com fuso, até 14 dias. A tarefa volta para A fazer, no relógio até lá, e sai de Fazendo. Se já fez parte do trabalho e só falta esperar, use volta_em.', 'Optional: if you have done nothing on it yet and the work can only start at a date (another task or delivery comes first), that time in ISO with its zone, up to 14 days. The task goes back to To do, on the clock until then, and leaves Fazendo (doing). If part of the work is done and only the wait is left, use volta_em.') }
+        comeca_em: { type: 'string', description: L('Opcional: se você ainda não fez nada dela e ela só pode começar numa data de fora (um evento ou uma data que alguém decidiu: diga depende_de evento ou decisao), essa hora em ISO com fuso, até 14 dias. A tarefa volta para A fazer, no relógio até lá. Nunca use para ordenar as suas tarefas: a ordem é do app. Para esperar outra tarefa, use depende_de tarefa. Se já fez parte do trabalho e só falta esperar, use volta_em.', 'Optional: if you have done nothing on it yet and it can only start at an outside date (an event or a date someone decided: give depende_de evento or decisao), that time in ISO with its zone, up to 14 days. The task goes back to To do, on the clock until then. Never use it to order your own tasks: the app orders them. To wait on another task, use depende_de tarefa. If part of the work is done and only the wait is left, use volta_em.') },
+        depende_de: { type: 'string', enum: ['tarefa', 'evento', 'colega', 'fora', 'voce', 'decisao'], description: L('Obrigatório com esperando, volta_em ou comeca_em: do que a espera depende. tarefa: outra tarefa do Quadro (diga tarefa_antes). evento: algo marcado de fora (data, entrega, prazo). colega: um agente do time (diga quem). fora: alguém fora do time (diga quem). decisao: uma decisão de alguém (diga quem). voce: a pessoa, que não é espera: pergunte com ask_user.', 'Required with esperando, volta_em or comeca_em: what the wait depends on. tarefa: another board task (give tarefa_antes). evento: something scheduled from outside (date, delivery, deadline). colega: a team agent (say who). fora: someone outside the team (say who). decisao: someone’s decision (say who). voce: the person, which is not a wait: ask with ask_user.') },
+        quem: { type: 'string', maxLength: MAX_ABOUT, description: L('Quem ou o quê, em poucas palavras (ex.: "Apple", "o contador", "deploy das 15:00"). Obrigatório para evento, colega, fora e decisao.', 'Who or what, in a few words (e.g. "Apple", "the accountant", "deploy at 3pm"). Required for evento, colega, fora and decisao.') },
+        tarefa_antes: { type: 'string', description: L('Com depende_de tarefa: a referência da tarefa do Quadro que precisa ser aceita antes (como ver_quadro mostra). A tarefa fica sem relógio e continua sozinha quando aquela for aceita.', 'With depende_de tarefa: the reference of the board task that must be accepted first (as ver_quadro shows it). The task has no clock and goes on by itself when that one is accepted.') }
       },
       required: ['tarefa', 'onde_parou']
     }
@@ -97,7 +101,7 @@ function namesAgent(text: string, name: string): boolean {
 // `team`: the team agents of the board's owner a task may pass to (passar_para): the ones that take board work (the
 // dispatcher feeds them, or they start tasks themselves), so the one it passes to has the tools to hand it in.
 // `fed`: the ones the dispatcher feeds, which it nudges on work they hold; the others only hear of it on its clock.
-export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, now = Date.now(), served?: { ownerName: string }, team: Agent[] = [], fed: ReadonlySet<string> = new Set()): { reply: string; error?: boolean; task?: Task } {
+export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, now = Date.now(), served?: { ownerName: string }, team: Agent[] = [], fed: ReadonlySet<string> = new Set(), notice?: Notify): { reply: string; error?: boolean; task?: Task } {
   const tasks = db.tasks(ownerId)
   const t = findTask(tasks, args['tarefa'])
   if (!t) return { reply: notFound(tasks, args['tarefa']), error: true }
@@ -108,7 +112,45 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   const para = typeof args['passar_para'] === 'string' ? args['passar_para'].trim().replace(/^@/, '').toLowerCase() : ''
   const to = para ? others.find((a) => a.handle.toLowerCase() === para || a.name.trim().toLowerCase() === para) : undefined
   if (para && !to) return { reply: L(`Não achei "${para}" no time. Para quem dá pra passar: ${others.map((a) => `@${a.handle} (${a.name})`).join(', ') || 'ninguém'}.`, `I couldn't find "${para}" on the team. Who it can pass to: ${others.map((a) => `@${a.handle} (${a.name})`).join(', ') || 'no one'}.`), error: true }
-  if (args['comeca_em'] !== undefined && args['comeca_em'] !== null && String(args['comeca_em']).trim()) {
+  const given = (v: unknown): boolean => v !== undefined && v !== null && String(v).trim() !== ''
+  const startGiven = given(args['comeca_em'])
+  const waitingOn = cleanTaskText(args['esperando'], MAX_WAITING_ON).replace(/\s+/g, ' ')
+  // What the wait depends on (depende_de): see src/core/board-wait.ts. Without one, a wait is only free text that changes every round.
+  const rawKind = typeof args['depende_de'] === 'string' ? args['depende_de'].trim().toLowerCase() : ''
+  const picked = WAIT_KIND_OF[rawKind]
+  if (picked === 'person') return { reply: L(`Quem você espera é ${served?.ownerName ?? 'a pessoa'}: isso não é uma espera. Faça a pergunta nesta conversa, em uma frase, com as opções de resposta (ferramenta ask_user). Ela aparece em "Precisa de você" e a tarefa continua sua.`, `The one you wait on is ${served?.ownerName ?? 'the person'}: that is not a wait. Ask the question in this conversation, in one sentence, with the answer options (the ask_user tool). It shows up in "Precisa de você" (needs you) and the task stays yours.`), error: true }
+  const kind: WaitKind | undefined = picked
+  const waits = !!waitingOn || given(args['volta_em']) || startGiven
+  if ((!to || startGiven) && waits && !kind) return { reply: L('Diga do que essa espera depende, em depende_de: tarefa (outra tarefa do Quadro, com tarefa_antes), evento (algo marcado de fora: data, entrega, prazo), colega (um agente do time), fora (alguém fora do time) ou decisao (a decisão de alguém; diga quem em quem). Se quem você espera é a pessoa, pergunte a ela com ask_user.', 'Say what this wait depends on, in depende_de: tarefa (another board task, with tarefa_antes), evento (something scheduled from outside: date, delivery, deadline), colega (a team agent), fora (someone outside the team) or decisao (someone’s decision; say who in quem). If the one you wait on is the person, ask them with ask_user.'), error: true }
+  if (startGiven && kind !== 'task' && kind !== 'event' && kind !== 'decision') return { reply: L('A ordem das suas tarefas é do app. Para esperar outra tarefa use depende_de: tarefa; comeca_em é só para data de fora (um evento ou uma data que alguém decidiu).', 'The order of your tasks is the app’s. To wait on another task use depende_de: tarefa; comeca_em is only for a date from outside (an event or a date someone decided).'), error: true }
+  if (kind && kind !== 'task' && !waitingOn && !startGiven) return { reply: L('Diga em esperando o que falta acontecer.', 'Say in esperando what is still to happen.'), error: true }
+  const quem = cleanTaskText(args['quem'], MAX_ABOUT).replace(/\s+/g, ' ')
+  if ((kind === 'event' || kind === 'teammate' || kind === 'outside' || kind === 'decision') && !quem) return { reply: L('Diga em quem o que a espera depende, em poucas palavras (ex.: "Apple", "o contador", "deploy das 15:00").', 'Say in quem what the wait depends on, in a few words (e.g. "Apple", "the accountant", "deploy at 3pm").'), error: true }
+  // The colleague by name when it can be found on the team; the words as given otherwise.
+  const named = kind === 'teammate' ? team.find((a) => a.id !== agent.id && !a.archived && (a.handle.toLowerCase() === quem.replace(/^@/, '').toLowerCase() || plain(a.name) === plain(quem) || namesAgent(quem, a.name))) : undefined
+  if (kind === 'task' && to) return { reply: L('Escolha um: passar_para (o trabalho é de outro agente) ou depende_de: tarefa (esperar outra tarefa).', 'Pick one: passar_para (the work belongs to another agent) or depende_de: tarefa (wait on another task).'), error: true }
+  let blocker: Task | undefined
+  if (kind === 'task') {
+    blocker = findTask(tasks, args['tarefa_antes'])
+    if (!blocker) return { reply: given(args['tarefa_antes']) ? L(`Não achei a tarefa de tarefa_antes: ${notFound(tasks, args['tarefa_antes'])}.`, `I did not find the task in tarefa_antes: ${notFound(tasks, args['tarefa_antes'])}.`) : L('Com depende_de: tarefa, diga qual tarefa vem antes em tarefa_antes (a referência de ver_quadro).', 'With depende_de: tarefa, say which task comes first in tarefa_antes (the reference from ver_quadro).'), error: true }
+    const bad = blockerError(db, t, blocker)
+    if (bad) return { reply: bad, error: true }
+  }
+  const about = kind === 'task' ? blocker!.title.slice(0, MAX_ABOUT) : kind === 'teammate' ? (named?.name ?? quem) : quem
+  // The rounds the clock already counted on this very wait carry on; another wait starts from zero.
+  const prev = t.progress
+  const sameWait = (k: WaitKind | undefined, a: string): boolean => !!k && prev?.kind === k && normAbout(prev.about) === normAbout(a)
+  const progressFor = (w: string, until: number | undefined, k: WaitKind | undefined = kind, a: string = about): WorkProgress => ({ text, ...(w ? { waitingOn: w } : {}), ...(until !== undefined ? { until } : {}), at: now, ...(k ? { kind: k, ...(a ? { about: a } : {}), rounds: sameWait(k, a) ? (prev?.rounds ?? 0) : 0 } : {}) })
+  // Waiting on another task takes no clock: the app calls the agent when that one is accepted (volta_em would be a second clock).
+  if (kind === 'task' && given(args['volta_em'])) return { reply: L('Esperando outra tarefa não leva relógio: o app chama você quando ela for aceita. Tire o volta_em.', 'Waiting on another task takes no clock: the app calls you when it is accepted. Drop volta_em.'), error: true }
+  if (startGiven && kind === 'task') {
+    // Not started and it waits on another task: back to "A fazer" with no clock; the dispatcher starts it once that one is accepted.
+    if (t.delivery || t.reviewRound) return { reply: L(`"${t.title}" já foi entregue uma vez: ela não volta para A fazer. Se só falta esperar, use depende_de: tarefa sem comeca_em.`, `"${t.title}" was already handed in once: it does not go back to To do. If only the wait is left, use depende_de: tarefa without comeca_em.`), error: true }
+    db.saveTask({ ...t, state: undefined, startedAt: undefined, startedBy: undefined, workMessageId: undefined, askedAt: undefined, blockedBy: blocker!.id, progress: progressFor('', undefined) })
+    emit({ type: 'tasks', for: ownerId })
+    return { task: t, reply: L(`"${t.title}" voltou para A fazer e espera “${blocker!.title}” ser aceita, sem relógio. Ela sai de Fazendo e o app a começa sozinho depois disso.`, `"${t.title}" went back to To do and waits for “${blocker!.title}” to be accepted, with no clock. It leaves Fazendo (doing) and the app starts it by itself after that.`) }
+  }
+  if (startGiven) {
     // Not started after all: back to "A fazer", on the clock until it may start, as if no one had taken it. A task that
     // was already handed in once keeps its history in "doing": what is left there is a wait (volta_em).
     if (t.delivery || t.reviewRound) return { reply: L(`"${t.title}" já foi entregue uma vez: ela não volta para A fazer. Se só falta esperar, use volta_em.`, `"${t.title}" was already handed in once: it does not go back to To do. If only the wait is left, use volta_em.`), error: true }
@@ -116,11 +158,18 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
     if (start.error) return { reply: start.error, error: true }
     // Its reviewer stays, unless it is the one who will do it now: no one reviews their own work.
     const holder = to?.id ?? t.agentId
-    db.saveTask({ ...t, ...(to ? { agentId: to.id } : {}), state: undefined, startedAt: undefined, startedBy: undefined, workMessageId: undefined, askedAt: undefined, ...(t.reviewerAgentId === holder ? { reviewerAgentId: undefined } : {}), progress: { text, until: start.until!, at: now } })
+    db.saveTask({ ...t, ...(to ? { agentId: to.id } : {}), state: undefined, startedAt: undefined, startedBy: undefined, workMessageId: undefined, askedAt: undefined, ...(t.reviewerAgentId === holder ? { reviewerAgentId: undefined } : {}), progress: progressFor('', start.until!) })
     emit({ type: 'tasks', for: ownerId })
     return { task: t, reply: L(`"${t.title}" voltou para A fazer${to ? `, com ${to.name}` : ''}, no relógio até ${clockWords(start.until!)}. Ela sai de Fazendo, ninguém a começa antes, e depois dessa hora ela pode ser começada.`, `"${t.title}" went back to To do${to ? `, with ${to.name}` : ''}, on the clock until ${clockWords(start.until!)}. It leaves Fazendo (doing), no one starts it before, and after that time it can be started.`) }
   }
-  const waitingOn = cleanTaskText(args['esperando'], MAX_WAITING_ON).replace(/\s+/g, ' ')
+  if (kind === 'task') {
+    // Waiting on another task: no clock. It stays in Fazendo, off the agent's active work (it has a "waiting on"), and the
+    // holder is woken when the other is accepted (src/core/delivery.ts releaseDependents).
+    const w = waitingOn || L(`a tarefa “${blocker!.title}”`, `the task “${blocker!.title}”`).slice(0, MAX_WAITING_ON)
+    db.saveTask({ ...t, blockedBy: blocker!.id, progress: progressFor(w, undefined) })
+    emit({ type: 'tasks', for: ownerId })
+    return { task: t, reply: L(`Anotado: "${t.title}" espera “${blocker!.title}” ser aceita, sem relógio. Quando ela for aceita, o app chama você para continuar. Não precisa conferir antes.`, `Noted: "${t.title}" waits for “${blocker!.title}” to be accepted, with no clock. When it is accepted, the app calls you to go on. No need to check before.`) }
+  }
   const clock = parseClock(args['volta_em'], now)
   if (clock.error) return { reply: clock.error, error: true }
   // Left out, volta_em keeps the clock the task has; given empty, it takes the clock off.
@@ -131,20 +180,22 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
     if (!fed.has(to.id) && until === undefined) return { reply: L(`${to.name} não recebe tarefas do app: diga também volta_em, a hora em que ${to.name} deve olhar a tarefa. Agora são ${clockWords(now)}.`, `${to.name} is not fed tasks by the app: also give volta_em, the time ${to.name} should look at the task. It is now ${clockWords(now)}.`), error: true }
     // The work is another agent's: the task passes to them as it is. Its thread stays where it was, so the next word
     // the board sends on it (a clock, a nudge) goes to their DM with what this agent last said there.
-    db.saveTask({ ...t, agentId: to.id, startedBy: to.id, askedAt: undefined, ...(t.reviewerAgentId === to.id ? { reviewerAgentId: undefined } : {}), progress: { text, ...(waitingOn ? { waitingOn } : {}), ...(until !== undefined ? { until } : {}), at: now } })
+    db.saveTask({ ...t, agentId: to.id, startedBy: to.id, askedAt: undefined, ...(t.reviewerAgentId === to.id ? { reviewerAgentId: undefined } : {}), progress: waitingOn || until !== undefined ? { ...progressFor(waitingOn, until, 'teammate', to.name), rounds: 0 } : { text, at: now } })
     emit({ type: 'tasks', for: ownerId })
     return { task: t, reply: L(`"${t.title}" passou para ${to.name}: agora só ${to.name} a entrega, e o app fala com ${to.name} sobre ela${until !== undefined ? ` às ${clockWords(until)}` : ''}. Ela saiu das suas tarefas: não acompanhe por aqui.`, `"${t.title}" passed to ${to.name}: only ${to.name} hands it in now, and the app talks to ${to.name} about it${until !== undefined ? ` at ${clockWords(until)}` : ''}. It left your tasks: do not follow it from here.`) }
   }
-  if (served && waitingOn) {
-    // A served agent's wait never stays open-ended: the dispatcher only wakes a task that has a time, and a wait on the
-    // person is a question to ask them, not work parked in "doing".
-    const ownerName = served.ownerName
-    if (namesPerson(waitingOn, ownerName)) return { reply: L(`Quem você espera é ${ownerName}: isso não fica em Fazendo. Faça a pergunta a ${ownerName} nesta conversa, em uma frase, com as opções de resposta (ferramenta ask_user). Ela aparece em "Precisa de você" e a tarefa continua sua.`, `The one you wait on is ${ownerName}: that does not stay in Fazendo (doing). Ask ${ownerName} the question in this conversation, in one sentence, with the answer options (the ask_user tool). It shows up in "Precisa de você" (needs you) and the task stays yours.`), error: true }
-    if (until === undefined) return { reply: L('Diga também quando conferir de novo: volta_em, com data, hora e fuso (ex.: 2026-12-04T18:00:00Z). O app chama você nessa hora. Se não souber, use daqui a 2 horas.', 'Also say when to check again: volta_em, with date, time and zone (e.g. 2026-12-04T18:00:00Z). The app calls you at that time. If you do not know, use 2 hours from now.') + L(` Agora são ${clockWords(now)}.`, ` It is now ${clockWords(now)}.`), error: true }
-  }
+  if (waitingOn && served && namesPerson(waitingOn, served.ownerName)) return { reply: L(`Quem você espera é ${served.ownerName}: isso não fica em Fazendo. Faça a pergunta a ${served.ownerName} nesta conversa, em uma frase, com as opções de resposta (ferramenta ask_user). Ela aparece em "Precisa de você" e a tarefa continua sua.`, `The one you wait on is ${served.ownerName}: that does not stay in Fazendo (doing). Ask ${served.ownerName} the question in this conversation, in one sentence, with the answer options (the ask_user tool). It shows up in "Precisa de você" (needs you) and the task stays yours.`), error: true }
+  // A served agent's wait never stays open-ended: the dispatcher only wakes a task that has a time. So does any wait on an
+  // event, a colleague or someone outside: nothing else would bring it back.
+  if (waitingOn && until === undefined && (!!served || kind === 'event' || kind === 'teammate' || kind === 'outside')) return { reply: L('Diga também quando conferir de novo: volta_em, com data, hora e fuso (ex.: 2026-12-04T18:00:00Z). O app chama você nessa hora. Se não souber, use daqui a 2 horas.', 'Also say when to check again: volta_em, with date, time and zone (e.g. 2026-12-04T18:00:00Z). The app calls you at that time. If you do not know, use 2 hours from now.') + L(` Agora são ${clockWords(now)}.`, ` It is now ${clockWords(now)}.`), error: true }
   const dropped = args['volta_em'] !== undefined && clock.until === undefined && onClock(t, now)
-  db.saveTask({ ...t, progress: { text, ...(waitingOn ? { waitingOn } : {}), ...(until !== undefined ? { until } : {}), at: now } })
+  // A plain note keeps the wait it is in: one still blocked by another task, or one on the clock with a kind (so a note
+  // never resets the rounds the clock counted). A wait of another kind lets go of the old blocker.
+  const blockedStill = !!t.blockedBy && db.task(t.blockedBy) !== undefined && db.task(t.blockedBy)!.state !== 'done'
+  const keepsWait = !kind && !waits && !!prev && (blockedStill || (until !== undefined && !!prev.kind))
+  db.saveTask({ ...t, ...(kind && t.blockedBy ? { blockedBy: undefined } : {}), progress: keepsWait ? { text, at: now, ...(until !== undefined ? { until } : {}), ...(prev!.waitingOn ? { waitingOn: prev!.waitingOn } : {}), ...(prev!.kind ? { kind: prev!.kind } : {}), ...(prev!.about ? { about: prev!.about } : {}), ...(prev!.rounds !== undefined ? { rounds: prev!.rounds } : {}) } : progressFor(waitingOn, until) })
   emit({ type: 'tasks', for: ownerId })
+  if (kind === 'outside' && waitingOn && !sameWait(kind, about)) outsideNotice(db, notice, t, agent.name, about, waitingOn)
   if (dropped) return { task: t, reply: L(`Anotado, e "${t.title}" saiu do relógio: o app não vai mais chamar você nela.`, `Noted, and "${t.title}" came off the clock: the app will no longer call you on it.`) }
   // Waiting on a teammate: if the work itself is theirs, this card is only a watcher's copy of it.
   const mate = waitingOn ? others.find((a) => namesAgent(waitingOn, a.name)) : undefined

@@ -110,7 +110,8 @@ import { cleanSchedule, cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, taskBody, t
 import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
 import { returnWork } from './board-work'
 import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
-import { afterAccept, askDelivery, decideDelivery, deliverTask, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
+import { afterAccept, askDelivery, decideDelivery, deliverTask, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
+import { extendWait } from './board-wait'
 import { applyGoalProposal, checkGoalUndo, undoGoalProposal } from './goal-proposals'
 import { applyBoardProposal, checkBoardUndo, undoBoardProposal } from './board-sight'
 import { OutsideHooks } from './hooks-outside'
@@ -2321,7 +2322,7 @@ function applyOne(ctx: Ctx, messageId: string, index: number, batch = false, aut
     Object.assign(extra, made.patch, { undo: { until } })
   } else if (p.kind === 'board') {
     // Only its person, by clicking; the items they unchecked stay as they are.
-    const made = applyBoardProposal(db, emit, p, ctx.person.id, skip)
+    const made = applyBoardProposal(deliveryDeps, p, ctx.person.id, skip)
     id = made.id
     Object.assign(extra, made.patch, { undo: { until } })
   } else if (p.kind === 'channel') {
@@ -2686,6 +2687,7 @@ const deliveryDeps: DeliveryDeps = {
   emit,
   routines,
   dataDir,
+  notice: (n) => attention.notice(n),
   send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}) }), 'delivery')
 }
 const taskGone = (): UserError => new UserError(L('Essa tarefa não existe mais.', 'That task no longer exists.'))
@@ -3478,7 +3480,9 @@ const api: Handlers = {
     const acceptedByHand = finishing && !!links.epicId
     const saved: Task = { id: prev?.id ?? randomUUID(), owner: ctx.person.id, title, position, createdAt: prev?.createdAt ?? now, ...(notes ? { notes } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(dueAt ? { dueAt } : {}), ...state, ...(prev?.suggestedBy ? { suggestedBy: prev.suggestedBy } : {}), ...(prev?.fromRoutine ? { fromRoutine: prev.fromRoutine } : {}), ...(prev?.createdBy ? { createdBy: prev.createdBy } : {}), ...(routineId ? { routineId } : {}), ...links, ...carriedWork(prev, state.state), ...(acceptedByHand ? { acceptedAt: now, acceptedBy: ctx.person.id } : {}) }
     db.saveTask(saved)
+    // An epic's task goes through the delivery's after-accept; any other task done by hand only frees what waited on it.
     if (acceptedByHand) afterAccept(deliveryDeps, saved, ctx.person.id)
+    else if (finishing) releaseDependents(deliveryDeps, saved)
     if (finishing) {
       if (prev?.routineId) routines.remove(prev.routineId) // after the save above, which no longer points at it
       db.pruneDoneTasks(ctx.person.id, now - DONE_KEEP_MS)
@@ -3586,6 +3590,8 @@ const api: Handlers = {
   // Work an agent started by itself goes back to "A fazer", as if nobody had started it (never an epic's task: it keeps its delivery).
   returnTask: ({ taskId }, ctx) => returnWork(db, emit, taskId, ctx.person.id),
   askDelivery: ({ taskId }, ctx) => askDelivery(deliveryDeps, taskId, ctx.person.id),
+  // A wait that got stuck (src/core/board-wait.ts): the person keeps waiting one more day.
+  extendWait: ({ taskId }, ctx) => extendWait(deliveryDeps, taskId, ctx.person.id),
   wakeTask: ({ taskId, close }, ctx) => wakeTask(deliveryDeps, taskId, ctx.person.id, close === true),
   dispatchState: (_p, ctx) => dispatchState(db, settings(), ctx.person.id),
   retryDispatch: ({ agentId }, ctx) => {

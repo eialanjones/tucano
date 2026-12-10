@@ -3,8 +3,8 @@
 // it along. Used on the Fazendo card, on the agent's live card and in the task's side panel.
 import { useState, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
-import { askPending, onClock, quietFor } from '../../../../shared/board-work'
-import type { Task } from '../../../../shared/types'
+import { askPending, onClock, quietFor, stuckWait } from '../../../../shared/board-work'
+import type { Task, WorkProgress } from '../../../../shared/types'
 import { call } from '../../rpc'
 import { navigate, openThread, toast, useStore, type Agent } from '../../store'
 import { Face } from '../BoardTasks'
@@ -13,6 +13,27 @@ import { act } from './epics'
 
 // The agent's last word, one line, without the markdown marks.
 const oneLine = (text: string): string => text.split('\n').map((l) => l.replace(/[*_`#>]+/g, '').trim()).find(Boolean) ?? ''
+
+// What the wait depends on, in one short line (the agent's kind/about/waitingOn). `ext`: it depends on someone outside.
+// Old data without a kind keeps the plain "Esperando: …".
+export function waitWords(p: WorkProgress | undefined): { text: string; ext: boolean } | undefined {
+  if (!p?.waitingOn) return p?.kind === 'decision' && p.about ? { text: L(`Data decidida por ${p.about}`, `Date decided by ${p.about}`), ext: false } : undefined
+  const on = p.waitingOn
+  switch (p.kind) {
+    case 'event': return { text: L(`Espera ${on}`, `Waits for ${on}`), ext: false }
+    case 'teammate': return { text: p.about ? L(`Espera ${p.about}: ${on}`, `Waits for ${p.about}: ${on}`) : L(`Espera ${on}`, `Waits for ${on}`), ext: false }
+    case 'outside': return { text: p.about ? L(`Depende de fora: ${p.about} · ${on}`, `Depends on someone outside: ${p.about} · ${on}`) : L(`Depende de fora: ${on}`, `Depends on someone outside: ${on}`), ext: true }
+    case 'decision': return { text: p.about ? L(`Data decidida por ${p.about}`, `Date decided by ${p.about}`) : L(`Esperando: ${on}`, `Waiting: ${on}`), ext: false }
+    case 'task': return { text: p.about ? L(`Espera “${p.about}” ser aceita`, `Waits for “${p.about}” to be accepted`) : L(`Esperando: ${on}`, `Waiting: ${on}`), ext: false }
+    default: return { text: L(`Esperando: ${on}`, `Waiting: ${on}`), ext: false }
+  }
+}
+
+// The reason chip. `after`: it sits under the clock line.
+export function WaitChip({ p, after = false }: { p: WorkProgress | undefined; after?: boolean }): ReactNode {
+  const w = waitWords(p)
+  return w ? <span className={`wk-chip${w.ext ? ' ext' : ''}${after ? ' after' : ''}`} title={w.text}>{w.text}</span> : null
+}
 
 // ---------- the clock ----------
 // A task on the clock (src/shared/board-work.ts onClock) waits only for a time: the ring fills as that time nears.
@@ -47,6 +68,7 @@ export function ClockLine({ t, now, todo = false }: { t: Task; now: number; todo
   const r = 11
   const len = 2 * Math.PI * r
   return (
+    <>
     <div className="wk-clock">
       <svg className="wk-ring" viewBox="0 0 28 28" aria-hidden="true">
         <circle cx="14" cy="14" r={r} fill="none" strokeWidth="3" className="track" />
@@ -56,6 +78,49 @@ export function ClockLine({ t, now, todo = false }: { t: Task; now: number; todo
         <b>{todo ? L(`Pode começar ${clockWhen(until, now)}`, `Can start ${clockWhen(until, now)}`) : L(`Volta sozinha ${clockWhen(until, now)}`, `Comes back on its own ${clockWhen(until, now)}`)}</b>
         <small>{clockLeft(until - now)}</small>
       </span>
+    </div>
+    {todo && (t.progress?.kind === 'decision' || t.progress?.kind === 'event') && <WaitChip p={t.progress} after />}
+    </>
+  )
+}
+
+// The agent stopped checking: the same wait came back WAIT_MAX_ROUNDS times. One clear state and three ways out.
+// Sending it back is two steps, as in WorkActions: a question first, so one stray click does not send the task back.
+function StuckWait({ t }: { t: Task }): ReactNode {
+  const [pending, setPending] = useState<'extend' | 'return' | undefined>(undefined)
+  const [sure, setSure] = useState(false)
+  const openWork = useOpenWork(t)
+  const rounds = t.progress?.rounds
+  const on = t.progress?.waitingOn
+  const busy = pending !== undefined
+  const run = async (which: 'extend' | 'return', job: () => Promise<unknown>, done: string, failed: string): Promise<void> => {
+    setPending(which)
+    const r = await act(job, failed)
+    setPending(undefined)
+    setSure(false)
+    if (r) toast(done)
+  }
+  return (
+    <div className="wk wk-stuck">
+      <div className="wk-clock">
+        <span className="wk-ring-stop" aria-hidden="true" />
+        <span>
+          <b>{L('Parou de conferir', 'Stopped checking')}</b>
+          {(rounds || on) && <small>{[rounds ? L(`${rounds}ª volta esperando`, `Round ${rounds} waiting`) : '', on ?? ''].filter(Boolean).join(': ')}</small>}
+        </span>
+      </div>
+      <span className="wk-chip warn after">{L('Precisa de alguém destravar', 'Needs someone to unblock it')}</span>
+      <div className="wk-acts tight" onClick={(e) => e.stopPropagation()}>
+        <button className="bd-btn ink sm" disabled={busy} onClick={openWork}>{L('Ver o que falta', 'See what is missing')}</button>
+        <button className="bd-btn soft sm" disabled={busy} onClick={() => void run('extend', () => call('extendWait', { taskId: t.id }), L('Combinado. Espera mais 1 dia.', 'Done. It waits 1 more day.'), L('Não consegui dar mais 1 dia. Tente de novo.', "I couldn't give it 1 more day. Try again."))}>{pending === 'extend' ? L('Um instante…', 'One moment…') : L('Esperar mais 1 dia', 'Wait 1 more day')}</button>
+        {!t.epicId && (sure ? (
+          <span className="wk-sure">
+            <span>{L('Devolver para “A fazer”?', 'Send it back to “To do”?')}</span>
+            <button className="bd-btn quiet sm" disabled={busy} onClick={() => setSure(false)}>{L('Cancelar', 'Cancel')}</button>
+            <button className="bd-btn ink sm" disabled={busy} onClick={() => void run('return', () => call('returnTask', { taskId: t.id }), L('Voltou para “A fazer”.', 'Back in “To do”.'), L('Não consegui devolver a tarefa. Tente de novo.', "I couldn't send the task back. Try again."))}>{pending === 'return' ? L('Um instante…', 'One moment…') : L('Sim, devolver', 'Yes, send it back')}</button>
+          </span>
+        ) : <button className="bd-btn quiet sm" disabled={busy} onClick={() => setSure(true)}>{L('Devolver para A fazer', 'Send back to To do')}</button>)}
+      </div>
     </div>
   )
 }
@@ -69,12 +134,14 @@ export function WorkStatus({ t, agents, now, withAgent = true, onCard = false, s
   const days = quiet ? Math.max(1, Math.floor(quiet / 86_400_000)) : 0
   const quietNote = showQuiet && quiet !== undefined ? <div className="wk-quiet">{days === 1 ? L('Sem notícia há 1 dia', 'No news for 1 day') : L(`Sem notícia há ${days} dias`, `No news for ${days} days`)}</div> : null
   const clocked = onClock(t, now)
-  if (onCard && clocked) return <div className="wk"><ClockLine t={t} now={now} /></div>
+  if (stuckWait(t)) return <StuckWait t={t} />
+  if (onCard && clocked) return <div className="wk"><ClockLine t={t} now={now} /><WaitChip p={t.progress} after /></div>
   if (clocked)
     return (
       <div className="wk">
         {withAgent && <div className="wk-top"><Face agent={a} size={18} /><b>{a?.name ?? L('O agente', 'The agent')}</b><span className="wk-tag">{L('no relógio', 'on the clock')}</span></div>}
         <ClockLine t={t} now={now} />
+        <WaitChip p={t.progress} after />
         {t.progress?.text && <div className="wk-check"><span>{L(`O que ${a?.name ?? 'o agente'} vai conferir`, `What ${a?.name ?? 'the agent'} will check`)}</span>{t.progress.text}</div>}
       </div>
     )
@@ -85,7 +152,7 @@ export function WorkStatus({ t, agents, now, withAgent = true, onCard = false, s
       <div className="wk">
         {started && <div className="wk-top wk-muted">{started}</div>}
         {word && <div className="wk-word" title={t.progress?.text}>{word}</div>}
-        {t.progress?.waitingOn ? <span className="wk-chip">{L(`Esperando: ${t.progress.waitingOn}`, `Waiting: ${t.progress.waitingOn}`)}</span> : quietNote}
+        {waitWords(t.progress) ? <WaitChip p={t.progress} /> : quietNote}
       </div>
     )
   }
@@ -97,7 +164,7 @@ export function WorkStatus({ t, agents, now, withAgent = true, onCard = false, s
         {t.startedBy && <span className="wk-tag">{L('começou sozinho', 'started on its own')}</span>}
       </div>
       {word && <div className="wk-word" title={t.progress?.text}>{word}</div>}
-      {t.progress?.waitingOn && <span className="wk-chip">{L(`Esperando: ${t.progress.waitingOn}`, `Waiting: ${t.progress.waitingOn}`)}</span>}
+      <WaitChip p={t.progress} />
       {quietNote}
     </div>
   )

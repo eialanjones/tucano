@@ -59,3 +59,8 @@ export function quietFor(t: Pick<Task, 'state' | 'workMessageId' | 'progress' | 
   const ms = now - lastNews(t)
   return ms > QUIET_WORK_MS ? ms : undefined
 }
+
+// Clock wakes in a row on the same wait (kind and about) before the app stops waking the agent and tells the person.
+export const WAIT_MAX_ROUNDS = 3
+// A task whose agent stopped checking: it waited WAIT_MAX_ROUNDS times on the same thing (src/core/board-wait.ts).
+export const stuckWait = (t: Pick<Task, 'state' | 'progress'>): boolean => t.state === 'doing' && t.progress?.stuckAt !== undefined
