@@ -363,13 +363,13 @@ function Sources({ sources, by }: { sources: ApprovalSource[]; by?: string | und
 
 // Verbs whose step has no way back from Tucano, and how each reads once done.
 const NO_WAY_BACK = ['pagar', 'comprar', 'enviar', 'apagar', 'transferir', 'publicar']
-const PAST: Record<string, [string, string]> = {
-  pagar: ['Pago', 'Paid'],
-  comprar: ['Comprado', 'Bought'],
-  enviar: ['Enviado', 'Sent'],
-  apagar: ['Apagado', 'Deleted'],
-  transferir: ['Transferido', 'Transferred'],
-  publicar: ['Publicado', 'Published']
+const PAST: Record<string, string> = {
+  pagar: 'ui.leve.decide.past.pagar',
+  comprar: 'ui.leve.decide.past.comprar',
+  enviar: 'ui.leve.decide.past.enviar',
+  apagar: 'ui.leve.decide.past.apagar',
+  transferir: 'ui.leve.decide.past.transferir',
+  publicar: 'ui.leve.decide.past.publicar'
 }
 
 // After the ok on a step with no way back (prototype "Comprado"): it's done, it can't be undone here, and
@@ -383,7 +383,7 @@ function Done({ approval: decided, name }: { approval: Approval; name: string })
   const args = leveArgs(approval)
   const money = moneyOf(args)
   const lines = argLines(args).filter((l) => !MONEY.test(l.key))
-  const past = verb && PAST[verb] ? L(PAST[verb][0], PAST[verb][1]) : L('ui.leve.decide.done')
+  const past = verb && PAST[verb] ? L(PAST[verb]) : L('ui.leve.decide.done')
   const [asked, setAsked] = useState(false)
   const giveBack = (): void => {
     setAsked(true)

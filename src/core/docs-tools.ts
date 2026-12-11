@@ -17,7 +17,7 @@ export const DOCS_LER = 'docs_ler'
 export const DOCS_GUARDAR = 'docs_guardar'
 export const DOCS_MOVER = 'docs_mover'
 
-const str = (d: string, en: string, key: string, extra = {}) => ({ [key]: { type: 'string', description: L(d, en), ...extra } })
+const str = (description: string, key: string, extra = {}) => ({ [key]: { type: 'string', description: L(description), ...extra } })
 
 export const DOCS_TOOLS: ToolDef[] = [
   {
@@ -26,7 +26,7 @@ export const DOCS_TOOLS: ToolDef[] = [
       return L('core.docsTools.showsTheDocumentsFolders')
     },
     get inputSchema() {
-      return { type: 'object' as const, properties: str('A pasta (caminho como "Financeiro/Relatórios" ou id). Sem ela, lista as pastas.', 'The folder (a path like "Financeiro/Relatórios" or an id). Without it, lists the folders.', 'pasta') }
+      return { type: 'object' as const, properties: str('core.docsTools.arg.folderAPathLikeFinanceiro', 'pasta') }
     }
   },
   {
@@ -35,7 +35,7 @@ export const DOCS_TOOLS: ToolDef[] = [
       return L('core.docsTools.searchesTheDocumentsInYour')
     },
     get inputSchema() {
-      return { type: 'object' as const, properties: { ...str('Palavras que estariam no documento.', 'Words that would be in the document.', 'busca'), ...str('Só nesta pasta (e nas de dentro).', 'Only in this folder (and the ones inside).', 'pasta') }, required: ['busca'] }
+      return { type: 'object' as const, properties: { ...str('core.docsTools.arg.wordsThatWouldBeInTheDocument', 'busca'), ...str('core.docsTools.arg.onlyInThisFolderAndTheOnes', 'pasta') }, required: ['busca'] }
     }
   },
   {
@@ -44,7 +44,7 @@ export const DOCS_TOOLS: ToolDef[] = [
       return L('core.docsTools.opensADocumentAndBringsIts')
     },
     get inputSchema() {
-      return { type: 'object' as const, properties: str('O documento: caminho como "Financeiro/Relatórios/maio.pdf" ou id.', 'The document: a path like "Financeiro/Relatórios/maio.pdf" or an id.', 'documento'), required: ['documento'] }
+      return { type: 'object' as const, properties: str('core.docsTools.arg.documentAPathLikeFinanceiro', 'documento'), required: ['documento'] }
     }
   },
   {
@@ -56,14 +56,14 @@ export const DOCS_TOOLS: ToolDef[] = [
       return {
         type: 'object' as const,
         properties: {
-          ...str('A pasta onde guardar (caminho ou id). Obrigatória, exceto com substitui.', 'The folder to save in (a path or an id). Required, except with substitui.', 'pasta'),
-          ...str('Nome do arquivo com extensão. Obrigatório com texto; nos outros, usa o nome do arquivo.', 'File name with extension. Required with texto; otherwise the file\'s own name is used.', 'nome'),
-          ...str('Caminho de um arquivo no seu computador.', 'A path to a file in your computer.', 'arquivo'),
-          ...str('Id de um arquivo já mostrado nesta conversa.', 'The id of a file already shown in this conversation.', 'mostrado'),
-          ...str('O conteúdo, para guardar como arquivo de texto, markdown, csv ou html.', 'The content, to save as a text, markdown, csv or html file.', 'texto'),
-          ...str('Uma linha dizendo o que é este arquivo.', 'One line saying what this file is.', 'resumo'),
-          ...str('O que mudou, quando for uma nova versão.', 'What changed, when it is a new version.', 'nota'),
-          ...str('Id ou caminho do documento que esta é uma nova versão.', 'The id or path of the document this is a new version of.', 'substitui'),
+          ...str('core.docsTools.arg.folderToSaveInAPathOrAnId', 'pasta'),
+          ...str('core.docsTools.arg.fileNameWithExtensionRequired', 'nome'),
+          ...str('core.docsTools.arg.pathToAFileInYourComputer', 'arquivo'),
+          ...str('core.docsTools.arg.idOfAFileAlreadyShownInThis', 'mostrado'),
+          ...str('core.docsTools.arg.contentToSaveAsATextMarkdown', 'texto'),
+          ...str('core.docsTools.arg.oneLineSayingWhatThisFile', 'resumo'),
+          ...str('core.docsTools.arg.whatChangedWhenItIsANewVersion', 'nota'),
+          ...str('core.docsTools.arg.idOrPathOfTheDocumentThis', 'substitui'),
           rascunho: { type: 'boolean', description: L('core.docsTools.setTrueWhenThisIsNotFinal') }
         },
         required: ['resumo']
@@ -76,7 +76,7 @@ export const DOCS_TOOLS: ToolDef[] = [
       return L('core.docsTools.movesADocumentToAnotherFolder')
     },
     get inputSchema() {
-      return { type: 'object' as const, properties: { ...str('O documento (caminho ou id).', 'The document (a path or an id).', 'documento'), ...str('A pasta de destino (caminho ou id).', 'The destination folder (a path or an id).', 'pasta'), ...str('Novo nome, com extensão (opcional).', 'New name, with extension (optional).', 'nome') }, required: ['documento', 'pasta'] }
+      return { type: 'object' as const, properties: { ...str('core.docsTools.arg.documentAPathOrAnId', 'documento'), ...str('core.docsTools.arg.destinationFolderAPathOr', 'pasta'), ...str('core.docsTools.arg.newNameWithExtensionOptional', 'nome') }, required: ['documento', 'pasta'] }
     }
   }
 ]
@@ -108,8 +108,17 @@ const arg = (a: Record<string, unknown>, k: string): string => (typeof a[k] === 
 const one = (s: string): string => s.replace(/\s+/g, ' ').trim()
 const where = (path: string): string => path.split('/').slice(0, -1).join(' › ')
 const day = (t: number): string => new Date(t).toISOString().slice(0, 10)
-const KINDS: Record<string, [string, string]> = { image: ['imagem', 'picture'], markdown: ['texto', 'text'], html: ['página web', 'web page'], pdf: ['PDF', 'PDF'], csv: ['planilha CSV', 'CSV sheet'], text: ['texto', 'text'], docx: ['Word', 'Word'], xlsx: ['planilha', 'spreadsheet'] }
-const kindWord = (k: string): string => L(KINDS[k]?.[0] ?? k, KINDS[k]?.[1] ?? k)
+const KINDS: Record<string, string> = {
+  image: 'core.docsTools.kind.image',
+  markdown: 'core.docsTools.kind.markdown',
+  html: 'core.docsTools.kind.html',
+  pdf: 'core.docsTools.kind.pdf',
+  csv: 'core.docsTools.kind.csv',
+  text: 'core.docsTools.kind.text',
+  docx: 'core.docsTools.kind.docx',
+  xlsx: 'core.docsTools.kind.xlsx'
+}
+const kindWord = (k: string): string => (KINDS[k] ? L(KINDS[k]) : k)
 const notFolder = (): string => L('core.docsTools.iDidntFindThatFolderAmong')
 const wrongType = (): string => L('core.docsTools.thatKindOfFileDoesntFitIn')
 

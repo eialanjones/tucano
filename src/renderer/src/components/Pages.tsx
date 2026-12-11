@@ -3,7 +3,7 @@ import { squarePicture } from '../picture-file'
 import { useWorkspacePicture } from './PersonPicture'
 import { SidebarParts, WorkspaceMark } from './Workspaces'
 import { isHolidaySeason } from '../../../shared/holiday'
-import { L, locale, type Lang } from '../../../shared/lang'
+import { L, LANGS, langName, locale } from '../../../shared/lang'
 import { nodeOf } from '../../../shared/node-link'
 import { hasMonthlyLimit, safeLimit } from '../../../shared/limits'
 import { instructionLengthNote } from '../../../shared/instructions'
@@ -3119,9 +3119,9 @@ export function LanguagePicker({ className = '' }: { className?: string }): Reac
   const language = useStore((s) => s.settings.language)
   return (
     <div className={`segmented lang-picker ${className}`} role="radiogroup" aria-label="Idioma · Language">
-      {(['pt', 'en'] as const satisfies readonly Lang[]).map((l) => (
-        <button key={l} type="button" role="radio" aria-checked={language === l} className={language === l ? 'is-active' : ''} onClick={() => language !== l && updateSettings({ language: l })}>
-          {l === 'pt' ? 'Português' : 'English'}
+      {LANGS.map((l) => (
+        <button key={l} type="button" role="radio" lang={l} aria-checked={language === l} className={language === l ? 'is-active' : ''} onClick={() => language !== l && updateSettings({ language: l })}>
+          {langName(l)}
         </button>
       ))}
     </div>

@@ -29,10 +29,10 @@ export const GUIDE: GuidePage[] = Object.entries(files)
 const GUIDE_LANGUAGE_NOTE =
   "The body of a guide page is written in Portuguese (they are the app's own manual). Explain what a page says in the language the person is writing in, and never copy its Portuguese labels into the answer."
 
-// A page's title and summary in the language the model reads: English in an English workspace, the
-// page's own Portuguese in a Portuguese one.
+// A page's title and summary in the language the model reads: English in any workspace but a
+// Portuguese one, which reads the page's own Portuguese.
 export const guideHead = (page: GuidePage): { title: string; summary: string } =>
-  lang() === 'en' ? (GUIDE_EN[page.slug] ?? { title: page.title, summary: page.summary }) : { title: page.title, summary: page.summary }
+  lang() === 'pt' ? { title: page.title, summary: page.summary } : (GUIDE_EN[page.slug] ?? { title: page.title, summary: page.summary })
 
 // The list in the Tuca's prompt: what each page covers.
 export const guideIndex = (pages: GuidePage[] = GUIDE): string =>

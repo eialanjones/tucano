@@ -421,7 +421,7 @@ const THINGS: Record<string, string> = {
   comment: 'o comentário', contact: 'o contato', label: 'a etiqueta', note: 'a nota', record: 'o registro', item: 'o item', list: 'a lista', project: 'o projeto', post: 'a publicação',
   payment: 'o pagamento', invoice: 'a fatura', bill: 'a conta', order: 'o pedido', subscription: 'a assinatura', customer: 'o cliente', user: 'a pessoa', member: 'a pessoa'
 }
-export function plainTool(name: string, lang: 'pt' | 'en'): string | undefined {
+export function plainTool(name: string, lang: string): string | undefined {
   if (lang !== 'pt') return undefined
   const words = name
     .replace(/^mcp__[^_]+__/, '')

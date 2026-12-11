@@ -113,22 +113,22 @@ export class DocsBrain {
     const doc = docs.index.doc(docId)
     if (!doc || doc.trashedAt || doc.catalogedAt !== null) return
     const pending = doc.filing?.state === 'pending'
-    const keep = (pt: string, en: string): void => {
-      if (pending) docs.keepUnfiled(docId, L(pt, en))
+    const keep = (why: string): void => {
+      if (pending) docs.keepUnfiled(docId, L(why))
     }
     if (doc.kind === 'image') {
       docs.markCataloged(docId)
-      keep('Não consegui ler este arquivo para escolher a pasta. Escolha você.', "I couldn't read this file to pick a folder. You choose.")
+      keep('core.docsBrain.unfiled.iCouldntReadThisFileToPick')
       return
     }
     if (!this.deps.ready()) {
-      keep('Não há um modelo conectado para escolher a pasta. Escolha você.', 'There is no model connected to pick a folder. You choose.')
+      keep('core.docsBrain.unfiled.thereIsNoModelConnectedTo')
       return
     }
     const text = (await docs.textFor(docId, 12000)).trim()
     if (!text) {
       docs.markCataloged(docId)
-      keep('Não consegui ler este arquivo para escolher a pasta. Escolha você.', "I couldn't read this file to pick a folder. You choose.")
+      keep('core.docsBrain.unfiled.iCouldntReadThisFileToPick')
       return
     }
     const person = pending ? docs.deps.people().find((p) => p.id === doc.filing!.by) : undefined
@@ -145,7 +145,7 @@ export class DocsBrain {
       reply = await this.deps.llm(catalogSystem(), prompt, 120_000)
     } catch (e) {
       console.warn('[docs] cataloguer model', e)
-      keep('Não consegui escolher a pasta agora. Escolha você.', "I couldn't pick a folder right now. You choose.")
+      keep('core.docsBrain.unfiled.iCouldntPickAFolderRight')
       return
     }
     const r = parseCatalog(reply)
@@ -168,9 +168,9 @@ export class DocsBrain {
           this.remember(doc.filing!.by)
         } catch (e) {
           console.warn('[docs] could not file', e)
-          keep('Não achei uma pasta que sirva. Escolha você.', "I didn't find a folder that fits. You choose.")
+          keep('core.docsBrain.unfiled.iDidntFindAFolderThatFits')
         }
-      } else keep('Não achei uma pasta que sirva. Escolha você.', "I didn't find a folder that fits. You choose.")
+      } else keep('core.docsBrain.unfiled.iDidntFindAFolderThatFits')
     }
     docs.markCataloged(docId)
   }
@@ -273,7 +273,7 @@ export class DocsBrain {
     }
     // The names and the path come from the file: they are cleaned, and the instruction itself has none of them in it.
     const path = [...folderPathWithin(folders, folder.id, visibleFolderIds(person, folders)), doc.name].join('/')
-    const pretty = L(`${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`, date.date)
+    const pretty = L('core.docsBrain.deadlineDate', { day: String(d).padStart(2, '0'), month: String(m).padStart(2, '0'), year: y, iso: date.date })
     const instruction = L('core.docsBrain.remindNameOfADeadlineThat', { name: person.name })
     const routine = this.deps.routines.save(
       {

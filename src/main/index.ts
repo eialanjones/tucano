@@ -884,7 +884,7 @@ ipcMain.on('server:update-install', (e) => {
     buttons: [L('main.index.restartNow'), L('main.index.later')],
     defaultId: 0,
     cancelId: 1,
-    message: L(`Reiniciar pra instalar o Tucano ${state.next ?? ''}?`.replace(' ?', '?'), `Restart to install Tucano ${state.next ?? ''}?`.replace(' ?', '?')),
+    message: L('main.index.restartToInstallTucano', { next: state.next ?? '' }).replace(' ?', '?'),
     detail:
       awakeBlocker !== null
         ? L('main.index.agentOnThisComputerIsStill')

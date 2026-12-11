@@ -3,7 +3,7 @@
 // group's routines, and the replies to one message on the side. Its sheets: the group's settings, who
 // is in it, leaving it (and who looks after it next) and setting it aside.
 import { useEffect, useState, type ReactNode } from 'react'
-import { L } from '../../../../../shared/lang'
+import { L, tagOf } from '../../../../../shared/lang'
 import { isTeam, type Agent, type Conversation } from '../../../../../shared/types'
 import {
   canEditChannel,
@@ -552,7 +552,7 @@ function LeaveGroup({ conv, onClose, pass }: { conv: Conversation; onClose: () =
   const [error, setError] = useState('')
   const name = channelTitle(conv)
   const chosen = to ? firstName(personName(state, to)) : ''
-  const since = (t: number): string => new Date(t).toLocaleDateString(state.settings.language === 'en' ? 'en-US' : 'pt-BR', { day: 'numeric', month: 'long' })
+  const since = (t: number): string => new Date(t).toLocaleDateString(tagOf(state.settings.language), { day: 'numeric', month: 'long' })
   const go = (job: Promise<void>, then: () => void): void => {
     if (busy) return
     setBusy(true)

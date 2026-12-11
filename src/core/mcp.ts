@@ -961,20 +961,18 @@ export class McpDoor {
 // What the person sees as "Claude Code criou 3 agentes e 2 rotinas e mudou 1 canal": what was made apart
 // from what was changed, each thing counted once, in the team's order.
 const KINDS = ['agent', 'channel', 'routine', 'skill', 'connector', 'memory'] as const
-const WORDS: Record<(typeof KINDS)[number], [string, string, string, string]> = {
-  agent: ['agente', 'agentes', 'agent', 'agents'],
-  channel: ['canal', 'canais', 'channel', 'channels'],
-  routine: ['rotina', 'rotinas', 'routine', 'routines'],
-  skill: ['skill', 'skills', 'skill', 'skills'],
-  connector: ['conector', 'conectores', 'connector', 'connectors'],
-  memory: ['memória', 'memórias', 'memory', 'memories']
+const WORDS: Record<(typeof KINDS)[number], string> = {
+  agent: 'core.mcp.count.agent',
+  channel: 'core.mcp.count.channel',
+  routine: 'core.mcp.count.routine',
+  skill: 'core.mcp.count.skill',
+  connector: 'core.mcp.count.connector',
+  memory: 'core.mcp.count.memory'
 }
 export function harnessSummary(name: string, made: Record<string, number>, changed: Record<string, number> = {}): string {
   const list = (counts: Record<string, number>): string | undefined => {
     const parts = KINDS.filter((k) => (counts[k] ?? 0) > 0).map((k) => {
-      const n = counts[k]!
-      const [one, many, oneEn, manyEn] = WORDS[k]
-      return `${n} ${L(n === 1 ? one : many, n === 1 ? oneEn : manyEn)}`
+      return L(WORDS[k], { n: counts[k]! })
     })
     return parts.length ? (parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} ${L('core.mcp.and')} ${parts.at(-1)}`) : undefined
   }

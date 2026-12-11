@@ -13,7 +13,7 @@ import { isLimited, localUrl, resolveLocal, type LocalReach } from './local-path
 import { basename, join, resolve, sep } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { MessagePortMain } from 'electron'
-import { L, lang, langOf, locale, setLang, type Lang } from '../shared/lang'
+import { L, isLang, lang, langOf, locale, setLang, type Lang } from '../shared/lang'
 import { isPersonPicture } from '../shared/person-picture'
 import { validateWorkspacePicture } from '../shared/workspace-picture'
 import { errorFor, UserError } from '../shared/errors'
@@ -4309,7 +4309,7 @@ const api: Handlers = {
     // The workspace's picture, as a desktop's: an inline image or a safe https address, never one into this network.
     if (typeof all.workspacePicture === 'string') validateWorkspacePicture(all.workspacePicture)
     if (all.theme !== undefined && !isTheme(all.theme)) throw new Error('Invalid theme')
-    if (all.language !== undefined && all.language !== 'pt' && all.language !== 'en') throw new Error('Invalid language')
+    if (all.language !== undefined && !isLang(all.language)) throw new Error('Invalid language')
     // Someone else's display preferences are theirs: kept on them, the rest is the Tucano's.
     const patch = people.takePrefs(ctx.person, all)
     if (Object.keys(patch).length === 0) return void emit({ type: 'settings', settings: settings() })

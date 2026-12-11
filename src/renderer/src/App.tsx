@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
-import { L } from '../../shared/lang'
+import { L, tagOf } from '../../shared/lang'
 import { HolidayLights, Snowfall, useHoliday } from './components/Holiday'
 import { completoStart, getState, goBack, goForward, isLeve, LEVE_KINDS, navigate, openDialog, setNav, useStore } from './store'
 import { LeveApp } from './components/leve/Leve'
@@ -52,7 +52,7 @@ export function App(): ReactNode {
   }, [leveOnly])
 
   useEffect(() => {
-    document.documentElement.lang = language === 'en' ? 'en' : 'pt-BR'
+    document.documentElement.lang = tagOf(language)
   }, [language])
 
   useEffect(() => {

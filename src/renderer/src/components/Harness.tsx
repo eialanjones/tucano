@@ -2,7 +2,7 @@
 // as the person set it up: their plan, their company's gateway or the
 // providers they have logins for. Here they pick which ones the agents use,
 // test them, and pick models from what each harness offers.
-import { L } from '../../../shared/lang'
+import { L, lang } from '../../../shared/lang'
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import {
   ACCOUNT_ENGINES,
@@ -107,7 +107,7 @@ export function useEngineModels(engine: EngineId | undefined): { options: ModelO
   // Codex on a plan or a key: its catalog, the app's own list until it comes (or if it can't).
   if (plan)
     return mine?.models.length
-      ? { options: mine.models.map((slug) => ({ value: codexValue(slug), label: mine.labels?.[slug]?.label ?? slug, hint: L('', mine.labels?.[slug]?.hint ?? '') || undefined })), loading: false }
+      ? { options: mine.models.map((slug) => ({ value: codexValue(slug), label: mine.labels?.[slug]?.label ?? slug, hint: (lang() === 'en' && mine.labels?.[slug]?.hint) || undefined })), loading: false }
       : { options: app(), loading: false }
   // OpenCode's free models (opencode/…-free) run on its free tier, up to its usage limit.
   const free = (m: string): string | undefined => (engine === 'opencode' && /^opencode\/.+-free$/.test(m) ? L('ui.harness.free') : undefined)

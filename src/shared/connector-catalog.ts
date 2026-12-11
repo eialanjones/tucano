@@ -59,13 +59,13 @@ export const CATEGORIES = (): { id: CatalogCategory; name: string }[] => [
   { id: 'finance', name: L('shared.connectorCatalog.finance') }
 ]
 
-const e = (id: string, name: string, url: string, category: CatalogCategory, pt: string, en: string, auth: CatalogEntry['auth'] = 'oauth', more: Partial<CatalogEntry> = {}): CatalogEntry => ({
+const e = (id: string, name: string, url: string, category: CatalogCategory, about: string, auth: CatalogEntry['auth'] = 'oauth', more: Partial<CatalogEntry> = {}): CatalogEntry => ({
   id,
   name,
   url,
   auth,
   category,
-  about: () => L(pt, en),
+  about: () => L(about),
   ...more
 })
 
@@ -90,8 +90,8 @@ const tokenField = (placeholder: string, hint: () => string, label = (): string 
 // Google's own MCP servers. The scopes are what their tools need, short of the full ones: Gmail
 // drafts but never sends nor deletes for good, Drive reads all and writes only what it made or opened.
 const DRIVE = ['drive.readonly', 'drive.file']
-const g = (id: string, name: string, host: string, pt: string, en: string, scopes: string[]): CatalogEntry =>
-  e(id, name, `https://${host}.googleapis.com/mcp/v1`, 'google', pt, en, 'oauth', { app: { provider: 'google', scopes: scopes.map((s) => `https://www.googleapis.com/auth/${s}`) }, scope: 'person' })
+const g = (id: string, name: string, host: string, about: string, scopes: string[]): CatalogEntry =>
+  e(id, name, `https://${host}.googleapis.com/mcp/v1`, 'google', about, 'oauth', { app: { provider: 'google', scopes: scopes.map((s) => `https://www.googleapis.com/auth/${s}`) }, scope: 'person' })
 
 // What Slack's server offers, all of it: the app is the person's, made for this, and each tool still
 // goes through the classes and approvals here.
@@ -131,8 +131,8 @@ export const MS365_VERSION = '0.191.0' // the one in package.json, which a test 
 export const isBuiltin = (command: string | undefined): boolean => command === MS365_COMMAND
 const msNote = (work: boolean): string =>
   L('shared.connectorCatalog.firstTimeTheAgentGivesYou', { hasWork: !!work })
-const ms = (id: string, name: string, pt: string, en: string, work: boolean): CatalogEntry =>
-  e(id, name, '', 'microsoft', pt, en, 'none', {
+const ms = (id: string, name: string, about: string, work: boolean): CatalogEntry =>
+  e(id, name, '', 'microsoft', about, 'none', {
     // Personal accounts sign in on "consumers": on the default "common", Microsoft turns down the first renewal and the session dies in about an hour.
     local: { command: MS365_COMMAND, args: work ? ['--org-mode'] : [], env: { ENABLED_TOOLS: `^(${(work ? MS_WORK : MS_PERSONAL).join('|')})$`, ...(work ? {} : { MS365_MCP_TENANT_ID: 'consumers' }) } },
     by: 'Softeria',
@@ -142,27 +142,27 @@ const ms = (id: string, name: string, pt: string, en: string, work: boolean): Ca
   })
 
 export const CATALOG: CatalogEntry[] = [
-  g('gmail', 'Gmail', 'gmailmcp', 'E-mails, rascunhos e marcadores', 'Email, drafts and labels', ['gmail.modify']),
-  g('google-calendar', 'Google Calendar', 'calendarmcp', 'Eventos, convites e horários livres', 'Events, invites and free time', ['calendar.events', 'calendar.calendarlist.readonly', 'calendar.events.freebusy']),
-  g('google-drive', 'Google Drive', 'drivemcp', 'Buscar, ler e criar arquivos', 'Find, read and create files', DRIVE),
-  g('google-docs', 'Google Docs', 'docsmcp', 'Ler, criar e editar documentos', 'Read, create and edit documents', [...DRIVE, 'documents']),
-  g('google-sheets', 'Google Sheets', 'sheetsmcp', 'Ler, criar e editar planilhas', 'Read, create and edit spreadsheets', [...DRIVE, 'spreadsheets']),
+  g('gmail', 'Gmail', 'gmailmcp', 'shared.connectorCatalog.about.gmail', ['gmail.modify']),
+  g('google-calendar', 'Google Calendar', 'calendarmcp', 'shared.connectorCatalog.about.google-calendar', ['calendar.events', 'calendar.calendarlist.readonly', 'calendar.events.freebusy']),
+  g('google-drive', 'Google Drive', 'drivemcp', 'shared.connectorCatalog.about.google-drive', DRIVE),
+  g('google-docs', 'Google Docs', 'docsmcp', 'shared.connectorCatalog.about.google-docs', [...DRIVE, 'documents']),
+  g('google-sheets', 'Google Sheets', 'sheetsmcp', 'shared.connectorCatalog.about.google-sheets', [...DRIVE, 'spreadsheets']),
 
-  ms('outlook', 'Outlook.com', 'E-mail, agenda, OneDrive, To Do e contatos de uma conta pessoal', 'Email, calendar, OneDrive, To Do and contacts of a personal account', false),
-  ms('microsoft-365', 'Microsoft 365', 'Outlook, Teams, OneDrive e SharePoint de uma conta de trabalho ou escola', 'Outlook, Teams, OneDrive and SharePoint of a work or school account', true),
+  ms('outlook', 'Outlook.com', 'shared.connectorCatalog.about.outlook', false),
+  ms('microsoft-365', 'Microsoft 365', 'shared.connectorCatalog.about.microsoft-365', true),
 
-  e('linear', 'Linear', 'https://mcp.linear.app/mcp', 'dev', 'Issues, projetos e ciclos', 'Issues, projects and cycles'),
-  e('sentry', 'Sentry', 'https://mcp.sentry.dev/mcp', 'dev', 'Erros e falhas em produção', 'Errors and crashes in production'),
-  e('logbrew', 'LogBrew', 'https://logbrew.co/mcp', 'dev', 'Erros, logs, traces e analytics de produto', 'Errors, logs, traces and product analytics', 'oauth', { signsInFirst: true }),
-  e('vercel', 'Vercel', 'https://mcp.vercel.com', 'dev', 'Deploys, logs e projetos', 'Deploys, logs and projects'),
-  e('cloudflare', 'Cloudflare', 'https://mcp.cloudflare.com/mcp', 'dev', 'Workers, DNS e armazenamento', 'Workers, DNS and storage'),
-  e('neon', 'Neon', 'https://mcp.neon.tech/mcp', 'dev', 'Bancos Postgres, branches e migrações', 'Postgres databases, branches and migrations'),
-  e('supabase', 'Supabase', 'https://mcp.supabase.com/mcp', 'dev', 'Bancos Postgres, tabelas, migrações e Edge Functions', 'Postgres databases, tables, migrations and Edge Functions'),
-  e('prisma', 'Prisma', 'https://mcp.prisma.io/mcp', 'dev', 'Bancos Prisma Postgres', 'Prisma Postgres databases'),
-  e('netlify', 'Netlify', 'https://netlify-mcp.netlify.app/mcp', 'dev', 'Sites, deploys e logs', 'Sites, deploys and logs'),
-  e('railway', 'Railway', 'https://mcp.railway.com', 'dev', 'Serviços, deploys e logs', 'Services, deploys and logs'),
-  e('jam', 'Jam', 'https://mcp.jam.dev/mcp', 'dev', 'Relatos de bug com vídeo e logs', 'Bug reports with video and logs'),
-  e('github', 'GitHub', 'https://api.githubcopilot.com/mcp/', 'dev', 'Repositórios, issues e pull requests', 'Repositories, issues and pull requests', 'token', {
+  e('linear', 'Linear', 'https://mcp.linear.app/mcp', 'dev', 'shared.connectorCatalog.about.linear'),
+  e('sentry', 'Sentry', 'https://mcp.sentry.dev/mcp', 'dev', 'shared.connectorCatalog.about.sentry'),
+  e('logbrew', 'LogBrew', 'https://logbrew.co/mcp', 'dev', 'shared.connectorCatalog.about.logbrew', 'oauth', { signsInFirst: true }),
+  e('vercel', 'Vercel', 'https://mcp.vercel.com', 'dev', 'shared.connectorCatalog.about.vercel'),
+  e('cloudflare', 'Cloudflare', 'https://mcp.cloudflare.com/mcp', 'dev', 'shared.connectorCatalog.about.cloudflare'),
+  e('neon', 'Neon', 'https://mcp.neon.tech/mcp', 'dev', 'shared.connectorCatalog.about.neon'),
+  e('supabase', 'Supabase', 'https://mcp.supabase.com/mcp', 'dev', 'shared.connectorCatalog.about.supabase'),
+  e('prisma', 'Prisma', 'https://mcp.prisma.io/mcp', 'dev', 'shared.connectorCatalog.about.prisma'),
+  e('netlify', 'Netlify', 'https://netlify-mcp.netlify.app/mcp', 'dev', 'shared.connectorCatalog.about.netlify'),
+  e('railway', 'Railway', 'https://mcp.railway.com', 'dev', 'shared.connectorCatalog.about.railway'),
+  e('jam', 'Jam', 'https://mcp.jam.dev/mcp', 'dev', 'shared.connectorCatalog.about.jam'),
+  e('github', 'GitHub', 'https://api.githubcopilot.com/mcp/', 'dev', 'shared.connectorCatalog.about.github', 'token', {
     fields: [
       tokenField(
         'github_pat_…',
@@ -171,7 +171,7 @@ export const CATALOG: CatalogEntry[] = [
       )
     ]
   }),
-  e('azure-devops', 'Azure DevOps', '', 'dev', 'Work items, repositórios, PRs e pipelines', 'Work items, repositories, PRs and pipelines', 'none', {
+  e('azure-devops', 'Azure DevOps', '', 'dev', 'shared.connectorCatalog.about.azure-devops', 'none', {
     local: { command: 'npx', args: ['-y', '@azure-devops/mcp', '{organization}'] },
     fields: [
       {
@@ -186,7 +186,7 @@ export const CATALOG: CatalogEntry[] = [
       }
     ]
   }),
-  e('cloudwatch', 'AWS CloudWatch', '', 'dev', 'Métricas, alarmes e logs da AWS', 'AWS metrics, alarms and logs', 'none', {
+  e('cloudwatch', 'AWS CloudWatch', '', 'dev', 'shared.connectorCatalog.about.cloudwatch', 'none', {
     local: { command: 'uvx', args: ['awslabs.cloudwatch-mcp-server@latest'], env: { AWS_PROFILE: '{profile}', AWS_REGION: '{region}' } },
     fields: [
       {
@@ -199,31 +199,31 @@ export const CATALOG: CatalogEntry[] = [
       { id: 'region', label: () => L('shared.connectorCatalog.region'), placeholder: 'us-east-1', clean: (v) => v.trim().toLowerCase() }
     ]
   }),
-  e('dynatrace', 'Dynatrace', 'https://{environment}.apps.dynatrace.com/platform-reserved/mcp-gateway/v0.1/servers/dynatrace-mcp/mcp', 'dev', 'Problemas, logs e métricas em produção', 'Problems, logs and metrics in production', 'token', {
+  e('dynatrace', 'Dynatrace', 'https://{environment}.apps.dynatrace.com/platform-reserved/mcp-gateway/v0.1/servers/dynatrace-mcp/mcp', 'dev', 'shared.connectorCatalog.about.dynatrace', 'token', {
     fields: [
       { id: 'environment', label: () => L('shared.connectorCatalog.environment'), placeholder: 'abc12345', hint: () => L('shared.connectorCatalog.startOfItsAddressAbc12345'), clean: firstLabel },
       tokenField('dt0s16.…', () => L('shared.connectorCatalog.platformTokenWithTheScopes'), () => 'Platform token')
     ]
   }),
 
-  e('slack', 'Slack', 'https://mcp.slack.com/mcp', 'work', 'Mensagens, canais, canvases e listas', 'Messages, channels, canvases and lists', 'oauth', { app: { provider: 'slack', scopes: SLACK_SCOPES } }),
-  e('notion', 'Notion', 'https://mcp.notion.com/mcp', 'work', 'Páginas, bancos e documentos', 'Pages, databases and docs'),
-  e('atlassian', 'Jira e Confluence', 'https://mcp.atlassian.com/v2/mcp', 'work', 'Issues do Jira e páginas do Confluence', 'Jira issues and Confluence pages'),
-  e('trello', 'Trello', 'https://mcp.trello.com/v1', 'work', 'Quadros, listas e cartões', 'Boards, lists and cards'),
-  e('monday', 'monday.com', 'https://mcp.monday.com/mcp', 'work', 'Quadros, itens e atualizações', 'Boards, items and updates'),
-  e('clickup', 'ClickUp', 'https://mcp.clickup.com/mcp', 'work', 'Tarefas, docs e metas', 'Tasks, docs and goals'),
-  e('todoist', 'Todoist', 'https://ai.todoist.net/mcp', 'work', 'Tarefas e projetos pessoais', 'Personal tasks and projects'),
-  e('ticktick', 'TickTick', 'https://mcp.ticktick.com', 'work', 'Tarefas, listas e hábitos', 'Tasks, lists and habits'),
-  e('granola', 'Granola', 'https://mcp.granola.ai/mcp', 'work', 'Notas das suas reuniões', 'Notes from your meetings'),
+  e('slack', 'Slack', 'https://mcp.slack.com/mcp', 'work', 'shared.connectorCatalog.about.slack', 'oauth', { app: { provider: 'slack', scopes: SLACK_SCOPES } }),
+  e('notion', 'Notion', 'https://mcp.notion.com/mcp', 'work', 'shared.connectorCatalog.about.notion'),
+  e('atlassian', 'Jira e Confluence', 'https://mcp.atlassian.com/v2/mcp', 'work', 'shared.connectorCatalog.about.atlassian'),
+  e('trello', 'Trello', 'https://mcp.trello.com/v1', 'work', 'shared.connectorCatalog.about.trello'),
+  e('monday', 'monday.com', 'https://mcp.monday.com/mcp', 'work', 'shared.connectorCatalog.about.monday'),
+  e('clickup', 'ClickUp', 'https://mcp.clickup.com/mcp', 'work', 'shared.connectorCatalog.about.clickup'),
+  e('todoist', 'Todoist', 'https://ai.todoist.net/mcp', 'work', 'shared.connectorCatalog.about.todoist'),
+  e('ticktick', 'TickTick', 'https://mcp.ticktick.com', 'work', 'shared.connectorCatalog.about.ticktick'),
+  e('granola', 'Granola', 'https://mcp.granola.ai/mcp', 'work', 'shared.connectorCatalog.about.granola'),
 
-  e('posthog', 'PostHog', 'https://mcp.posthog.com/mcp', 'business', 'Análise de produto, flags e erros', 'Product analytics, flags and errors'),
-  e('stripe', 'Stripe', 'https://mcp.stripe.com', 'business', 'Pagamentos, clientes e assinaturas', 'Payments, customers and subscriptions'),
-  e('revenuecat', 'RevenueCat', 'https://mcp.revenuecat.ai/mcp', 'business', 'Assinaturas de apps', 'App subscriptions'),
-  e('paypal', 'PayPal', 'https://mcp.paypal.com/mcp', 'business', 'Pagamentos e faturas', 'Payments and invoices'),
-  e('square', 'Square', 'https://mcp.squareup.com/mcp', 'business', 'Vendas, pagamentos e estoque', 'Sales, payments and inventory'),
-  e('intercom', 'Intercom', 'https://mcp.intercom.com/mcp', 'business', 'Conversas de suporte e clientes', 'Support conversations and customers'),
-  e('airtable', 'Airtable', 'https://mcp.airtable.com/mcp', 'business', 'Bases e tabelas', 'Bases and tables'),
-  e('snowflake', 'Snowflake', 'https://{account}.snowflakecomputing.com/api/v2/databases/{database}/schemas/{schema}/mcp-servers/{server}', 'business', 'Consultas e agentes do Cortex', 'Queries and Cortex agents', 'token', {
+  e('posthog', 'PostHog', 'https://mcp.posthog.com/mcp', 'business', 'shared.connectorCatalog.about.posthog'),
+  e('stripe', 'Stripe', 'https://mcp.stripe.com', 'business', 'shared.connectorCatalog.about.stripe'),
+  e('revenuecat', 'RevenueCat', 'https://mcp.revenuecat.ai/mcp', 'business', 'shared.connectorCatalog.about.revenuecat'),
+  e('paypal', 'PayPal', 'https://mcp.paypal.com/mcp', 'business', 'shared.connectorCatalog.about.paypal'),
+  e('square', 'Square', 'https://mcp.squareup.com/mcp', 'business', 'shared.connectorCatalog.about.square'),
+  e('intercom', 'Intercom', 'https://mcp.intercom.com/mcp', 'business', 'shared.connectorCatalog.about.intercom'),
+  e('airtable', 'Airtable', 'https://mcp.airtable.com/mcp', 'business', 'shared.connectorCatalog.about.airtable'),
+  e('snowflake', 'Snowflake', 'https://{account}.snowflakecomputing.com/api/v2/databases/{database}/schemas/{schema}/mcp-servers/{server}', 'business', 'shared.connectorCatalog.about.snowflake', 'token', {
     fields: [
       { id: 'account', label: () => L('shared.connectorCatalog.account'), placeholder: L('shared.connectorCatalog.myorgMyaccount'), hint: () => L('shared.connectorCatalog.startOfItsAddressMyorgMyaccount'), clean: firstLabel },
       { id: 'database', label: () => L('shared.connectorCatalog.database'), placeholder: 'ANALYTICS', clean: plain },
@@ -232,7 +232,7 @@ export const CATALOG: CatalogEntry[] = [
       tokenField('…', () => L('shared.connectorCatalog.programmaticAccessTokenOf'), () => 'Programmatic access token')
     ]
   }),
-  e('metabase', 'Metabase', '{site}/api/metabase-mcp', 'business', 'Perguntas, dashboards e consultas', 'Questions, dashboards and queries', 'oauth', {
+  e('metabase', 'Metabase', '{site}/api/metabase-mcp', 'business', 'shared.connectorCatalog.about.metabase', 'oauth', {
     fields: [
       {
         id: 'site',
@@ -243,33 +243,33 @@ export const CATALOG: CatalogEntry[] = [
       }
     ]
   }),
-  e('zapier', 'Zapier', 'https://mcp.zapier.com/api/mcp/mcp', 'business', 'Ações em milhares de apps', 'Actions across thousands of apps'),
+  e('zapier', 'Zapier', 'https://mcp.zapier.com/api/mcp/mcp', 'business', 'shared.connectorCatalog.about.zapier'),
   // Composio Connect: hundreds of apps through Composio's servers, which hold the sign-in to each account
   // and see every call. It offers a handful of tools that find and run the real actions, so each run
   // asks for approval (see policy.ts).
-  e('composio', 'Composio', 'https://connect.composio.dev/mcp', 'business', 'Seus dados passam pela Composio · centenas de apps sem configurar nada', 'Your data goes through Composio · hundreds of apps with nothing to set up', 'oauth', {
+  e('composio', 'Composio', 'https://connect.composio.dev/mcp', 'business', 'shared.connectorCatalog.about.composio', 'oauth', {
     scope: 'person', // it holds each person's Google, their mail and files
     warning: () =>
       L('shared.connectorCatalog.throughComposioYourDataGoes')
   }),
 
-  e('canva', 'Canva', 'https://mcp.canva.com/mcp', 'design', 'Designs, modelos e exportações', 'Designs, templates and exports'),
+  e('canva', 'Canva', 'https://mcp.canva.com/mcp', 'design', 'shared.connectorCatalog.about.canva'),
   // Takes no registration: it reads the app's description from an https address (src/shared/oauth-client.ts),
   // so only a Tucano on a server with one gets in. Generating spends the account's credits: said in its line.
-  e('elevenlabs', 'ElevenLabs', 'https://api.elevenlabs.io/v1/mcp', 'design', 'Voz e transcrição · gasta créditos', 'Speech and transcription · spends credits'),
-  e('webflow', 'Webflow', 'https://mcp.webflow.com/mcp', 'design', 'Sites, páginas e CMS', 'Sites, pages and CMS'),
-  e('wix', 'Wix', 'https://mcp.wix.com/mcp', 'design', 'Sites e lojas', 'Sites and stores'),
+  e('elevenlabs', 'ElevenLabs', 'https://api.elevenlabs.io/v1/mcp', 'design', 'shared.connectorCatalog.about.elevenlabs'),
+  e('webflow', 'Webflow', 'https://mcp.webflow.com/mcp', 'design', 'shared.connectorCatalog.about.webflow'),
+  e('wix', 'Wix', 'https://mcp.wix.com/mcp', 'design', 'shared.connectorCatalog.about.wix'),
 
-  e('context7', 'Context7', 'https://mcp.context7.com/mcp', 'research', 'Documentação atual de bibliotecas', 'Up-to-date library docs', 'none'),
-  e('huggingface', 'Hugging Face', 'https://huggingface.co/mcp', 'research', 'Modelos, datasets e Spaces', 'Models, datasets and Spaces', 'none'),
-  e('exa', 'Exa', 'https://mcp.exa.ai/mcp', 'research', 'Busca na web', 'Web search', 'none'),
+  e('context7', 'Context7', 'https://mcp.context7.com/mcp', 'research', 'shared.connectorCatalog.about.context7', 'none'),
+  e('huggingface', 'Hugging Face', 'https://huggingface.co/mcp', 'research', 'shared.connectorCatalog.about.huggingface', 'none'),
+  e('exa', 'Exa', 'https://mcp.exa.ai/mcp', 'research', 'shared.connectorCatalog.about.exa', 'none'),
   // The keyless address: /mcp serves the same tools but offers a sign-in first.
-  e('keenable', 'Keenable', 'https://api.keenable.ai/mcp-public?keenable_title=tucano', 'research', 'Busca na web e páginas em Markdown', 'Web search and pages as Markdown', 'none'),
+  e('keenable', 'Keenable', 'https://api.keenable.ai/mcp-public?keenable_title=tucano', 'research', 'shared.connectorCatalog.about.keenable', 'none'),
 
-  e('coinbase', 'Coinbase', 'https://agents.coinbase.com/mcp', 'finance', 'Carteira e cripto', 'Wallet and crypto'),
-  e('robinhood', 'Robinhood', 'https://agent.robinhood.com/mcp/trading', 'finance', 'Ações e investimentos', 'Stocks and investments'),
-  e('aave', 'Aave', 'https://mcp.aave.com/mcp', 'finance', 'Dados do protocolo Aave', 'Aave protocol data', 'none'),
-  e('mofi', 'Mofi', 'https://omofi.com.br/api/mcp', 'finance', 'Contas, cartões e gastos dos seus bancos, pelo Open Finance', 'Accounts, cards and spending from your Brazilian banks, through Open Finance')
+  e('coinbase', 'Coinbase', 'https://agents.coinbase.com/mcp', 'finance', 'shared.connectorCatalog.about.coinbase'),
+  e('robinhood', 'Robinhood', 'https://agent.robinhood.com/mcp/trading', 'finance', 'shared.connectorCatalog.about.robinhood'),
+  e('aave', 'Aave', 'https://mcp.aave.com/mcp', 'finance', 'shared.connectorCatalog.about.aave', 'none'),
+  e('mofi', 'Mofi', 'https://omofi.com.br/api/mcp', 'finance', 'shared.connectorCatalog.about.mofi')
 ]
 
 // What a catalog entry adds once its fields are filled in. Throws on one left empty.

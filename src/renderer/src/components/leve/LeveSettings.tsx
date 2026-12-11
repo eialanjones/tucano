@@ -4,7 +4,7 @@
 // With a team, two groups: "Você" (what is each person's own: their name, language, notices, theme,
 // devices and how the app looks to them) and "Da empresa", which only whoever looks after the Tucano sees.
 import { useEffect, useState, type ReactNode } from 'react'
-import { L } from '../../../../shared/lang'
+import { L, LANGS, langName } from '../../../../shared/lang'
 import { windowNow } from '../../../../shared/quota-window'
 import { windowless, amAdmin, amOwner, browserSessions, isPersonal, myAccountOn, navigate, setMyName, setViewMode, sharesConnectors, teamMode, toast, updateSettings, useStore, vaultLogins, youPerson } from '../../store'
 import { message as errorText } from '../Invite'
@@ -99,12 +99,15 @@ function LanguageRow(): ReactNode {
         <Icon name="globe" size={16} />
       </span>
       <span className="lv-set__text">{L('ui.leve.leveSettings.language')}</span>
-      <span className="lv-set__value">{language === 'en' ? 'English' : 'Português'}</span>
+      <span className="lv-set__value">{langName(language ?? 'pt')}</span>
       <Icon name="chevron" size={13} />
       {/* the system's own menu, over the value: a tap opens it, as an iPhone list does */}
-      <select className="lv-set__native" aria-label={L('ui.leve.leveSettings.language')} value={language ?? 'pt'} onChange={(e) => updateSettings({ language: e.target.value as 'pt' | 'en' })}>
-        <option value="pt">Português</option>
-        <option value="en">English</option>
+      <select className="lv-set__native" aria-label={L('ui.leve.leveSettings.language')} value={language ?? 'pt'} onChange={(e) => updateSettings({ language: e.target.value })}>
+        {LANGS.map((l) => (
+          <option key={l} value={l} lang={l}>
+            {langName(l)}
+          </option>
+        ))}
       </select>
     </label>
   )

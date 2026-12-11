@@ -247,9 +247,7 @@ export function readingData(me: string): string {
 
 // The language of the app is the one agents answer in, unless the person writes in another.
 export function replyLanguage(me: string): string {
-  return lang() === 'en'
-    ? `- Reply in English, unless ${me} writes to you in another language.`
-    : `- Responda em português do Brasil, a não ser que ${me} escreva em outra língua.`
+  return L('core.context.replyLanguage', { me })
 }
 
 // The person's own apps: which, how to read and act, and what waits for the person.

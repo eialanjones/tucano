@@ -171,12 +171,12 @@ function useNodeInfo(): NodeInfo | null {
   return live ?? first
 }
 
-const LINK: Record<UplinkStatus['state'], { pt: string; en: string; tone: string }> = {
-  connected: { pt: 'Conectado: os agentes de lá podem usar este computador quando trabalham pra você.', en: 'Connected: its agents can use this computer when they work for you.', tone: 'is-ok' },
-  connecting: { pt: 'Conectando…', en: 'Connecting…', tone: '' },
-  refused: { pt: '', en: '', tone: 'is-bad' },
-  outdated: { pt: '', en: '', tone: 'is-bad' },
-  error: { pt: '', en: '', tone: 'is-bad' }
+const LINK: Record<UplinkStatus['state'], { text?: string; tone: string }> = {
+  connected: { text: 'ui.servers.link.connected', tone: 'is-ok' },
+  connecting: { text: 'ui.servers.link.connecting', tone: '' },
+  refused: { tone: 'is-bad' },
+  outdated: { tone: 'is-bad' },
+  error: { tone: 'is-bad' }
 }
 
 // Under a server: lend it this computer (its terminal, the folders lent below, its browser and apps), or stop.
@@ -214,7 +214,7 @@ function Lend({ server, status, main, folders }: { server: Server; status?: Upli
         {server.node && !main && <p className="muted small">{L('ui.servers.mainWorkspaceSharesThisComputer')}</p>}
         {shown && (
           <p className={`small server-lend__state ${shown.tone}`} role={shown.tone === 'is-bad' ? 'alert' : undefined}>
-            {status!.error ?? L(shown.pt, shown.en)}
+            {status!.error ?? (shown.text ? L(shown.text) : '')}
           </p>
         )}
         {server.node && main && (

@@ -1,7 +1,7 @@
 // The routines page's pure logic: the list split ("precisa de você", "próximas", "desligadas"),
 // the marks on a run, and the short words for a schedule and a time. Every run stays in the hour
 // grid. Kept apart from Routines.tsx so it can be tested without React.
-import { L, lang } from '../../../shared/lang'
+import { L, lang, locale } from '../../../shared/lang'
 import { dateAt, nextRun, timesOf, validDate, type HookOutside, type Message, type Routine, type RunStatus, type Schedule } from '../../../shared/types'
 
 // One routine at one time: a run that happened (with how it went), or one still to come.
@@ -86,8 +86,9 @@ export { firstLine } from '../../../shared/titles'
 
 // ---------- words ----------
 
-const DAY_LONG = (): string[] => (lang() === 'en' ? ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'] : ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'])
-const DAY_SHORT = (): string[] => (lang() === 'en' ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] : ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'])
+// Sunday first, seven separated by commas in each catalog.
+const DAY_LONG = (): string[] => L('ui.routinesView.dayEveryNames').split(',')
+const DAY_SHORT = (): string[] => L('ui.routinesView.dayShortNames').split(',')
 const and = (list: string[]): string => (list.length < 2 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')}${L('ui.routinesView.and')}${list.at(-1)}`)
 
 // "seg a sex", "todo dia", "segunda", "seg, qua e sex"
@@ -126,7 +127,7 @@ const ordinal = (n: number): string => `${n}${n % 10 === 1 && n !== 11 ? 'st' : 
 // "seg a sex, de hora em hora, 9h–17h", "todo dia 5, 09:00", "uma vez, 17 nov, 09:00".
 export function scheduleWords(s: Schedule): string {
   if (s.date !== undefined && validDate(s.date)) {
-    const day = new Date(dateAt(s.date, '12:00')).toLocaleDateString(lang() === 'en' ? 'en-US' : 'pt-BR', { day: 'numeric', month: 'short' }).replace(/\./g, '').replace(' de ', ' ')
+    const day = new Date(dateAt(s.date, '12:00')).toLocaleDateString(locale(), { day: 'numeric', month: 'short' }).replace(/\./g, '').replace(' de ', ' ')
     return L('ui.routinesView.onceDayTime', { day, time: s.time })
   }
   if (s.once) return s.days.length === 7 || s.days.length === 0 ? L('ui.routinesView.onceTime', { time: s.time }) : L('ui.routinesView.onceSort2Time', { sort: [...s.days].sort().map((d) => DAY_LONG()[d]).join(' ou '), time: s.time, sort2: [...s.days].sort().map((d) => DAY_SHORT()[d]).join(' or ') })

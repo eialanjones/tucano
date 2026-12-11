@@ -1111,33 +1111,33 @@ export type LoginKey = (typeof LOGIN_KEYS)[number]
 export const startsPicked = (st: EngineStatus): boolean => !st.soon && st.loggedIn
 
 // Hints and labels read the language when shown (getters), so a list made once still switches.
-const model = (id: string, engine: EngineId, label: string, pt: string, en: string): Model => ({
+const model = (id: string, engine: EngineId, label: string, hint: string): Model => ({
   id,
   engine,
   label,
   get hint() {
-    return L(pt, en)
+    return L(hint)
   }
 })
 
 export const MODELS: Model[] = [
-  model('sonnet', 'claude', 'Sonnet', 'Bom pra maioria', 'Good for most things'),
-  model('opus', 'claude', 'Opus', 'Tarefas longas e difíceis', 'Long, hard tasks'),
-  model('fable', 'claude', 'Fable', 'O mais capaz, pros problemas mais difíceis', 'The most capable, for the hardest problems'),
-  model('haiku', 'claude', 'Haiku', 'Rápido, gasta pouco do plano', 'Fast, uses little of the plan'),
-  model('gpt-5.6-luna', 'codex', 'GPT-5.6 Luna', 'Bom pra maioria', 'Good for most things'),
-  model('gpt-5.6-terra', 'codex', 'GPT-5.6 Terra', 'Problemas difíceis', 'Hard problems'),
-  model('gpt-5.6-sol', 'codex', 'GPT-5.6 Sol', 'O mais capaz, mais lento', 'The most capable, slower')
+  model('sonnet', 'claude', 'Sonnet', 'shared.types.modelHint.sonnet'),
+  model('opus', 'claude', 'Opus', 'shared.types.modelHint.opus'),
+  model('fable', 'claude', 'Fable', 'shared.types.modelHint.fable'),
+  model('haiku', 'claude', 'Haiku', 'shared.types.modelHint.haiku'),
+  model('gpt-5.6-luna', 'codex', 'GPT-5.6 Luna', 'shared.types.modelHint.gpt56Luna'),
+  model('gpt-5.6-terra', 'codex', 'GPT-5.6 Terra', 'shared.types.modelHint.gpt56Terra'),
+  model('gpt-5.6-sol', 'codex', 'GPT-5.6 Sol', 'shared.types.modelHint.gpt56Sol')
 ]
 
-const effort = (id: Effort, pt: string, en: string): { id: Effort; label: string } => ({
+const effort = (id: Effort, label: string): { id: Effort; label: string } => ({
   id,
   get label() {
-    return L(pt, en)
+    return L(label)
   }
 })
 
-export const EFFORTS: { id: Effort; label: string }[] = [effort('low', 'Baixo', 'Low'), effort('medium', 'Médio', 'Medium'), effort('high', 'Alto', 'High'), effort('xhigh', 'Máximo', 'Max')]
+export const EFFORTS: { id: Effort; label: string }[] = [effort('low', 'shared.types.effort.low'), effort('medium', 'shared.types.effort.medium'), effort('high', 'shared.types.effort.high'), effort('xhigh', 'shared.types.effort.xhigh')]
 
 // A model the app doesn't list, by the name a company gateway gives it: kept as "<engine>:<name>".
 export const customModel = (engine: EngineId, name: string): string => `${engine}:${name.trim()}`
@@ -1498,12 +1498,10 @@ export interface RoutineRun {
   event?: { source: string; title: string } // what triggered it, when not the clock
 }
 
-const DAY_LONG = (): string[] => (lang() === 'en' ? ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] : ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'])
-const DAY_SHORT = (): string[] => (lang() === 'en' ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] : ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'])
-const EVERY_DAY = (): string[] =>
-  lang() === 'en'
-    ? ['Every Sunday', 'Every Monday', 'Every Tuesday', 'Every Wednesday', 'Every Thursday', 'Every Friday', 'Every Saturday']
-    : ['Todo domingo', 'Toda segunda', 'Toda terça', 'Toda quarta', 'Toda quinta', 'Toda sexta', 'Todo sábado']
+// Sunday first, seven names separated by commas in each catalog.
+const DAY_LONG = (): string[] => L('shared.types.dayNames').split(',')
+const DAY_SHORT = (): string[] => L('shared.types.dayShortNames').split(',')
+const EVERY_DAY = (): string[] => L('shared.types.everyDayNames').split(',')
 
 export const validTime = (t: string): boolean => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)
 
@@ -1574,7 +1572,10 @@ const ordinal = (n: number): string => `${n}${n % 10 === 1 && n !== 11 ? 'st' : 
 export function describeSchedule(s: Schedule): string {
   const days = [...new Set(s.days)].sort()
   const and = L('shared.types.and')
-  const one = (t: string): string => L(t.replace(/^0(\d)/, '$1').replace(':00', 'h'), t.replace(/^0(\d)/, '$1'))
+  const one = (t: string): string => {
+    const [hour = '', minutes = ''] = t.replace(/^0(\d)/, '$1').split(':')
+    return L('shared.types.hour', { hour, minutes })
+  }
   const hour = (s.date === undefined && !s.once ? timesOf(s) : [s.time]).map(one).join(', ').replace(/, ([^,]+)$/, `${and}$1`)
   const when =
     days.length === 7

@@ -1,6 +1,6 @@
 // What a settings change may carry: the settings there are, each of its kind and within a size.
 // Anything else is refused at once: what's saved goes in every snapshot, to everyone.
-import { L } from '../shared/lang'
+import { L, LANGS, PSEUDO } from '../shared/lang'
 import type { Settings } from '../shared/types'
 
 type Kind = 'string' | 'boolean' | 'number' | 'object' | 'array' | readonly string[]
@@ -28,7 +28,7 @@ const RULES: Partial<Record<keyof Settings, { kind: Kind; max: number; nullable?
   questionDeadlineHours: { kind: 'number', max: 30, nullable: true },
   theme: { kind: ['system', 'light', 'dark'], max: 20 },
   holidayDecor: { kind: 'boolean', max: 10, nullable: true },
-  language: { kind: ['pt', 'en'], max: 10 },
+  language: { kind: [...LANGS, PSEUDO], max: 10 },
   viewMode: { kind: ['leve', 'completo'], max: 20, nullable: true },
   openAtLogin: { kind: 'boolean', max: 10, nullable: true },
   menuBarOnly: { kind: 'boolean', max: 10, nullable: true },

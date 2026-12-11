@@ -5,7 +5,7 @@
 // how to see the app: the preview of that face grows into the real app, and in Completo the first
 // message types itself into #geral and goes (IntroHandoff.ts). The tour waits to be asked for
 // (Coach.tsx). Someone invited to a team gets their own short welcome instead (GuestWelcome).
-import { L } from '../../../shared/lang'
+import { L, LANGS, langName } from '../../../shared/lang'
 import { CATALOG, entryOf } from '../../../shared/connector-catalog'
 import { agentModel, aiState, autonomyChosen, isFastModel, backgroundModel, FIRST_AUTONOMY, GOALS, goalForText, needsSignIn, storedAutonomy, type Goal } from '../../../shared/onboarding'
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
@@ -315,11 +315,11 @@ function LangToggle(): ReactNode {
   const language = useStore((s) => s.settings.language)
   return (
     <span className="intro-lang" role="radiogroup" aria-label="Idioma · Language">
-      {(['pt', 'en'] as const).map((l, i) => (
+      {LANGS.map((l, i) => (
         <span key={l}>
           {i > 0 && <span aria-hidden> · </span>}
-          <button role="radio" aria-checked={language === l} className={language === l ? 'is-on' : ''} onClick={() => language !== l && updateSettings({ language: l })}>
-            {l === 'pt' ? 'Português' : 'English'}
+          <button role="radio" lang={l} aria-checked={language === l} className={language === l ? 'is-on' : ''} onClick={() => language !== l && updateSettings({ language: l })}>
+            {langName(l)}
           </button>
         </span>
       ))}
@@ -602,7 +602,7 @@ function PickView({ recommend, onEnter }: { recommend: 'leve' | 'completo'; onEn
     { id: 'completo', title: L('ui.intro.complete'), text: L('ui.intro.everythingChannelsApprovals'), caption: L('ui.intro.channelsAgentsApprovalsAnd') }
   ]
   const picked = options.find((o) => o.id === mode)!
-  const src = previewOf(mode, language === 'en' ? 'en' : 'pt', dark)
+  const src = previewOf(mode, language === 'pt' ? 'pt' : 'en', dark)
   return (
     <div className="intro__split">
       <aside className="intro-side intro-side--teal intro-side--preview">

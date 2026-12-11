@@ -100,7 +100,7 @@ export function withFront(text: string | undefined, set: Record<string, string>,
 
 // The keys Tucano writes in a page's frontmatter, in the workspace's language (Obsidian shows
 // them as Properties). Reading takes either language, so a wiki written in both stays one wiki.
-export const frontKeys = (): { kind: string; created: string; updated: string } => (lang() === 'en' ? { kind: 'type', created: 'created', updated: 'updated' } : { kind: 'tipo', created: 'criada', updated: 'atualizada' })
+export const frontKeys = (): { kind: string; created: string; updated: string } => (lang() === 'pt' ? { kind: 'tipo', created: 'criada', updated: 'atualizada' } : { kind: 'type', created: 'created', updated: 'updated' })
 const KIND_KEYS = ['tipo', 'type', 'kind']
 const DATE_KEYS = ['criada', 'created', 'atualizada', 'updated']
 
@@ -1157,7 +1157,7 @@ export class Wiki {
       writeFileSync(join(this.dir, SOURCES, 'arquivos', name), p.file.data)
       origin.original = `${SOURCES}/arquivos/${name}`
     }
-    const en = lang() === 'en' // its keys in the workspace's language, as a page's (nothing reads them back)
+    const en = lang() !== 'pt' // its keys in the workspace's language, as a page's (nothing reads them back)
     const meta: Record<string, string> = { [frontKeys().kind]: L('core.wiki.source2'), [en ? 'origin' : 'origem']: p.kind, [en ? 'added' : 'adicionada']: d.toISOString().slice(0, 16).replace('T', ' '), ...(origin.url ? { link: origin.url } : {}), ...(origin.original ? { [en ? 'file' : 'arquivo']: `[[${origin.original}]]` } : {}) }
     writeFileSync(join(this.dir, SOURCES, file), pageText(meta, `# ${p.title}\n\n${p.text.trim()}\n`))
     const src: WikiSource = { id: sha(file + at), file: `${SOURCES}/${file.replace(/\.md$/, '')}`, title: p.title, kind: p.kind, origin, addedBy: p.by, addedAt: at, ...(p.status ? { status: p.status } : {}) }
