@@ -42,7 +42,7 @@ import { epicBriefing, goalOfRoutine } from './goals'
 import { ANOTAR_NO_EPICO, GOAL_TOOL_NAMES, noteToEpic, recordMeasure, REGISTRAR_MEDIDA } from './goal-tools'
 import { servedAgents } from './dispatch'
 import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, VER_QUADRO, type Busy } from './board-sight'
-import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startWork } from './board-work'
+import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startNow, startWork } from './board-work'
 import { applyGoalProposal, GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
 import { APAGAR_DO_QUADRO, EDITAR_TAREFA, editTask, GOAL_MANAGE_TOOL_NAMES, GRAVAR_EPICO, GRAVAR_OBJETIVO, removeFromBoard } from './goal-manage'
 import { afterAccept, releaseDependents, workingTask, reviewedTask, type DeliveryDeps } from './delivery'
@@ -2410,8 +2410,9 @@ export class Runner {
     const dispatched = !!settings.rhythm && !!settings.rhythmAgents?.includes(agent.id)
     const pulls = seesBoard && agent.pullsTasks === true && isTeam(agent) && !dispatched
     // Work it started itself still open on that board: it keeps the tools to hand it in or give news, even if pulling was turned off since.
-    // A pull happens mid-run, so the tools are offered up front when pulling is on.
-    const keepsWork = seesBoard && !!board && (pulls || db.tasks(boardOwner!.id).some((t) => t.agentId === agent.id && !!t.startedBy && t.state === 'doing'))
+    // A pull happens mid-run, so the tools are offered up front when pulling is on (and for a dispatched agent that
+    // creates tasks: criar_tarefa with comecar_agora starts one mid-run too).
+    const keepsWork = seesBoard && !!board && (pulls || (dispatched && creates) || db.tasks(boardOwner!.id).some((t) => t.agentId === agent.id && !!t.startedBy && t.state === 'doing'))
     const docs = this.deps.gateway && this.deps.docs && this.deps.docs.foldersFor(agent, docsRequester, 'read').length > 0 ? this.deps.docs : undefined
     // Whose own accounts (a connector each person connects for themselves) this reply may use: the person it is
     // for, in a conversation only they read, which is their DM (a routine of their own there counts). In a channel,
@@ -3752,6 +3753,18 @@ ${note}`,
           if (name === CONCLUIR_TAREFA.name && board && r.task && !r.error && !r.task.epicId) releaseDependents(board, r.task)
           const label = name === SUGERIR_TAREFA.name ? L('Sugeriu tarefa', 'Suggested a task') : name === CRIAR_TAREFA.name ? L('Criou tarefa', 'Created a task') : L('Concluiu tarefa', 'Finished a task')
           if (r.task) addSteps({ id: randomUUID(), label, detail: r.task.title, status: 'done' })
+          // A task of its own, made for work it is already doing: started here (comecar_agora), or told that the app starts it.
+          const made = name === CRIAR_TAREFA.name && !r.error && r.task ? db.task(r.task.id) : undefined
+          if (made && made.agentId === agent.id && !made.state) {
+            if (args['comecar_agora'] === true) {
+              const rv = typeof settings.rhythmReviewer === 'string' ? db.agent(settings.rhythmReviewer) : undefined
+              const reviewerId = dispatched && rv && !rv.archived && isTeam(rv) && rv.id !== agent.id ? rv.id : undefined
+              const s = startNow(db, emit, fresh, made, msg.id, { allowed: seesBoard && !!boardOwner && made.owner === boardOwner.id && (dispatched || pulls), served: dispatched, ...(reviewerId ? { reviewerId } : {}) })
+              if (s.started) addSteps({ id: randomUUID(), label: L('Começou uma tarefa do Quadro', 'Started a board task'), detail: made.title, status: 'done' })
+              return textResult(`${r.reply}\n\n${s.reply}`, r.error)
+            }
+            if (dispatched) return textResult(`${r.reply}\n\n${L('Ela fica em A fazer e o app a começa por você quando você estiver livre. Se você já está fazendo esse trabalho agora, crie com comecar_agora: true.', 'It stays in To do and the app starts it for you when you are free. If you are already doing that work now, create it with comecar_agora: true.')}`, r.error)
+          }
           return textResult(r.reply, r.error)
         }
 

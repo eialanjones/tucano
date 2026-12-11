@@ -49,7 +49,8 @@ export const CRIAR_TAREFA: ToolDef = {
       properties: {
         ...base.properties,
         para: { type: 'string', description: L('Quem faz: o @handle ou o nome de outro agente do time, ou o nome de uma pessoa do time (a tarefa vai direto para ela, avisada). Sem isto, é você.', 'Who does it: the @handle or name of another agent on the team, or the name of a person on the team (the task goes straight to them, told). Left out, it is you.') },
-        comeca_em: { type: 'string', description: L('Opcional: se a tarefa só pode começar depois de uma hora (esperar uma janela de observação, uma data), essa hora em ISO com fuso (ex.: 2026-12-04T15:35:00Z), até 14 dias. Ela fica no relógio em “A fazer” e ninguém a começa antes.', 'Optional: if the task can only start after a time (waiting out an observation window, a date), that time in ISO with its zone (e.g. 2026-12-04T15:35:00Z), up to 14 days. It stays on the clock in “A fazer” and no one starts it before.') }
+        comeca_em: { type: 'string', description: L('Opcional: se a tarefa só pode começar depois de uma hora (esperar uma janela de observação, uma data), essa hora em ISO com fuso (ex.: 2026-12-04T15:35:00Z), até 14 dias. Ela fica no relógio em “A fazer” e ninguém a começa antes.', 'Optional: if the task can only start after a time (waiting out an observation window, a date), that time in ISO with its zone (e.g. 2026-12-04T15:35:00Z), up to 14 days. It stays on the clock in “A fazer” and no one starts it before.') },
+        comecar_agora: { type: 'boolean', description: L('Opcional: true só quando a tarefa é sua (sem "para", ou "para" você) e você já está fazendo esse trabalho nesta resposta. Ela nasce em Fazendo, ligada a esta conversa, e você entrega com entregar_tarefa. Sem isso ela fica em A fazer e o app a começa por você quando você estiver livre.', 'Optional: true only when the task is yours (no "para", or "para" you) and you are already doing that work in this reply. It is born in Fazendo (doing), tied to this conversation, and you hand it in with entregar_tarefa. Without it, it stays in To do and the app starts it for you when you are free.') }
       }
     }
   }
@@ -172,9 +173,10 @@ export function createTask(db: Db, emit: (e: CoreEvent) => void, agent: Agent, o
   const checked = checkNewTask(db, agent, owner, args, pickable)
   if ('reply' in checked) return checked
   const { title, doer, mine, epicId } = checked
-  const made = mine.filter((t) => t.createdBy === agent.id && t.state !== 'done').length
+  // Only what still waits in To do counts: a task someone is already working on no longer crowds the list.
+  const made = mine.filter((t) => t.createdBy === agent.id && !t.state).length
   if (made >= MAX_AGENT_TASKS)
-    return { reply: L(`Você já tem ${made} tarefas abertas que criou pra ${owner.name}. Espere alguma terminar antes de criar mais.`, `You already have ${made} open tasks you created for ${owner.name}. Wait for some to finish before creating more.`), error: true }
+    return { reply: L(`Você já tem ${made} tarefas criadas por você esperando em A fazer no Quadro de ${owner.name}. Espere alguma começar antes de criar mais.`, `You already have ${made} tasks you created waiting in To do on ${owner.name}'s board. Wait for some to start before creating more.`), error: true }
   const notes = cleanTaskText(args['detalhes'], MAX_TASK_NOTES)
   const now = Date.now()
   const clock = parseClock(args['comeca_em'], now)
