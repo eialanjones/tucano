@@ -1362,6 +1362,12 @@ export const connectMyAccount = (id: string, approval?: string): Promise<void> =
     if (r.url) openDialog({ kind: 'oauth', id, url: r.url })
   })
 export const setMyConnectorToken = (id: string, token: string, approval?: string): Promise<void> => call('setMyConnectorToken', { id, token, ...(approval ? { approval } : {}) })
+// Signing in to GitHub by code (GitHubSignIn): start, check until allowed, then fill a connector with it.
+export const githubSignInStart = (): Promise<{ attempt: string; userCode: string; verificationUri: string; expiresIn: number; interval: number }> => call('githubSignInStart')
+export const githubSignInCheck = (attempt: string): Promise<{ done: true } | { wait: number }> => call('githubSignInCheck', { attempt })
+export const addGitHubConnector = (attempt: string): Promise<{ id: string; installed: boolean }> => call('addGitHubConnector', { attempt })
+export const setConnectorGitHub = (id: string, attempt: string): Promise<{ installed: boolean }> => call('setConnectorGitHub', { id, attempt })
+export const setMyConnectorGitHub = (id: string, attempt: string, approval?: string): Promise<{ installed: boolean }> => call('setMyConnectorGitHub', { id, attempt, ...(approval ? { approval } : {}) })
 export const disconnectMyAccount = (id: string): Promise<void> => call('disconnectMyAccount', { id })
 // A connector each person connects for themselves, and whether the reader's own account on it is connected.
 // A server that runs here (stdio) only starts when the account is used: at rest it is connected all the same.
@@ -1549,7 +1555,7 @@ export const vaultLogins = (): Promise<VaultLogin[]> => call('vaultLogins')
 export const saveVaultLogin = (login: VaultLoginInput): Promise<VaultLogin> => call('saveVaultLogin', { login })
 export const removeVaultLogin = (id: string): Promise<void> => call('removeVaultLogin', { id })
 export const setVaultLoginAgent = (id: string, agentId: string, on: boolean): Promise<VaultLogin> => call('setVaultLoginAgent', { id, agentId, on })
-// pedir_chave's card in the chat: the key or the login pasted, or one in the Cofre given to the agent.
+// request_key's card in the chat: the key or the login pasted, or one in the Cofre given to the agent.
 export const answerKeyRequest = (answer: KeyRequestAnswer): Promise<void> => call('answerKeyRequest', { answer })
 // Tucano as a server: the page is in a browser and the agent's has no window, so I
 // drive it from its picture in the panel.

@@ -36,7 +36,7 @@ import {
   addConnector,
   authorizeConnector,
   reconnectConnector,
-  setConnectorToken,
+  setConnectorGitHub, setConnectorToken,
   setConnectorScope,
   setConnectorTimeout,
   isPersonal,
@@ -111,7 +111,8 @@ import { AppsCard } from './Apps'
 import { AgentModelsPanel } from './AgentModelsPanel'
 import { connectedCount, ConnectorGrid, ConnectorIconPicker, ConnectorTile, MemberConnectors, MyAccount, OwnAppSetup, ThirdPartyWarning } from './ConnectorStore'
 import { VoiceSection } from './CallParts'
-import { entryOf, isBuiltin, MS365_VERSION } from '../../../shared/connector-catalog'
+import { entryOf, GITHUB_APP, isBuiltin, MS365_VERSION } from '../../../shared/connector-catalog'
+import { GitHubSignIn } from './GitHubSignIn'
 import { CONNECTOR_TIMEOUT_DEFAULT_S, CONNECTOR_TIMEOUT_MAX_S, CONNECTOR_TIMEOUT_MIN_S } from '../../../shared/types'
 import { directReports, possibleBosses } from '../../../shared/org'
 import { ruleTool } from '../../../shared/classify'
@@ -135,7 +136,7 @@ import { searchSettings, settingsGroups, settingsGroupLabel, settingsStructure, 
 import { workspaceLabel } from '../../../shared/workspaces'
 import exportSkill from '../assets/tucano-export-skill.md?raw'
 import { dayLabel, daySummary, exceptionCount, groupHistory, type HistoryGroup, type HistoryStatus } from '../approval-history'
-import { ACCESS_REQUEST, LIGAR_CONTA, MAX_RESERVES, reservesOf, skillAgentsFor, type Approval, type AvatarFinish, type ConnectorScope, type Reserve } from '../../../shared/types'
+import { ACCESS_REQUEST, CONNECT_ACCOUNT, MAX_RESERVES, reservesOf, skillAgentsFor, type Approval, type AvatarFinish, type ConnectorScope, type Reserve } from '../../../shared/types'
 
 // Every page's head, the same on all of them: the title big, inside the content and at the same
 // place; the actions on its line, at the right; one line under it. Tabs, when a page has them,
@@ -1989,12 +1990,12 @@ function NothingWaiting({ why }: { why: string }): ReactNode {
 // What an approval was for, in a few words: "Rodar um comando", "Abrir pull request", "Send email".
 export function approvalWhat(a: Approval): string {
   const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1)
-  if (a.connectorId === COFRE) return typeof a.args['nome'] === 'string' ? L('ui.pages.keyNome', { nome: a.args['nome'] }) : L('ui.pages.siteLogin')
+  if (a.connectorId === COFRE) return typeof a.args['name'] === 'string' ? L('ui.pages.keyNome', { keyName: a.args['name'] }) : L('ui.pages.siteLogin')
   if (a.connectorId === COFRE_LOGIN) return L('ui.pages.saveALoginToTheVault')
   if (a.tool === ACCESS_REQUEST) return L('ui.pages.askForAccess')
-  if (a.tool === LIGAR_CONTA) return L('ui.pages.connectTheConnectornameAccount', { connectorName: a.connectorName })
+  if (a.tool === CONNECT_ACCOUNT) return L('ui.pages.connectTheConnectornameAccount', { connectorName: a.connectorName })
   if (a.connectorId === COMPUTADOR) return shellActions(String(a.args['command'] ?? '')).map(kindLabel).join(', ') || L('ui.pages.runACommand')
-  if (a.tool === 'abrir_pr') return L('ui.pages.openAPullRequest')
+  if (a.tool === 'open_pr') return L('ui.pages.openAPullRequest')
   if (a.connectorId === 'navegador') return L('ui.pages.clickInTheBrowser')
   if (a.connectorId === 'apps') return L('ui.pages.clickInApp2', { app: String(a.args['app'] ?? 'app'), app2: String(a.args['app'] ?? 'an app') })
   return cap(toolWords(a.tool))
@@ -2367,7 +2368,9 @@ function ConnectorTimeout({ c }: { c: Connector }): ReactNode {
 }
 
 // The token of a connector, set or replaced without removing it (which would lose the agents' access).
-function ConnectorToken({ id }: { id: string }): ReactNode {
+// A GitHub one can also sign in again by code, with Tucano's app.
+function ConnectorToken({ id, github = false }: { id: string; github?: boolean }): ReactNode {
+  const [pasting, setPasting] = useState(false)
   const [token, setToken] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -2379,13 +2382,31 @@ function ConnectorToken({ id }: { id: string }): ReactNode {
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setBusy(false))
   }
-  return (
+  const field = (
     <div className="row">
       <input className="grow" type="password" value={token} placeholder={L('ui.pages.tokenOrOpReplacesTheCurrent')} onChange={(e) => setToken(e.target.value)} />
       <button className="btn btn--sm" disabled={busy || !token.trim()} onClick={save}>
         {L('ui.pages.saveToken')}
       </button>
       {error && <span className="note note--error">{error}</span>}
+    </div>
+  )
+  if (!github) return field
+  // Signed in by code (or by a token): signing in again and choosing the repositories on GitHub side by side, the token behind a link.
+  return (
+    <div className="gh-sign-in__stack">
+      <div className="row gh-sign-in__actions">
+        <GitHubSignIn secondary label={L('ui.pages.signInWithGithubAgain')} finish={(attempt) => setConnectorGitHub(id, attempt)} />
+        <button type="button" className="btn btn--sm" onClick={() => openExternal(GITHUB_APP.install)}>
+          {L('ui.pages.chooseRepositories')}
+        </button>
+        {!pasting && (
+          <button type="button" className="link small" onClick={() => setPasting(true)}>
+            {L('ui.pages.useAToken')}
+          </button>
+        )}
+      </div>
+      {pasting && field}
     </div>
   )
 }
@@ -2515,7 +2536,7 @@ export function ConnectorDetails({ c, onClose }: { c: Connector; onClose: () => 
             )}
           </div>
         )}
-        {!personal && c.kind === 'remote' && c.auth === 'token' && <ConnectorToken id={c.id} />}
+        {!personal && c.kind === 'remote' && c.auth === 'token' && <ConnectorToken id={c.id} github={entryOf(c)?.id === 'github'} />}
         {!entry && !nodeOf(c.url) && <ConnectorTimeout c={c} />}
         <div className="row connector__actions">
           {/* An OAuth renewal that failed "for a passing reason" leaves it in error, where Reconnect never opens the browser. */}

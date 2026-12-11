@@ -52,7 +52,7 @@ export function approvalTitle(a: Pick<Approval, 'connectorId' | 'connectorName' 
   if (a.tool === LIGAR_CONTA) return L('core.watch.asksYouToConnectYourConnectorname', { connectorName: a.connectorName })
   if (a.tool === ACCESS_REQUEST) return L('core.watch.asksForAccessToConnectorname', { connectorName: a.connectorName })
   if (BASH_TOOLS.has(a.tool)) return L('core.watch.runACommandOnTheComputer')
-  if (a.tool === 'navegador_clicar') return L('core.watch.clickInTheBrowser')
+  if (a.tool === 'browser_click') return L('core.watch.clickInTheBrowser')
   return `${a.connectorName} · ${toolLabel(a.tool)}`
 }
 

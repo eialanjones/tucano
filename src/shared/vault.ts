@@ -48,7 +48,7 @@ export interface VaultUse {
 }
 
 // A site's login, as the pages see it: the site and the username, never the password. The app types
-// it into the agent's browser (navegador_login), only on that exact origin.
+// it into the agent's browser (browser_login), only on that exact origin.
 export interface VaultLogin {
   id: string
   origin: string // https://conta.example.com
@@ -73,10 +73,10 @@ export interface VaultLoginInput {
   note?: string
 }
 
-// An agent asking for a key or a site's login it doesn't have (pedir_chave): an approval of the
+// An agent asking for a key or a site's login it doesn't have (request_key): an approval of the
 // Cofre's, answered by pasting it in the chat's card or by giving one already saved.
 export const COFRE = 'cofre'
-export const PEDIR_CHAVE = 'pedir_chave'
+export const REQUEST_KEY = 'request_key'
 // An agent saving a new site login it was given (salvar_login): its approval has an id of its own, apart from COFRE (a card where someone pastes a value).
 export const SALVAR_LOGIN = 'salvar_login'
 export const COFRE_LOGIN = 'cofre_login'

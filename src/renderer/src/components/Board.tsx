@@ -6,7 +6,7 @@
 // The agents' cards are read off the conversations (../board.ts); only the person's tasks are kept for the board.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { L, locale } from '../../../shared/lang'
-import { LIGAR_CONTA, MAX_TASK_TITLE, type Approval, type Inbox, type Person, type Task, type TaskInput } from '../../../shared/types'
+import { CONNECT_ACCOUNT, MAX_TASK_TITLE, type Approval, type Inbox, type Person, type Task, type TaskInput } from '../../../shared/types'
 import type { Epic } from '../../../shared/goals'
 import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
@@ -529,7 +529,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       if (!c?.last) return
       if (e.key.toLowerCase() === 'a' && c.state === 'approval') {
         const a = inbox.approvals.get(c.last.run?.approvalId ?? '')
-        if (a && a.tool !== LIGAR_CONTA) decide(a.id, 'approved') // an account is connected in its card, never approved
+        if (a && a.tool !== CONNECT_ACCOUNT) decide(a.id, 'approved') // an account is connected in its card, never approved
       } else if (/^[1-4]$/.test(e.key) && c.state === 'question') {
         const one = single(inbox.questions.get(c.last.id))
         if (one?.options?.[+e.key - 1]) answerOne(c.last.id, +e.key - 1)
@@ -1016,7 +1016,7 @@ function CardView({ c, ctx, extra, focus, fresh, fam, onOpen, onDecide, onCancel
         {extra}
         <div className="bd-ask"><b>{asker?.name}:</b> {text}</div>
         <div className="bd-acts" onClick={stop}>
-          {approval?.tool === LIGAR_CONTA ? (
+          {approval?.tool === CONNECT_ACCOUNT ? (
             // Asked to connect my own account: done in its card, which the task opens.
             <>
               <button className="bd-btn go sm" onClick={onOpen}>{L('ui.board.connectMyAccount')}</button>
