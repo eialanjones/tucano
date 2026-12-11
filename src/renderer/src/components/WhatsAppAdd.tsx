@@ -275,8 +275,10 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
               <span className="member__check">{picked.has(c.id) && <Icon name="check" size={12} />}</span>
               <ChatWho chat={c} />
               <span className="member__text grow">
-                <strong className="wa-chat__name">{c.name}</strong>
-                {isGroupChat(c.id) && <>{' '}<span className="tag">{L('ui.whatsAppParts.group')}</span></>}
+                <span>
+                  <strong className="wa-chat__name">{c.name}</strong>
+                  {isGroupChat(c.id) && <>{' '}<span className="tag">{L('ui.whatsAppParts.group')}</span></>}
+                </span>
                 {(c.phone || c.lastAt) && <span className="muted small">{[phoneText(c.phone), c.lastAt ? ago(c.lastAt) : ''].filter(Boolean).join(' · ')}</span>}
               </span>
               <Answered name={holderOf(c.id)} />

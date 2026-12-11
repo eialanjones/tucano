@@ -226,7 +226,7 @@ export class WhatsAppStore {
     const inboundAt = num(r['inbound_at'])
     return {
       id: text(r['id']),
-      name: text(r['name']) || text(r['phone']) || text(r['id']).split('@')[0] || text(r['id']),
+      name: tidyName(text(r['name'])) || text(r['phone']) || text(r['id']).split('@')[0] || text(r['id']), // rows kept before names were tidied, too
       ...(r['phone'] ? { phone: text(r['phone']) } : {}),
       ...(lastAt !== undefined ? { lastAt } : {}),
       ...(inboundAt !== undefined ? { inboundAt } : {})
