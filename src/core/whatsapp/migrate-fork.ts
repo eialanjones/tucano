@@ -21,6 +21,16 @@ export async function migrateForkData(dir: string, cipher: Cipher, secrets: Pick
   try {
     db = new DatabaseSync(file)
     const hasTable = (name: string): boolean => db!.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined
+    // The fork's chats had a required `kind` that this store never writes: every new conversation failed
+    // ("NOT NULL constraint failed: chats.kind"). The table is rebuilt with `kind` optional, rows kept.
+    if (hasTable('chats')) {
+      const kind = (db.prepare('PRAGMA table_info(chats)').all() as { name?: unknown; notnull?: unknown }[]).find((c) => c.name === 'kind')
+      if (kind?.notnull === 1) {
+        const cols = 'number_id, id, name, kind, size, phone, last_at, inbound_at, anchor'
+        db.exec(`BEGIN; CREATE TABLE chats_new (number_id TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, kind TEXT, size INTEGER, phone TEXT, last_at INTEGER, inbound_at INTEGER, anchor TEXT, PRIMARY KEY (number_id, id)); INSERT INTO chats_new (${cols}) SELECT ${cols} FROM chats; DROP TABLE chats; ALTER TABLE chats_new RENAME TO chats; COMMIT;`)
+        console.error('[whatsapp] fork migration: chats.kind is optional now')
+      }
+    }
     if (!hasTable('auth') || !hasTable('numbers')) return
     const sealedOf = (numberId: string, k: string): string | undefined => {
       const r = db!.prepare('SELECT v FROM auth WHERE number_id = ? AND k = ?').get(numberId, k) as { v?: unknown } | undefined
