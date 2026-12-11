@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -75,18 +76,30 @@ func textMessage(text string, ci *waE2E.ContextInfo, mentions []string) *waE2E.M
 	return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: &text, ContextInfo: ci}}
 }
 
-// groupNames remembers the groups whose name was already announced in this process.
+// groupRetryWait is how long a failed name lookup waits before the group is looked up again.
+const groupRetryWait = 10 * time.Minute
+
+// groupNames remembers the groups whose name was already announced in this process, and when
+// a lookup for a group last failed.
 type groupNames struct {
-	mu   sync.Mutex
-	seen map[types.JID]bool
+	mu     sync.Mutex
+	seen   map[types.JID]bool
+	failed map[types.JID]time.Time
 }
 
-// claim is true the first time it is asked for a group; release gives the claim back.
+// claim is true the first time it is asked for a group, and again once groupRetryWait has passed
+// since its last failed lookup; fail gives the claim back.
 func (g *groupNames) claim(j types.JID) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.seen[j] {
 		return false
+	}
+	if at, ok := g.failed[j]; ok {
+		if time.Since(at) < groupRetryWait {
+			return false
+		}
+		delete(g.failed, j)
 	}
 	if g.seen == nil {
 		g.seen = map[types.JID]bool{}
@@ -95,10 +108,15 @@ func (g *groupNames) claim(j types.JID) bool {
 	return true
 }
 
-func (g *groupNames) release(j types.JID) {
+// fail gives the claim back and starts the wait before the next lookup.
+func (g *groupNames) fail(j types.JID) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.seen, j)
+	if g.failed == nil {
+		g.failed = map[types.JID]time.Time{}
+	}
+	g.failed[j] = time.Now()
 }
 
 // announceGroup emits the group's name as a `contact` event, once per process. It never holds
@@ -113,7 +131,7 @@ func (s *Session) announceGroup(cli *whatsmeow.Client, chat types.JID) {
 		defer cancel()
 		info, err := cli.GetGroupInfo(ctx, chat)
 		if err != nil || info.Name == "" {
-			s.groupNames.release(chat) // try again on the next message
+			s.groupNames.fail(chat) // try again after groupRetryWait, not on every message
 			s.log.Debugf("could not read the name of a group: %v", err)
 			return
 		}

@@ -72,6 +72,7 @@ export async function markRead(driver: QrDriver, keys: readonly (MsgKey & { chat
   const groups = new Map<string, { chat: string; sender?: string; ids: string[] }>()
   for (const k of keys) {
     if (k.fromMe || !k.id || !k.chat) continue
+    if (k.chat.endsWith('@g.us') && !k.sender) continue // a group message whose author was never kept: WhatsApp can't mark it
     const key = `${k.chat}\n${k.sender ?? ''}`
     const g = groups.get(key) ?? { chat: k.chat, ...(k.sender ? { sender: k.sender } : {}), ids: [] }
     g.ids.push(k.id)

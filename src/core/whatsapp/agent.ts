@@ -3,7 +3,7 @@
 // per number. The service in index.ts owns the numbers and hands this class what it needs (the host).
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
-import { ALL_CHATS, accessFor, dayStart, isGroupChat, judgeSend, MAX_TEXT, phoneChat, phoneDigits, windowOpen, type SendVerdict, type WhatsAppChat, type WhatsAppNumber, type WhatsAppTemplate } from '../../shared/whatsapp'
+import { ALL_CHATS, accessFor, dayStart, isGroupChat, judgeSend, MAX_TEXT, phoneChat, phoneDigits, tidyName, windowOpen, type SendVerdict, type WhatsAppChat, type WhatsAppNumber, type WhatsAppTemplate } from '../../shared/whatsapp'
 import { fill, preview } from './cloud'
 import { describePlan, Extras, notConnected, type Plan, type Spec, type TemplatePick } from './extras'
 import type { WhatsAppMedia } from './media'
@@ -289,7 +289,7 @@ export class AgentTools {
       for (const c of chats) {
         seen.push(chatKey(n.id, c.id))
         const level = accessFor(access, agentId, c.id)?.level === 'reply' ? L('core.whatsapp.agent.canAnswer') : L('core.whatsapp.agent.readOnly')
-        const line = L('core.whatsapp.agent.nameIdIdLevel', { name: c.name, id: c.id, level, hasLastAt: !!c.lastAt, stamp: c.lastAt ? stamp(c.lastAt) : undefined }) + (isGroupChat(c.id) ? ` ${L('core.whatsapp.agent.group')}` : '')
+        const line = L('core.whatsapp.agent.nameIdIdLevel', { name: tidyName(c.name), id: c.id, level, hasLastAt: !!c.lastAt, stamp: c.lastAt ? stamp(c.lastAt) : undefined }) + (isGroupChat(c.id) ? ` ${L('core.whatsapp.agent.group')}` : '')
         lines.push(n.kind === 'cloud' && !windowOpen(c.inboundAt, now) ? `${line} ${L('core.whatsapp.agent.templateOnly')}` : line)
       }
       if (!chats.length && !all) lines.push(L('core.whatsapp.agent.noConversationOpenYet'))

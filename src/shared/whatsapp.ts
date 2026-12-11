@@ -144,6 +144,11 @@ export const SERVICE_WINDOW_MS = 24 * 3_600_000
 
 export const MAX_TEXT = 4096 // WhatsApp's own limit for one message
 export const NAME_MAX = 60
+// A name as an agent reads it: one line (newlines and runs of spaces become one space), at most NAME_MAX characters.
+export const tidyName = (name: string): string => {
+  const one = name.replace(/\s+/g, ' ').trim()
+  return one.length > NAME_MAX ? `${one.slice(0, NAME_MAX - 1)}…` : one
+}
 export const DESCRIPTION_MAX = 300
 export const PAUSE_MAX_MIN = 24 * 60
 export const MEDIA_IN_MAX = 25 * 1024 * 1024 // a file that arrives: bigger ones are noted, not kept

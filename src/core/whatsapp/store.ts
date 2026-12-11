@@ -7,7 +7,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
-import { ALL_CHATS, clampSettings, isGroupChat, type WhatsAppKind, type WhatsAppAccess, type WhatsAppChat, type WhatsAppLevel, type WhatsAppMediaKind, type WhatsAppMessage, type WhatsAppSendMode, type WhatsAppSettings } from '../../shared/whatsapp'
+import { ALL_CHATS, clampSettings, isGroupChat, tidyName, type WhatsAppKind, type WhatsAppAccess, type WhatsAppChat, type WhatsAppLevel, type WhatsAppMediaKind, type WhatsAppMessage, type WhatsAppSendMode, type WhatsAppSettings } from '../../shared/whatsapp'
 import { REACTION_PREFIX } from './tools'
 
 const KEEP_MS = 90 * 24 * 3_600_000 // messages older than this are dropped when the app starts
@@ -251,7 +251,7 @@ export class WhatsAppStore {
       'INSERT OR REPLACE INTO chats (number_id, id, name, phone, last_at, inbound_at, anchor) VALUES (?, ?, ?, ?, ?, ?, ?)',
       numberId,
       p.id,
-      p.name?.trim() || text(old?.['name']) || p.softName?.trim() || '',
+      tidyName(p.name ?? '') || text(old?.['name']) || tidyName(p.softName ?? ''),
       p.phone ?? (old?.['phone'] ? text(old['phone']) : null),
       later(num(old?.['last_at']), p.lastAt),
       later(num(old?.['inbound_at']), p.inboundAt),

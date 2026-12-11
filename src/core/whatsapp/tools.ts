@@ -4,7 +4,7 @@
 // or a conversation by name, and turning a refusal into what the agent should do next.
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
-import { MAX_TEXT, POLL_OPTIONS_MAX, type SendRefusal, type WhatsAppMessage } from '../../shared/whatsapp'
+import { MAX_TEXT, POLL_OPTIONS_MAX, tidyName, type SendRefusal, type WhatsAppMessage } from '../../shared/whatsapp'
 import type { ToolDef } from '../gateway'
 import { shortId } from './store'
 
@@ -216,9 +216,11 @@ export function stamp(at: number): string {
 }
 
 // Who wrote a group message: "Name (phone)", or whichever of the two is known; undefined outside groups.
-export function authorOf(m: WhatsAppMessage): string | undefined {
+// Old rows may hold the group's own name as the author: that is no author, so only the phone is kept then.
+export function authorOf(m: WhatsAppMessage, chatName?: string): string | undefined {
   if (!m.sender && !m.senderName) return undefined
-  const name = m.senderName?.trim()
+  const given = tidyName(m.senderName ?? '')
+  const name = given && given !== tidyName(chatName ?? '') ? given : ''
   const phone = m.sender?.endsWith('@s.whatsapp.net') ? m.sender.split('@')[0]?.split(':')[0] : undefined
   return name && phone ? `${name} (${phone})` : name || phone || undefined
 }
@@ -226,7 +228,7 @@ export function authorOf(m: WhatsAppMessage): string | undefined {
 // One message as a line an agent reads: "[14/11 09:32] (#3EB0A1) Maria: [imagem] nota fiscal", with what it
 // answers under it. `when` is the time as the caller shows it. A reaction is a line with no id of its own.
 export function lineOf(m: WhatsAppMessage, chatName: string, when: string): string {
-  const who = m.fromMe ? (m.agentId ? L('core.whatsapp.tools.agent') : L('core.whatsapp.tools.me')) : authorOf(m) ?? chatName
+  const who = m.fromMe ? (m.agentId ? L('core.whatsapp.tools.agent') : L('core.whatsapp.tools.me')) : authorOf(m, chatName) ?? tidyName(chatName)
   if (m.id.startsWith(REACTION_PREFIX)) return `[${when}] ${who}: ${m.text}`
   const body = m.deleted ? L('core.whatsapp.tools.messageDeleted') : m.text
   const edited = m.edited && !m.deleted ? L('core.whatsapp.tools.edited') : ''

@@ -50,6 +50,7 @@ import { Arrivals, type Inbound } from './inbound'
 import { WhatsAppMedia } from './media'
 
 export { WHATSAPP_TOOL_NAMES, chatKey, lineOf } from './tools'
+export { tidyName } from '../../shared/whatsapp'
 export { shortId } from './store'
 export type { ToolOutcome, ToolCtx } from './agent'
 export type { Inbound } from './inbound'

@@ -3,7 +3,8 @@
 // change what is stored, and only then does this decide which arrivals wake an agent, and when. A burst
 // of messages is one wake, a conversation can wake agents only so often, and a chat that never pauses
 // still gets its answer. A group's messages are stored like any other, but wake an agent only when it
-// answers that very group and is mentioned or answered (unless the number says otherwise). The service in index.ts lends the host (store, numbers, screen refresh).
+// answers that very group and is mentioned or answered (unless the number says otherwise). The service
+// in index.ts lends the host (store, numbers, screen refresh).
 import { L } from '../../shared/lang'
 import { accessFor, answererOf, isGroupChat, MEDIA_IN_MAX, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage } from '../../shared/whatsapp'
 import { MAX_AUDIO_BASE64 } from '../transcribe'
@@ -31,7 +32,15 @@ export interface Pending {
   agentId: string
   messages: WhatsAppMessage[]
   firstAt: number // when the burst began: the longest wait is counted from here
+  mentioned: boolean // a group's burst: some message mentioned the linked number
+  replied: boolean // a group's burst: some message answered one of the linked number's
   timer: NodeJS.Timeout
+}
+
+// How a group message called the linked number: mentioned in its text, or an answer to one of its messages.
+export interface Called {
+  mentioned: boolean
+  replied: boolean
 }
 
 // What an agent is woken with.
@@ -41,6 +50,7 @@ export interface Inbound {
   chat: WhatsAppChat
   messages: WhatsAppMessage[] // what arrived, oldest first
   send: 'ask' | 'auto' // how this agent's answers leave that conversation
+  group?: Called // set for a group: how its messages called the linked number
 }
 
 // What the service lends: how a wake is delivered, and how a failure is logged.
@@ -56,7 +66,7 @@ export class Wakes {
   constructor(private host: WakeHost) {}
 
   // Several messages in a row are one wake that carries all of them.
-  debounce(numberId: string, chat: string, agentId: string, msg: WhatsAppMessage): void {
+  debounce(numberId: string, chat: string, agentId: string, msg: WhatsAppMessage, called: Called = { mentioned: false, replied: false }): void {
     const key = `${numberId}\n${chat}\n${agentId}`
     const old = this.pending.get(key)
     // A new wake is a model run: a conversation that used its hour's wakes drops the message (it is still stored).
@@ -68,7 +78,9 @@ export class Wakes {
     const wait = Math.max(0, Math.min(WAKE_DEBOUNCE_MS, firstAt + WAKE_MAX_WAIT_MS - now))
     const timer = setTimeout(() => this.fire(key), wait)
     timer.unref()
-    this.pending.set(key, { numberId, chat, agentId, messages, firstAt, timer })
+    const mentioned = called.mentioned || !!old?.mentioned
+    const replied = called.replied || !!old?.replied
+    this.pending.set(key, { numberId, chat, agentId, messages, firstAt, mentioned, replied, timer })
     // Past the longest wait, the burst goes now instead of waiting for another pause that may never come.
     if (old && now - firstAt >= WAKE_MAX_WAIT_MS) this.fire(key)
   }
@@ -206,7 +218,8 @@ export class Arrivals {
     if (!targets.length) return
     const wake = (text: string): void => {
       if (!this.h.live(numberId)) return
-      for (const agentId of targets) this.wakes.debounce(numberId, m.chat, agentId, { ...msg, text })
+      const called = { mentioned: !!m.mentionsMe, replied: !!m.quotedMine }
+      for (const agentId of targets) this.wakes.debounce(numberId, m.chat, agentId, { ...msg, text }, called)
     }
     // An audio wakes the agent with its words, so the wake waits for them (a file that fails to come never blocks it for long).
     if (filing) void filing.then((text) => wake(text ?? msg.text)).catch((e: unknown) => this.h.fail(e))
@@ -263,7 +276,8 @@ export class Arrivals {
     if (!n || !chat || a?.level !== 'reply' || answererOf(access, p.chat) !== p.agentId || (this.h.rt(p.numberId).paused.get(p.chat) ?? 0) > Date.now()) return
     // A message whose audio took longer than a later one still reads in the order it was said.
     const messages = [...p.messages].sort((x, y) => x.at - y.at)
-    this.h.wake(p.agentId, { numberId: n.id, numberName: n.name, chat: this.h.withPause(n.id, chat), messages, send: a.send })
+    const group = isGroupChat(p.chat) ? { group: { mentioned: p.mentioned, replied: p.replied } } : {}
+    this.h.wake(p.agentId, { numberId: n.id, numberName: n.name, chat: this.h.withPause(n.id, chat), messages, send: a.send, ...group })
   }
 
   // ---------- files ----------

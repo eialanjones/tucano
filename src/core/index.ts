@@ -92,7 +92,7 @@ import { applyForeignTeam, readForeignZip } from './agent-import'
 import { hermesPreview, hermesRoot, hermesTeam, readHermes } from './hermes-import'
 import { extractZip, zipFromBuffer, zipFromFile } from './zip'
 import { Telegram } from './telegram'
-import { chatKey, lineOf, WhatsApp, type Inbound } from './whatsapp'
+import { chatKey, lineOf, tidyName, WhatsApp, type Inbound } from './whatsapp'
 import { AgentVoices } from './agent-voices'
 import { VOICE_PROVIDERS } from '../shared/agent-voice'
 import { toWav } from './whatsapp/media'
@@ -1762,14 +1762,17 @@ const wakeAgent = (agentId: string, inbound: Inbound): void => {
   const clip = (t: string, n: number): string => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
   const hm = (at: number): string => new Date(at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
   const { chat, messages } = inbound
+  const name = tidyName(chat.name)
   const last = messages[messages.length - 1]!
   const many = messages.length > 1 ? ` (${messages.length})` : ''
-  const note = `WhatsApp · ${inbound.numberName} · ${chat.name}${many}: ${clip(last.text.replace(/\s+/g, ' '), 200)}`
+  // A group says so, and whether the agent was called in it (mentioned, or someone answered its message).
+  const called = inbound.group ? ` ${L(inbound.group.mentioned ? 'core.whatsapp.wake.groupMentioned' : inbound.group.replied ? 'core.whatsapp.wake.groupReply' : 'core.whatsapp.wake.group')}` : ''
+  const note = `WhatsApp · ${inbound.numberName} · ${name}${many}${called}: ${clip(last.text.replace(/\s+/g, ' '), 200)}`
   // Text from outside that spells the block's closing tag would end the block early: its "<" gets a zero-width space.
   const safe = (t: string): string => t.replace(/<\/whatsapp/gi, '<​/whatsapp')
   // Each line carries the message's short id, what it answers and its label ([imagem], an audio's words).
   const lines = messages.map((m) => safe(lineOf(m, chat.name, hm(m.at)))).join('\n')
-  const task = L('core.index.messagesArrivedOnWhatsapp', { safe: safe(inbound.numberName), numberId: inbound.numberId, safe2: safe(chat.name), id: chat.id, lines, send: inbound.send })
+  const task = L('core.index.messagesArrivedOnWhatsapp', { safe: safe(inbound.numberName), numberId: inbound.numberId, safe2: safe(name), id: chat.id, lines, send: inbound.send })
   void runner.runInbound(agent, conv, note, task, chatKey(inbound.numberId, chat.id), `WhatsApp · ${inbound.numberName} · ${chat.name}`).catch((e: unknown) => console.error('[whatsapp]', e))
 }
 
@@ -2385,7 +2388,7 @@ const sameRoutineStamp = (stamp: string, r: Routine, rs: Rename[]): boolean => {
   const then = JSON.parse(stamp) as Routine
   return routineStamp({ ...then, prompt: canon(then.prompt ?? '', rs) }) === routineStamp({ ...r, prompt: canon(r.prompt, rs) })
 }
-// A routine this card would add next to one the agent already has by that name: refused (the Tuca changes that one with substitui).
+// A routine this card would add next to one the agent already has by that name: refused (the Tuca changes that one with `replaces`).
 function twinRoutine(agentId: string, name: string, except?: string): void {
   const twin = db.routines().find((r) => r.agentId === agentId && r.id !== except && r.name.trim().toLowerCase() === name.trim().toLowerCase())
   if (twin) throw new Error(L('core.index.thatAgentAlreadyHasTheRoutine', { name: db.agent(agentId)?.name, hasName: db.agent(agentId)?.name != null, name2: twin.name }))

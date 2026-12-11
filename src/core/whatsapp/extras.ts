@@ -439,7 +439,8 @@ export class Extras {
       if (file || spec.poll) throw new UserError(L('core.whatsapp.extras.mentionGoesWithPlainText'))
       mentions = [...new Set(spec.mention.map((p) => phoneDigits(p)))].filter((d): d is string => !!d).slice(0, 20)
       if (!mentions.length) throw new UserError(L('core.whatsapp.extras.mentionNeedsPhoneNumbers'))
-      const missing = mentions.filter((d) => !text.includes(`@${d}`))
+      // A phone is written as "@digits" and not as the start of a longer number: "@12" is not "@123".
+      const missing = mentions.filter((d) => !new RegExp(`@${d}(?!\\d)`).test(text))
       if (missing.length) text = `${missing.map((d) => `@${d}`).join(' ')} ${text}`.trim()
     }
 

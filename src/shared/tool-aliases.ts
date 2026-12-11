@@ -121,6 +121,7 @@ const ARG_RENAMES: Readonly<Record<string, string>> = {
   modelo: 'model',
   modelo_reserva: 'reserve_model',
   multipla: 'multiple',
+  mencionar: 'mention',
   mensagem: 'message',
   mostrado: 'shown',
   mostrar: 'show',

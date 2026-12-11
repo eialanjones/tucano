@@ -230,7 +230,7 @@ function AccessRow({ n, a, holder, onChange, onRemove }: { n: WhatsAppNumber; a:
         <Who chat={chat} all={all} />
         <div className="grow">
           <strong className="wa-chat__name">{name}</strong>
-          {isGroupChat(a.chat) && <span className="tag">{L('ui.whatsAppParts.group')}</span>}
+          {isGroupChat(a.chat) && <>{' '}<span className="tag">{L('ui.whatsAppParts.group')}</span></>}
           {all ? <div className="muted small">{L('ui.whatsAppParts.whoeverWritesToThisNumber')}</div> : chat?.phone && <div className="muted small">{phoneText(chat.phone)}</div>}
           {holder && <div className="muted small">{L('ui.whatsAppParts.answeredByHolder', { holder })}</div>}
         </div>

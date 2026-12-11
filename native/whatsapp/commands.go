@@ -112,11 +112,14 @@ func ownJID(cli *whatsmeow.Client, chat types.JID) types.JID {
 	return types.EmptyJID
 }
 
+// errUnknownAuthor: a group message that is not ours needs its author; without it WhatsApp cannot place the quote or the read mark.
+const errUnknownAuthor = "the author of that message is unknown"
+
 // contextFor: the quote of a reply. In a one-to-one chat the author is this number or the other person;
-// in a group it is this number or the `sender` the core names.
-func contextFor(cli *whatsmeow.Client, chat types.JID, r *Reply) *waE2E.ContextInfo {
+// in a group it is this number or the `sender` the core names, and a group quote with no known author is refused.
+func contextFor(cli *whatsmeow.Client, chat types.JID, r *Reply) (*waE2E.ContextInfo, *ProtoError) {
 	if r == nil || r.ID == "" {
-		return nil
+		return nil, nil
 	}
 	author := chat
 	if r.FromMe {
@@ -125,6 +128,9 @@ func contextFor(cli *whatsmeow.Client, chat types.JID, r *Reply) *waE2E.ContextI
 		author = types.EmptyJID
 		if j, err := types.ParseJID(r.Sender); err == nil {
 			author = j.ToNonAD()
+		}
+		if author.IsEmpty() {
+			return nil, perr(codeBadRequest, errUnknownAuthor)
 		}
 	}
 	text := strings.TrimSpace(r.Text)
@@ -138,7 +144,7 @@ func contextFor(cli *whatsmeow.Client, chat types.JID, r *Reply) *waE2E.ContextI
 	if !author.IsEmpty() {
 		ci.Participant = proto.String(author.String())
 	}
-	return ci
+	return ci, nil
 }
 
 // send sends one message with an id of ours, known before it leaves so its echo is never taken for a person.
@@ -199,7 +205,11 @@ func (s *Session) sendText(_ context.Context, raw json.RawMessage) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	return s.send(cli, chat, textMessage(p.Text, contextFor(cli, chat, p.Reply), mentions), sendTimeout)
+	quote, qe := contextFor(cli, chat, p.Reply)
+	if qe != nil {
+		return nil, qe
+	}
+	return s.send(cli, chat, textMessage(p.Text, quote, mentions), sendTimeout)
 }
 
 var voiceMime = regexp.MustCompile(`(?i)ogg|opus`)
@@ -285,6 +295,10 @@ func (s *Session) sendFile(_ context.Context, raw json.RawMessage) (any, error) 
 	if err != nil {
 		return nil, err
 	}
+	quote, qe := contextFor(cli, chat, p.Reply)
+	if qe != nil {
+		return nil, qe
+	}
 	data, err := os.ReadFile(p.Path)
 	if err != nil {
 		return nil, perr(codeNotFound, "the file could not be read")
@@ -298,7 +312,7 @@ func (s *Session) sendFile(_ context.Context, raw json.RawMessage) (any, error) 
 		}
 		return nil, perr(codeFailed, "WhatsApp did not take the file")
 	}
-	return s.send(cli, chat, fileMessage(p, up, contextFor(cli, chat, p.Reply)), sendTimeout)
+	return s.send(cli, chat, fileMessage(p, up, quote), sendTimeout)
 }
 
 func (s *Session) sendPoll(_ context.Context, raw json.RawMessage) (any, error) {
@@ -393,6 +407,9 @@ func (s *Session) react(_ context.Context, raw json.RawMessage) (any, error) {
 		if j, err := types.ParseJID(p.Target.Sender); err == nil {
 			sender = j.ToNonAD()
 		}
+		if sender.IsEmpty() {
+			return nil, perr(codeBadRequest, errUnknownAuthor)
+		}
 	}
 	return s.send(cli, chat, cli.BuildReaction(chat, sender, p.Target.ID, p.Emoji), actionTimeout)
 }
@@ -474,7 +491,11 @@ func (s *Session) markRead(_ context.Context, raw json.RawMessage) (any, error) 
 	ctx, cancel := context.WithTimeout(s.root, actionTimeout)
 	defer cancel()
 	var sender types.JID
-	if j, err := types.ParseJID(p.Sender); err == nil && chat.Server == types.GroupServer {
+	if chat.Server == types.GroupServer {
+		j, err := types.ParseJID(p.Sender)
+		if err != nil || j.IsEmpty() {
+			return nil, perr(codeBadRequest, errUnknownAuthor)
+		}
 		sender = j.ToNonAD()
 	}
 	if err := cli.MarkRead(ctx, ids, time.Now(), chat, sender); err != nil {

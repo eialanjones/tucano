@@ -2,7 +2,7 @@
 // the `auth` table of whatsapp.db) to where the official WhatsApp keeps them: the token and the app secret in the
 // app's secrets, the phone and business account ids in the number's `cloud` column, and the webhook verify token
 // under its own secret (so Meta, already subscribed to this address, keeps calling it with the token it knows).
-// It reads whatsapp.db on a handle of its own, so it must run before the store opens (the store drops `auth`).
+// It reads whatsapp.db on a handle of its own. The store keeps the `auth` table, so it is still there to read.
 // Safe to run on every start: what is already there is never overwritten, and nothing here throws.
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
