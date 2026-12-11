@@ -20,7 +20,7 @@ No card **Quem pode usar**:
 Agente arquivado perde o acesso.
 
 ## Grupos
-- Cada grupo precisa de **uma regra própria** em **Quem pode usar**: **Todas as conversas** nunca vale para grupo.
+- **Todas as conversas** vale também para os grupos do número. Um grupo pode ter **regra própria** em **Quem pode usar**, e ela vale no lugar da geral (por exemplo, para só ler ali).
 - Por padrão o agente só acorda no grupo quando é **mencionado** ou quando alguém **responde a uma mensagem dele**. Dá pra mudar em **Quando chega uma mensagem › Em grupos, responder só quando mencionado**.
 - Na leitura, cada linha mostra quem escreveu: "Nome (telefone): texto".
 - Pra **mencionar** alguém ao enviar, passe `mention` com os telefones (só números, com DDI); o texto leva "@telefone" (se faltar, o Tucano põe no começo).

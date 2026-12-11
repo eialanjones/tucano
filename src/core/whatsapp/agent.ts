@@ -232,7 +232,7 @@ export class AgentTools {
     const own = rows.filter((a) => a.chat !== ALL_CHATS).map((a) => this.h.store().chat(n.id, a.chat) ?? this.h.stub(a.chat))
     if (!rows.some((a) => a.chat === ALL_CHATS)) return own
     const seen = new Set(own.map((c) => c.id))
-    return [...this.h.store().chats(n.id).filter((c) => !isGroupChat(c.id) && !seen.has(c.id)), ...own]
+    return [...this.h.store().chats(n.id).filter((c) => !seen.has(c.id)), ...own]
   }
 
   private pickNumber(agentId: string, query: string): NumberRow {

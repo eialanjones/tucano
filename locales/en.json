@@ -3291,7 +3291,7 @@
   "core.whatsapp.agent.connected": "connected",
   "core.whatsapp.agent.connecting": "connecting",
   "core.whatsapp.agent.disconnected": "disconnected",
-  "core.whatsapp.agent.everyConversationOfThisNumber": "  Every conversation of this number is open to you (here, the 30 latest; find others by name; groups are listed separately).",
+  "core.whatsapp.agent.everyConversationOfThisNumber": "  Every conversation of this number is open to you (here, the 30 latest; find others by name; groups too, marked as groups).",
   "core.whatsapp.agent.fileIsTheNameOfTheFile": "\"file\" is the name of the file (text).",
   "core.whatsapp.agent.fileStrNoLongerExistsNothing": "The file \"{str}\" no longer exists. Nothing was sent.",
   "core.whatsapp.agent.firstMessageToNameWhoNever": "First message to {name}, who never wrote to this number.",

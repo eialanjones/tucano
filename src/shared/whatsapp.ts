@@ -188,7 +188,7 @@ export function clampSettings(s: Partial<WhatsAppSettings> | undefined, kind: Wh
   }
 }
 
-// A group conversation's id. A group has its own access rule: ALL_CHATS never covers it.
+// A group conversation's id. ALL_CHATS covers groups too; in a group the number's groupsOnlyMention decides when it wakes.
 export const isGroupChat = (id: string): boolean => id.endsWith('@g.us')
 
 // ---------- access ----------
@@ -200,7 +200,6 @@ export const isGroupChat = (id: string): boolean => id.endsWith('@g.us')
 export function answererOf(access: readonly WhatsAppAccess[], chat: string): string | undefined {
   const own = access.find((a) => a.chat === chat && a.level === 'reply')
   if (own) return own.agentId
-  if (isGroupChat(chat)) return undefined
   return access.find((a) => a.chat === ALL_CHATS && a.level === 'reply' && !access.some((b) => b.agentId === a.agentId && b.chat === chat))?.agentId
 }
 
@@ -215,7 +214,7 @@ export function replyHolder(access: readonly WhatsAppAccess[], agentId: string, 
 // A 'reply' there counts only when this agent is the one that answers (answererOf): otherwise it reads.
 export function accessFor(access: readonly WhatsAppAccess[], agentId: string, chat: string): WhatsAppAccess | undefined {
   const mine = access.filter((a) => a.agentId === agentId)
-  const row = mine.find((a) => a.chat === chat) ?? (isGroupChat(chat) ? undefined : mine.find((a) => a.chat === ALL_CHATS))
+  const row = mine.find((a) => a.chat === chat) ?? mine.find((a) => a.chat === ALL_CHATS)
   if (!row || row.level !== 'reply' || answererOf(access, chat) === agentId) return row
   return { ...row, level: 'read', send: 'ask' }
 }
