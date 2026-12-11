@@ -102,9 +102,10 @@ type Session struct {
 	state    string
 	qrCancel context.CancelFunc
 
-	sent    *recentSet
-	offline atomic.Bool
-	offGen  atomic.Int64
+	sent       *recentSet
+	groupNames groupNames
+	offline    atomic.Bool
+	offGen     atomic.Int64
 }
 
 func NewSession(root context.Context, out *Writer, log waLog.Logger, db *sqlstore.Container) *Session {
@@ -514,6 +515,9 @@ func (s *Session) onEvent(cli *whatsmeow.Client, evt any) {
 	case *events.Message:
 		if ev := s.normalizer(cli).normalize(e, true, types.EmptyJID); ev != nil {
 			s.emit(ev)
+			if m, ok := ev.(*MessageEvent); ok && m.Group {
+				s.announceGroup(cli, e.Info.Chat.ToNonAD())
+			}
 		}
 	case *events.HistorySync:
 		s.history(cli, e)
@@ -589,6 +593,9 @@ func (s *Session) history(cli *whatsmeow.Client, e *events.HistorySync) {
 			ce.LastAt = int64(ts) * 1000
 		}
 		s.emit(ce)
+		if chat.Server == types.GroupServer && name != "" {
+			s.groupNames.claim(chat)
+		}
 		chats++
 		for _, hm := range conv.GetMessages() {
 			wm := hm.GetMessage()

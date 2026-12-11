@@ -8,14 +8,15 @@ import { MAX_TEXT, POLL_OPTIONS_MAX } from '../../shared/whatsapp'
 import type { LinkCommands } from './link'
 import type { QrDriver } from './qr'
 import type { ChatAnchor } from './store'
-import { keep } from './wire'
+import { keepChat } from './wire'
 
 // ---------- what goes out ----------
 
 // One thing to send: text, or a file (its text is the caption), or a poll. `quoted` answers a message.
 export interface Outgoing {
   text?: string
-  quoted?: { id: string; fromMe: boolean; text: string }
+  quoted?: { id: string; fromMe: boolean; text: string; sender?: string } // `sender`: in a group, who wrote the message
+  mentions?: string[] // a group's text: the phone numbers (digits) mentioned in it
   file?: { path: string; mime: string; name: string; kind: 'image' | 'audio' | 'document' | 'video' } // `path`: absolute, read by the program
   poll?: { name: string; values: string[]; selectableCount: number }
   template?: { name: string; language: string; variables: string[]; names: string[] } // a cloud number only: one of Meta's approved templates
@@ -31,7 +32,7 @@ export type SendRequest =
 export function requestOf(out: Outgoing, chat: string): SendRequest {
   const text = out.text ?? ''
   if (out.template) throw new UserError(L('core.whatsapp.qrActions.templatesOnlyExistOnNumbers'))
-  const reply = out.quoted ? { reply: { id: out.quoted.id, fromMe: out.quoted.fromMe, text: out.quoted.text } } : {}
+  const reply = out.quoted ? { reply: { id: out.quoted.id, fromMe: out.quoted.fromMe, text: out.quoted.text, ...(out.quoted.sender && !out.quoted.fromMe ? { sender: out.quoted.sender } : {}) } } : {}
   if (out.poll) {
     const options = out.poll.values.map((v) => v.trim()).filter(Boolean)
     if (!out.poll.name.trim() || options.length < 2 || options.length > POLL_OPTIONS_MAX) throw new UserError(L('core.whatsapp.qrActions.pollNeedsAQuestionAnd2To', { pollOptionsMax: POLL_OPTIONS_MAX }))
@@ -44,7 +45,7 @@ export function requestOf(out: Outgoing, chat: string): SendRequest {
   }
   if (!text.trim()) throw new UserError(L('core.whatsapp.qrActions.thereIsNothingToSend'))
   if (text.length > MAX_TEXT) throw new UserError(L('core.whatsapp.qrActions.messageIsTooLongForWhatsapp'))
-  return { cmd: 'send_text', params: { chat, text, ...reply } }
+  return { cmd: 'send_text', params: { chat, text, ...reply, ...(out.mentions?.length ? { mentions: out.mentions } : {}) } }
 }
 
 // The words a person would type for it: what the "typing…" pause is measured from.
@@ -55,20 +56,28 @@ export const typedLength = (out: Outgoing): number => (out.poll ? out.poll.name.
 export interface MsgKey {
   id: string
   fromMe: boolean
+  sender?: string // in a group, the author of the message
 }
 
 // ---------- messages ----------
 
 // An empty emoji takes the reaction back.
 export async function react(driver: QrDriver, chat: string, key: MsgKey, emoji: string): Promise<void> {
-  await driver.use((link) => link.react({ chat, target: { id: key.id, fromMe: key.fromMe }, emoji }))
+  await driver.use((link) => link.react({ chat, target: { id: key.id, fromMe: key.fromMe, ...(key.sender && !key.fromMe ? { sender: key.sender } : {}) }, emoji }))
 }
 
 // The blue ticks. Only what other people wrote can be marked.
 export async function markRead(driver: QrDriver, keys: readonly (MsgKey & { chat: string })[]): Promise<void> {
-  const byChat = new Map<string, string[]>()
-  for (const k of keys) if (!k.fromMe && k.id && k.chat) byChat.set(k.chat, [...(byChat.get(k.chat) ?? []), k.id])
-  for (const [chat, ids] of byChat) await driver.use((link) => link.markRead({ chat, ids: ids.slice(0, 200) }))
+  // One call per conversation and author: in a group, WhatsApp wants the author of what is marked.
+  const groups = new Map<string, { chat: string; sender?: string; ids: string[] }>()
+  for (const k of keys) {
+    if (k.fromMe || !k.id || !k.chat) continue
+    const key = `${k.chat}\n${k.sender ?? ''}`
+    const g = groups.get(key) ?? { chat: k.chat, ...(k.sender ? { sender: k.sender } : {}), ids: [] }
+    g.ids.push(k.id)
+    groups.set(key, g)
+  }
+  for (const g of groups.values()) await driver.use((link) => link.markRead({ chat: g.chat, ids: g.ids.slice(0, 200), ...(g.sender ? { sender: g.sender } : {}) }))
 }
 
 // Only a message this number sent can be edited or taken back.
@@ -92,7 +101,7 @@ export async function remove(driver: QrDriver, chat: string, key: MsgKey): Promi
 // Asks the phone for messages older than the anchor; they come back later through the driver's `message` hook (not live).
 // The phone decides how many it sends (at most 50).
 export async function history(driver: QrDriver, anchor: ChatAnchor & { chat: string }, count = 50): Promise<void> {
-  if (!keep(anchor.chat)) throw new UserError(L('core.whatsapp.qrActions.thatConversationCantBeAsked'))
+  if (!keepChat(anchor.chat)) throw new UserError(L('core.whatsapp.qrActions.thatConversationCantBeAsked'))
   const n = Math.min(50, Math.max(1, Math.round(count) || 50))
   await driver.use((link) => link.requestHistory({ chat: anchor.chat, before: { id: anchor.id, fromMe: anchor.fromMe, at: anchor.at }, count: n }))
 }

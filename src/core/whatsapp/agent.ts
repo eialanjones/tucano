@@ -3,7 +3,7 @@
 // per number. The service in index.ts owns the numbers and hands this class what it needs (the host).
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
-import { ALL_CHATS, accessFor, dayStart, judgeSend, MAX_TEXT, phoneChat, phoneDigits, windowOpen, type SendVerdict, type WhatsAppChat, type WhatsAppNumber, type WhatsAppTemplate } from '../../shared/whatsapp'
+import { ALL_CHATS, accessFor, dayStart, isGroupChat, judgeSend, MAX_TEXT, phoneChat, phoneDigits, windowOpen, type SendVerdict, type WhatsAppChat, type WhatsAppNumber, type WhatsAppTemplate } from '../../shared/whatsapp'
 import { fill, preview } from './cloud'
 import { describePlan, Extras, notConnected, type Plan, type Spec, type TemplatePick } from './extras'
 import type { WhatsAppMedia } from './media'
@@ -47,6 +47,7 @@ export interface Runtime {
   paused: Map<string, number> // conversation → agents stay quiet until (someone answered from the phone)
   tail: Promise<unknown> // sends of this number go one at a time
   linking?: Promise<unknown> // a link being swapped: the next waits, so two programs never open the same session
+  groupsAt?: number // when the groups' names were last asked of the phone
 }
 
 // What the service lends: its store, the live state of each number and the screen's refresh.
@@ -98,7 +99,7 @@ export class AgentTools {
       sentToday: this.h.store().sentToday(n.id, since),
       newToday: this.h.store().newToday(n.id, since),
       text,
-      chat: { ...(known?.inboundAt !== undefined ? { inboundAt: known.inboundAt } : {}), ...(until && until > now ? { pausedUntil: until } : {}), contactedToday: this.h.store().contactedToday(n.id, chatId, since) },
+      chat: { ...(known?.inboundAt !== undefined ? { inboundAt: known.inboundAt } : {}), ...(until && until > now ? { pausedUntil: until } : {}), contactedToday: this.h.store().contactedToday(n.id, chatId, since), ...(isGroupChat(chatId) ? { group: true } : {}) },
       now,
       ...(n.kind === 'cloud' ? { cloud: { template } } : {})
     })
@@ -174,7 +175,7 @@ export class AgentTools {
     const run = r.tail.then(async () => {
       still()
       // Read before the send: a conversation nobody had written in yet is a new one for the day's limit, even after they answer.
-      const first = this.h.store().chat(n.id, target.id)?.inboundAt === undefined
+      const first = !isGroupChat(target.id) && this.h.store().chat(n.id, target.id)?.inboundAt === undefined
       let id: string
       try {
         if (r.cloud && r.view.status === 'connected') id = await r.cloud.send(target.id, this.extras.outgoing(plan), still)
@@ -227,8 +228,11 @@ export class AgentTools {
   // The conversations of a number that this agent may use: its own rows, or every one when it has the "all" row.
   private usable(n: NumberRow, agentId: string): WhatsAppChat[] {
     const rows = this.h.store().access(n.id).filter((a) => a.agentId === agentId)
-    if (rows.some((a) => a.chat === ALL_CHATS)) return this.h.store().chats(n.id)
-    return rows.map((a) => this.h.store().chat(n.id, a.chat) ?? this.h.stub(a.chat))
+    // "Every conversation" never covers a group: a group is usable only through a row of its own.
+    const own = rows.filter((a) => a.chat !== ALL_CHATS).map((a) => this.h.store().chat(n.id, a.chat) ?? this.h.stub(a.chat))
+    if (!rows.some((a) => a.chat === ALL_CHATS)) return own
+    const seen = new Set(own.map((c) => c.id))
+    return [...this.h.store().chats(n.id).filter((c) => !isGroupChat(c.id) && !seen.has(c.id)), ...own]
   }
 
   private pickNumber(agentId: string, query: string): NumberRow {
@@ -285,7 +289,7 @@ export class AgentTools {
       for (const c of chats) {
         seen.push(chatKey(n.id, c.id))
         const level = accessFor(access, agentId, c.id)?.level === 'reply' ? L('core.whatsapp.agent.canAnswer') : L('core.whatsapp.agent.readOnly')
-        const line = L('core.whatsapp.agent.nameIdIdLevel', { name: c.name, id: c.id, level, hasLastAt: !!c.lastAt, stamp: c.lastAt ? stamp(c.lastAt) : undefined })
+        const line = L('core.whatsapp.agent.nameIdIdLevel', { name: c.name, id: c.id, level, hasLastAt: !!c.lastAt, stamp: c.lastAt ? stamp(c.lastAt) : undefined }) + (isGroupChat(c.id) ? ` ${L('core.whatsapp.agent.group')}` : '')
         lines.push(n.kind === 'cloud' && !windowOpen(c.inboundAt, now) ? `${line} ${L('core.whatsapp.agent.templateOnly')}` : line)
       }
       if (!chats.length && !all) lines.push(L('core.whatsapp.agent.noConversationOpenYet'))
@@ -336,7 +340,8 @@ export class AgentTools {
     if (fileName && !file) throw new UserError(L('core.whatsapp.agent.iCouldntFindTheFileNameOnly', { fileName }))
     const poll = pollOf(args['poll'])
     const replyId = str(args['reply_to'])
-    return { text: typeof args['text'] === 'string' ? args['text'] : '', ...(replyId ? { replyId } : {}), ...(file ? { file } : {}), ...(poll ? { poll } : {}) }
+    const mention = listOf(args['mention'], 20)
+    return { text: typeof args['text'] === 'string' ? args['text'] : '', ...(replyId ? { replyId } : {}), ...(file ? { file } : {}), ...(poll ? { poll } : {}), ...(mention.length ? { mention } : {}) }
   }
 
   // The `template` argument, read for its type: undefined when there is none.
@@ -391,6 +396,7 @@ export class AgentTools {
           ...(plan.reply ? { reply_to: { id: plan.reply.id, text: snippet(plan.reply.text, 120) } } : {}),
           ...(plan.file ? { file: { id: plan.file.id, name: plan.file.name } } : {}),
           ...(plan.poll ? { poll: plan.poll } : {}),
+          ...(plan.mentions?.length ? { mention: plan.mentions } : {}),
           // What the card shows of a template, and what it was at Meta then: the yes sends only that.
           ...(plan.template
             ? { template: { name: plan.template.name, language: plan.template.language, variables: plan.template.variables, body: plan.template.body, ...(plan.template.header ? { header: plan.template.header } : {}), ...(plan.template.footer ? { footer: plan.template.footer } : {}), ...(plan.template.buttons ? { buttons: plan.template.buttons } : {}), ...(plan.template.hash ? { hash: plan.template.hash } : {}) } }
@@ -411,11 +417,13 @@ export class AgentTools {
     const found = file ? this.h.artifact(str(file['id'])) : undefined
     if (file && !found) throw new UserError(L('core.whatsapp.agent.fileStrNoLongerExistsNothing', { str: str(file['name']) }))
     const reply = args['reply_to'] && typeof args['reply_to'] === 'object' ? str((args['reply_to'] as Record<string, unknown>)['id']) : ''
+    const mention = listOf(args['mention'], 20)
     return {
       text: typeof args['text'] === 'string' ? args['text'] : '',
       ...(reply ? { replyId: reply } : {}),
       ...(file && found ? { file: { id: str(file['id']), name: found.name, path: found.path } } : {}),
-      ...(poll ? { poll } : {})
+      ...(poll ? { poll } : {}),
+      ...(mention.length ? { mention } : {})
     }
   }
 

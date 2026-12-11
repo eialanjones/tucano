@@ -9,7 +9,7 @@ import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { MAX_IMAGE_BYTES } from '../../shared/types'
 import { MAX_WIKI_FILE } from '../../shared/rpc-shapes'
-import { accessFor, dayStart, EDIT_WINDOW_MS, MAX_TEXT, MEDIA_OUT_MAX, REACTIONS_PER_DAY, windowOpen, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage } from '../../shared/whatsapp'
+import { accessFor, dayStart, EDIT_WINDOW_MS, isGroupChat, MAX_TEXT, MEDIA_OUT_MAX, phoneDigits, REACTIONS_PER_DAY, windowOpen, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage } from '../../shared/whatsapp'
 import { extractFile } from '../wiki-extract'
 import type { Hold, Host, Scope, ToolOutcome } from './agent'
 import { kindOf, mimeOfFile } from './media'
@@ -40,7 +40,7 @@ export function driverOf(h: Host, n: NumberRow): QrDriver {
   return r.driver
 }
 
-export const keyOf = (m: StoredMessage): MsgKey => ({ id: m.id, fromMe: m.fromMe })
+export const keyOf = (m: StoredMessage): MsgKey => ({ id: m.id, fromMe: m.fromMe, ...(m.sender ? { sender: m.sender } : {}) })
 
 const megabytes = (bytes: number): string => `${(bytes / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 })} MB`
 
@@ -76,6 +76,7 @@ export interface Spec {
   file?: { id: string; name: string; path: string }
   poll?: Poll
   template?: TemplatePick
+  mention?: string[] // a group's text: the phone numbers to @-mention, as the agent wrote them
 }
 
 // The same, checked and made ready: the message answered, the file read for size and type.
@@ -86,6 +87,7 @@ export interface Plan {
   file?: { id: string; name: string; path: string; size: number; mime: string; kind: 'image' | 'audio' | 'document' | 'video' }
   poll?: Poll
   template?: TemplatePick
+  mentions?: string[] // phone digits mentioned in `text` (a group)
 }
 
 const cloudOnly = (): UserError => new UserError(L('core.whatsapp.extras.onMetasOfficialApiAMessage'))
@@ -388,7 +390,7 @@ export class Extras {
       if (!r.driver || r.view.status !== 'connected') return
       void qrMarkRead(
         r.driver,
-        theirs.map((m) => ({ chat: chat.id, id: m.id, fromMe: false }))
+        theirs.map((m) => ({ chat: chat.id, id: m.id, fromMe: false, ...(m.sender ? { sender: m.sender } : {}) }))
       ).catch((e: unknown) => this.h.fail(e))
     } catch (e) {
       this.h.fail(e)
@@ -429,14 +431,27 @@ export class Extras {
       if (!reply || reply.deleted) throw new UserError(L('core.whatsapp.extras.iCouldntFindTheMessageTo', { name: target.name }))
     }
 
-    return { text: spec.text, judged: file ? spec.text || file.name : spec.poll ? spec.poll.question : spec.text, ...(reply ? { reply } : {}), ...(file ? { file } : {}), ...(spec.poll ? { poll: spec.poll } : {}) }
+    // Mentions are for a group's plain text: each phone must also be written in the text as "@digits".
+    let text = spec.text
+    let mentions: string[] = []
+    if (spec.mention?.length) {
+      if (!isGroupChat(target.id)) throw new UserError(L('core.whatsapp.extras.mentionOnlyWorksInAGroup'))
+      if (file || spec.poll) throw new UserError(L('core.whatsapp.extras.mentionGoesWithPlainText'))
+      mentions = [...new Set(spec.mention.map((p) => phoneDigits(p)))].filter((d): d is string => !!d).slice(0, 20)
+      if (!mentions.length) throw new UserError(L('core.whatsapp.extras.mentionNeedsPhoneNumbers'))
+      const missing = mentions.filter((d) => !text.includes(`@${d}`))
+      if (missing.length) text = `${missing.map((d) => `@${d}`).join(' ')} ${text}`.trim()
+    }
+
+    return { text, judged: file ? text || file.name : spec.poll ? spec.poll.question : text, ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(file ? { file } : {}), ...(spec.poll ? { poll: spec.poll } : {}) }
   }
 
   // The message as the link takes it. The program reads the file itself, when it goes.
   outgoing(plan: Plan): Outgoing {
     return {
       ...(plan.text.trim() && !plan.template ? { text: plan.text } : {}),
-      ...(plan.reply ? { quoted: { id: plan.reply.id, fromMe: plan.reply.fromMe, text: plan.reply.text } } : {}),
+      ...(plan.mentions?.length ? { mentions: plan.mentions } : {}),
+      ...(plan.reply ? { quoted: { id: plan.reply.id, fromMe: plan.reply.fromMe, text: plan.reply.text, ...(plan.reply.sender ? { sender: plan.reply.sender } : {}) } } : {}),
       ...(plan.file ? { file: { path: resolve(plan.file.path), mime: plan.file.mime, name: plan.file.name, kind: plan.file.kind } } : {}),
       ...(plan.poll ? { poll: { name: plan.poll.question, values: plan.poll.options, selectableCount: plan.poll.multiple ? plan.poll.options.length : 1 } } : {}),
       ...(plan.template ? { template: { name: plan.template.name, language: plan.template.language, variables: plan.template.variables, names: plan.template.names } } : {})

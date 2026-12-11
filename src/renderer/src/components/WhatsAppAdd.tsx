@@ -2,7 +2,7 @@
 // which conversations an agent may use.
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
-import { ALL_CHATS, DESCRIPTION_MAX, NAME_MAX, phoneChat, phoneDigits, type WhatsAppAccess, type WhatsAppChat, type WhatsAppCloudInput, type WhatsAppKind, type WhatsAppNumber } from '../../../shared/whatsapp'
+import { ALL_CHATS, DESCRIPTION_MAX, isGroupChat, NAME_MAX, phoneChat, phoneDigits, type WhatsAppAccess, type WhatsAppChat, type WhatsAppCloudInput, type WhatsAppKind, type WhatsAppNumber } from '../../../shared/whatsapp'
 import { call } from '../rpc'
 import { useStore, type Agent } from '../store'
 import { Modal } from './Modal'
@@ -275,7 +275,7 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
               <span className="member__check">{picked.has(c.id) && <Icon name="check" size={12} />}</span>
               <ChatWho chat={c} />
               <span className="member__text grow">
-                <strong className="wa-chat__name">{c.name}</strong>
+                <strong className="wa-chat__name">{c.name}{isGroupChat(c.id) && <span className="tag">{L('ui.whatsAppParts.group')}</span>}</strong>
                 {(c.phone || c.lastAt) && <span className="muted small">{[phoneText(c.phone), c.lastAt ? ago(c.lastAt) : ''].filter(Boolean).join(' · ')}</span>}
               </span>
               <Answered name={holderOf(c.id)} />

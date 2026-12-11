@@ -65,7 +65,14 @@ export const TOOL_RENAMES: Readonly<Record<string, string>> = {
   pedir_conta: 'request_account',
   ligar_conta: 'connect_account',
   seguir_na_dm: 'continue_in_dm',
-  abrir_pr: 'open_pr'
+  abrir_pr: 'open_pr',
+  whatsapp_conversas: 'whatsapp_chats',
+  whatsapp_ler: 'whatsapp_read',
+  whatsapp_enviar: 'whatsapp_send',
+  whatsapp_midia: 'whatsapp_media',
+  whatsapp_reagir: 'whatsapp_react',
+  whatsapp_corrigir: 'whatsapp_edit'
+  // whatsapp_grupo and whatsapp_ligar are gone on purpose: no alias
 }
 
 // Old argument → today's, the same word in every tool and at any depth (a row of a result card, a
@@ -85,6 +92,8 @@ const ARG_RENAMES: Readonly<Record<string, string>> = {
   caminho: 'path',
   canal: 'channel',
   computador: 'computer',
+  conversa: 'chat',
+  conversa_id: 'chat_id',
   conector: 'connector',
   conectores: 'connectors',
   continuar: 'continues',
@@ -97,6 +106,7 @@ const ARG_RENAMES: Readonly<Record<string, string>> = {
   direcao: 'direction',
   documento: 'document',
   ensaio: 'rehearsal',
+  enquete: 'poll',
   escrita: 'write',
   esforco: 'effort',
   funcao: 'role',
@@ -104,11 +114,14 @@ const ARG_RENAMES: Readonly<Record<string, string>> = {
   horario: 'time',
   horarios: 'times',
   horas: 'times',
+  idioma: 'language',
   instrucoes: 'instructions',
   limite: 'limit',
   linhas: 'rows',
   modelo: 'model',
   modelo_reserva: 'reserve_model',
+  multipla: 'multiple',
+  mensagem: 'message',
   mostrado: 'shown',
   mostrar: 'show',
   motivo: 'reason',
@@ -117,20 +130,27 @@ const ARG_RENAMES: Readonly<Record<string, string>> = {
   no_lugar_de: 'instead_of',
   nome: 'name',
   nota: 'note',
+  numero: 'number',
+  numero_id: 'number_id',
   o_que: 'what',
+  opcoes: 'options',
   onde: 'where',
   pagina: 'page',
   para: 'to',
   pasta: 'folder',
   pastas: 'folders',
   pedido: 'request',
+  pergunta: 'question',
   prazo_horas: 'due_hours',
   primeira_tarefa: 'first_task',
+  primeiro_contato: 'first_contact',
   pronto: 'done_when',
   quando_usar: 'when_to_use',
+  quantidade: 'count',
   quantos: 'count',
   rascunho: 'draft',
   receita: 'recipe',
+  responder_a: 'reply_to',
   resposta: 'answer',
   resumo: 'summary',
   rotinas: 'routines',
@@ -142,13 +162,20 @@ const ARG_RENAMES: Readonly<Record<string, string>> = {
   substitui: 'replaces',
   tecla: 'key',
   teclando: 'key_by_key',
+  telefone: 'phone',
   tema: 'topic',
   texto: 'text',
   tipo: 'kind',
   titulo: 'title',
   uma_vez: 'once',
   usuario: 'username',
-  valor: 'value'
+  valor: 'value',
+  variaveis: 'variables'
+}
+
+// An old argument that means something else under one tool than the same word does everywhere else.
+const TOOL_ARG_RENAMES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  whatsapp_enviar: { modelo: 'template' } // elsewhere `modelo` is a model
 }
 
 // Old fixed values → today's, by the (today's) argument they come in.
@@ -179,15 +206,15 @@ const renameValue = (key: string, v: unknown): unknown => {
   return v
 }
 
-const renameArgs = (v: unknown): unknown => {
-  if (Array.isArray(v)) return v.map(renameArgs)
+const renameArgs = (v: unknown, own?: Readonly<Record<string, string>>): unknown => {
+  if (Array.isArray(v)) return v.map((x) => renameArgs(x, own))
   if (!v || typeof v !== 'object') return v
   const out: Record<string, unknown> = {}
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-    const key = ARG_RENAMES[k] ?? k
+    const key = own?.[k] ?? ARG_RENAMES[k] ?? k
     // Today's word wins when a call somehow has both.
     if (key !== k && key in (v as Record<string, unknown>)) continue
-    out[key] = renameValue(key, renameArgs(x))
+    out[key] = renameValue(key, renameArgs(x, own))
   }
   return out
 }
@@ -196,5 +223,5 @@ const renameArgs = (v: unknown): unknown => {
 // take today's words, and an argument of today's that happens to look Portuguese is left alone.
 export function upgradeCall(name: string, args: Record<string, unknown>): { name: string; args: Record<string, unknown> } {
   const now = TOOL_RENAMES[name]
-  return now ? { name: now, args: renameArgs(args) as Record<string, unknown> } : { name, args }
+  return now ? { name: now, args: renameArgs(args, TOOL_ARG_RENAMES[name]) as Record<string, unknown> } : { name, args }
 }

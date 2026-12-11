@@ -61,6 +61,7 @@ export function tools(): ToolDef[] {
             phone: { type: 'string', description: L('core.whatsapp.tools.phoneWithCountryCodeToStart') },
             text: { type: 'string', description: L('core.whatsapp.tools.textUpToMaxtextCharacters', { maxText: MAX_TEXT }) },
             reply_to: { ...messageProp(), description: L('core.whatsapp.tools.answersThatMessageTheCode') },
+            mention: { type: 'array', items: { type: 'string' }, description: L('core.whatsapp.tools.mentionPhonesInAGroup') },
             file: { type: 'string', description: L('core.whatsapp.tools.nameOfAFileOfThisConversation') },
             poll: {
               type: 'object',
@@ -214,10 +215,18 @@ export function stamp(at: number): string {
   return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+// Who wrote a group message: "Name (phone)", or whichever of the two is known; undefined outside groups.
+export function authorOf(m: WhatsAppMessage): string | undefined {
+  if (!m.sender && !m.senderName) return undefined
+  const name = m.senderName?.trim()
+  const phone = m.sender?.endsWith('@s.whatsapp.net') ? m.sender.split('@')[0]?.split(':')[0] : undefined
+  return name && phone ? `${name} (${phone})` : name || phone || undefined
+}
+
 // One message as a line an agent reads: "[14/11 09:32] (#3EB0A1) Maria: [imagem] nota fiscal", with what it
 // answers under it. `when` is the time as the caller shows it. A reaction is a line with no id of its own.
 export function lineOf(m: WhatsAppMessage, chatName: string, when: string): string {
-  const who = m.fromMe ? (m.agentId ? L('core.whatsapp.tools.agent') : L('core.whatsapp.tools.me')) : chatName
+  const who = m.fromMe ? (m.agentId ? L('core.whatsapp.tools.agent') : L('core.whatsapp.tools.me')) : authorOf(m) ?? chatName
   if (m.id.startsWith(REACTION_PREFIX)) return `[${when}] ${who}: ${m.text}`
   const body = m.deleted ? L('core.whatsapp.tools.messageDeleted') : m.text
   const edited = m.edited && !m.deleted ? L('core.whatsapp.tools.edited') : ''

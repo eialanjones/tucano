@@ -2,8 +2,8 @@
 // with it is downloaded and kept (an audio is also turned into words), edits, deletes and reactions
 // change what is stored, and only then does this decide which arrivals wake an agent, and when. A burst
 // of messages is one wake, a conversation can wake agents only so often, and a chat that never pauses
-// still gets its answer. Only conversations with contacts count: anything from a group is dropped
-// before it is stored. The service in index.ts lends the host (store, numbers, screen refresh).
+// still gets its answer. A group's messages are stored like any other, but wake an agent only when it
+// answers that very group and is mentioned or answered (unless the number says otherwise). The service in index.ts lends the host (store, numbers, screen refresh).
 import { L } from '../../shared/lang'
 import { accessFor, answererOf, isGroupChat, MEDIA_IN_MAX, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage } from '../../shared/whatsapp'
 import { MAX_AUDIO_BASE64 } from '../transcribe'
@@ -163,7 +163,7 @@ export class Arrivals {
   // Nothing a message does may throw out of here: the link calls this.
   message(numberId: string, m: QrMessage): void {
     try {
-      if (this.h.live(numberId) && !isGroupChat(m.chat)) this.inbound(numberId, m)
+      if (this.h.live(numberId)) this.inbound(numberId, m)
     } catch (e) {
       this.h.fail(e)
     }
@@ -184,7 +184,9 @@ export class Arrivals {
       text: m.text.slice(0, STORED_TEXT_MAX),
       at: m.at,
       ...(m.media ? { media: m.media.kind, mime: m.media.mime, ...(m.media.fileName ? { fileName: m.media.fileName } : {}), ...(m.media.size !== undefined ? { size: m.media.size } : {}) } : {}),
-      ...(m.quoted ? { quoted: m.quoted } : {})
+      ...(m.quoted ? { quoted: m.quoted } : {}),
+      ...(m.group && m.sender ? { sender: m.sender } : {}),
+      ...(m.group && m.senderName ? { senderName: m.senderName } : {})
     }
     const readable = store.readable(numberId, m.chat)
     if (readable && !store.addMessage(numberId, msg)) return // the same message delivered twice
@@ -195,6 +197,8 @@ export class Arrivals {
     // The file comes after the message is stored: nothing waits for it, and nothing that goes wrong with it loses the message.
     const filing = readable && m.media && m.download ? this.file(numberId, msg, m, targets.length > 0) : undefined
     if (m.live === false) return // history delivered after a reconnect: stored, but it wakes no one and pauses nothing
+    // A person writing in a group is nothing like taking over a one-to-one chat: groups are never paused.
+    if (m.fromMe && isGroupChat(m.chat)) return
     if (m.fromMe) {
       this.paused(numberId, n, m.chat, m.at, !!(m.offline || m.stamped))
       return
@@ -243,6 +247,8 @@ export class Arrivals {
   private targetsOf(numberId: string, n: NumberRow, m: QrMessage): string[] {
     if (n.settings.inbound !== 'wake') return []
     if ((this.h.rt(numberId).paused.get(m.chat) ?? 0) > Date.now()) return []
+    // In a group, the number may keep agents quiet unless they are mentioned or their message is answered.
+    if (isGroupChat(m.chat) && n.settings.groupsOnlyMention && !m.mentionsMe && !m.quotedMine) return []
     const id = answererOf(this.liveAccess(numberId), m.chat)
     return id ? [id] : []
   }
@@ -334,7 +340,7 @@ export class Arrivals {
   // An edit, a delete or a reaction: it changes what is stored and wakes no one, pauses nothing.
   change(numberId: string, c: QrChange): void {
     try {
-      if (!this.h.live(numberId) || isGroupChat(c.chat)) return
+      if (!this.h.live(numberId)) return
       const store = this.h.store()
       if (!store.readable(numberId, c.chat)) return
       let changed = false

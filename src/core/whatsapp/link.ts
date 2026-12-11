@@ -67,6 +67,12 @@ export interface LinkMessage {
   offline?: boolean // live, but part of the backlog delivered right after connecting
   content: LinkContent
   quoted?: { id: string; fromMe: boolean; sender?: string; content?: LinkContent }
+  // A group message (chat ends in @g.us). `sender`: the author's id; `senderPhone`: their number, when known.
+  group?: boolean
+  sender?: string
+  senderPhone?: string
+  mentions?: string[] // the ids mentioned in it
+  mentionsMe?: boolean // the linked number was mentioned
 }
 
 export interface LinkChange {
@@ -89,6 +95,13 @@ export interface LinkContact {
   businessName?: string
 }
 
+export interface LinkGroup {
+  chat: string // …@g.us
+  name: string
+  participants: string[]
+  admins?: string[]
+}
+
 export type LinkDisconnectReason = 'network' | 'logged_out' | 'replaced' | 'temp_banned' | 'client_outdated' | 'connect_failed' | 'qr_timeout' | 'pair_failed' | 'requested'
 
 export type LinkEvent =
@@ -108,6 +121,7 @@ export interface LinkReply {
   id: string
   fromMe: boolean
   text: string // the line shown in the quote
+  sender?: string // a group: the quoted message's author, when it isn't this number
 }
 
 export interface Sent {
@@ -123,19 +137,20 @@ export interface LinkCommands {
   disconnect: [Record<string, never>, Record<string, never>]
   logout: [Record<string, never>, { told: boolean }]
   shutdown: [Record<string, never>, Record<string, never>]
-  send_text: [{ chat: string; text: string; reply?: LinkReply }, Sent]
+  send_text: [{ chat: string; text: string; reply?: LinkReply; mentions?: string[] }, Sent]
   send_file: [{ chat: string; path: string; kind: 'image' | 'video' | 'audio' | 'document'; mime: string; fileName?: string; caption?: string; voice?: boolean; reply?: LinkReply }, Sent]
   send_poll: [{ chat: string; name: string; options: string[]; selectableCount: number }, Sent]
-  react: [{ chat: string; target: { id: string; fromMe: boolean }; emoji: string }, Sent]
+  react: [{ chat: string; target: { id: string; fromMe: boolean; sender?: string }; emoji: string }, Sent]
   edit: [{ chat: string; target: string; text: string }, Sent]
   revoke: [{ chat: string; target: string }, Sent]
-  mark_read: [{ chat: string; ids: string[] }, Record<string, never>]
+  mark_read: [{ chat: string; ids: string[]; sender?: string }, Record<string, never>]
   presence: [{ chat: string; state: 'composing' | 'recording' | 'paused' }, Record<string, never>]
   download: [{ ref: string; path: string; maxBytes?: number }, { path: string; size: number; mime: string }]
   request_history: [{ chat: string; before: { id: string; fromMe: boolean; at: number }; count?: number }, Record<string, never>]
   check_phone: [{ phone: string }, { exists: boolean; chat?: string; phone?: string }]
   contacts: [Record<string, never>, { contacts: LinkContact[] }]
   contact: [{ chat: string }, { contact: LinkContact | null }]
+  groups: [Record<string, never>, { groups: LinkGroup[] }]
 }
 export type LinkCommand = keyof LinkCommands
 
@@ -444,6 +459,10 @@ export class WhatsAppLink {
   }
   contact(chat: string): Promise<LinkContact | null> {
     return this.request('contact', { chat }).then((r) => r.contact)
+  }
+  // The groups this number is in; needs a live connection.
+  groups(): Promise<LinkGroup[]> {
+    return this.request('groups', {}).then((r) => r.groups)
   }
 
   // ---------- stopping ----------

@@ -1,7 +1,7 @@
 // What the WhatsApp feature keeps: its own SQLite file (whatsapp.db), apart from the app's
 // database, so a big message history never slows the rest. The link's session (its keys) is not
 // here: each number's link program keeps its own database under whatsapp-links/ (see index.ts).
-// Only conversations with contacts are kept: a group's id is never written here.
+// Conversations with contacts and groups are kept; a group's author is saved with each of its messages.
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -75,7 +75,9 @@ const NEW_MESSAGE_COLUMNS: [string, string][] = [
   ['quoted_id', 'TEXT'],
   ['quoted_text', 'TEXT'],
   ['edited', 'INTEGER NOT NULL DEFAULT 0'],
-  ['deleted', 'INTEGER NOT NULL DEFAULT 0']
+  ['deleted', 'INTEGER NOT NULL DEFAULT 0'],
+  ['sender', 'TEXT'], // a group message: the author's display name
+  ['participant', 'TEXT'] // a group message: the author's id
 ]
 
 const likeEscape = (v: string): string => v.replace(/[\\%_]/g, (c) => `\\${c}`)
@@ -95,8 +97,6 @@ export class WhatsAppStore {
         CREATE TABLE IF NOT EXISTS access (number_id TEXT NOT NULL, agent_id TEXT NOT NULL, chat TEXT NOT NULL, level TEXT NOT NULL, send TEXT NOT NULL, PRIMARY KEY (number_id, agent_id, chat));
         CREATE TABLE IF NOT EXISTS messages (number_id TEXT NOT NULL, chat TEXT NOT NULL, id TEXT NOT NULL, from_me INTEGER NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, agent_id TEXT, "first" INTEGER NOT NULL DEFAULT 0, ${NEW_MESSAGE_COLUMNS.map(([n, t]) => `${n} ${t}`).join(', ')}, PRIMARY KEY (number_id, chat, id));
         CREATE INDEX IF NOT EXISTS messages_by_chat ON messages (number_id, chat, at);
-        -- Link keys an earlier build kept here: the link program keeps its own session now.
-        DROP TABLE IF EXISTS auth;
         CREATE TABLE IF NOT EXISTS events (number_id TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS events_by_number ON events (number_id, kind, at);
       `)
@@ -244,7 +244,7 @@ export class WhatsAppStore {
 
   // Merges into what is already known: a missing name never erases one, times only move forward.
   upsertChat(numberId: string, p: ChatPatch): void {
-    if (!p.id || isGroupChat(p.id)) return
+    if (!p.id) return
     const old = this.one('SELECT * FROM chats WHERE number_id = ? AND id = ?', numberId, p.id)
     const later = (a: number | undefined, b: number | undefined): number | null => (a === undefined ? (b ?? null) : b === undefined ? a : Math.max(a, b))
     this.run(
@@ -318,8 +318,9 @@ export class WhatsAppStore {
   }
 
   // Whether some agent may read this conversation, or every conversation of the number.
+  // A group is readable only through a rule of its own: "every conversation" never covers it.
   readable(numberId: string, chat: string): boolean {
-    return this.one('SELECT 1 AS x FROM access WHERE number_id = ? AND (chat = ? OR chat = ?) LIMIT 1', numberId, chat, ALL_CHATS) !== undefined
+    return this.one('SELECT 1 AS x FROM access WHERE number_id = ? AND (chat = ? OR chat = ?) LIMIT 1', numberId, chat, isGroupChat(chat) ? chat : ALL_CHATS) !== undefined
   }
 
   // ---------- messages ----------
@@ -329,7 +330,7 @@ export class WhatsAppStore {
   addMessage(numberId: string, m: StoredMessage): boolean {
     return (
       this.run(
-        'INSERT OR IGNORE INTO messages (number_id, chat, id, from_me, text, at, agent_id, "first", media, file, file_name, mime, size, quoted_id, quoted_text, edited, deleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT OR IGNORE INTO messages (number_id, chat, id, from_me, text, at, agent_id, "first", media, file, file_name, mime, size, quoted_id, quoted_text, edited, deleted, sender, participant) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         numberId,
         m.chat,
         m.id,
@@ -346,7 +347,9 @@ export class WhatsAppStore {
         m.quoted?.id ?? null,
         m.quoted?.text ?? null,
         m.edited ? 1 : 0,
-        m.deleted ? 1 : 0
+        m.deleted ? 1 : 0,
+        m.senderName ?? null,
+        m.sender ?? null
       ) > 0
     )
   }
@@ -359,6 +362,8 @@ export class WhatsAppStore {
       fromMe: r['from_me'] === 1,
       text: text(r['text']),
       at: num(r['at']) ?? 0,
+      ...(r['participant'] ? { sender: text(r['participant']) } : {}),
+      ...(r['sender'] ? { senderName: text(r['sender']) } : {}),
       ...(r['agent_id'] ? { agentId: text(r['agent_id']) } : {}),
       ...(media ? { media } : {}),
       ...(r['file_name'] ? { fileName: text(r['file_name']) } : {}),

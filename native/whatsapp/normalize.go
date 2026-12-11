@@ -62,6 +62,12 @@ type MessageEvent struct {
 	Offline  bool    `json:"offline,omitempty"`
 	Content  Content `json:"content"`
 	Quoted   *Quoted `json:"quoted,omitempty"`
+	// Groups only: the author, and who the message @-mentions.
+	Group       bool     `json:"group,omitempty"`
+	Sender      string   `json:"sender,omitempty"`
+	SenderPhone string   `json:"senderPhone,omitempty"`
+	Mentions    []string `json:"mentions,omitempty"`
+	MentionsMe  bool     `json:"mentionsMe,omitempty"`
 }
 
 type ChangeEvent struct {
@@ -106,12 +112,12 @@ func (s self) is(j types.JID) bool {
 	return (!s.PN.IsEmpty() && j.User == s.PN.User) || (!s.LID.IsEmpty() && j.User == s.LID.User)
 }
 
-// keepChat: one-to-one conversations only. Groups, broadcasts, status, channels and bots are not.
+// keepChat: one-to-one conversations and groups. Broadcasts, status, channels and bots are not.
 func keepChat(j types.JID) bool {
 	if j.User == "" {
 		return false
 	}
-	return j.Server == types.DefaultUserServer || j.Server == types.HiddenUserServer
+	return j.Server == types.DefaultUserServer || j.Server == types.HiddenUserServer || j.Server == types.GroupServer
 }
 
 // canonical is the id a conversation is kept under: the phone id when it is known, since the LID is
@@ -141,7 +147,7 @@ func phoneOf(j types.JID) string {
 
 var digitsOnly = regexp.MustCompile(`^\d{5,20}$`)
 
-// parseChat reads a chat id from the core: "5511900000000", "5511900000000@s.whatsapp.net" or "…@lid".
+// parseChat reads a chat id from the core: "5511900000000", "5511900000000@s.whatsapp.net", "…@lid" or "…@g.us".
 func parseChat(s string) (types.JID, *ProtoError) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -155,11 +161,8 @@ func parseChat(s string) (types.JID, *ProtoError) {
 		return types.EmptyJID, perr(codeBadRequest, "chat is not a WhatsApp id")
 	}
 	j = j.ToNonAD()
-	if j.Server == types.GroupServer {
-		return types.EmptyJID, perr(codeUnsupportedChat, "groups are not supported")
-	}
 	if !keepChat(j) {
-		return types.EmptyJID, perr(codeUnsupportedChat, "only one-to-one chats are supported")
+		return types.EmptyJID, perr(codeUnsupportedChat, "only one-to-one chats and groups are supported")
 	}
 	return j, nil
 }
@@ -385,10 +388,10 @@ type normalizer struct {
 	offline bool                 // the backlog delivered right after connecting is still arriving
 }
 
-// chatOf: the conversation of a message and the id it is kept under; ok false for what isn't one-to-one.
+// chatOf: the conversation of a message and the id it is kept under; ok false for what isn't a one-to-one chat or a group.
 func (n *normalizer) chatOf(info *types.MessageInfo, alt types.JID) (types.JID, bool) {
 	chat := info.Chat
-	if !keepChat(chat) || info.IsGroup {
+	if !keepChat(chat) || (info.IsGroup && chat.Server != types.GroupServer) {
 		return types.EmptyJID, false
 	}
 	if alt.IsEmpty() {
@@ -466,5 +469,35 @@ func (n *normalizer) normalize(evt *events.Message, live bool, chatAlt types.JID
 	if !evt.Info.IsFromMe {
 		out.PushName = evt.Info.PushName
 	}
+	if chat.Server == types.GroupServer {
+		out.Group = true
+		author := canonical(n.r, evt.Info.Sender, evt.Info.SenderAlt)
+		if evt.Info.IsFromMe && author.IsEmpty() {
+			author = n.me.PN
+		}
+		if !author.IsEmpty() {
+			out.Sender, out.SenderPhone = author.String(), phoneOf(author)
+		}
+		out.Mentions, out.MentionsMe = n.mentions(m)
+	}
 	return out
+}
+
+// mentions: the people a message @-mentions, as canonical ids, and whether this number is one of them.
+func (n *normalizer) mentions(m *waE2E.Message) (ids []string, me bool) {
+	ci := contextOf(m)
+	if ci == nil {
+		return nil, false
+	}
+	for _, raw := range ci.GetMentionedJID() {
+		j, err := types.ParseJID(raw)
+		if err != nil || j.IsEmpty() {
+			continue
+		}
+		if n.me.is(j) {
+			me = true
+		}
+		ids = append(ids, canonical(n.r, j, types.EmptyJID).String())
+	}
+	return ids, me
 }

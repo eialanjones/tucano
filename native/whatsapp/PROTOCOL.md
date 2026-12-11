@@ -35,9 +35,9 @@ tucano-whatsapp -version
   database close.
 - Times are Unix **milliseconds**. Chat ids are `<digits>@s.whatsapp.net`, or `<digits>@lid`
   while the phone number behind a hidden id is unknown. When a command takes a chat, plain
-  digits (with or without `+`) also work. **Groups, broadcasts, status and channels are not
-  supported.** No event is ever emitted for them, and commands refuse them with
-  `unsupported_chat`.
+  digits (with or without `+`) also work. Group chats are `<digits>@g.us`, and every command that
+  takes a `chat` accepts them. **Broadcast lists, status, channels and bots are not supported.**
+  No event is ever emitted for them, and commands refuse them with `unsupported_chat`.
 
 ### Error codes
 
@@ -47,7 +47,7 @@ tucano-whatsapp -version
 | `unknown_command` | No command has that name. |
 | `not_connected` | The command needs a live, linked connection. |
 | `not_linked` | No number is linked in this database (`contacts`, `contact`). |
-| `unsupported_chat` | A group, broadcast or channel. |
+| `unsupported_chat` | A broadcast list, status, channel or bot. |
 | `too_large` | The file is over the limit. |
 | `not_found` | The file to send isn't there or can't be read. |
 | `timeout` | WhatsApp took too long (an upload or a download). |
@@ -93,7 +93,7 @@ After any reason except `network`, the program stays disconnected until the next
 
 ### `message`
 
-Something a person reads: one-to-one chats only, live or from history.
+Something a person reads, in a one-to-one chat or a group, live or from history.
 
 ```json
 {"event":"message","id":"3EB0…","chat":"5511911112222@s.whatsapp.net","phone":"5511911112222",
@@ -120,6 +120,14 @@ Something a person reads: one-to-one chats only, live or from history.
     `ref` with the message: a file can still be downloaded later, even after a restart.
   - `poll`: `name`, `options[]`, `selectableCount`.
   - `location` and `contact` carry no details.
+- Groups only (`chat` ends in `@g.us`; `phone` is empty):
+  - `group`: `true`.
+  - `sender`: the author's id (the phone id when known, else `…@lid`).
+  - `senderPhone`: the author's phone digits, when known.
+  - `mentions[]`: the people the message @-mentions, as ids like `sender`.
+  - `mentionsMe`: `true` when this number (its phone id or hidden id) is one of them.
+  - `pushName` is the author's own name, and `quoted.fromMe` is true when the quoted message is this
+    number's.
 - `quoted`: the message this one answers. Its `content` has no `ref`.
 - Messages that aren't for reading (protocol messages, poll votes, unknown kinds) are dropped.
   Wrapped content (disappearing chats, view once, captioned documents) is unwrapped.
@@ -146,7 +154,10 @@ program's own reactions, edits and deletes are not reported, because the core al
 
 Every field except `chat` is optional, and each event carries only what changed. Sources: the
 phone's address book (`name`), profile names (`pushName`), business names, and history
-conversations (`name`, `lastAt`). Merge them by `chat`. A saved `name` wins over `pushName`.
+conversations (`name`, `lastAt`). Merge them by `chat`. A group's name (its subject) comes as
+`{"event":"contact","chat":"…@g.us","name":"…"}`: from the history conversation, and, for a live
+group message, once per process for each group (the program asks WhatsApp without holding the
+message back). A saved `name` wins over `pushName`.
 
 ## Commands
 
@@ -158,7 +169,7 @@ conversations (`name`, `lastAt`). Merge them by `chat`. A saved `name` wins over
 | `disconnect` | — | `{}`. Closes the connection and keeps the link. |
 | `logout` | — | `{told}`. Unlinks: tells WhatsApp when connected (`told: true`) and erases the keys either way. |
 | `shutdown` | — | `{}`. Then the process exits with code 0. |
-| `send_text` | `chat`, `text`, `reply?` | `{messageId, at}` |
+| `send_text` | `chat`, `text`, `reply?`, `mentions?` | `{messageId, at}` |
 | `send_file` | `chat`, `path`, `kind`, `mime`, `fileName?`, `caption?`, `voice?`, `reply?` | `{messageId, at}` |
 | `send_poll` | `chat`, `name`, `options[]`, `selectableCount` | `{messageId, at}` |
 | `react` | `chat`, `target: {id, fromMe}`, `emoji` | `{messageId, at}`. `emoji: ""` takes the reaction back. |
@@ -169,13 +180,19 @@ conversations (`name`, `lastAt`). Merge them by `chat`. A saved `name` wins over
 | `download` | `ref`, `path`, `maxBytes?` | `{path, size, mime}` |
 | `request_history` | `chat`, `before: {id, fromMe, at}`, `count?` | `{}`. Asks the phone for up to 50 messages older than `before`. They arrive later as `message` events with `live: false`, followed by a `history` event of type `ON_DEMAND`. |
 | `check_phone` | `phone` | `{exists, chat?, phone?}`. Whether the number is on WhatsApp, and its chat id. |
+| `groups` | — | `{groups: [{chat, name, participants[], admins[]}]}`. The groups this number is in, from WhatsApp (needs a connection). Participants and admins are ids, the phone id when known. |
 | `contacts` | — | `{contacts: [{chat, phone?, name?, pushName?, businessName?}]}`. Read from the database, so it works without a connection once linked. |
 | `contact` | `chat` | `{contact: {…} | null}` |
 
 Details:
 
-- `reply` is `{id, fromMe, text}`. `text` is the line shown inside the quote. If it's empty, the
+- `reply` is `{id, fromMe, text, sender?}`. In a group, `sender` is the quoted message's author (a
+  message's `sender` id) when it isn't this number. `text` is the line shown inside the quote. If it's empty, the
   quote shows `…`.
+- `send_text` `mentions` is a list of phone numbers (digits) or ids of the people to @-mention. The
+  program doesn't touch `text`: the caller writes `@5511999998888` in it.
+- `react` `target` also takes `sender?` and `mark_read` takes `sender?` (the author), which WhatsApp
+  needs in a group for messages that aren't this number's.
 - `send_file`: `path` must be absolute. The file must be non-empty and at most 100 MB (the core
   enforces its own, lower, limit). `kind` is `image | video | audio | document`. An audio whose
   mime contains `ogg` or `opus` goes as a voice note (`audio/ogg; codecs=opus`) unless

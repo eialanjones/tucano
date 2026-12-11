@@ -2,7 +2,7 @@
 // what happens when a message arrives, the limits) and the helpers they share.
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
-import { ALL_CHATS, limitsOf, MEDIA_OUT_MAX, replyHolder, type WhatsAppAccess, type WhatsAppChat, type WhatsAppNumber, type WhatsAppSettings } from '../../../shared/whatsapp'
+import { ALL_CHATS, isGroupChat, limitsOf, MEDIA_OUT_MAX, replyHolder, type WhatsAppAccess, type WhatsAppChat, type WhatsAppNumber, type WhatsAppSettings } from '../../../shared/whatsapp'
 import { call } from '../rpc'
 import { isTeam, type Agent } from '../store'
 import { confirmDialog } from './Dialogs'
@@ -230,6 +230,7 @@ function AccessRow({ n, a, holder, onChange, onRemove }: { n: WhatsAppNumber; a:
         <Who chat={chat} all={all} />
         <div className="grow">
           <strong className="wa-chat__name">{name}</strong>
+          {isGroupChat(a.chat) && <span className="tag">{L('ui.whatsAppParts.group')}</span>}
           {all ? <div className="muted small">{L('ui.whatsAppParts.whoeverWritesToThisNumber')}</div> : chat?.phone && <div className="muted small">{phoneText(chat.phone)}</div>}
           {holder && <div className="muted small">{L('ui.whatsAppParts.answeredByHolder', { holder })}</div>}
         </div>
@@ -403,6 +404,15 @@ export function InboundCard({ n, onSettings }: { n: WhatsAppNumber; onSettings: 
           </div>
           <Toggle on={s.pauseOnHumanMin > 0} onChange={(v) => onSettings({ pauseOnHumanMin: v ? 30 : 0 })} />
         </div>
+        {n.kind !== 'cloud' && (
+          <div className="key-row" role="group" aria-labelledby="wa-groups-title">
+            <div className="grow">
+              <strong id="wa-groups-title">{L('ui.whatsAppParts.inGroupsReplyOnlyWhenMentioned')}</strong>
+              <p className="muted small">{s.groupsOnlyMention ? L('ui.whatsAppParts.inGroupsTheAgentOnlyAnswersWhenNamed') : L('ui.whatsAppParts.inGroupsTheAgentSeesEveryMessage')}</p>
+            </div>
+            <Toggle on={s.groupsOnlyMention} onChange={(v) => onSettings({ groupsOnlyMention: v })} />
+          </div>
+        )}
       </div>
     </Card>
   )

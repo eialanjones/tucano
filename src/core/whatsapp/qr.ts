@@ -4,14 +4,14 @@
 // database. This driver owns one run of that program: it turns the program's events into the
 // number's status and into messages, and it sends one message at a time, at a person's pace.
 // Nothing the program says may throw out of here: every handler is wrapped, and a bad moment
-// becomes a status the screen can read. Group ids never reach this side; any that did are dropped.
+// becomes a status the screen can read. Status updates, channels and broadcasts never reach this side; any that did are dropped.
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { SEND_GAP_MS, type WhatsAppMediaKind, type WhatsAppStatus } from '../../shared/whatsapp'
-import { LinkError, WhatsAppLink, type LinkChange, type LinkEvent, type LinkHooks, type LinkMessage, type LinkOptions } from './link'
+import { LinkError, WhatsAppLink, type LinkChange, type LinkEvent, type LinkGroup, type LinkHooks, type LinkMessage, type LinkOptions } from './link'
 import { requestOf, typedLength, type Outgoing } from './qr-actions'
 import type { ChatPatch } from './store'
-import { cleanName, contactPatchOf, describe, downloadError, endText, keep, log, noop, quotedOf, sentenceOf, Unconfirmed } from './wire'
+import { cleanName, contactPatchOf, describe, downloadError, endText, isGroupJid, keep, keepChat, log, noop, quotedOf, sentenceOf, Unconfirmed } from './wire'
 
 export { describe, jidPhone, Unconfirmed } from './wire'
 export type { Outgoing } from './qr-actions'
@@ -19,7 +19,7 @@ export type { Outgoing } from './qr-actions'
 // What the driver needs of the program's client (link.ts): tests hand in a fake that speaks the protocol.
 export type Link = Pick<
   WhatsAppLink,
-  'start' | 'stop' | 'connect' | 'logout' | 'sendText' | 'sendFile' | 'sendPoll' | 'react' | 'edit' | 'revoke' | 'markRead' | 'presence' | 'download' | 'requestHistory' | 'checkPhone' | 'contacts'
+  'start' | 'stop' | 'connect' | 'logout' | 'sendText' | 'sendFile' | 'sendPoll' | 'react' | 'edit' | 'revoke' | 'markRead' | 'presence' | 'download' | 'requestHistory' | 'checkPhone' | 'contacts' | 'groups'
 >
 export type LinkFactory = (opts: LinkOptions, hooks: LinkHooks) => Link
 export const realLink: LinkFactory = (opts, hooks) => new WhatsAppLink(opts, hooks)
@@ -46,6 +46,12 @@ export interface QrMessage {
   fromMe: boolean
   ours: boolean // this app sent it (an agent), as opposed to a person answering from the phone
   chatName?: string // a contact's own profile name, for a conversation that has no other name
+  // A group message: who wrote it, whether it mentions this number, whether it answers one of ours.
+  group?: boolean
+  sender?: string // the author's id
+  senderName?: string // the name the author chose for themselves
+  mentionsMe?: boolean
+  quotedMine?: boolean
   text: string
   at: number
   live: boolean // it arrived now, not as history: only these wake agents or pause a conversation
@@ -225,7 +231,8 @@ export class QrDriver {
   // ---------- what arrives ----------
 
   private incoming(m: LinkMessage): void {
-    if (!keep(m.chat) || !m.id) return // groups, status updates, channels and broadcasts are not conversations here
+    if (!keepChat(m.chat) || !m.id) return // status updates, channels and broadcasts are not conversations here
+    const group = isGroupJid(m.chat)
     const text = describe(m.content)
     if (!text?.trim()) return
     const media = m.content.media
@@ -237,7 +244,16 @@ export class QrDriver {
       id: m.id,
       fromMe: m.fromMe,
       ours: m.ours,
-      ...(!m.fromMe && m.pushName ? { chatName: m.pushName } : {}),
+      ...(!m.fromMe && m.pushName && !group ? { chatName: m.pushName } : {}),
+      ...(group
+        ? {
+            group: true,
+            ...(m.sender ? { sender: m.sender } : {}),
+            ...(!m.fromMe && m.pushName ? { senderName: m.pushName } : {}),
+            ...(m.mentionsMe ? { mentionsMe: true } : {}),
+            ...(m.quoted?.fromMe ? { quotedMine: true } : {})
+          }
+        : {}),
       text,
       at: m.at || Date.now(),
       live: m.live,
@@ -253,7 +269,7 @@ export class QrDriver {
   }
 
   private changed(c: LinkChange): void {
-    if (!keep(c.chat) || !c.target) return
+    if (!keepChat(c.chat) || !c.target) return
     const base = { chat: c.chat, target: c.target, fromMe: c.fromMe, at: c.at || Date.now() }
     if (c.kind === 'delete') this.hooks.change?.({ ...base, kind: 'delete' })
     else if (c.kind === 'reaction') this.hooks.change?.({ ...base, kind: 'reaction', emoji: c.emoji ?? '' })
@@ -357,6 +373,11 @@ export class QrDriver {
       log(e)
       throw new UserError(L('core.whatsapp.qr.iCouldntCheckThatNumberOn'))
     }
+  }
+
+  // The groups this number is in, with their names; needs a live connection.
+  groups(): Promise<LinkGroup[]> {
+    return this.use((link) => link.groups())
   }
 
   // Unlinks the number: WhatsApp removes it from the phone's devices, the program erases its keys, and it stops.

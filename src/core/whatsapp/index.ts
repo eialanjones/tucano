@@ -33,7 +33,8 @@ import {
   type WhatsAppState,
   type WhatsAppTemplate
 } from '../../shared/whatsapp'
-import type { Secrets } from '../secrets'
+import type { Cipher, Secrets } from '../secrets'
+import { migrateForkData } from './migrate-fork'
 import type { RelayLink, RelayLinkOptions } from '../hook-relay'
 import * as cloud from './cloud'
 import { CloudHook, type WebhookReply, type WebhookRequest } from './cloud-hook'
@@ -44,6 +45,7 @@ import { PACE, QrDriver, type LinkFactory, type Pace, type QrStatus } from './qr
 import { WhatsAppStore, type CloudRow, type NumberRow } from './store'
 import { AgentTools, type Runtime, type ToolCtx, type ToolOutcome } from './agent'
 import { fold, tools as toolDefs } from './tools'
+import { syncGroups } from './groups'
 import { Arrivals, type Inbound } from './inbound'
 import { WhatsAppMedia } from './media'
 
@@ -68,6 +70,8 @@ export interface WhatsAppDeps {
   log?(text: string): void
   // Meta's official API. Without `secrets` a cloud number can't be added (its keys would have nowhere sealed to go).
   secrets?: Pick<Secrets, 'get' | 'set' | 'getJson' | 'setJson'>
+  // Opens the keys an earlier build of this fork sealed in whatsapp.db (migrate-fork.ts).
+  cipher?: Cipher
   graph?: cloud.Graph // Meta's Graph API (tests hand in a fake one)
   server?: string // this server's https address: Meta calls <server>/whatsapp/webhook; unset: the relay
   relay?: string // the relay's base (hook-relay.ts relayBase)
@@ -219,6 +223,7 @@ export class WhatsApp {
 
   // Links again every number that was linked before.
   async start(): Promise<void> {
+    if (this.deps.secrets && this.deps.cipher) await migrateForkData(this.deps.dir, this.deps.cipher, this.deps.secrets)
     this.closed = false
     let rows: NumberRow[] = []
     try {
@@ -637,9 +642,10 @@ export class WhatsApp {
     this.changed()
   }
 
-  // The conversations of a number (contacts only), for the picker: filtered by what was typed, the latest first.
+  // The conversations of a number (contacts and groups), for the picker: filtered by what was typed, the latest first.
   async chats(id: string, q?: string): Promise<WhatsAppChat[]> {
     const n = this.need(id)
+    if (n.kind === 'qr') await syncGroups(this.rt(n.id), this.store, n.id)
     const query = typeof q === 'string' ? fold(q) : ''
     const digits = typeof q === 'string' ? q.replace(/\D/g, '') : ''
     return this.store

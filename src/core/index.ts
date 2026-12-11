@@ -1794,6 +1794,7 @@ async function audioWords(data: Buffer): Promise<string | undefined> {
 const whatsapp = defaultWorkspace
   ? new WhatsApp({
       dir: dataDir,
+      cipher,
       agents: () => db.agents().map((a) => ({ id: a.id, name: a.name, ...(a.archived ? { archived: true } : {}) })),
       changed: () => emit({ type: 'whatsapp' }),
       artifact: (id) => {

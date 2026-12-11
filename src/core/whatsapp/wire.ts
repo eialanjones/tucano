@@ -7,8 +7,11 @@ import { MEDIA_IN_MAX, MEDIA_OUT_MAX } from '../../shared/whatsapp'
 import { LinkError, type LinkContact, type LinkContent, type LinkDisconnectReason } from './link'
 import type { ChatPatch } from './store'
 
-// A conversation with a contact. Groups (@g.us), status updates, channels and broadcasts are not kept.
+// A conversation with a contact. Status updates, channels and broadcasts are not kept (groups: keepChat).
 export const keep = (jid: string): boolean => /^[^@\s]+@(s\.whatsapp\.net|lid)$/.test(jid)
+export const isGroupJid = (jid: string): boolean => /^[^@\s]+@g\.us$/.test(jid)
+// A conversation that is kept: a contact's, or a group's.
+export const keepChat = (jid: string): boolean => keep(jid) || isGroupJid(jid)
 export const isLid = (jid: string): boolean => jid.endsWith('@lid')
 export const isPn = (jid: string): boolean => jid.endsWith('@s.whatsapp.net')
 
@@ -85,7 +88,7 @@ export function quotedOf(q: { id: string; content?: LinkContent } | undefined): 
 // A contact as the store keeps it: the name saved on the phone (or a business's) wins; the one the
 // person chose for themselves only fills a gap.
 export function contactPatchOf(c: LinkContact & { lastAt?: number }): ChatPatch | undefined {
-  if (!c.chat || !keep(c.chat)) return undefined
+  if (!c.chat || !keepChat(c.chat)) return undefined
   const name = c.name?.trim() || c.businessName?.trim()
   const phone = jidPhone(c.chat) ?? (c.phone && /^\d+$/.test(c.phone) ? c.phone : undefined)
   return { id: c.chat, ...(name ? { name } : {}), ...(c.pushName?.trim() ? { softName: c.pushName.trim() } : {}), ...(phone ? { phone } : {}), ...(c.lastAt ? { lastAt: c.lastAt } : {}) }

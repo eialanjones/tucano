@@ -39,6 +39,7 @@ type Reply struct {
 	ID     string `json:"id"`
 	FromMe bool   `json:"fromMe"`
 	Text   string `json:"text"`
+	Sender string `json:"sender"` // groups: the author of the quoted message, when it isn't this number
 }
 
 type SendResult struct {
@@ -93,6 +94,7 @@ func register(srv *Server, s *Session, stop func()) {
 	srv.Handle("check_phone", s.checkPhone)
 	srv.Handle("contacts", s.contacts)
 	srv.Handle("contact", s.contactOne)
+	srv.Handle("groups", s.groups)
 }
 
 // ---------- sending ----------
@@ -110,7 +112,8 @@ func ownJID(cli *whatsmeow.Client, chat types.JID) types.JID {
 	return types.EmptyJID
 }
 
-// contextFor: the quote of a reply. In a one-to-one chat the author is this number or the other person.
+// contextFor: the quote of a reply. In a one-to-one chat the author is this number or the other person;
+// in a group it is this number or the `sender` the core names.
 func contextFor(cli *whatsmeow.Client, chat types.JID, r *Reply) *waE2E.ContextInfo {
 	if r == nil || r.ID == "" {
 		return nil
@@ -118,16 +121,24 @@ func contextFor(cli *whatsmeow.Client, chat types.JID, r *Reply) *waE2E.ContextI
 	author := chat
 	if r.FromMe {
 		author = ownJID(cli, chat)
+	} else if chat.Server == types.GroupServer {
+		author = types.EmptyJID
+		if j, err := types.ParseJID(r.Sender); err == nil {
+			author = j.ToNonAD()
+		}
 	}
 	text := strings.TrimSpace(r.Text)
 	if text == "" {
 		text = "…"
 	}
-	return &waE2E.ContextInfo{
+	ci := &waE2E.ContextInfo{
 		StanzaID:      proto.String(r.ID),
-		Participant:   proto.String(author.String()),
 		QuotedMessage: &waE2E.Message{Conversation: proto.String(text)},
 	}
+	if !author.IsEmpty() {
+		ci.Participant = proto.String(author.String())
+	}
+	return ci
 }
 
 // send sends one message with an id of ours, known before it leaves so its echo is never taken for a person.
@@ -165,9 +176,10 @@ func checkText(text string, required bool) *ProtoError {
 
 func (s *Session) sendText(_ context.Context, raw json.RawMessage) (any, error) {
 	p, err := decode[struct {
-		Chat  string `json:"chat"`
-		Text  string `json:"text"`
-		Reply *Reply `json:"reply"`
+		Chat     string   `json:"chat"`
+		Text     string   `json:"text"`
+		Reply    *Reply   `json:"reply"`
+		Mentions []string `json:"mentions"`
 	}](raw)
 	if err != nil {
 		return nil, err
@@ -179,15 +191,15 @@ func (s *Session) sendText(_ context.Context, raw json.RawMessage) (any, error) 
 	if e := checkText(p.Text, true); e != nil {
 		return nil, e
 	}
+	mentions, pe := mentionJIDs(p.Mentions)
+	if pe != nil {
+		return nil, pe
+	}
 	cli, err := s.live()
 	if err != nil {
 		return nil, err
 	}
-	msg := &waE2E.Message{Conversation: proto.String(p.Text)}
-	if ci := contextFor(cli, chat, p.Reply); ci != nil {
-		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(p.Text), ContextInfo: ci}}
-	}
-	return s.send(cli, chat, msg, sendTimeout)
+	return s.send(cli, chat, textMessage(p.Text, contextFor(cli, chat, p.Reply), mentions), sendTimeout)
 }
 
 var voiceMime = regexp.MustCompile(`(?i)ogg|opus`)
@@ -347,6 +359,7 @@ func checkPoll(name string, options []string, selectable int) (string, []string,
 type target struct {
 	ID     string `json:"id"`
 	FromMe bool   `json:"fromMe"`
+	Sender string `json:"sender"` // groups: the author, when it isn't this number
 }
 
 func (s *Session) react(_ context.Context, raw json.RawMessage) (any, error) {
@@ -375,6 +388,11 @@ func (s *Session) react(_ context.Context, raw json.RawMessage) (any, error) {
 	sender := chat
 	if p.Target.FromMe {
 		sender = ownJID(cli, chat)
+	} else if chat.Server == types.GroupServer {
+		sender = types.EmptyJID
+		if j, err := types.ParseJID(p.Target.Sender); err == nil {
+			sender = j.ToNonAD()
+		}
 	}
 	return s.send(cli, chat, cli.BuildReaction(chat, sender, p.Target.ID, p.Emoji), actionTimeout)
 }
@@ -429,8 +447,9 @@ func (s *Session) revoke(_ context.Context, raw json.RawMessage) (any, error) {
 
 func (s *Session) markRead(_ context.Context, raw json.RawMessage) (any, error) {
 	p, err := decode[struct {
-		Chat string   `json:"chat"`
-		IDs  []string `json:"ids"`
+		Chat   string   `json:"chat"`
+		IDs    []string `json:"ids"`
+		Sender string   `json:"sender"` // groups: who wrote them
 	}](raw)
 	if err != nil {
 		return nil, err
@@ -454,7 +473,11 @@ func (s *Session) markRead(_ context.Context, raw json.RawMessage) (any, error) 
 	}
 	ctx, cancel := context.WithTimeout(s.root, actionTimeout)
 	defer cancel()
-	if err := cli.MarkRead(ctx, ids, time.Now(), chat, types.EmptyJID); err != nil {
+	var sender types.JID
+	if j, err := types.ParseJID(p.Sender); err == nil && chat.Server == types.GroupServer {
+		sender = j.ToNonAD()
+	}
+	if err := cli.MarkRead(ctx, ids, time.Now(), chat, sender); err != nil {
 		return nil, perr(codeFailed, "WhatsApp did not take the read mark: %v", err)
 	}
 	return nil, nil

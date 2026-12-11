@@ -12,8 +12,8 @@ export type WhatsAppStatus = 'disconnected' | 'connecting' | 'pairing' | 'connec
 export type WhatsAppLevel = 'read' | 'reply'
 export type WhatsAppSendMode = 'ask' | 'auto'
 
-// Every conversation of a number, for an agent that answers whoever writes. Conversations are
-// one-to-one with contacts: groups are never stored, listed or answered.
+// Every one-to-one conversation of a number, for an agent that answers whoever writes. It never covers a
+// group: each group needs a rule of its own.
 export const ALL_CHATS = '*'
 
 export interface WhatsAppAccess {
@@ -29,6 +29,7 @@ export interface WhatsAppSettings {
   dailyLimit: number // messages agents send from this number in a day
   newChatsLimit: number // of those, conversations with someone who never wrote to this number
   markRead: boolean // what an agent reads is marked as read on WhatsApp (the other side sees it)
+  groupsOnlyMention: boolean // in a group, an agent is woken only when it is mentioned or its message is answered
 }
 
 export interface WhatsAppChat {
@@ -46,6 +47,8 @@ export interface WhatsAppMessage {
   fromMe: boolean
   text: string
   at: number
+  sender?: string // a group message: who wrote it (their id)
+  senderName?: string // a group message: the name they chose for themselves
   agentId?: string // sent by this agent
   media?: WhatsAppMediaKind // it carries a file: `text` is its label and caption (or, for audio, what was said)
   fileName?: string
@@ -162,7 +165,7 @@ const int = (v: unknown, fallback: number, min: number, max: number): number => 
 
 export function defaultSettings(kind: WhatsAppKind = 'qr'): WhatsAppSettings {
   const l = limitsOf(kind)
-  return { inbound: 'wake', pauseOnHumanMin: 30, dailyLimit: l.daily, newChatsLimit: l.newChats, markRead: false }
+  return { inbound: 'wake', pauseOnHumanMin: 30, dailyLimit: l.daily, newChatsLimit: l.newChats, markRead: false, groupsOnlyMention: true }
 }
 
 // What the screen (or an old row) asks for, brought inside what's allowed: never an error.
@@ -175,11 +178,12 @@ export function clampSettings(s: Partial<WhatsAppSettings> | undefined, kind: Wh
     pauseOnHumanMin: int(s?.pauseOnHumanMin, d.pauseOnHumanMin, 0, PAUSE_MAX_MIN),
     dailyLimit,
     newChatsLimit: Math.min(dailyLimit, int(s?.newChatsLimit, d.newChatsLimit, 0, l.newChatsMax)),
-    markRead: s?.markRead === true
+    markRead: s?.markRead === true,
+    groupsOnlyMention: s?.groupsOnlyMention !== false
   }
 }
 
-// A group conversation's id. Groups are out: nothing from one is kept, listed or answered.
+// A group conversation's id. A group has its own access rule: ALL_CHATS never covers it.
 export const isGroupChat = (id: string): boolean => id.endsWith('@g.us')
 
 // ---------- access ----------
@@ -191,6 +195,7 @@ export const isGroupChat = (id: string): boolean => id.endsWith('@g.us')
 export function answererOf(access: readonly WhatsAppAccess[], chat: string): string | undefined {
   const own = access.find((a) => a.chat === chat && a.level === 'reply')
   if (own) return own.agentId
+  if (isGroupChat(chat)) return undefined
   return access.find((a) => a.chat === ALL_CHATS && a.level === 'reply' && !access.some((b) => b.agentId === a.agentId && b.chat === chat))?.agentId
 }
 
@@ -205,7 +210,7 @@ export function replyHolder(access: readonly WhatsAppAccess[], agentId: string, 
 // A 'reply' there counts only when this agent is the one that answers (answererOf): otherwise it reads.
 export function accessFor(access: readonly WhatsAppAccess[], agentId: string, chat: string): WhatsAppAccess | undefined {
   const mine = access.filter((a) => a.agentId === agentId)
-  const row = mine.find((a) => a.chat === chat) ?? mine.find((a) => a.chat === ALL_CHATS)
+  const row = mine.find((a) => a.chat === chat) ?? (isGroupChat(chat) ? undefined : mine.find((a) => a.chat === ALL_CHATS))
   if (!row || row.level !== 'reply' || answererOf(access, chat) === agentId) return row
   return { ...row, level: 'read', send: 'ask' }
 }
@@ -242,7 +247,7 @@ export function cleanAccess(rows: readonly WhatsAppAccess[], agentIds: ReadonlyS
   const out: WhatsAppAccess[] = []
   for (const r of rows) {
     if (out.length >= ACCESS_MAX) break
-    if (!r || typeof r.agentId !== 'string' || typeof r.chat !== 'string' || !r.chat || r.chat.length > CHAT_ID_MAX || isGroupChat(r.chat) || !agentIds.has(r.agentId)) continue
+    if (!r || typeof r.agentId !== 'string' || typeof r.chat !== 'string' || !r.chat || r.chat.length > CHAT_ID_MAX || !agentIds.has(r.agentId)) continue
     const key = `${r.agentId}\n${r.chat}`
     if (seen.has(key)) continue
     seen.add(key)
@@ -262,7 +267,7 @@ export interface SendQuestion {
   sentToday: number
   newToday: number
   text: string
-  chat: { inboundAt?: number; pausedUntil?: number; contactedToday: boolean } // contactedToday: an agent already wrote there today
+  chat: { inboundAt?: number; pausedUntil?: number; contactedToday: boolean; group?: boolean } // contactedToday: an agent already wrote there today; a group is never a new conversation
   now: number
   cloud?: { template: boolean } // a number on Meta's official API; `template`: this send is one of its approved templates
 }
@@ -279,7 +284,7 @@ export function judgeSend(q: SendQuestion): SendVerdict {
   if (q.access.level !== 'reply') return { ok: false, why: 'read_only' }
   if (!q.text.trim()) return { ok: false, why: 'empty' }
   if (q.text.length > MAX_TEXT) return { ok: false, why: 'too_long' }
-  const firstContact = q.chat.inboundAt === undefined
+  const firstContact = !q.chat.group && q.chat.inboundAt === undefined
   // Meta's rule: outside the day after their last message (or before they ever wrote), only a template goes.
   if (q.cloud && !q.cloud.template && !windowOpen(q.chat.inboundAt, q.now)) return { ok: false, why: 'needs_template' }
   if (q.sentToday >= q.settings.dailyLimit) return { ok: false, why: 'daily_limit' }

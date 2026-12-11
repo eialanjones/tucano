@@ -118,11 +118,10 @@ func TestLIDChatBecomesPhone(t *testing.T) {
 	}
 }
 
-func TestGroupsAndBroadcastsAreIgnored(t *testing.T) {
+func TestBroadcastsAndChannelsAreIgnored(t *testing.T) {
 	n := &normalizer{me: me}
-	for _, chat := range []types.JID{types.NewJID("120363000000000000", types.GroupServer), types.StatusBroadcastJID, types.NewJID("1234", types.NewsletterServer)} {
+	for _, chat := range []types.JID{types.StatusBroadcastJID, types.NewJID("1234", types.NewsletterServer)} {
 		e := msgEvent(chat, false, &waE2E.Message{Conversation: proto.String("x")})
-		e.Info.IsGroup = chat.Server == types.GroupServer
 		if ev := n.normalize(e, true, types.EmptyJID); ev != nil {
 			t.Errorf("%s: expected nothing, got %T", chat, ev)
 		}
@@ -281,6 +280,7 @@ func TestParseChat(t *testing.T) {
 		"5511911112222@s.whatsapp.net":    "5511911112222@s.whatsapp.net",
 		"5511911112222:12@s.whatsapp.net": "5511911112222@s.whatsapp.net",
 		"123456789012345@lid":             "123456789012345@lid",
+		"120363000000000000@g.us":         "120363000000000000@g.us",
 	}
 	for in, want := range ok {
 		j, pe := parseChat(in)
@@ -289,10 +289,9 @@ func TestParseChat(t *testing.T) {
 		}
 	}
 	bad := map[string]string{
-		"":                        codeBadRequest,
-		"120363000000000000@g.us": codeUnsupportedChat,
-		"status@broadcast":        codeUnsupportedChat,
-		"1234@newsletter":         codeUnsupportedChat,
+		"":                 codeBadRequest,
+		"status@broadcast": codeUnsupportedChat,
+		"1234@newsletter":  codeUnsupportedChat,
 	}
 	for in, code := range bad {
 		if _, pe := parseChat(in); pe == nil || pe.Code != code {

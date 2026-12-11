@@ -4,7 +4,7 @@
 ## O que é
 Você cadastra números do time e escolhe **qual agente usa qual conversa**: **só ler** ou **ler e responder**. Só o dono mexe, em **Configurações › Celular** (Settings › Phone).
 
-Os agentes só enxergam conversas **com contatos**. **Grupos ficam de fora**: não são guardados nem acordam agente.
+Os agentes enxergam conversas **com contatos** e **grupos** (só em número ligado por QR code; a API oficial da Meta não tem grupos).
 
 ## Como ligar
 - **QR code**: um WhatsApp que já está num celular vira mais um "aparelho conectado" (WhatsApp › Aparelhos conectados › Conectar um aparelho; ou um código de 8 letras). Não é oficial: por isso os limites são baixos.
@@ -18,6 +18,13 @@ No card **Quem pode usar**:
 - Pra quem responde: **Pede aprovação** (cada envio espera o seu ok) ou **Envia sozinho**.
 - **Todas as conversas** libera todos os contatos do número, inclusive começar conversas novas. Use com cuidado.
 Agente arquivado perde o acesso.
+
+## Grupos
+- Cada grupo precisa de **uma regra própria** em **Quem pode usar**: **Todas as conversas** nunca vale para grupo.
+- Por padrão o agente só acorda no grupo quando é **mencionado** ou quando alguém **responde a uma mensagem dele**. Dá pra mudar em **Quando chega uma mensagem › Em grupos, responder só quando mencionado**.
+- Na leitura, cada linha mostra quem escreveu: "Nome (telefone): texto".
+- Pra **mencionar** alguém ao enviar, passe `mention` com os telefones (só números, com DDI); o texto leva "@telefone" (se faltar, o Tucano põe no começo).
+- Grupo não conta como conversa nova no limite diário, mas cada mensagem conta no limite do dia.
 
 ## O que os agentes fazem
 - Leem **imagem, documento e áudio** (com o ditado ativo e o ffmpeg) e **respondem a uma mensagem** específica.
