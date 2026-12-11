@@ -6116,6 +6116,7 @@
   "ui.epics.feedCard.showFewer": "Mostrar menos",
   "ui.epics.feedCard.showedUpOnDayat": "apareceu em {dayAt}",
   "ui.epics.feedCard.sourceHasNotSentDataSince": "A fonte não manda dados desde {dayTimeAt}. O número pode estar velho.",
+  "ui.epics.feedCard.targetValue": "Meta: {value}.",
   "ui.epics.feedCard.targetZero": "Meta: zero.",
   "ui.epics.feedCard.thisPartHasNeverSentAnything": "Esta parte ainda não mandou nada.",
   "ui.epics.feedCard.thisPartIsSendingLittleIt": "Esta parte está mandando pouco. Pode ser só um dia calmo.",

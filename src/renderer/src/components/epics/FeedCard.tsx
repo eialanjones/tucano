@@ -66,7 +66,7 @@ export function FeedReading({ goal, state }: { goal: Goal; state: GoalFeedState 
   const finished = feed.days.length > 1 ? feed.days.slice(0, -1) : feed.days
   const worst = finished.reduce<FeedDay | undefined>((a, b) => (!a || b.value > a.value ? b : a), undefined)
   const yesterday = feed.day === ymd(now - DAY)
-  const aim = target === undefined ? '' : target === 0 ? L('ui.epics.feedCard.targetZero') : L(`Meta: ${fmt(target)} ${unitFor(unit ?? feed.unit, target)}.`.trim(), `Target: ${fmt(target)} ${unitFor(unit ?? feed.unit, target)}.`.trim())
+  const aim = target === undefined ? '' : target === 0 ? L('ui.epics.feedCard.targetZero') : L('ui.epics.feedCard.targetValue', { value: `${fmt(target)} ${unitFor(unit ?? feed.unit, target)}`.trim() })
   // The number with its noun: "4 pessoas", or the bare number when the goal has no unit.
   const withNoun = (v: number): string => [fmt(v), unitFor(unit ?? feed.unit, v)].filter(Boolean).join(' ')
   const second = [

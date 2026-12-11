@@ -6116,6 +6116,7 @@
   "ui.epics.feedCard.showFewer": "Show fewer",
   "ui.epics.feedCard.showedUpOnDayat": "showed up on {dayAt}",
   "ui.epics.feedCard.sourceHasNotSentDataSince": "The source has not sent data since {dayTimeAt}. The number may be old.",
+  "ui.epics.feedCard.targetValue": "Target: {value}.",
   "ui.epics.feedCard.targetZero": "Target: zero.",
   "ui.epics.feedCard.thisPartHasNeverSentAnything": "This part has never sent anything.",
   "ui.epics.feedCard.thisPartIsSendingLittleIt": "This part is sending little. It may just be a calm day.",
