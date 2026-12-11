@@ -28,6 +28,7 @@ import { WatchPairs, watchPairClaim, watchPairPublic } from './pair-watch'
 import { createWatchApi } from './watch-api'
 import { warm } from './watch-speech'
 import { HOOK_PATH, hookRequest } from './hook-http'
+import { WHATSAPP_PATH, whatsappRequest } from './whatsapp-http'
 import { Preview } from './preview'
 import { vault } from './vault'
 import { applyRestore } from '../core/restore'
@@ -36,7 +37,8 @@ import { pairingLink } from '../shared/servers'
 import { CLIENT_METADATA_PATH, clientMetadataDocument } from '../shared/oauth-client'
 import { ACCESS_SHIM, INSECURE_CONTEXT_SHIM, RELOAD_SHIM } from './web-shim'
 import { Grants, invitePage, joinFields, NO_ACCESS_PAGE, notifyNote, personNotice, Signins, Streams, UNAUTHORIZED_TEXT, Viewers, type Stream, type Who } from './people'
-import type { Person } from '../shared/types'
+import type { InviteInfo, Person } from '../shared/types'
+import { inLang, isLang, L, lang, langOf, type Lang } from '../shared/lang'
 
 const dataDir = process.env['TUCANO_DATA'] || join(homedir(), '.tucano-server')
 const host = process.env['TUCANO_HOST'] || '127.0.0.1'
@@ -147,7 +149,7 @@ function fromCore(msg: CoreRequest): void {
     return
   }
   if (msg.type === 'auth-result') return waits.get(id ?? '')?.(msg.person ?? (msg.removed ? { removed: true } : undefined))
-  if (msg.type === 'join-result' || msg.type === 'invite-info-result' || msg.type === 'device-key-result' || msg.type === 'mcp-result' || msg.type === 'whatsapp-webhook-result' || msg.type === 'calls-start-result' || msg.type === 'calls-tool-result' || msg.type === 'app-result' || msg.type === 'feed-result' || msg.type === 'hook-result') return waits.get(id ?? '')?.((msg as unknown as { data: unknown }).data)
+  if (msg.type === 'join-result' || msg.type === 'invite-info-result' || msg.type === 'device-key-result' || msg.type === 'mcp-result' || msg.type === 'whatsapp-webhook-result' || msg.type === 'app-result' || msg.type === 'feed-result' || msg.type === 'hook-result') return waits.get(id ?? '')?.((msg as unknown as { data: unknown }).data)
   if (msg.type === 'app-event') return appHttp.push(msg as unknown as Record<string, unknown>)
   if (msg.type === 'doc-file-result') return waits.get(id ?? '')?.((msg as unknown as { data: unknown }).data)
   if (msg.type === 'access-result') return waits.get(id ?? '')?.((msg as unknown as { ok: boolean }).ok)
@@ -289,54 +291,6 @@ function index(): string {
 }
 
 
-// Meta's official WhatsApp API calls this: a GET handshake and POSTs of events, signed with the app's secret.
-// No token here (Meta has none); the core checks the verify token and the signature. Never a 500.
-async function whatsappWebhook(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-  const text = (status: number, out = ''): void => void res.writeHead(status, { ...BASE_HEADERS, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end(out)
-  if (req.method !== 'GET' && req.method !== 'POST') return text(405)
-  const sig = req.headers['x-hub-signature-256']
-  let raw = ''
-  if (req.method === 'POST') {
-    // A POST without a well-formed signature costs nothing: it is refused before its body is read or the core is asked.
-    if (typeof sig !== 'string' || !/^sha256=[0-9a-f]{64}$/i.test(sig)) return text(401)
-    try {
-      raw = await body(req, 1024 * 1024)
-    } catch {
-      text(413)
-      req.destroy() // too big: stop the upload here instead of reading the rest of it
-      return
-    }
-  }
-  const query = Object.fromEntries(['hub.mode', 'hub.verify_token', 'hub.challenge'].flatMap((k) => (url.searchParams.has(k) ? [[k, url.searchParams.get(k)!]] : [])))
-  const out = await ask<{ status: number; body: string }>({ type: 'whatsapp-webhook', data: { method: req.method, query, body: raw, ...(typeof sig === 'string' ? { signature: sig } : {}) } }, 5_000)
-  if (!out) return text(503)
-  text(out.status, out.body)
-}
-
-// The voice service calls these during a WhatsApp call: `/calls/start` when one begins (who answers) and `/calls/tool/<name>`
-// for what the attendant looks up. No token (the service has none): the secret in the header is what counts, and the core
-// checks it. A request without one is refused before its body is read. Never a 500.
-async function callsDoor(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
-  const send = (status: number, out = ''): void => void res.writeHead(status, { ...BASE_HEADERS, 'content-type': 'application/json', 'cache-control': 'no-store' }).end(out)
-  const tool = /^\/calls\/tool\/([a-z_]{1,40})$/.exec(url.pathname)?.[1]
-  if (req.method !== 'POST') return send(405)
-  const secret = req.headers['x-tucano-secret']
-  if (typeof secret !== 'string' || !secret || secret.length > 200) return send(401)
-  let raw: string
-  try {
-    raw = await body(req, 256 * 1024)
-  } catch {
-    send(413)
-    req.destroy() // too big: stop the upload here instead of reading the rest of it
-    return
-  }
-  const out = tool
-    ? await ask<{ status: number; body: string }>({ type: 'calls-tool', data: { secret, name: tool, body: raw } }, 8_000)
-    : await ask<{ status: number; body: string }>({ type: 'calls-start', data: { secret, body: raw } }, 3_000)
-  if (!out || typeof out.status !== 'number') return send(503)
-  send(out.status, typeof out.body === 'string' ? out.body : '')
-}
-
 // One MCP request, answered by the core's door (the desktop's is the same door, on 127.0.0.1). A wait for an
 // agent's answer is at most 45 s (mcp.ts), well inside this timeout and a proxy's.
 const MCP_MAX_BODY = 256 * 1024
@@ -402,10 +356,6 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   // signed in (the desktop app sends it to the system's). What makes it count is the state, made
   // by the core for that one request and good once.
   if (url.pathname === '/oauth/callback') return oauthCallback(url, res)
-  if (url.pathname === '/whatsapp/webhook')
-    return void whatsappWebhook(req, res, url).catch(() => {
-      if (!res.headersSent) res.writeHead(503, BASE_HEADERS).end()
-    })
   // The app channel (src/server/app-http.ts): the backend's HMAC signature is what counts, never a cookie or a token.
   if (appHttp.handles(url.pathname)) return appHttp.handle(req, res, url)
   // A goal's feed (src/server/feed-http.ts): the goal's own key is what counts, never a cookie or a person's token.
@@ -413,10 +363,6 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   // A harness's MCP (src/core/mcp.ts): its own key in the Authorization header, checked by the core.
   // No cookie and no page: whoever calls is a program, never a browser signed in here.
   if (url.pathname === '/mcp' || url.pathname === '/mcp/') return mcpRequest(req, res)
-  if (url.pathname === '/calls/start' || /^\/calls\/tool\/[a-z_]{1,40}$/.test(url.pathname))
-    return void callsDoor(req, res, url).catch(() => {
-      if (!res.headersSent) res.writeHead(503, BASE_HEADERS).end()
-    })
   // What a connector's authorization server reads instead of registering this Tucano (ElevenLabs'): public, as
   // it must be, and only on https, the one address such a server accepts.
   if (url.pathname === CLIENT_METADATA_PATH && req.method === 'GET' && publicUrl.startsWith('https://'))
@@ -424,6 +370,8 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   // A routine's address from outside: no sign-in, the address is the key (hookRequest).
   const hook = publicUrl.startsWith('https://') ? HOOK_PATH.exec(url.pathname) : null
   if (hook) return hookRequest(req, res, hook[1]!, ip, (msg, ms) => ask(msg, ms), trustProxy)
+  // Meta's official WhatsApp API (whatsapp-http.ts): no sign-in, the verify token and the app secret's signature are the key.
+  if (url.pathname === WHATSAPP_PATH && publicUrl.startsWith('https://')) return whatsappRequest(req, res, url, (msg, ms) => ask(msg, ms), trustProxy)
   // A one-time code (pair-codes.ts), traded for a key of the device's own: the phone posts it here,
   // and so does the page a browser's /?code= opens (opening it spends nothing: see pair-http.ts).
   // No sign-in: the code is what counts, and a wrong one counts as a guess.
@@ -436,7 +384,7 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
   // guesser of codes waits at that door; the other door stays open (see Doors).
   if (doorOf(url.pathname, req.method, url.searchParams.has('invite')) === 'join' && !sameToken(offered)) {
     if (doors.blocked('join', ip)) return void res.writeHead(429, { ...BASE_HEADERS, 'retry-after': '600' }).end()
-    if (req.method === 'GET') return void invitePageFor(req, res, url.searchParams.get('invite') ?? '')
+    if (req.method === 'GET') return void invitePageFor(req, res, url, ip)
     return void joinPage(req, res, ip)
   }
   // The link with ?token= signs this browser in, then drops it from the address bar. Lax, not
@@ -462,46 +410,57 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
     })
 }
 
-// An invite that brings someone back comes with their name filled in (they can still change it).
-// An app asks for JSON (accept: application/json): whose Tucano it is, and that name.
-async function invitePageFor(req: IncomingMessage, res: ServerResponse, code: string): Promise<void> {
-  const info = code ? await ask<{ name?: string; team?: string }>({ type: 'invite-info', code: code.slice(0, 200) }, 5_000) : undefined
-  if (wantsJson(req)) return json(res, 200, { owner: ownerName, ...(info?.name ? { name: info.name } : {}) })
-  htmlPage(res, invitePage({ owner: ownerName, code, ...(info?.name ? { name: info.name } : {}), ...(info?.team ? { team: info.team } : {}) }))
+// The invite's page, in the language asked (?lang=, the page's own switch) or the browser's, and nothing about
+// the team for a code that lets no one in now (counted as a guess: opening the page never spends a code).
+// An app asks for JSON (accept: application/json): whose Tucano it is, whom the invite is for, and what the page shows.
+async function invitePageFor(req: IncomingMessage, res: ServerResponse, url: URL, ip: string): Promise<void> {
+  const code = (url.searchParams.get('invite') ?? '').slice(0, 200)
+  const info = await inviteInfo(code)
+  if (!info.role) doors.fail('join', ip)
+  if (wantsJson(req)) return json(res, 200, { owner: ownerName, ...info })
+  const pick = pageLang(req, url.searchParams.get('lang'))
+  htmlPage(res, inLang(pick, () => invitePage({ code, lang: pick, info, owner: ownerName })), info.role ? 200 : 410)
 }
 
-// The company's name for the invite page shown again with an error: only a code that still stands gets one.
-const teamOf = async (code: string): Promise<{ team?: string }> => {
-  const info = code ? await ask<{ team?: string }>({ type: 'invite-info', code: code.slice(0, 200) }, 5_000) : undefined
-  return info?.team ? { team: info.team } : {}
+const inviteInfo = async (code: string): Promise<InviteInfo> => (code ? ((await ask<InviteInfo>({ type: 'invite-info', code }, 5_000)) ?? {}) : {})
+
+// The language of a page no one is signed in on: the one picked on it, else the browser's first, else the Tucano's.
+function pageLang(req: IncomingMessage, picked: unknown): Lang {
+  if (isLang(picked)) return picked
+  const first = String(req.headers['accept-language'] ?? '').split(',')[0]?.split(';')[0]?.trim()
+  return first ? langOf(first) : lang()
 }
 
 const wantsJson = (req: IncomingMessage): boolean => /application\/json/.test(String(req.headers['accept'] ?? ''))
 const json = (res: ServerResponse, status: number, value: unknown): void =>
   void res.writeHead(status, { ...BASE_HEADERS, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(JSON.stringify(value))
 
-// The invite's form: a code and a name become a person with a key, kept in this browser's cookie.
-// A code that's wrong, used or expired counts as a guess.
+// The invite's form: a code, a name and what they do become a person with a key, kept in this browser's cookie.
+// A code that's wrong, used or expired counts as a guess. What goes wrong is said in the page's language.
 async function joinPage(req: IncomingMessage, res: ServerResponse, ip: string): Promise<void> {
   if (!sameOrigin(req)) return void res.writeHead(403, BASE_HEADERS).end()
   // An app (the phone) sends JSON and reads JSON: the key itself, never a cookie.
   const app = /application\/json/.test(String(req.headers['content-type'] ?? ''))
-  let fields: { code: string; name: string }
+  let fields: ReturnType<typeof joinFields>
   try {
     fields = joinFields(await body(req, 16 * 1024), req.headers['content-type'])
   } catch {
     return void res.writeHead(413, BASE_HEADERS).end()
   }
-  if (!fields.name.trim()) {
-    if (app) return json(res, 400, { error: 'Diga seu nome. · Tell us your name.' })
-    return htmlPage(res, invitePage({ owner: ownerName, code: fields.code, error: 'Diga seu nome. · Tell us your name.', ...(await teamOf(fields.code)) }), 400)
+  const pick = pageLang(req, fields.lang)
+  const again = async (error: string): Promise<void> => {
+    const info = await inviteInfo(fields.code)
+    htmlPage(res, inLang(pick, () => invitePage({ code: fields.code, lang: pick, info, owner: ownerName, error, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}) })), 400)
   }
-  const out = await ask<{ key?: string; error?: string }>({ type: 'join', code: fields.code, name: fields.name })
+  if (!fields.name.trim()) {
+    const error = inLang(pick, () => L('core.people.tellUsYourName'))
+    return app ? json(res, 400, { error }) : again(error)
+  }
+  const out = await ask<{ key?: string; error?: string }>({ type: 'join', code: fields.code, name: fields.name, ...(fields.about !== undefined ? { about: fields.about } : {}), lang: pick })
   if (!out?.key) {
     doors.fail('join', ip)
-    const error = out?.error ?? 'O Tucano não respondeu. Tente de novo. · Tucano didn’t answer. Try again.'
-    if (app) return json(res, 400, { error })
-    return htmlPage(res, invitePage({ owner: ownerName, code: fields.code, name: fields.name, error, ...(await teamOf(fields.code)) }), 400)
+    const error = out?.error ?? inLang(pick, () => L('server.index.tucanoDidntAnswerTryAgain'))
+    return app ? json(res, 400, { error }) : again(error)
   }
   if (app) return json(res, 200, { key: out.key })
   const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''

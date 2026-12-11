@@ -1,25 +1,23 @@
 // What agents do on WhatsApp besides reading and sending plain text: seeing the file of a message,
 // reacting, fixing or deleting what they sent, asking for earlier messages, marking what they read as
-// read, and getting one send ready (a reply, mentions, a file or a poll are checked here, before the
-// judging and the approval). Groups are in groups.ts. Every refusal is a UserError with a sentence the
-// agent can act on; the runner turns anything else into a generic one.
+// read, and getting one send ready (a reply, a file or a poll are checked here, before the judging and
+// the approval). Every refusal is a UserError with a sentence the agent can act on; the runner turns
+// anything else into a generic one.
 import { statSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
-import { extname } from 'node:path'
+import { extname, resolve } from 'node:path'
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { MAX_IMAGE_BYTES } from '../../shared/types'
 import { MAX_WIKI_FILE } from '../../shared/rpc-shapes'
-import { isVideoName } from '../../shared/video'
-import { accessFor, dayStart, EDIT_WINDOW_MS, MAX_TEXT, MEDIA_OUT_MAX, phoneDigits, REACTIONS_PER_DAY, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage } from '../../shared/whatsapp'
+import { accessFor, dayStart, EDIT_WINDOW_MS, MAX_TEXT, MEDIA_OUT_MAX, REACTIONS_PER_DAY, windowOpen, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage } from '../../shared/whatsapp'
 import { extractFile } from '../wiki-extract'
-import type { Host, ToolOutcome } from './agent'
-import * as cloud from './cloud'
-import { kindOf, mimeOfFile, videoId } from './media'
+import type { Hold, Host, Scope, ToolOutcome } from './agent'
+import { kindOf, mimeOfFile } from './media'
 import type { QrDriver } from './qr'
-import { edit, groupPeople, history, markRead as qrMarkRead, react as qrReact, remove, type MsgKey, type Outgoing } from './qr-actions'
+import { edit, history, markRead as qrMarkRead, react as qrReact, remove, type MsgKey, type Outgoing } from './qr-actions'
 import type { NumberRow, StoredMessage } from './store'
-import { fold, pick, REACTION_PREFIX, refusalText, str, type Poll, type Template } from './tools'
+import { chatKey, neverSends, pick, REACTION_PREFIX, refusalText, str, type Poll } from './tools'
+import { placeholder } from './wire'
 
 const DOCUMENT_CHARS = 40_000
 const CAPTION_MAX = 1_024 // WhatsApp's own limit for a file's caption
@@ -34,21 +32,15 @@ export interface Shared {
 
 export const notConnected = (): UserError => new UserError(L('core.whatsapp.extras.thatNumberIsntConnectedTo'))
 
-// The link of a number made by QR code, connected; the official API has none of what needs it.
+// The number's link, connected.
 export function driverOf(h: Host, n: NumberRow): QrDriver {
-  if (n.kind !== 'qr') throw new UserError(L('core.whatsapp.extras.thatOnlyExistsOnAQrCodeNumber'))
+  if (n.kind === 'cloud') throw cloudOnly()
   const r = h.rt(n.id)
   if (!r.driver || r.view.status !== 'connected') throw notConnected()
   return r.driver
 }
 
-function keysOf(h: Host, n: NumberRow): cloud.CloudCreds {
-  const keys = h.keys.get(n.id)
-  if (!keys || !h.cloudOk()) throw notConnected()
-  return keys
-}
-
-export const keyOf = (m: StoredMessage): MsgKey => ({ id: m.id, fromMe: m.fromMe, ...(m.participant ? { participant: m.participant } : {}) })
+export const keyOf = (m: StoredMessage): MsgKey => ({ id: m.id, fromMe: m.fromMe })
 
 const megabytes = (bytes: number): string => `${(bytes / 1048576).toLocaleString(undefined, { maximumFractionDigits: 1 })} MB`
 
@@ -63,27 +55,40 @@ export function sniffImage(data: Buffer): 'image/png' | 'image/jpeg' | 'image/gi
   return undefined
 }
 
+// One of Meta's approved templates, as the agent filled it (cloud numbers): `text` is what the contact reads.
+export interface TemplatePick {
+  name: string
+  language: string
+  variables: string[]
+  names: string[] // the template's own variable names, in order
+  text: string // its header, filled body, footer and buttons
+  body: string // the body with its variables in place
+  header?: string
+  footer?: string
+  buttons?: string[]
+  hash?: string // the template as Meta had it when it was filled (cloud.ts)
+}
+
 // What one send carries, as the agent asked for it (or as it was stored with an approval).
 export interface Spec {
   text: string
-  tpl?: Template
   replyId?: string
-  mention: string[]
   file?: { id: string; name: string; path: string }
   poll?: Poll
+  template?: TemplatePick
 }
 
-// The same, checked and made ready: the message answered, who is tagged, the file read for size and type.
+// The same, checked and made ready: the message answered, the file read for size and type.
 export interface Plan {
-  text: string // as the agent wrote it
-  sent: string // what goes out as the text (or caption): the text with the tags added
+  text: string // as the agent wrote it: what goes out as the text (or caption)
   judged: string // what the day's limits and the "is it empty" rule look at
-  tpl?: Template
   reply?: StoredMessage
-  mentions: { jid: string; phone: string; name?: string }[] // name: as the group has it, when known
   file?: { id: string; name: string; path: string; size: number; mime: string; kind: 'image' | 'audio' | 'document' | 'video' }
   poll?: Poll
+  template?: TemplatePick
 }
+
+const cloudOnly = (): UserError => new UserError(L('core.whatsapp.extras.onMetasOfficialApiAMessage'))
 
 export class Extras {
   constructor(
@@ -91,9 +96,12 @@ export class Extras {
     private s: Shared
   ) {}
 
-  private chatFor(n: NumberRow, agentId: string, query: string): WhatsAppChat {
-    if (!query) throw new UserError(L('core.whatsapp.extras.sayWhichConversationConversa'))
-    return pick(this.s.usable(n, agentId), query, 'chat')
+  // The conversation a call is about; from here on, what the call says came from there (Scope).
+  private chatFor(n: NumberRow, agentId: string, query: string, scope: Scope): WhatsAppChat {
+    if (!query) throw new UserError(L('core.whatsapp.extras.sayWhichConversationChat'))
+    const chat = pick(this.s.usable(n, agentId), query, 'chat')
+    scope.chat = chatKey(n.id, chat.id)
+    return chat
   }
 
   // The one way an agent's message id becomes a stored message: a reaction's row is never a message, whatever its id says.
@@ -101,7 +109,7 @@ export class Extras {
     return ref && !ref.startsWith(REACTION_PREFIX) ? this.h.store().message(numberId, chatId, ref) : undefined
   }
 
-  // A message of that conversation by the short id of whatsapp_ler (or the full one): none or several is told to read again.
+  // A message of that conversation by the short id of whatsapp_read (or the full one): none or several is told to read again.
   private message(n: NumberRow, chat: WhatsAppChat, ref: string): StoredMessage {
     const m = this.stored(n.id, chat.id, ref)
     if (!m) throw new UserError(L('core.whatsapp.extras.iCouldntFindThatMessageIn', { name: chat.name }))
@@ -122,10 +130,10 @@ export class Extras {
 
   // ---------- seeing a file ----------
 
-  async media(agentId: string, args: Record<string, unknown>, label: string): Promise<ToolOutcome> {
-    const n = this.s.pickNumber(agentId, str(args['numero']))
-    const chat = this.chatFor(n, agentId, str(args['conversa']))
-    const m = this.message(n, chat, str(args['mensagem']))
+  async media(agentId: string, args: Record<string, unknown>, label: string, scope: Scope): Promise<ToolOutcome> {
+    const n = this.s.pickNumber(agentId, str(args['number']))
+    const chat = this.chatFor(n, agentId, str(args['chat']), scope)
+    const m = this.message(n, chat, str(args['message']))
     const step = { label, detail: `${n.name} · ${chat.name}` }
     const done = (text: string, extra: Partial<ToolOutcome> = {}): ToolOutcome => ({ text, outside: true, step, ...extra })
     if (m.deleted) return done(L('core.whatsapp.extras.thatMessageWasDeletedByWhoever'))
@@ -137,25 +145,18 @@ export class Extras {
       if (m.agentId) return done(L('core.whatsapp.extras.thatKindsWasSentByYouItIs', { kinds: kinds[m.media] }))
       return done(L('core.whatsapp.extras.fileAboutWasNotKeptItWas', { about }))
     }
-    // A video (also one sent as a document) is opened from the disk by the video service: a sheet of its frames and
-    // what is said, the frames of a stretch, or an answer about it. Its name came from outside: no brackets, one line.
-    if (this.h.video && (m.media === 'video' || (m.media === 'document' && isVideoName(m.file)))) {
-      const seen = await this.h.video.look(videoId(m.file), await this.h.media.locate(m.file), name.replace(/[[\]\r\n]+/g, ' ').trim().slice(0, 120) || kinds.video, { de: args['de'], ate: args['ate'], pergunta: args['pergunta'] })
-      const said = L('core.whatsapp.extras.videoFromSenderTextText2', { sender: m.sender ?? chat.name, text: m.text, text2: seen.text })
-      return done(said, { ...(seen.isError ? { isError: true } : {}), ...(seen.images.length ? { images: seen.images } : {}) })
-    }
     const data = await this.h.media.read(m.file)
     if (m.media === 'image') {
       // The bytes say what the picture is: the type the sender's phone gave may be wrong.
       const type = sniffImage(data)
       if (!type || data.length > MAX_IMAGE_BYTES) return done(L('core.whatsapp.extras.iCantShowThatAboutHereOnly', { about, megabytes: megabytes(MAX_IMAGE_BYTES) }))
-      return done(L('core.whatsapp.extras.imageFromSenderText', { sender: m.sender ?? chat.name, text: m.text }), { image: { data: data.toString('base64'), mimeType: type } })
+      return done(L('core.whatsapp.extras.imageFromSenderText', { sender: chat.name, text: m.text }), { image: { data: data.toString('base64'), mimeType: type } })
     }
     if (m.media === 'document') {
       // extractFile reads up to MAX_WIKI_FILE: a bigger file is said to be too large, not that its kind can't be read.
       if (data.length > MAX_WIKI_FILE) return done(L('core.whatsapp.extras.fileNameMegabytesIsTooLarge', { name, megabytes: megabytes(data.length), megabytes2: megabytes(MAX_WIKI_FILE) }))
       // The extension decides how it is read: the name the sender gave may have none.
-      const named = m.fileName && extname(m.fileName) ? m.fileName : `${m.fileName ?? 'arquivo'}${extname(m.file)}`
+      const named = m.fileName && extname(m.fileName) ? m.fileName : `${m.fileName ?? 'file'}${extname(m.file)}`
       let text: string
       try {
         text = await extractFile(named, data)
@@ -186,28 +187,45 @@ export class Extras {
 
   // ---------- reacting ----------
 
-  async react(agentId: string, args: Record<string, unknown>, label: string): Promise<ToolOutcome> {
-    const n = this.s.pickNumber(agentId, str(args['numero']))
-    const chat = this.chatFor(n, agentId, str(args['conversa']))
+  async react(agentId: string, args: Record<string, unknown>, label: string, scope: Scope, hold?: (numberId: string, chatId: string) => Hold): Promise<ToolOutcome> {
+    const n = this.s.pickNumber(agentId, str(args['number']))
+    const chat = this.chatFor(n, agentId, str(args['chat']), scope)
     const step = { label, detail: `${n.name} · ${chat.name}` }
-    this.needReply(n, agentId, chat)
+    const access = this.needReply(n, agentId, chat)
     const emoji = typeof args['emoji'] === 'string' ? args['emoji'].trim() : ''
     if (args['emoji'] !== undefined && typeof args['emoji'] !== 'string') throw new UserError(L('core.whatsapp.extras.emojiMustBeTextEGToRemove'))
     if (emoji && (/[\p{L}\p{N}]/u.test(emoji) || [...emoji].length > 12)) throw new UserError(L('core.whatsapp.extras.useASingleEmojiEGToRemove'))
-    const m = this.message(n, chat, str(args['mensagem']))
+    const m = this.message(n, chat, str(args['message']))
     if (m.deleted) throw new UserError(L('core.whatsapp.extras.thatMessageWasDeletedYou'))
+    this.reactable(n, chat)
+    // A reaction is seen by the other side like a message: it follows the conversation's rule and the agent's own.
+    const held = hold?.(n.id, chat.id) ?? 'auto'
+    if (held === 'off') return { text: neverSends(), isError: true, step }
+    if (access.send !== 'auto' || held === 'ask') {
+      return {
+        text: L('core.whatsapp.extras.thisReactionWaitsForAPerson'),
+        step,
+        approval: { args: { number_id: n.id, number: n.name, chat_id: chat.id, chat: chat.name, message_id: m.id, message_text: m.text, emoji }, why: L('core.whatsapp.extras.reactToAMessageInNameFrom', { name: chat.name, name2: n.name }), detail: emoji ? `${emoji} · ${m.text}` : m.text }
+      }
+    }
+    await this.sendReaction(n, chat.id, m, emoji)
+    return { text: emoji ? L('core.whatsapp.extras.reactedWithEmoji', { emoji }) : L('core.whatsapp.extras.removedTheReaction'), step }
+  }
+
+  // What stops a reaction whoever decided it: a conversation someone took over, or the day's reactions used up.
+  private reactable(n: NumberRow, chat: WhatsAppChat): void {
+    // A reaction is a message on Meta's API: only inside the 24 h after the contact's last message.
+    if (n.kind === 'cloud' && !windowOpen(this.h.store().chat(n.id, chat.id)?.inboundAt, Date.now())) throw new UserError(L('core.whatsapp.extras.itsBeenOver24HoursSinceThat'))
     if (this.paused(n, chat.id)) throw new UserError(refusalText('paused', { chat: chat.name, number: n.name, daily: 0, newChats: 0 }))
     if (this.h.store().reactionsToday(n.id, dayStart(Date.now())) >= REACTIONS_PER_DAY) throw new UserError(L('core.whatsapp.extras.numberNameAlreadyReacted', { name: n.name, reactionsPerDay: REACTIONS_PER_DAY }))
+  }
+
+  private async sendReaction(n: NumberRow, chatId: string, m: StoredMessage, emoji: string): Promise<void> {
     // Everything that can refuse is settled before the slot is taken, so a refusal does not use up one of the day's reactions.
-    let act: () => Promise<unknown>
-    if (n.kind === 'qr') {
-      const driver = driverOf(this.h, n)
-      act = () => qrReact(driver, chat.id, keyOf(m), emoji)
-    } else {
-      if (m.fromMe) throw new UserError(L('core.whatsapp.extras.onTheOfficialApiYouCanOnly'))
-      const keys = keysOf(this.h, n)
-      act = () => cloud.react(keys, chat.id, m.id, emoji)
-    }
+    const r = this.h.rt(n.id)
+    const cloud = n.kind === 'cloud' ? r.cloud : undefined
+    if (n.kind === 'cloud' && (!cloud || r.view.status !== 'connected')) throw notConnected()
+    const driver = cloud ? undefined : driverOf(this.h, n)
     // The slot is taken before the action starts, so reactions sent in parallel can't all pass the day's check.
     // A failure does not give it back: a reaction that timed out may have gone.
     try {
@@ -215,8 +233,25 @@ export class Extras {
     } catch (e) {
       this.h.fail(e) // the reaction still goes; only its count may be lost
     }
-    await act()
-    return { text: emoji ? L('core.whatsapp.extras.reactedWithEmoji', { emoji }) : L('core.whatsapp.extras.removedTheReaction'), step }
+    if (cloud) await cloud.react(chatId, m.id, emoji)
+    else await qrReact(driver!, chatId, keyOf(m), emoji)
+  }
+
+  // The reaction a person approved, checked again now: the access, the message, a takeover and the day's reactions.
+  async approvedReact(agentId: string, args: Record<string, unknown>): Promise<string> {
+    const n = this.h.store().number(str(args['number_id']))
+    if (!n) throw new UserError(L('core.whatsapp.extras.thatWhatsappNumberNoLonger'))
+    const chatId = str(args['chat_id'])
+    const chat = this.h.store().chat(n.id, chatId) ?? { id: chatId, name: str(args['chat']) || chatId }
+    const access = accessFor(this.h.store().access(n.id), agentId, chatId)
+    if (access?.level !== 'reply') throw new UserError(refusalText(access ? 'read_only' : 'no_access', { chat: chat.name, number: n.name, daily: 0, newChats: 0 }))
+    const m = chatId ? this.stored(n.id, chatId, str(args['message_id'])) : undefined
+    if (!m) throw new UserError(L('core.whatsapp.extras.messageIsNoLongerKeptNothing'))
+    if (m.deleted) throw new UserError(L('core.whatsapp.extras.thatMessageWasDeletedYou'))
+    const emoji = str(args['emoji'])
+    this.reactable(n, chat)
+    await this.sendReaction(n, chatId, m, emoji)
+    return emoji ? L('core.whatsapp.extras.reactedWithEmoji', { emoji }) : L('core.whatsapp.extras.removedTheReaction')
   }
 
   // ---------- fixing or deleting what the agent sent ----------
@@ -228,22 +263,22 @@ export class Extras {
 
   // Only the words of a text message can be changed, shortly after it was sent.
   private editable(m: StoredMessage, text: string): void {
-    if (m.media || m.text.startsWith(cloud.placeholder('poll'))) throw new UserError(L('core.whatsapp.extras.onlyTextMessagesCanBeFixed'))
+    if (m.media || m.text.startsWith(placeholder('poll'))) throw new UserError(L('core.whatsapp.extras.onlyTextMessagesCanBeFixed'))
     if (Date.now() - m.at > EDIT_LIMIT_MS) throw new UserError(L('core.whatsapp.extras.itHasBeenOverEditlimitms', { editLimitMs: EDIT_LIMIT_MS / 60_000 }))
     if (!text.trim()) throw new UserError(L('core.whatsapp.extras.newTextIsEmptyToDeleteThe'))
     if (text.length > MAX_TEXT) throw new UserError(L('core.whatsapp.extras.newTextIsOverMaxtextCharacters', { maxText: MAX_TEXT }))
     if (text.trim() === m.text.trim()) throw new UserError(L('core.whatsapp.extras.newTextIsTheSameAsWhatThe'))
   }
 
-  async correct(agentId: string, args: Record<string, unknown>, label: string): Promise<ToolOutcome> {
-    const n = this.s.pickNumber(agentId, str(args['numero']))
-    driverOf(this.h, n) // the official API can't edit or delete: said before anything else
-    const chat = this.chatFor(n, agentId, str(args['conversa']))
+  async correct(agentId: string, args: Record<string, unknown>, label: string, scope: Scope, hold?: (numberId: string, chatId: string) => Hold): Promise<ToolOutcome> {
+    const n = this.s.pickNumber(agentId, str(args['number']))
+    driverOf(this.h, n) // a number that isn't connected (or is on Meta's API) can't edit or delete: said before anything else
+    const chat = this.chatFor(n, agentId, str(args['chat']), scope)
     const step = { label, detail: `${n.name} · ${chat.name}` }
     const access = this.needReply(n, agentId, chat)
-    const m = this.message(n, chat, str(args['mensagem']))
+    const m = this.message(n, chat, str(args['message']))
     this.mine(m, agentId)
-    const raw = args['texto']
+    const raw = args['text']
     if (raw === undefined || raw === null) {
       await remove(driverOf(this.h, n), chat.id, keyOf(m))
       try {
@@ -258,21 +293,39 @@ export class Extras {
     // An empty text must not turn into a delete by accident.
     if (typeof raw !== 'string') throw new UserError(L('core.whatsapp.extras.newTextMustBeTextToDelete'))
     this.editable(m, raw)
-    // Someone who never wrote to this number looks at it first, whatever the rule; so does a conversation a person took over.
-    const ask = access.send !== 'auto' || this.paused(n, chat.id) || this.h.store().chat(n.id, chat.id)?.inboundAt === undefined
+    this.underCap(n)
+    // A fix goes out to the other side like a message: the agent's own rules for sending have their say too.
+    const held = hold?.(n.id, chat.id) ?? 'auto'
+    if (held === 'off') return { text: neverSends(), isError: true, step }
+    // A conversation a person took over is looked at first, whatever the rule.
+    const ask = held === 'ask' || access.send !== 'auto' || this.paused(n, chat.id)
     if (ask) {
       return {
         text: L('core.whatsapp.extras.thisFixWaitsForAPersonTo'),
         step,
-        approval: { args: { numero_id: n.id, numero: n.name, conversa_id: chat.id, conversa: chat.name, mensagem_id: m.id, texto_antigo: m.text, texto: raw }, why: L('core.whatsapp.extras.fixAMessageInNameFromThe', { name: chat.name, name2: n.name }), detail: raw }
+        approval: { args: { number_id: n.id, number: n.name, chat_id: chat.id, chat: chat.name, message_id: m.id, old_text: m.text, text: raw }, why: L('core.whatsapp.extras.fixAMessageInNameFromThe', { name: chat.name, name2: n.name }), detail: raw }
       }
     }
     await this.applyEdit(n, chat.id, m, raw)
     return { text: L('core.whatsapp.extras.fixedTheMessage'), step }
   }
 
+  // A fix counts toward the day's messages: WhatsApp sends it again to the other side.
+  private underCap(n: NumberRow): void {
+    const fresh = this.h.store().number(n.id) ?? n
+    if (this.h.store().sentToday(n.id, dayStart(Date.now())) >= fresh.settings.dailyLimit) throw new UserError(refusalText('daily_limit', { chat: '', number: n.name, daily: fresh.settings.dailyLimit, newChats: fresh.settings.newChatsLimit }))
+  }
+
   private async applyEdit(n: NumberRow, chatId: string, m: StoredMessage, text: string): Promise<void> {
-    await edit(driverOf(this.h, n), chatId, keyOf(m), text)
+    this.underCap(n)
+    const driver = driverOf(this.h, n)
+    // The slot is taken before the fix goes, as a reaction's is: fixes in parallel can't all pass the day's check.
+    try {
+      this.h.store().addEvent(n.id, 'edit')
+    } catch (e) {
+      this.h.fail(e) // the fix still goes; only its count may be lost
+    }
+    await edit(driver, chatId, keyOf(m), text)
     try {
       this.h.store().setText(n.id, chatId, m.id, text, true)
       this.h.changed()
@@ -283,17 +336,20 @@ export class Extras {
 
   // The fix a person approved, checked again now: the access, the message and the time limit.
   async approvedEdit(agentId: string, args: Record<string, unknown>): Promise<string> {
-    const n = this.h.store().number(str(args['numero_id']))
+    const n = this.h.store().number(str(args['number_id']))
     if (!n) throw new UserError(L('core.whatsapp.extras.thatWhatsappNumberNoLonger'))
-    const chatId = str(args['conversa_id'])
-    const name = this.h.store().chat(n.id, chatId)?.name ?? (str(args['conversa']) || chatId)
+    if (n.kind === 'cloud') throw cloudOnly()
+    const chatId = str(args['chat_id'])
+    const name = this.h.store().chat(n.id, chatId)?.name ?? (str(args['chat']) || chatId)
     const access = accessFor(this.h.store().access(n.id), agentId, chatId)
     if (access?.level !== 'reply') throw new UserError(refusalText(access ? 'read_only' : 'no_access', { chat: name, number: n.name, daily: 0, newChats: 0 }))
-    const m = chatId ? this.stored(n.id, chatId, str(args['mensagem_id'])) : undefined
+    const m = chatId ? this.stored(n.id, chatId, str(args['message_id'])) : undefined
     if (!m) throw new UserError(L('core.whatsapp.extras.messageIsNoLongerKeptNothing'))
-    const text = typeof args['texto'] === 'string' ? args['texto'] : ''
+    const text = typeof args['text'] === 'string' ? args['text'] : ''
     this.mine(m, agentId)
     this.editable(m, text)
+    // The owner answered from the phone after the request was made: the conversation is theirs now.
+    if (this.paused(n, chatId)) throw new UserError(refusalText('paused', { chat: name, number: n.name, daily: 0, newChats: 0 }))
     await this.applyEdit(n, chatId, m, text)
     return L('core.whatsapp.extras.fixedTheMessage')
   }
@@ -304,6 +360,7 @@ export class Extras {
   async history(n: NumberRow, chatId: unknown): Promise<void> {
     const chat = typeof chatId === 'string' ? chatId.trim() : ''
     if (!chat) throw new UserError(L('core.whatsapp.extras.sayWhichConversationToBring'))
+    if (n.kind === 'cloud') throw new UserError(L('core.whatsapp.extras.metasOfficialApiDoesntBring'))
     const driver = driverOf(this.h, n)
     const store = this.h.store()
     if (!store.readable(n.id, chat)) throw new UserError(L('core.whatsapp.extras.noAgentReadsThatConversation'))
@@ -321,22 +378,18 @@ export class Extras {
       if (!n.settings.markRead || accessFor(this.h.store().access(n.id), agentId, chat.id)?.level !== 'reply') return
       const theirs = messages.filter((m) => !m.fromMe && !m.deleted && !m.id.startsWith(REACTION_PREFIX))
       if (!theirs.length) return
-      let job: Promise<void>
-      if (n.kind === 'qr') {
-        const r = this.h.rt(n.id)
-        if (!r.driver || r.view.status !== 'connected') return
-        // In a group, WhatsApp needs to know who wrote each one: that is kept with the message.
-        const keys = theirs.map((m) => {
-          const participant = this.stored(n.id, chat.id, m.id)?.participant
-          return { chat: chat.id, id: m.id, fromMe: false, ...(participant ? { participant } : {}) }
-        })
-        job = qrMarkRead(r.driver, keys)
-      } else {
-        const keys = this.h.keys.get(n.id)
-        if (!keys || !this.h.cloudOk()) return
-        job = cloud.markRead(keys, theirs[theirs.length - 1]!.id) // the newest one marks the ones before it
+      const r = this.h.rt(n.id)
+      if (n.kind === 'cloud') {
+        // Marking their latest one read marks every earlier one too.
+        const last = [...theirs].sort((a, b) => a.at - b.at).at(-1)
+        if (r.cloud && last) void r.cloud.markRead(last.id).catch((e: unknown) => this.h.fail(e))
+        return
       }
-      void job.catch((e: unknown) => this.h.fail(e))
+      if (!r.driver || r.view.status !== 'connected') return
+      void qrMarkRead(
+        r.driver,
+        theirs.map((m) => ({ chat: chat.id, id: m.id, fromMe: false }))
+      ).catch((e: unknown) => this.h.fail(e))
     } catch (e) {
       this.h.fail(e)
     }
@@ -344,32 +397,15 @@ export class Extras {
 
   // ---------- getting a send ready ----------
 
-  // Who an agent means by a name or a phone, among the people of a group. An exact phone or name always wins; a part of a
-  // name or phone is used only when nothing matches exactly, and then several matches are refused with the list (never a guess).
-  private who(people: { id: string; name?: string; phone?: string }[], query: string): { jid: string; phone: string; name?: string } {
-    const q = query.replace(/^@/, '').trim()
-    const digits = phoneDigits(q)
-    const exactPhone = digits ? people.filter((p) => p.phone === digits) : []
-    const exactName = people.filter((p) => p.name && fold(p.name) === fold(q))
-    const loosePhone = digits && digits.length >= 8 ? people.filter((p) => !!p.phone?.endsWith(digits)) : []
-    const looseName = people.filter((p) => p.name && fold(q) && fold(p.name).includes(fold(q)))
-    const hits = [exactPhone, exactName, loosePhone, looseName].find((list) => list.length) ?? []
-    const label = (p: { name?: string; phone?: string; id: string }): string => (p.name && p.phone ? `${p.name} (${p.phone})` : (p.name ?? p.phone ?? p.id.split('@')[0]!))
-    if (hits.length === 1) return { jid: hits[0]!.id, phone: hits[0]!.phone ?? hits[0]!.id.split('@')[0]!, ...(hits[0]!.name ? { name: hits[0]!.name } : {}) }
-    const who = people.slice(0, 40).map(label).join(', ')
-    if (hits.length > 1) throw new UserError(L('core.whatsapp.extras.moreThanOnePersonMatches', { query, hits: hits.slice(0, 10).map(label).join(', ') }))
-    throw new UserError(L('core.whatsapp.extras.iCouldntFindQueryInThatGroup', { query, who }))
-  }
-
   // Checks everything a send carries and resolves it; throws the sentence of the first thing that is wrong.
-  async plan(n: NumberRow, target: { id: string; name: string; kind: 'contact' | 'group' }, spec: Spec): Promise<Plan> {
-    const mixed = [spec.tpl ? 'modelo' : '', spec.file ? 'arquivo' : '', spec.poll ? 'enquete' : ''].filter(Boolean)
-    if (mixed.length > 1) throw new UserError(L('core.whatsapp.extras.sendOneThingAtATimeMixed2', { mixed: mixed.join(' e '), mixed2: mixed.join(' and ') }))
-    if (spec.tpl && spec.text.trim()) throw new UserError(L('core.whatsapp.extras.withModeloLeaveTextoOutThe'))
-    if (spec.poll && spec.text.trim()) throw new UserError(L('core.whatsapp.extras.withEnqueteTheQuestionGoes'))
-    if (spec.poll && n.kind !== 'qr') throw new UserError(L('core.whatsapp.extras.pollsOnlyExistOnAQrCodeNumber'))
-    if (spec.mention.length && (n.kind !== 'qr' || target.kind !== 'group')) throw new UserError(L('core.whatsapp.extras.mentioningPeopleOnlyWorks'))
-    if (spec.mention.length && (spec.tpl || spec.poll)) throw new UserError(L('core.whatsapp.extras.mentionsOnlyGoWithATextOr'))
+  plan(n: NumberRow, target: { id: string; name: string }, spec: Spec): Plan {
+    if (spec.file && spec.poll) throw new UserError(L('core.whatsapp.extras.sendOneThingAtATimeFileOrPoll'))
+    if (spec.poll && n.kind === 'cloud') throw cloudOnly()
+    if (spec.template) {
+      if (n.kind !== 'cloud') throw new UserError(L('core.whatsapp.extras.templatesOnlyExistOnNumbers'))
+      return { text: spec.template.text, judged: spec.template.text, template: spec.template }
+    }
+    if (spec.poll && spec.text.trim()) throw new UserError(L('core.whatsapp.extras.withPollTheQuestionGoes'))
 
     let file: Plan['file']
     if (spec.file) {
@@ -384,7 +420,6 @@ export class Extras {
       const mime = mimeOfFile(spec.file.name)
       file = { ...spec.file, size, mime, kind: kindOf(mime) }
       if (file.kind === 'audio' && spec.text.trim()) throw new UserError(L('core.whatsapp.extras.audioHasNoCaptionSendThe'))
-      if (spec.mention.length && file.kind !== 'image' && file.kind !== 'video') throw new UserError(L('core.whatsapp.extras.mentionsOnlyGoInTheCaption'))
       if (spec.text.length > CAPTION_MAX) throw new UserError(L('core.whatsapp.extras.filesCaptionIsAtMostCaptionmax', { captionMax: CAPTION_MAX }))
     }
 
@@ -394,32 +429,24 @@ export class Extras {
       if (!reply || reply.deleted) throw new UserError(L('core.whatsapp.extras.iCouldntFindTheMessageTo', { name: target.name }))
     }
 
-    let mentions: Plan['mentions'] = []
-    if (spec.mention.length) {
-      const people = await groupPeople(driverOf(this.h, n), target.id)
-      mentions = spec.mention.map((q) => this.who(people, q)).filter((x, i, all) => all.findIndex((y) => y.jid === x.jid) === i)
-    }
-    const tags = mentions.map((x) => `@${x.phone}`).join(' ')
-    const sent = mentions.length ? `${spec.text.trim() ? `${spec.text.trimEnd()} ` : ''}${tags}` : spec.text
-    return { text: spec.text, sent, judged: file ? spec.text || file.name : spec.poll ? spec.poll.pergunta : sent, ...(spec.tpl ? { tpl: spec.tpl } : {}), ...(reply ? { reply } : {}), mentions, ...(file ? { file } : {}), ...(spec.poll ? { poll: spec.poll } : {}) }
+    return { text: spec.text, judged: file ? spec.text || file.name : spec.poll ? spec.poll.question : spec.text, ...(reply ? { reply } : {}), ...(file ? { file } : {}), ...(spec.poll ? { poll: spec.poll } : {}) }
   }
 
-  // The message as the QR link takes it. The file is read now, not when it was planned.
-  async outgoing(plan: Plan): Promise<Outgoing> {
+  // The message as the link takes it. The program reads the file itself, when it goes.
+  outgoing(plan: Plan): Outgoing {
     return {
-      ...(plan.sent.trim() ? { text: plan.sent } : {}),
-      ...(plan.reply ? { quoted: { id: plan.reply.id, fromMe: plan.reply.fromMe, ...(plan.reply.participant ? { participant: plan.reply.participant } : {}), text: plan.reply.text } } : {}),
-      ...(plan.mentions.length ? { mentions: plan.mentions.map((x) => x.jid) } : {}),
-      ...(plan.file ? { file: { data: await readFile(plan.file.path), mime: plan.file.mime, name: plan.file.name, kind: plan.file.kind } } : {}),
-      ...(plan.poll ? { poll: { name: plan.poll.pergunta, values: plan.poll.opcoes, selectableCount: plan.poll.multipla ? plan.poll.opcoes.length : 1 } } : {})
+      ...(plan.text.trim() && !plan.template ? { text: plan.text } : {}),
+      ...(plan.reply ? { quoted: { id: plan.reply.id, fromMe: plan.reply.fromMe, text: plan.reply.text } } : {}),
+      ...(plan.file ? { file: { path: resolve(plan.file.path), mime: plan.file.mime, name: plan.file.name, kind: plan.file.kind } } : {}),
+      ...(plan.poll ? { poll: { name: plan.poll.question, values: plan.poll.options, selectableCount: plan.poll.multiple ? plan.poll.options.length : 1 } } : {}),
+      ...(plan.template ? { template: { name: plan.template.name, language: plan.template.language, variables: plan.template.variables, names: plan.template.names } } : {})
     }
   }
 }
 
 // How a sent message is written down, and what the window and the agent read back about it later.
 export function describePlan(plan: Plan): Pick<StoredMessage, 'text' | 'media' | 'fileName' | 'mime' | 'size'> {
-  if (plan.tpl) return { text: `[${plan.tpl.nome}] ${plan.tpl.variaveis.join(' · ')}`.trim() }
-  if (plan.file) return { text: `${cloud.placeholder(plan.file.kind)} ${plan.text.trim() || plan.file.name}`, media: plan.file.kind, fileName: plan.file.name, mime: plan.file.mime, size: plan.file.size }
-  if (plan.poll) return { text: `${cloud.placeholder('poll')} ${plan.poll.pergunta} — ${plan.poll.opcoes.join(' / ')}` }
-  return { text: plan.sent }
+  if (plan.file) return { text: `${placeholder(plan.file.kind)} ${plan.text.trim() || plan.file.name}`, media: plan.file.kind, fileName: plan.file.name, mime: plan.file.mime, size: plan.file.size }
+  if (plan.poll) return { text: `${placeholder('poll')} ${plan.poll.question} — ${plan.poll.options.join(' / ')}` }
+  return { text: plan.text }
 }

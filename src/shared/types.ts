@@ -1,5 +1,4 @@
 // Domain types shared by the core (utility process) and the renderer.
-import type { CallCard } from './calls'
 import type { UplinkStatus } from './node-link'
 import type { AvatarDefinition } from 'open-bot-avatar'
 import type { ActionKind, ActionRules, Autonomy } from './actions'
@@ -18,7 +17,7 @@ export type AvatarFinish = 'fluffy' | 'glass'
 export const AVATAR_FINISHES: readonly AvatarFinish[] = ['fluffy', 'glass']
 export type GrantLevel = 'none' | 'read' | 'read_write'
 export type ToolClass = 'read' | 'write' | 'sensitive'
-export type EngineId = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'cursor' | 'grok' | 'cline' | 'hermes' | 'endpoint'
+export type EngineId = 'claude' | 'codex' | 'opencode' | 'pi' | 'antigravity' | 'cursor' | 'grok' | 'cline' | 'hermes' | 'endpoint' | 'copilot'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh'
 export type MemoryMode = 'auto' | 'approve' | 'read' // how an agent's `remember` calls land
 
@@ -283,6 +282,7 @@ export interface Run {
   readService?: true // the Tuca read someone's service (an email, a file) in this reply: his commands after it wait for an ok
   webRead?: true // it searched or read the web: in the app channel, later changes in the conversation wait for a confirmed card
   outside?: boolean // it read something from outside (a connector's answer, a page, an app, the web, a trigger's event): what goes out after asks first, with the guard on
+  outsideChats?: string[] // with `outside`: all of it came from these WhatsApp conversations (chatKey), and nothing else from outside
   error?: string // what happened and what to do, for people (src/shared/errors.ts)
   errorDetail?: string // the raw text behind it (a CLI's stderr), shown folded
   depth?: number // 1 when a human message triggered it, +1 for each agent-to-agent hop
@@ -675,6 +675,7 @@ export interface Inbox {
   docDates?: InboxDocDate[] // dates found in documents they look after, coming up
   harness?: { name: string; text: string; at: number }[] // what my harnesses changed over MCP since I last looked ("Claude Code criou 3 agentes")
   needs?: AttentionItem[] // everything that waits on this person, ranked (src/core/attention-items.ts)
+  joined?: { personId: string; at: number; restored?: boolean }[] // whoever came in with an invite I made, in the last 14 days, until I dismiss it
 }
 
 // A Tuca card a member couldn't apply, sent to the admins: the card alone, not the DM it came from.
@@ -702,6 +703,7 @@ export interface Invite {
   id: string // the code's hash
   role: Exclude<Role, 'owner'>
   about: string
+  name?: string // whom it is for, as whoever made it wrote it: the invite page fills it in
   restore?: string // a removed person this brings back
   access?: PersonAccess // what whoever joins with it sees; unset: everything
   createdBy: string
@@ -709,6 +711,21 @@ export interface Invite {
   expiresAt: number
   usedAt?: number
   usedBy?: string
+}
+
+// What an invite's page shows before anyone comes in (src/server/people.ts), only for a code that
+// still lets someone in: the team, who invited, whom for, and who and what is already there.
+export interface InviteInfo {
+  team?: string // the company's name (workspaceLabel)
+  picture?: string // the team's picture, an inline image only
+  by?: string // whoever made the invite
+  name?: string // whom it is for: the name written on it, or the person it brings back
+  about?: string // what they do, as whoever invited wrote it
+  role?: Exclude<Role, 'owner'>
+  access?: 'all' | 'picked'
+  people?: { name: string; role: Role }[] // who is here already (a few)
+  agents?: { name: string; role: string; picture?: string; tuca?: true }[] // the agents they will see (a few), the Tuca first
+  leve?: boolean // whoever invited uses the Leve: the page speaks of colleagues and groups
 }
 
 // A person's own memories ("about me") live in this scope.
@@ -723,7 +740,6 @@ export interface Message {
   at: number
   run?: Run
   routine?: RoutineRun // set on the message a routine posts (author kind 'routine')
-  call?: CallCard // a WhatsApp call an agent answered: the line while it is on, the card when it is over
   threadId?: string // a reply in a thread: the id of the message that started it (threads are one level deep)
   threadSummary?: ThreadSummary // on the message that started a thread: what the thread has covered
   title?: string // on a request: what it's about in a few words, made when work on it starts (src/core/titles.ts)
@@ -853,7 +869,11 @@ export interface Settings {
     seen?: string[] // the sidebar parts a mission brought that the person already opened (no "new" tag)
     channel?: string // the channel the introduction made, where the first message waits
     tour?: { done?: string[]; skipped?: boolean } // the marks over the real screens, once each
-    guest?: { by?: string } // someone just invited: their own short welcome first (who invited them)
+    // Someone who came in with an invite: who invited them (name and id), what they do, when, and
+    // whether the app already opened on their welcome from the Tuca (landed: once).
+    guest?: { by?: string; byId?: string; about?: string; at?: number; landed?: true }
+    teamNameSkipped?: true // "Agora não" to the team's name before the first invite (Completo): not asked again
+    loneCardHidden?: true // "Agora não" on the Leve's "Trabalhe com o seu time aqui": alone on a server on purpose
   }
   folded?: string[] // the ids of what I folded in the sidebar
   sidebarHidden?: string[] // what I took out of the sidebar: top items (sidebar-top.ts TOP_ITEMS) and channels as `channel:<id>`; unset: none
@@ -1075,7 +1095,8 @@ export const ENGINES: Record<EngineId, { label: string; cli: string; login: stri
   hermes: { label: 'Hermes', cli: 'hermes', login: 'hermes setup', install: 'curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash', min: '0.22.0', site: 'https://hermes-agent.nousresearch.com' },
   // No program to install: the app itself talks to an address in OpenAI's format (OpenRouter, OmniRoute,
   // Ollama, LM Studio, vLLM…) with a key, and runs each reply's tools itself (src/core/engines/endpoint.ts).
-  endpoint: { label: 'Endpoint', cli: '', login: '', install: '', site: 'https://openrouter.ai' }
+  endpoint: { label: 'Endpoint', cli: '', login: '', install: '', site: 'https://openrouter.ai' },
+  copilot: { label: 'GitHub Copilot', cli: 'copilot', login: 'copilot login', install: 'npm install -g @github/copilot', site: 'https://github.com/features/copilot/cli' }
 }
 export const ENGINE_IDS = Object.keys(ENGINES) as EngineId[]
 
@@ -1948,4 +1969,15 @@ export interface BackupSummary {
   wikiPages: number
   files: number
   filesLeftOut: number // the agents' files that didn't fit in one upload
+}
+
+// A message the ⌘K search found (core/message-search.ts).
+export interface MessageHit {
+  conversationId: string
+  messageId: string
+  threadId?: string // a reply in a thread: the message that started it
+  at: number
+  author: string // empty for an agent this person doesn't see
+  where: string // "#channel", the DM's agent, or the other person
+  snippet: string // the words around what was found, on one line
 }

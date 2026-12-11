@@ -1,18 +1,20 @@
-import { createHmac } from 'node:crypto'
-import { mkdtempSync, readdirSync, rmSync, utimesSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { plainCipher } from '../src/core/secrets'
+import { join, sep } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { L } from '../src/shared/lang'
 import { WhatsAppMedia } from '../src/core/whatsapp/media'
-import { WhatsApp } from '../src/core/whatsapp'
-import { metaError, parse, parseChanges, signed, verify } from '../src/core/whatsapp/cloud'
+import { WhatsApp, WHATSAPP_TOOL_NAMES, type Inbound } from '../src/core/whatsapp'
+import { Arrivals } from '../src/core/whatsapp/inbound'
+import { LinkError, type LinkCommands, type LinkEvent, type LinkHooks, type LinkOptions } from '../src/core/whatsapp/link'
+import { PACE, type Link } from '../src/core/whatsapp/qr'
 import { shortId, WhatsAppStore } from '../src/core/whatsapp/store'
 import { lineOf, listOf, pollOf } from '../src/core/whatsapp/tools'
-import { mediaOf, quotedOf, special } from '../src/core/whatsapp/wire'
+import { contactPatchOf, describe as describeContent, keep, quotedOf } from '../src/core/whatsapp/wire'
 import {
   accessFor,
   ALL_CHATS,
+  answererOf,
   clampSettings,
   cleanAccess,
   dayStart,
@@ -20,8 +22,10 @@ import {
   judgeSend,
   LIMITS,
   MAX_TEXT,
+  MEDIA_IN_MAX,
+  oneAnswerer,
   phoneDigits,
-  SERVICE_WINDOW_MS,
+  replyHolder,
   type SendQuestion,
   type WhatsAppAccess
 } from '../src/shared/whatsapp'
@@ -31,13 +35,11 @@ const reply: WhatsAppAccess = { agentId: 'a1', chat: 'c1', level: 'reply', send:
 
 // A question every rule says yes to, which each test bends one way.
 const question = (over: Partial<SendQuestion> = {}): SendQuestion => ({
-  kind: 'qr',
-  settings: defaultSettings('qr'),
+  settings: defaultSettings(),
   access: reply,
   sentToday: 0,
   newToday: 0,
   text: 'Oi!',
-  template: false,
   chat: { inboundAt: NOW - 60_000, contactedToday: false },
   now: NOW,
   ...over
@@ -64,29 +66,21 @@ describe('judgeSend', () => {
   })
 
   it('stops at the day limit', () => {
-    const settings = { ...defaultSettings('qr'), dailyLimit: 5 }
+    const settings = { ...defaultSettings(), dailyLimit: 5 }
     expect(judgeSend(question({ settings, sentToday: 4 })).ok).toBe(true)
     expect(judgeSend(question({ settings, sentToday: 5 }))).toEqual({ ok: false, why: 'daily_limit' })
   })
 
-  it('always asks for someone who never wrote, and limits how many new conversations a day', () => {
+  it('follows the conversation\'s rule for someone who never wrote, and limits how many new conversations a day', () => {
     const first = question({ chat: { contactedToday: false } })
-    expect(judgeSend(first)).toEqual({ ok: true, ask: true, firstContact: true })
-    expect(judgeSend({ ...first, newToday: defaultSettings('qr').newChatsLimit })).toEqual({ ok: false, why: 'new_chats_limit' })
+    // "Sends on its own" means on its own, a first contact included; "asks me first" still asks.
+    expect(judgeSend(first)).toEqual({ ok: true, ask: false, firstContact: true })
+    expect(judgeSend({ ...first, access: { ...reply, send: 'ask' } })).toEqual({ ok: true, ask: true, firstContact: true })
+    // On the official API, the template that opens a conversation still asks.
+    expect(judgeSend({ ...first, cloud: { template: true } })).toEqual({ ok: true, ask: true, firstContact: true })
+    expect(judgeSend({ ...first, newToday: defaultSettings().newChatsLimit })).toEqual({ ok: false, why: 'new_chats_limit' })
     // A conversation already started today does not count as a new one again.
-    expect(judgeSend({ ...first, newToday: defaultSettings('qr').newChatsLimit, chat: { contactedToday: true } }).ok).toBe(true)
-  })
-
-  it('on the official API, free text only goes inside 24 hours of their last message', () => {
-    const cloud = question({ kind: 'cloud', settings: defaultSettings('cloud') })
-    expect(judgeSend(cloud).ok).toBe(true)
-    expect(judgeSend({ ...cloud, chat: { inboundAt: NOW - SERVICE_WINDOW_MS - 1, contactedToday: false } })).toEqual({ ok: false, why: 'needs_template' })
-    expect(judgeSend({ ...cloud, chat: { contactedToday: false } })).toEqual({ ok: false, why: 'needs_template' })
-  })
-
-  it('on the official API, a template goes outside the window and needs no text', () => {
-    const cloud = question({ kind: 'cloud', settings: defaultSettings('cloud'), text: '', template: true, chat: { inboundAt: NOW - SERVICE_WINDOW_MS - 1, contactedToday: false } })
-    expect(judgeSend(cloud).ok).toBe(true)
+    expect(judgeSend({ ...first, newToday: defaultSettings().newChatsLimit, chat: { contactedToday: true } }).ok).toBe(true)
   })
 
   it('leaves a conversation a person took over (answered from the phone) to a person', () => {
@@ -96,21 +90,20 @@ describe('judgeSend', () => {
 })
 
 describe('settings and access', () => {
-  it('brings any number inside what the kind allows', () => {
-    const s = clampSettings('qr', { dailyLimit: 99_999, newChatsLimit: 500, pauseOnHumanMin: -4 })
-    expect(s.dailyLimit).toBe(LIMITS.qr.dailyMax)
-    expect(s.newChatsLimit).toBe(LIMITS.qr.newChatsMax)
+  it('brings any number inside what is allowed', () => {
+    const s = clampSettings({ dailyLimit: 99_999, newChatsLimit: 500, pauseOnHumanMin: -4 })
+    expect(s.dailyLimit).toBe(LIMITS.dailyMax)
+    expect(s.newChatsLimit).toBe(LIMITS.newChatsMax)
     expect(s.pauseOnHumanMin).toBe(0)
-    expect(clampSettings('cloud', { dailyLimit: 99_999 }).dailyLimit).toBe(99_999)
   })
 
   it('falls back to the defaults for what is missing or not a number', () => {
-    expect(clampSettings('qr', undefined)).toEqual(defaultSettings('qr'))
-    expect(clampSettings('qr', { dailyLimit: Number.NaN, inbound: 'nonsense' as never }).dailyLimit).toBe(LIMITS.qr.daily)
+    expect(clampSettings(undefined)).toEqual(defaultSettings())
+    expect(clampSettings({ dailyLimit: Number.NaN, inbound: 'nonsense' as never }).dailyLimit).toBe(LIMITS.daily)
   })
 
   it('never lets new conversations exceed the day limit', () => {
-    expect(clampSettings('qr', { dailyLimit: 3, newChatsLimit: 20 }).newChatsLimit).toBe(3)
+    expect(clampSettings({ dailyLimit: 3, newChatsLimit: 20 }).newChatsLimit).toBe(3)
   })
 
   it('uses the conversation row first, then the "every conversation" row', () => {
@@ -133,6 +126,7 @@ describe('settings and access', () => {
       { agentId: 'a1', chat: '', level: 'reply', send: 'auto' },
       { agentId: 'a1', chat: 'c2', level: 'read', send: 'auto' },
       { agentId: 'a1', chat: 'c3', level: 'weird', send: 'weird' },
+      { agentId: 'a1', chat: '120363000000000001@g.us', level: 'reply', send: 'auto' }, // a group is never a conversation here
       null
     ] as unknown as WhatsAppAccess[]
     expect(cleanAccess(rows, new Set(['a1']))).toEqual([
@@ -142,11 +136,10 @@ describe('settings and access', () => {
     ])
   })
 
-  it('keeps the settings of media and groups inside what is allowed', () => {
-    expect(defaultSettings('qr')).toMatchObject({ markRead: false, groupManagers: [] })
-    expect(clampSettings('qr', { markRead: true, groupManagers: ['a', 'a', 'b', 42 as never, ''] })).toMatchObject({ markRead: true, groupManagers: ['a', 'b'] })
-    expect(clampSettings('qr', { markRead: 'yes' as never, groupManagers: 'a' as never })).toMatchObject({ markRead: false, groupManagers: [] })
-    expect(clampSettings('cloud', { groupManagers: ['a'] }).groupManagers).toEqual([]) // groups only exist on a QR number
+  it('keeps "mark as read" a yes or a no, off unless asked', () => {
+    expect(defaultSettings()).toMatchObject({ markRead: false })
+    expect(clampSettings({ markRead: true }).markRead).toBe(true)
+    expect(clampSettings({ markRead: 'yes' as never }).markRead).toBe(false)
   })
 
   it('reads a phone number from how people write it', () => {
@@ -156,98 +149,16 @@ describe('settings and access', () => {
   })
 })
 
-describe('official API: webhook pieces', () => {
-  const body = JSON.stringify({ entry: [] })
-  const sign = (secret: string, raw: string): string => `sha256=${createHmac('sha256', secret).update(raw).digest('hex')}`
-
-  it('accepts only a body signed with the app secret', () => {
-    expect(signed('secret', body, sign('secret', body))).toBe(true)
-    expect(signed('secret', body, sign('other', body))).toBe(false)
-    expect(signed('secret', `${body} `, sign('secret', body))).toBe(false)
-    expect(signed('secret', body, undefined)).toBe(false)
-    expect(signed('secret', body, 'sha256=short')).toBe(false)
-    expect(signed('secret', body, sign('secret', body).replace('sha256=', ''))).toBe(false)
-    expect(signed('', body, sign('', body))).toBe(false)
-  })
-
-  it('answers Meta\'s handshake only for our token', () => {
-    expect(verify({ 'hub.mode': 'subscribe', 'hub.verify_token': 'tok', 'hub.challenge': '12345' }, 'tok')).toEqual({ status: 200, body: '12345' })
-    expect(verify({ 'hub.mode': 'subscribe', 'hub.verify_token': 'bad', 'hub.challenge': '12345' }, 'tok').status).toBe(403)
-    expect(verify({ 'hub.mode': 'subscribe', 'hub.verify_token': 'tok', 'hub.challenge': '<script>' }, 'tok').status).toBe(403)
-    expect(verify({}, 'tok').status).toBe(403)
-    expect(verify({ 'hub.mode': 'subscribe', 'hub.verify_token': '', 'hub.challenge': '1' }, '').status).toBe(403)
-  })
-
-  const hook = (messages: object[], contacts: object[] = [{ wa_id: '5511900000001', profile: { name: 'Ana' } }]) => ({
-    entry: [{ changes: [{ value: { metadata: { phone_number_id: 'P1' }, contacts, messages } }] }]
-  })
-
-  it('reads texts, and gives the other kinds a short label', () => {
-    const got = parse(
-      hook([
-        { from: '5511900000001', id: 'm1', timestamp: '1800000000', type: 'text', text: { body: 'Oi' } },
-        { from: '5511900000001', id: 'm2', timestamp: '1800000001', type: 'image', image: { caption: 'minha foto' } },
-        { from: '5511900000001', id: 'm3', timestamp: '1800000002', type: 'audio' },
-        { from: '5511900000001', id: 'm4', timestamp: '1800000003', type: 'interactive', interactive: { button_reply: { title: 'Sim' } } }
-      ])
-    )
-    expect(got.map((m) => m.text)).toEqual(['Oi', '[imagem] minha foto', '[áudio]', 'Sim'])
-    expect(got[0]).toEqual({ phoneId: 'P1', from: '5511900000001', name: 'Ana', id: 'm1', at: 1_800_000_000_000, text: 'Oi' })
-  })
-
-  it('skips reactions, statuses and anything shaped differently, without failing', () => {
-    expect(parse(hook([{ from: '1', id: 'r1', type: 'reaction', reaction: { emoji: '👍' } }]))).toEqual([])
-    expect(parse({ entry: [{ changes: [{ value: { metadata: { phone_number_id: 'P1' }, statuses: [{ id: 'x' }] } }] }] })).toEqual([])
-    for (const junk of [null, undefined, 42, 'text', [], {}, { entry: 'x' }, { entry: [null, { changes: 'x' }, { changes: [null, { value: null }] }] }]) expect(parse(junk)).toEqual([])
-  })
-
-  it('reads the file and the answered message of a media message', () => {
-    const [doc, sticker, broken] = parse(
-      hook([
-        { from: '5511900000001', id: 'm1', timestamp: '1800000000', type: 'document', document: { id: 'MEDIA1', mime_type: 'application/pdf', filename: '../proposta.pdf', caption: 'segue' }, context: { id: 'wamid.Q' } },
-        { from: '5511900000001', id: 'm2', timestamp: '1800000001', type: 'sticker', sticker: { id: 'MEDIA2' } },
-        { from: '5511900000001', id: 'm3', timestamp: '1800000002', type: 'image', image: { caption: 'sem id' } }
-      ])
-    )
-    expect(doc).toMatchObject({ text: '[documento] segue', quotedId: 'wamid.Q', media: { kind: 'document', mime: 'application/pdf', id: 'MEDIA1', fileName: 'proposta.pdf', caption: 'segue' } })
-    expect(sticker?.media).toMatchObject({ kind: 'sticker', mime: 'image/webp', id: 'MEDIA2' }) // the type Meta left out gets a usual one
-    expect(broken?.media).toBeUndefined() // nothing to download without Meta's media id
-    expect(broken?.text).toBe('[imagem] sem id')
-  })
-
-  it('reads reactions apart from messages, an empty one meaning it was taken back', () => {
-    const body = hook([
-      { from: '5511900000001', id: 'r1', timestamp: '1800000000', type: 'reaction', reaction: { message_id: 'wamid.T', emoji: '👍' } },
-      { from: '5511900000001', id: 'r2', timestamp: '1800000001', type: 'reaction', reaction: { message_id: 'wamid.T' } },
-      { from: '5511900000001', id: 'r3', timestamp: '1800000002', type: 'reaction', reaction: {} }
-    ])
-    expect(parseChanges(body)).toEqual([
-      { phoneId: 'P1', from: '5511900000001', id: 'r1', at: 1_800_000_000_000, kind: 'reaction', target: 'wamid.T', emoji: '👍' },
-      { phoneId: 'P1', from: '5511900000001', id: 'r2', at: 1_800_000_001_000, kind: 'reaction', target: 'wamid.T', emoji: '' }
-    ])
-    expect(parse(body)).toEqual([])
-    for (const junk of [null, 42, 'x', {}, { entry: [null] }]) expect(parseChanges(junk)).toEqual([])
-  })
-
-  it('turns Meta\'s refusals into what to do next', () => {
-    expect(metaError(400, { error: { code: 131047 } }).message).toContain('modelo')
-    expect(metaError(401, { error: { code: 190 } }).message).toContain('chave')
-    expect(metaError(400, { error: { code: 131026 } }).message).toContain('não está no WhatsApp')
-    expect(metaError(429, null).message).toContain('devagar')
-    expect(metaError(500, { error: { message: 'boom' } }).message).toContain('boom')
-  })
-})
-
 describe('store', () => {
   let dir: string
   let store: WhatsAppStore
   const T = NOW
-  const num = (id: string) => ({ id, name: `Número ${id}`, description: '', kind: 'qr' as const, settings: defaultSettings('qr'), createdAt: 1 })
+  const num = (id: string) => ({ id, name: `Número ${id}`, description: '', kind: 'qr' as const, settings: defaultSettings(), createdAt: 1 })
   const msg = (chat: string, id: string, at: number, agentId?: string) => ({ id, chat, fromMe: !!agentId, text: `m ${id}`, at, ...(agentId ? { agentId } : {}) })
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'wa-store-'))
-    store = new WhatsAppStore(dir, plainCipher)
+    store = new WhatsAppStore(dir)
     store.addNumber(num('n1'))
   })
   afterEach(() => {
@@ -256,9 +167,9 @@ describe('store', () => {
   })
 
   it('counts what agents sent today, the new conversations among them, and who was already written to', () => {
-    store.upsertChat('n1', { id: 'ana', name: 'Ana', kind: 'contact', inboundAt: T - 5_000 })
-    store.upsertChat('n1', { id: 'bia', name: 'Bia', kind: 'contact' })
-    store.upsertChat('n1', { id: 'caio', name: 'Caio', kind: 'contact' })
+    store.upsertChat('n1', { id: 'ana', name: 'Ana', inboundAt: T - 5_000 })
+    store.upsertChat('n1', { id: 'bia', name: 'Bia' })
+    store.upsertChat('n1', { id: 'caio', name: 'Caio' })
     store.addMessage('n1', msg('ana', 'a1', T - 5_000)) // theirs, not an agent's
     store.addMessage('n1', msg('ana', 'a2', T, 'ag'))
     store.addMessage('n1', { ...msg('bia', 'b1', T, 'ag'), first: true }) // the first message to Bia: a new conversation
@@ -274,7 +185,7 @@ describe('store', () => {
 
   it('counts a day from this computer\'s midnight', () => {
     const start = dayStart(T)
-    store.upsertChat('n1', { id: 'x', kind: 'contact' })
+    store.upsertChat('n1', { id: 'x' })
     store.addMessage('n1', msg('x', 'm1', start - 1, 'ag'))
     store.addMessage('n1', msg('x', 'm2', start, 'ag'))
     expect(store.sentToday('n1', start)).toBe(1)
@@ -292,13 +203,13 @@ describe('store', () => {
   })
 
   it('merges what is known about a conversation: a name is never lost and times only move forward', () => {
-    store.upsertChat('n1', { id: 'ana', name: 'Ana Souza', kind: 'contact', lastAt: T, inboundAt: T })
-    store.upsertChat('n1', { id: 'ana', kind: 'contact', lastAt: T - 100, softName: '~ana' })
+    store.upsertChat('n1', { id: 'ana', name: 'Ana Souza', lastAt: T, inboundAt: T })
+    store.upsertChat('n1', { id: 'ana', lastAt: T - 100, softName: '~ana' })
     expect(store.chat('n1', 'ana')).toMatchObject({ name: 'Ana Souza', lastAt: T, inboundAt: T })
-    store.upsertChat('n1', { id: 'novo', kind: 'contact', softName: 'Fulano', phone: '5511900000001' })
+    store.upsertChat('n1', { id: 'novo', softName: 'Fulano', phone: '5511900000001' })
     expect(store.chat('n1', 'novo')?.name).toBe('Fulano')
     expect(store.chat('n1', 'sem-nome' )).toBeUndefined()
-    store.upsertChat('n1', { id: 'sem-nome', kind: 'contact', phone: '5511900000002' })
+    store.upsertChat('n1', { id: 'sem-nome', phone: '5511900000002' })
     expect(store.chat('n1', 'sem-nome')?.name).toBe('5511900000002') // the phone stands in for a missing name
   })
 
@@ -314,45 +225,33 @@ describe('store', () => {
     expect(store.readable('n1', 'bia')).toBe(false)
   })
 
-  it('seals values and gives them back; undefined erases one', async () => {
-    await store.authSet('n1', [['creds', '{"a":1}'], ['session:x', 'abc']])
-    expect(await store.authGet('n1', 'creds')).toBe('{"a":1}')
-    await store.authSet('n1', [['session:x', undefined]])
-    expect(await store.authGet('n1', 'session:x')).toBeUndefined()
-    expect(store.hasAuth('n1', 'creds')).toBe(true)
-  })
-
-  it('deletes everything of a number with it, and nothing of the others', async () => {
+  it('deletes everything of a number with it, and nothing of the others', () => {
     store.addNumber(num('n2'))
     for (const id of ['n1', 'n2']) {
-      store.upsertChat(id, { id: 'ana', name: 'Ana', kind: 'contact' })
+      store.upsertChat(id, { id: 'ana', name: 'Ana' })
       store.setAccess(id, [{ agentId: 'ag', chat: 'ana', level: 'reply', send: 'ask' }])
       store.addMessage(id, msg('ana', 'm1', T, 'ag'))
-      await store.authSet(id, [['creds', 'x']])
     }
-    await store.authSet('', [['verify_token', 'tok']])
     store.removeNumber('n1')
     expect(store.number('n1')).toBeUndefined()
     expect(store.chats('n1')).toEqual([])
     expect(store.access('n1')).toEqual([])
     expect(store.messages('n1', 'ana', 10)).toEqual([])
-    expect(store.hasAuth('n1', 'creds')).toBe(false)
     expect(store.number('n2')).toBeDefined()
     expect(store.chats('n2')).toHaveLength(1)
     expect(store.sentToday('n2', 0)).toBe(1)
-    expect(await store.authGet('', 'verify_token')).toBe('tok')
   })
 
   it('drops messages older than 90 days when it opens again', () => {
     store.addMessage('n1', msg('ana', 'old', Date.now() - 91 * 86_400_000))
     store.addMessage('n1', msg('ana', 'new', Date.now() - 1_000))
     store.close()
-    store = new WhatsAppStore(dir, plainCipher)
+    store = new WhatsAppStore(dir)
     expect(store.messages('n1', 'ana', 10).map((m) => m.id)).toEqual(['new'])
   })
 
   it('reads a number\'s settings back inside the limits even if the row was edited by hand', () => {
-    store.updateNumber('n1', { settings: { ...defaultSettings('qr'), dailyLimit: 5 } })
+    store.updateNumber('n1', { settings: { ...defaultSettings(), dailyLimit: 5 } })
     expect(store.number('n1')?.settings.dailyLimit).toBe(5)
   })
 })
@@ -365,22 +264,18 @@ describe('WhatsApp service: bad input is a sentence, never a crash', () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'wa-service-'))
     changes = 0
-    wa = new WhatsApp({ dir, cipher: plainCipher, agents: () => [{ id: 'ag', name: 'Vendas' }], changed: () => void changes++, wake: () => {}, artifact: () => undefined })
+    wa = new WhatsApp({ dir, agents: () => [{ id: 'ag', name: 'Vendas' }], changed: () => void changes++, wake: () => {}, artifact: () => undefined })
   })
   afterEach(() => {
     wa.stop()
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('refuses a number without a name, a name too long, and an unknown way to link', async () => {
-    await expect(wa.add({ name: '  ', description: '', kind: 'qr' })).rejects.toThrow('Escreva o nome')
-    await expect(wa.add({ name: 'x'.repeat(200), description: '', kind: 'qr' })).rejects.toThrow('passa de')
-    await expect(wa.add({ name: 'Ok', description: '', kind: 'sms' as never })).rejects.toThrow('Escolha como ligar')
-  })
-
-  it('says the official API needs a server with https', async () => {
-    await expect(wa.add({ name: 'Oficial', description: '', kind: 'cloud', cloud: { phoneId: '1', wabaId: '2', token: 't', appSecret: 's' } })).rejects.toThrow('https')
-    expect((await wa.state()).cloud).toMatchObject({ available: false })
+  it('refuses a number without a name, and a name too long', async () => {
+    await expect(wa.add({ name: '  ', description: '' })).rejects.toThrow('Escreva o nome')
+    await expect(wa.add({ name: 'x'.repeat(200), description: '' })).rejects.toThrow('passa de')
+    await expect(wa.add(undefined as never)).rejects.toThrow()
+    expect(await wa.state()).toEqual({ numbers: [] })
   })
 
   it('answers every call about a number that does not exist with the same sentence', async () => {
@@ -391,55 +286,44 @@ describe('WhatsApp service: bad input is a sentence, never a crash', () => {
     await expect(wa.disconnect('nope')).rejects.toThrow(gone)
     await expect(wa.chats('nope')).rejects.toThrow(gone)
     await expect(wa.setAccess('nope', [])).rejects.toThrow(gone)
-    await expect(wa.templates('nope')).rejects.toThrow(gone)
     await expect(wa.history('nope', 'x')).rejects.toThrow(gone)
     await expect(wa.update(undefined as never, {})).rejects.toThrow(gone)
-  })
-
-  it('answers Meta\'s webhook without ever throwing', async () => {
-    const state = await wa.state()
-    expect(state.cloud.available).toBe(false)
-    expect((await wa.webhook({ method: 'GET', query: { 'hub.mode': 'subscribe', 'hub.verify_token': 'wrong', 'hub.challenge': '1' }, body: '' })).status).toBe(403)
-    expect((await wa.webhook({ method: 'POST', query: {}, body: '{}', signature: 'sha256=00' })).status).toBe(401)
-    expect((await wa.webhook({ method: 'POST', query: {}, body: 'not json' })).status).toBe(401)
-    expect((await wa.webhook({ method: 'POST', query: undefined as never, body: undefined as never })).status).toBe(401)
   })
 
   it('tells an agent with no number that nothing is open to it, and refuses the rest in words', async () => {
     const agent = { id: 'ag', name: 'Vendas' }
     expect(wa.has('ag')).toBe(false)
-    const none = await wa.call(agent, 'whatsapp_conversas', {})
+    const none = await wa.call(agent, 'whatsapp_chats', {})
     expect(none.isError).toBeUndefined()
     expect(none.text).toContain('Nenhum número')
-    const read = await wa.call(agent, 'whatsapp_ler', { numero: 'x', conversa: 'y' })
+    const read = await wa.call(agent, 'whatsapp_read', { number: 'x', chat: 'y' })
     expect(read).toMatchObject({ isError: true })
-    const send = await wa.call(agent, 'whatsapp_enviar', { numero: 'x', conversa: 'y', texto: 'oi' })
+    const send = await wa.call(agent, 'whatsapp_send', { number: 'x', chat: 'y', text: 'oi' })
     expect(send).toMatchObject({ isError: true })
     expect(send.approval).toBeUndefined()
-    expect((await wa.call(agent, 'whatsapp_enviar', undefined as never)).isError).toBe(true)
-    expect((await wa.approved('ag', { numero_id: 'nope', conversa_id: 'x', texto: 'oi' })).ok).toBe(false)
+    expect((await wa.call(agent, 'whatsapp_send', undefined as never)).isError).toBe(true)
+    expect((await wa.approved('ag', { number_id: 'nope', chat_id: 'x', text: 'oi' })).ok).toBe(false)
   })
 
   it('answers the new tools and approvals with a sentence when nothing is open to the agent', async () => {
     const agent = { id: 'ag', name: 'Vendas' }
     const asks: [string, Record<string, unknown>][] = [
-      ['whatsapp_midia', { numero: 'x', conversa: 'y', mensagem: 'ABC123' }],
-      ['whatsapp_reagir', { numero: 'x', conversa: 'y', mensagem: 'ABC123', emoji: '👍' }],
-      ['whatsapp_corrigir', { numero: 'x', conversa: 'y', mensagem: 'ABC123' }],
-      ['whatsapp_grupo', { numero: 'x', acao: 'criar', nome: 'Grupo', pessoas: ['5511900000001'] }],
-      ['whatsapp_enviar', { numero: 'x', conversa: 'y', arquivo: { not: 'a name' } }],
-      ['whatsapp_midia', 'not an object' as never]
+      ['whatsapp_media', { number: 'x', chat: 'y', message: 'ABC123' }],
+      ['whatsapp_react', { number: 'x', chat: 'y', message: 'ABC123', emoji: '👍' }],
+      ['whatsapp_edit', { number: 'x', chat: 'y', message: 'ABC123' }],
+      ['whatsapp_send', { number: 'x', chat: 'y', file: { not: 'a name' } }],
+      ['whatsapp_media', 'not an object' as never]
     ]
     for (const [name, args] of asks) {
       const out = await wa.call(agent, name, args, { file: () => undefined })
       expect(out, name).toMatchObject({ isError: true })
       expect(out.approval, name).toBeUndefined()
     }
-    expect((await wa.call(agent, 'whatsapp_inexistente', {})).isError).toBe(true)
-    for (const tool of ['whatsapp_corrigir', 'whatsapp_grupo', 'whatsapp_enviar']) expect((await wa.approved('ag', { numero_id: 'nope', acao: 'criar' }, tool)).ok, tool).toBe(false)
-    expect(wa.what({ acao: 'criar', nome: 'Equipe', pessoas: [{ id: 'a', nome: 'Ana' }], numero: 'Loja' }, 'whatsapp_grupo')).toContain('Equipe')
-    expect(wa.what({ conversa: 'Ana', numero: 'Loja', arquivo: { id: 'f', nome: 'tabela.pdf' } })).toContain('tabela.pdf')
-    expect(wa.what({ conversa: 'Ana', numero: 'Loja', enquete: { pergunta: 'Que dia?', opcoes: ['a', 'b'] } })).toContain('Que dia?')
+    expect((await wa.call(agent, 'whatsapp_group', { number: 'x' })).isError).toBe(true) // groups are out: no such tool
+    for (const tool of ['whatsapp_edit', 'whatsapp_send']) expect((await wa.approved('ag', { number_id: 'nope' }, tool)).ok, tool).toBe(false)
+    expect(wa.what({ chat: 'Ana', number: 'Loja', file: { id: 'f', name: 'tabela.pdf' } })).toContain('tabela.pdf')
+    expect(wa.what({ chat: 'Ana', number: 'Loja', poll: { question: 'Que dia?', options: ['a', 'b'] } })).toContain('Que dia?')
+    expect(wa.what({ chat: 'Ana', number: 'Loja', text: 'até amanhã' }, 'whatsapp_edit')).toContain('até amanhã')
   })
 })
 
@@ -451,8 +335,8 @@ describe('short ids and what happens to a message that is kept', () => {
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'wa-ids-'))
-    store = new WhatsAppStore(dir, plainCipher)
-    store.addNumber({ id: 'n1', name: 'Loja', description: '', kind: 'qr', settings: defaultSettings('qr'), createdAt: 1 })
+    store = new WhatsAppStore(dir)
+    store.addNumber({ id: 'n1', name: 'Loja', description: '', kind: 'qr', settings: defaultSettings(), createdAt: 1 })
   })
   afterEach(() => {
     store.close()
@@ -483,10 +367,10 @@ describe('short ids and what happens to a message that is kept', () => {
     expect(store.message('n1', 'ana', '100%_%')).toBeUndefined() // a pattern is only text
   })
 
-  it('gives back who wrote a message in a group and what it answers', () => {
-    store.addMessage('n1', { ...base, id: 'g1', chat: 'g@g.us', text: '[imagem] foto', sender: 'Ana', participant: '5511900000001@lid', media: 'image', mime: 'image/jpeg', size: 10, file: 'n1/g1.jpg', fileName: 'foto.jpg', quoted: { id: 'q0', text: 'antes', sender: '551100' } })
-    expect(store.message('n1', 'g@g.us', 'g1')).toMatchObject({ participant: '5511900000001@lid', media: 'image', mime: 'image/jpeg', size: 10, file: 'n1/g1.jpg', quoted: { id: 'q0', text: 'antes', sender: '551100' } })
-    expect(store.messages('n1', 'g@g.us', 5)[0]).toMatchObject({ media: 'image', fileName: 'foto.jpg', quoted: { id: 'q0' } })
+  it('gives back a message\'s file and what it answers', () => {
+    store.addMessage('n1', { ...base, id: 'f1', chat: 'ana', text: '[imagem] foto', media: 'image', mime: 'image/jpeg', size: 10, file: 'n1/f1.jpg', fileName: 'foto.jpg', quoted: { id: 'q0', text: 'antes' } })
+    expect(store.message('n1', 'ana', 'f1')).toMatchObject({ media: 'image', mime: 'image/jpeg', size: 10, file: 'n1/f1.jpg', quoted: { id: 'q0', text: 'antes' } })
+    expect(store.messages('n1', 'ana', 5)[0]).toMatchObject({ media: 'image', fileName: 'foto.jpg', quoted: { id: 'q0' } })
   })
 
   it('marks an edit, and takes a message back keeping its marker but not its words or file', () => {
@@ -511,25 +395,23 @@ describe('short ids and what happens to a message that is kept', () => {
     store.setAnchor('n1', 'ana', { id: 'm5', fromMe: false, at: T })
     store.setAnchor('n1', 'ana', { id: 'm9', fromMe: true, at: T + 5 }) // newer: ignored
     expect(store.anchor('n1', 'ana')).toEqual({ id: 'm5', fromMe: false, at: T })
-    store.setAnchor('n1', 'ana', { id: 'm1', fromMe: false, participant: 'p@lid', at: T - 50 })
-    expect(store.anchor('n1', 'ana')).toEqual({ id: 'm1', fromMe: false, participant: 'p@lid', at: T - 50 })
-    store.upsertChat('n1', { id: 'ana', name: 'Ana', kind: 'contact', lastAt: T })
+    store.setAnchor('n1', 'ana', { id: 'm1', fromMe: false, at: T - 50 })
+    expect(store.anchor('n1', 'ana')).toEqual({ id: 'm1', fromMe: false, at: T - 50 })
+    store.upsertChat('n1', { id: 'ana', name: 'Ana', lastAt: T })
     expect(store.anchor('n1', 'ana')?.id).toBe('m1') // updating the conversation keeps it
   })
 
-  it('counts reactions and group changes of the day apart from messages', () => {
+  it('counts the day\'s reactions apart from messages', () => {
     const since = dayStart(T)
     store.addEvent('n1', 'reaction', since + 1)
     store.addEvent('n1', 'reaction', since + 2)
     store.addEvent('n1', 'reaction', since - 1) // yesterday
-    store.addEvent('n1', 'group', since + 3)
     expect(store.reactionsToday('n1', since)).toBe(2)
-    expect(store.groupActionsToday('n1', since)).toBe(1)
     expect(store.sentToday('n1', since)).toBe(0)
   })
 
   it('hands back the files of what it deletes with a number, and of what it prunes', () => {
-    store.addNumber({ id: 'n2', name: 'Outro', description: '', kind: 'qr', settings: defaultSettings('qr'), createdAt: 2 })
+    store.addNumber({ id: 'n2', name: 'Outro', description: '', kind: 'qr', settings: defaultSettings(), createdAt: 2 })
     store.addMessage('n1', { ...base, id: 'a', chat: 'ana', text: 'x', file: 'n1/a.jpg', media: 'image' })
     store.addMessage('n1', { ...base, id: 'b', chat: 'ana', text: 'y' })
     store.addMessage('n2', { ...base, id: 'c', chat: 'ana', text: 'z', file: 'n2/c.jpg', media: 'image' })
@@ -540,41 +422,41 @@ describe('short ids and what happens to a message that is kept', () => {
   })
 })
 
-describe('wire: files, quotes and messages that are not messages', () => {
-  it('reads the file a message carries, its declared size and caption, and never a path', () => {
-    expect(mediaOf({ imageMessage: { mimetype: 'image/png', fileLength: 1234, caption: ' foto ' } })).toEqual({ kind: 'image', mime: 'image/png', size: 1234, caption: 'foto' })
-    expect(mediaOf({ audioMessage: {} })).toEqual({ kind: 'audio', mime: 'audio/ogg' })
-    expect(mediaOf({ documentMessage: { fileName: '../../etc/passwd', mimetype: 'application/pdf' } })).toMatchObject({ kind: 'document', fileName: 'passwd' })
-    expect(mediaOf({ conversation: 'oi' })).toBeUndefined()
+describe('wire: what the link program says, read into what is kept', () => {
+  it('labels what has no words, keeps a caption, and never a path for a name', () => {
+    expect(describeContent({ type: 'text', text: 'oi' })).toBe('oi')
+    expect(describeContent({ type: 'text', text: '   ' })).toBeUndefined()
+    expect(describeContent({ type: 'image', text: 'foto', media: { kind: 'image', mime: 'image/png', ref: 'r' } })).toBe(`${L('core.whatsapp.wire.image')} foto`)
+    expect(describeContent({ type: 'audio', media: { kind: 'audio', mime: 'audio/ogg', voice: true } })).toBe(L('core.whatsapp.wire.audio'))
+    expect(describeContent({ type: 'document', media: { kind: 'document', mime: 'application/pdf', fileName: '../../etc/passwd' } })).toBe(`${L('core.whatsapp.wire.document')} passwd`)
+    expect(describeContent({ type: 'poll', poll: { name: 'Que dia?', options: ['Seg', 'Ter'], selectableCount: 1 } })).toBe(`${L('core.whatsapp.wire.poll')} Que dia? — Seg / Ter`)
+    expect(describeContent(undefined)).toBeUndefined()
   })
 
   it('reads the message that one answers', () => {
-    expect(quotedOf({ extendedTextMessage: { text: 'sim', contextInfo: { stanzaId: 'Q1', participant: '5511900000001@s.whatsapp.net', quotedMessage: { conversation: 'vamos?' } } } })).toEqual({ id: 'Q1', text: 'vamos?', sender: '5511900000001' })
-    expect(quotedOf({ extendedTextMessage: { text: 'sim', contextInfo: { stanzaId: 'Q2' } } })).toEqual({ id: 'Q2', text: '' })
-    expect(quotedOf({ conversation: 'oi' })).toBeUndefined()
+    expect(quotedOf({ id: 'Q1', content: { type: 'text', text: 'vamos?' } })).toEqual({ id: 'Q1', text: 'vamos?' })
+    expect(quotedOf({ id: 'Q2' })).toEqual({ id: 'Q2', text: '' })
+    expect(quotedOf(undefined)).toBeUndefined()
   })
 
-  it('recognises a reaction, an edit, a delete and a poll being made', () => {
-    expect(special({ reactionMessage: { key: { id: 'T1' }, text: '👍' } })).toEqual({ kind: 'reaction', target: 'T1', emoji: '👍' })
-    expect(special({ reactionMessage: { key: { id: 'T1' } } })).toEqual({ kind: 'reaction', target: 'T1', emoji: '' })
-    expect(special({ protocolMessage: { key: { id: 'T2' }, type: 0 } } as never)).toEqual({ kind: 'delete', target: 'T2' })
-    expect(special({ protocolMessage: { key: { id: 'T3' }, type: 14, editedMessage: { conversation: 'novo texto' } } } as never)).toEqual({ kind: 'edit', target: 'T3', text: 'novo texto' })
-    expect(special({ pollCreationMessage: { name: 'Que dia?', options: [{ name: 'Seg' }] } } as never)?.kind).toBe('poll')
-    expect(special({ conversation: 'oi' })).toBeUndefined()
+  it('keeps the name saved on the phone over the one a person chose, and a phone only from a phone id', () => {
+    expect(contactPatchOf({ chat: '5511900000001@s.whatsapp.net', name: 'Ana Souza', pushName: 'Aninha', lastAt: 5 })).toEqual({ id: '5511900000001@s.whatsapp.net', name: 'Ana Souza', softName: 'Aninha', phone: '5511900000001', lastAt: 5 })
+    expect(contactPatchOf({ chat: '123456@lid', pushName: 'Bia' })).toEqual({ id: '123456@lid', softName: 'Bia' })
+    expect(contactPatchOf({ chat: '5511900000002@s.whatsapp.net', businessName: 'Loja X' })).toMatchObject({ name: 'Loja X' })
   })
 })
 
 describe('what agents write and read', () => {
   it('reads a poll, and says what is wrong with one that is not', () => {
     expect(pollOf(undefined)).toBeUndefined()
-    expect(pollOf({ pergunta: ' Que dia? ', opcoes: ['Seg', ' Ter ', ''], multipla: true })).toEqual({ pergunta: 'Que dia?', opcoes: ['Seg', 'Ter'], multipla: true })
-    expect(pollOf({ pergunta: 'Que dia?', opcoes: 'Seg, Ter' })).toEqual({ pergunta: 'Que dia?', opcoes: ['Seg', 'Ter'], multipla: false })
-    expect(() => pollOf({ pergunta: 'Que dia?', opcoes: ['Só uma'] })).toThrow('2 a')
-    expect(() => pollOf({ pergunta: 'Que dia?', opcoes: ['Seg', 'seg'] })).toThrow('diferentes')
-    expect(() => pollOf({ pergunta: 'Que dia?', opcoes: Array.from({ length: 13 }, (_, i) => `o${i}`) })).toThrow('2 a')
-    expect(() => pollOf({ pergunta: '', opcoes: ['a', 'b'] })).toThrow('pergunta')
-    expect(() => pollOf({ pergunta: 'x'.repeat(256), opcoes: ['a', 'b'] })).toThrow('255')
-    expect(() => pollOf('uma enquete')).toThrow('pergunta')
+    expect(pollOf({ question: ' Que dia? ', options: ['Seg', ' Ter ', ''], multiple: true })).toEqual({ question: 'Que dia?', options: ['Seg', 'Ter'], multiple: true })
+    expect(pollOf({ question: 'Que dia?', options: 'Seg, Ter' })).toEqual({ question: 'Que dia?', options: ['Seg', 'Ter'], multiple: false })
+    expect(() => pollOf({ question: 'Que dia?', options: ['Só uma'] })).toThrow('2 a')
+    expect(() => pollOf({ question: 'Que dia?', options: ['Seg', 'seg'] })).toThrow('diferentes')
+    expect(() => pollOf({ question: 'Que dia?', options: Array.from({ length: 13 }, (_, i) => `o${i}`) })).toThrow('2 a')
+    expect(() => pollOf({ question: '', options: ['a', 'b'] })).toThrow('question')
+    expect(() => pollOf({ question: 'x'.repeat(256), options: ['a', 'b'] })).toThrow('255')
+    expect(() => pollOf('uma enquete')).toThrow('question')
   })
 
   it('reads a list given as an array or as a text with commas, and nothing else', () => {
@@ -586,17 +468,17 @@ describe('what agents write and read', () => {
   })
 
   it('shows a message with its short id, what it answers and its marks', () => {
-    const m = { id: 'wamid.XY3EB0A1', chat: 'c', fromMe: false, sender: 'Marina', text: '[imagem] nota fiscal', at: NOW, quoted: { id: 'q', text: 'manda a nota?', sender: 'Eu' } }
-    const line = lineOf(m, 'Conversa', '14/11 09:32')
+    const m = { id: 'wamid.XY3EB0A1', chat: 'c', fromMe: false, text: '[imagem] nota fiscal', at: NOW, quoted: { id: 'q', text: 'manda a nota?' } }
+    const line = lineOf(m, 'Marina', '14/11 09:32')
     expect(line).toContain('[14/11 09:32] (#3EB0A1) Marina: [imagem] nota fiscal')
     expect(line).toContain('↪')
     expect(line).toContain('"manda a nota?"')
-    expect(lineOf({ ...m, quoted: undefined, edited: true }, 'Conversa', 'x')).toContain('editada')
-    expect(lineOf({ ...m, quoted: undefined, deleted: true, text: '' }, 'Conversa', 'x')).toContain('apagada')
-    expect(lineOf({ ...m, quoted: { id: 'q', text: '' } }, 'Conversa', 'x')).toContain('mais antiga')
-    const reaction = lineOf({ ...m, id: 'rx:q:Marina:1', text: '[reagiu 👍 a "nota"]', quoted: { id: 'q', text: 'nota' } }, 'Conversa', 'x')
+    expect(lineOf({ ...m, quoted: undefined, edited: true }, 'Marina', 'x')).toContain('editada')
+    expect(lineOf({ ...m, quoted: undefined, deleted: true, text: '' }, 'Marina', 'x')).toContain('apagada')
+    expect(lineOf({ ...m, quoted: { id: 'q', text: '' } }, 'Marina', 'x')).toContain('mais antiga')
+    const reaction = lineOf({ ...m, id: 'rx:q:Marina:1', text: '[reagiu 👍 a "nota"]', quoted: { id: 'q', text: 'nota' } }, 'Marina', 'x')
     expect(reaction).toBe('[x] Marina: [reagiu 👍 a "nota"]') // a reaction has no id of its own and no quote line
-    expect(lineOf({ ...m, sender: undefined, fromMe: true, agentId: 'ag' }, 'Conversa', 'x')).toContain('Agente')
+    expect(lineOf({ ...m, fromMe: true, agentId: 'ag' }, 'Marina', 'x')).toContain('Agente')
   })
 })
 
@@ -619,6 +501,554 @@ describe('media: the room one number gets', () => {
       expect(readdirSync(join(dir, 'whatsapp-media', 'n1')).length).toBe(2)
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the tools agents get', () => {
+  it('are exactly six, named in English, and ask only for arguments they describe', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wa-tools-'))
+    const wa = new WhatsApp({ dir, agents: () => [], changed: () => {}, wake: () => {}, artifact: () => undefined })
+    try {
+      const defs = wa.tools()
+      const names = ['whatsapp_chats', 'whatsapp_read', 'whatsapp_send', 'whatsapp_media', 'whatsapp_react', 'whatsapp_edit']
+      expect(defs.map((t) => t.name)).toEqual(names)
+      expect([...WHATSAPP_TOOL_NAMES]).toEqual(names)
+      for (const t of defs) {
+        const schema = t.inputSchema as { properties: Record<string, unknown>; required?: string[] }
+        for (const r of schema.required ?? []) expect(Object.keys(schema.properties), `${t.name}.${r}`).toContain(r)
+      }
+      const send = defs.find((t) => t.name === 'whatsapp_send')!.inputSchema as { properties: Record<string, unknown> }
+      expect(Object.keys(send.properties)).toEqual(['number', 'chat', 'phone', 'text', 'reply_to', 'file', 'poll', 'template'])
+    } finally {
+      wa.stop()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('groups are left out', () => {
+  const GROUP = '120363000000000001@g.us'
+  const CONTACT = '5511900000001@s.whatsapp.net'
+  let dir: string
+  let store: WhatsAppStore
+  let woken: Inbound[]
+  let arrivals: Arrivals
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    dir = mkdtempSync(join(tmpdir(), 'wa-groups-'))
+    store = new WhatsAppStore(dir)
+    store.addNumber({ id: 'n1', name: 'Loja', description: '', kind: 'qr', settings: defaultSettings(), createdAt: 1 })
+    // The agent answers every conversation of the number, so only the group rule can keep a message out.
+    store.setAccess('n1', [{ agentId: 'ag', chat: ALL_CHATS, level: 'reply', send: 'auto' }])
+    woken = []
+    const runtime = { view: { status: 'connected' as const }, paused: new Map<string, number>(), tail: Promise.resolve() }
+    arrivals = new Arrivals({
+      store: () => store,
+      rt: () => runtime,
+      live: () => true,
+      agents: () => [{ id: 'ag', name: 'Vendas' }],
+      media: new WhatsAppMedia(dir),
+      withPause: (_, c) => c,
+      wake: (_, inbound) => void woken.push(inbound),
+      changed: () => {},
+      fail: (e) => {
+        throw e
+      }
+    })
+  })
+  afterEach(() => {
+    arrivals.clear()
+    vi.useRealTimers()
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('ignores a message from a group: nothing is stored and no agent wakes', () => {
+    const base = { fromMe: false, ours: false, text: 'oi', at: Date.now(), live: true }
+    arrivals.message('n1', { ...base, id: 'g1', chat: GROUP, chatName: 'Família' })
+    arrivals.change('n1', { chat: GROUP, target: 'g1', kind: 'reaction', emoji: '👍', fromMe: false, at: Date.now() })
+    arrivals.message('n1', { ...base, id: 'c1', chat: CONTACT, chatName: 'Ana' })
+    vi.advanceTimersByTime(60_000)
+    expect(store.chats('n1').map((c) => c.id)).toEqual([CONTACT])
+    expect(store.messages('n1', GROUP, 10)).toEqual([])
+    expect(store.messages('n1', CONTACT, 10).map((m) => m.id)).toEqual(['c1'])
+    expect(woken.map((w) => w.chat.id)).toEqual([CONTACT])
+  })
+
+  it('never keeps a group as a conversation, from the directory or from a stray write', () => {
+    expect(keep(GROUP)).toBe(false)
+    expect(keep(CONTACT)).toBe(true)
+    expect(contactPatchOf({ chat: GROUP, name: 'Família' })).toBeUndefined()
+    expect(contactPatchOf({ chat: CONTACT, name: 'Ana' })).toMatchObject({ id: CONTACT, name: 'Ana', phone: '5511900000001' })
+    store.upsertChat('n1', { id: GROUP, name: 'Família' })
+    expect(store.chats('n1')).toEqual([])
+  })
+})
+
+describe('one agent answers a conversation', () => {
+  const row = (agentId: string, chat: string, level: 'read' | 'reply' = 'reply'): WhatsAppAccess => ({ agentId, chat, level, send: level === 'reply' ? 'auto' : 'ask' })
+
+  it('lets a conversation given to an agent beat another agent that answers every conversation', () => {
+    const rows = [row('a1', ALL_CHATS), row('a2', 'c1'), row('a3', 'c1', 'read')]
+    expect(answererOf(rows, 'c1')).toBe('a2')
+    expect(answererOf(rows, 'c2')).toBe('a1')
+    // The one that answers everything only reads where someone else answers.
+    expect(accessFor(rows, 'a1', 'c1')).toEqual({ agentId: 'a1', chat: ALL_CHATS, level: 'read', send: 'ask' })
+    expect(accessFor(rows, 'a1', 'c2')?.level).toBe('reply')
+    expect(accessFor(rows, 'a2', 'c1')?.level).toBe('reply')
+    expect(accessFor(rows, 'a3', 'c1')?.level).toBe('read')
+    expect(replyHolder(rows, 'a3', 'c1')).toBe('a2')
+    expect(replyHolder(rows, 'a3', 'c2')).toBeUndefined() // answering every conversation doesn't hold one given to someone else
+    expect(replyHolder(rows, 'a3', ALL_CHATS)).toBe('a1')
+  })
+
+  it('leaves a conversation unanswered when the one that answers everything only reads it', () => {
+    const rows = [row('a1', ALL_CHATS), row('a1', 'c1', 'read')]
+    expect(answererOf(rows, 'c1')).toBeUndefined()
+    expect(answererOf(rows, 'c2')).toBe('a1')
+  })
+
+  it('makes a second answer in the same conversation, or in every conversation, read only', () => {
+    const asked = [row('a1', 'c1'), row('a2', 'c1'), row('a1', ALL_CHATS), row('a2', ALL_CHATS), row('a3', 'c1', 'read')]
+    const { rows, clashes } = oneAnswerer(asked)
+    expect(rows.filter((r) => r.level === 'reply').map((r) => `${r.agentId} ${r.chat}`)).toEqual(['a1 c1', `a1 ${ALL_CHATS}`])
+    expect(rows.find((r) => r.agentId === 'a2' && r.chat === 'c1')).toEqual({ agentId: 'a2', chat: 'c1', level: 'read', send: 'ask' })
+    expect(clashes).toEqual([
+      { chat: 'c1', agentId: 'a2', holder: 'a1' },
+      { chat: ALL_CHATS, agentId: 'a2', holder: 'a1' }
+    ])
+  })
+
+  it('keeps the agent that already answered over one asked for now, wherever it is in the list', () => {
+    const { rows, clashes } = oneAnswerer([row('a1', 'c1'), row('a2', 'c1')], [row('a2', 'c1')])
+    expect(rows.map((r) => r.level)).toEqual(['read', 'reply'])
+    expect(clashes).toEqual([{ chat: 'c1', agentId: 'a1', holder: 'a2' }])
+  })
+})
+
+describe('WhatsApp service: one agent answers a conversation', () => {
+  let dir: string
+  let wa: WhatsApp
+  const agents = [{ id: 'a1', name: 'Vendas' }, { id: 'a2', name: 'Suporte' }]
+  const row = (agentId: string, chat: string, level: 'read' | 'reply' = 'reply'): WhatsAppAccess => ({ agentId, chat, level, send: 'ask' })
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'wa-answer-'))
+    const store = new WhatsAppStore(dir)
+    store.addNumber({ id: 'n1', name: 'Loja', description: '', kind: 'qr', settings: defaultSettings(), createdAt: 1 })
+    store.upsertChat('n1', { id: 'ana', name: 'Ana' })
+    store.close()
+    wa = new WhatsApp({ dir, agents: () => agents, changed: () => {}, wake: () => {}, artifact: () => undefined })
+  })
+  afterEach(() => {
+    wa.stop()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('refuses a second agent answering the same conversation, in words, and keeps what was there', async () => {
+    await wa.setAccess('n1', [row('a1', 'ana')])
+    await expect(wa.setAccess('n1', [row('a1', 'ana'), row('a2', 'ana')])).rejects.toThrow('O agente Vendas já responde Ana neste número')
+    // Asked in the other order, the one that already answered still wins.
+    await expect(wa.setAccess('n1', [row('a2', 'ana'), row('a1', 'ana')])).rejects.toThrow('Vendas já responde Ana')
+    const kept = (await wa.state()).numbers[0]!.access
+    expect(kept).toEqual([row('a1', 'ana')])
+    // Reading the same conversation is fine.
+    const both = await wa.setAccess('n1', [row('a1', 'ana'), row('a2', 'ana', 'read')])
+    expect(both.access.map((a) => `${a.agentId} ${a.level}`)).toEqual(['a1 reply', 'a2 read'])
+  })
+
+  it('lets one agent answer every conversation of a number, and another take a single conversation over', async () => {
+    await wa.setAccess('n1', [row('a1', ALL_CHATS)])
+    await expect(wa.setAccess('n1', [row('a1', ALL_CHATS), row('a2', ALL_CHATS)])).rejects.toThrow('Vendas já responde todas as conversas')
+    const n = await wa.setAccess('n1', [row('a1', ALL_CHATS), row('a2', 'ana')])
+    expect(answererOf(n.access, 'ana')).toBe('a2')
+    expect(answererOf(n.access, 'bia')).toBe('a1')
+  })
+})
+
+describe('arrivals: the answering agent wakes, and a person on the phone quiets it', () => {
+  const ANA = '5511900000001@s.whatsapp.net'
+  const BIA = '5511900000002@s.whatsapp.net'
+  let dir: string
+  let store: WhatsAppStore
+  let woken: { agentId: string; chat: string }[]
+  let arrivals: Arrivals
+  let runtime: { view: { status: 'connected' }; paused: Map<string, number>; tail: Promise<unknown> }
+  const pause = 30
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    dir = mkdtempSync(join(tmpdir(), 'wa-wake-'))
+    store = new WhatsAppStore(dir)
+    store.addNumber({ id: 'n1', name: 'Loja', description: '', kind: 'qr', settings: { ...defaultSettings(), pauseOnHumanMin: pause }, createdAt: 1 })
+    // Vendas answers everyone; Suporte answers Ana; Financeiro only reads Ana.
+    store.setAccess('n1', [
+      { agentId: 'vendas', chat: ALL_CHATS, level: 'reply', send: 'auto' },
+      { agentId: 'suporte', chat: ANA, level: 'reply', send: 'ask' },
+      { agentId: 'financeiro', chat: ANA, level: 'read', send: 'ask' }
+    ])
+    woken = []
+    runtime = { view: { status: 'connected' }, paused: new Map(), tail: Promise.resolve() }
+    arrivals = new Arrivals({
+      store: () => store,
+      rt: () => runtime,
+      live: () => true,
+      agents: () => [{ id: 'vendas', name: 'Vendas' }, { id: 'suporte', name: 'Suporte' }, { id: 'financeiro', name: 'Financeiro' }],
+      media: new WhatsAppMedia(dir),
+      withPause: (_, c) => c,
+      wake: (agentId, inbound) => void woken.push({ agentId, chat: inbound.chat.id }),
+      changed: () => {},
+      fail: (e) => {
+        throw e
+      }
+    })
+  })
+  afterEach(() => {
+    arrivals.clear()
+    vi.useRealTimers()
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  let seq = 0
+  const say = (chat: string, over: { fromMe?: boolean; live?: boolean } = {}): void =>
+    arrivals.message('n1', { id: `m${++seq}`, chat, fromMe: over.fromMe ?? false, ours: false, text: 'oi', at: Date.now(), live: over.live ?? true, ...(over.fromMe ? {} : { chatName: 'Cliente' }) })
+
+  it('wakes only the agent that answers each conversation', () => {
+    say(ANA)
+    say(BIA)
+    vi.advanceTimersByTime(60_000)
+    expect(woken).toEqual([
+      { agentId: 'suporte', chat: ANA },
+      { agentId: 'vendas', chat: BIA }
+    ])
+  })
+
+  it('stays quiet in a conversation the owner answered from the phone, and comes back on its own', () => {
+    say(ANA, { fromMe: true }) // typed on the phone: not one of the agents' sends
+    say(ANA)
+    say(BIA) // another conversation goes on as usual
+    vi.advanceTimersByTime(60_000)
+    expect(woken).toEqual([{ agentId: 'vendas', chat: BIA }])
+    expect(runtime.paused.get(ANA)).toBeGreaterThan(Date.now())
+    vi.advanceTimersByTime(pause * 60_000)
+    say(ANA)
+    vi.advanceTimersByTime(60_000)
+    expect(woken.at(-1)).toEqual({ agentId: 'suporte', chat: ANA })
+  })
+
+  it('drops a wake already waiting when the owner steps in, and is not paused by old messages from the phone', () => {
+    say(ANA)
+    say(ANA, { fromMe: true })
+    vi.advanceTimersByTime(60_000)
+    expect(woken).toEqual([])
+    runtime.paused.clear()
+    say(BIA, { fromMe: true, live: false }) // history delivered after a reconnect
+    say(BIA)
+    vi.advanceTimersByTime(60_000)
+    expect(woken).toEqual([{ agentId: 'vendas', chat: BIA }])
+  })
+})
+
+// ---------- the service, driven through a fake link program ----------
+
+// A stand-in for link.ts: it records every command, answers them like the program would, and lets a
+// test emit the program's events. One per run of a number's program (the service makes a new one per link).
+class FakeLink implements Link {
+  commands: { cmd: string; params: Record<string, unknown> }[] = []
+  stopped = false
+  linked = false
+  private sent = 0
+  constructor(
+    readonly opts: LinkOptions,
+    readonly hooks: LinkHooks
+  ) {}
+  emit(e: LinkEvent): void {
+    this.hooks.event(e)
+  }
+  cmds(): string[] {
+    return this.commands.map((c) => c.cmd)
+  }
+  private rec<T>(cmd: string, params: object, result: T): Promise<T> {
+    this.commands.push({ cmd, params: params as Record<string, unknown> })
+    return this.stopped ? Promise.reject(new LinkError('stopped', 'stopped')) : Promise.resolve(result)
+  }
+  private out(cmd: string, params: object): Promise<{ messageId: string; at: number }> {
+    return this.rec(cmd, params, { messageId: `OUT${++this.sent}`, at: Date.now() })
+  }
+  start(): Promise<Extract<LinkEvent, { event: 'ready' }>> {
+    const ready = { event: 'ready' as const, version: 'fake', whatsmeow: 'none', linked: this.linked }
+    this.emit(ready)
+    return Promise.resolve(ready)
+  }
+  async stop(): Promise<void> {
+    this.commands.push({ cmd: 'stop', params: {} })
+    this.stopped = true
+  }
+  connect(p: LinkCommands['connect'][0] = {}) {
+    return this.rec('connect', p, { linked: this.linked, started: !(p.onlyLinked && !this.linked), state: 'connecting' as const })
+  }
+  logout() {
+    return this.rec('logout', {}, { told: true })
+  }
+  sendText(p: LinkCommands['send_text'][0]) {
+    return this.out('send_text', p)
+  }
+  sendFile(p: LinkCommands['send_file'][0]) {
+    return this.out('send_file', p)
+  }
+  sendPoll(p: LinkCommands['send_poll'][0]) {
+    return this.out('send_poll', p)
+  }
+  react(p: LinkCommands['react'][0]) {
+    return this.out('react', p)
+  }
+  edit(p: LinkCommands['edit'][0]) {
+    return this.out('edit', p)
+  }
+  revoke(p: LinkCommands['revoke'][0]) {
+    return this.out('revoke', p)
+  }
+  markRead(p: LinkCommands['mark_read'][0]) {
+    return this.rec('mark_read', p, {})
+  }
+  presence(p: LinkCommands['presence'][0]) {
+    return this.rec('presence', p, {})
+  }
+  // The program writes the file whole at `path`: here, a few bytes of a PNG.
+  async download(p: LinkCommands['download'][0]) {
+    const data = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])
+    writeFileSync(p.path, data, { mode: 0o600 })
+    return this.rec('download', p, { path: p.path, size: data.length, mime: 'image/png' })
+  }
+  requestHistory(p: LinkCommands['request_history'][0]) {
+    return this.rec('request_history', p, {})
+  }
+  checkPhone(phone: string) {
+    return this.rec('check_phone', { phone }, { exists: true, chat: `${phone}@s.whatsapp.net`, phone })
+  }
+  contacts() {
+    return this.rec('contacts', {}, { contacts: [{ chat: '5511900000009@s.whatsapp.net', name: 'Caio (agenda)' }] }).then((r) => r.contacts)
+  }
+}
+
+describe('WhatsApp service through the link program', () => {
+  const ANA = '5511900000001@s.whatsapp.net'
+  const GROUP = '120363000000000001@g.us'
+  const agent = { id: 'ag', name: 'Vendas' }
+  let dir: string
+  let wa: WhatsApp
+  let links: FakeLink[]
+  let woken: Inbound[]
+
+  const make = (): WhatsApp =>
+    new WhatsApp({
+      dir,
+      agents: () => [agent],
+      changed: () => {},
+      wake: (_, inbound) => void woken.push(inbound),
+      artifact: () => undefined,
+      link: (opts, hooks) => {
+        const l = new FakeLink(opts, hooks)
+        links.push(l)
+        return l
+      },
+      pace: { gapMs: [0, 0], typingMs: () => 0 }
+    })
+  const last = (): FakeLink => links.at(-1)!
+  const number = async (id: string) => (await wa.state()).numbers.find((n) => n.id === id)!
+  const message = (over: Partial<Extract<LinkEvent, { event: 'message' }>> = {}): LinkEvent => ({
+    event: 'message',
+    id: `M${Math.random().toString(36).slice(2, 10).toUpperCase()}`,
+    chat: ANA,
+    phone: '5511900000001',
+    fromMe: false,
+    ours: false,
+    pushName: 'Ana',
+    at: Date.now(),
+    live: true,
+    content: { type: 'text', text: 'oi, tudo bem?' },
+    ...over
+  })
+
+  // A number added, linked by QR and connected, with the agent answering every conversation alone.
+  async function connected(): Promise<string> {
+    const n = await wa.add({ name: 'Loja', description: '' })
+    await vi.waitFor(() => expect(last().cmds()).toContain('connect'))
+    last().emit({ event: 'connected', phone: '5511988887777' })
+    await wa.setAccess(n.id, [{ agentId: 'ag', chat: ALL_CHATS, level: 'reply', send: 'auto' }])
+    return n.id
+  }
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'wa-link-service-'))
+    links = []
+    woken = []
+    wa = make()
+  })
+  afterEach(async () => {
+    vi.useRealTimers()
+    await wa.stop()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('shows the QR code, then the phone once connected, with the session in its own file', async () => {
+    const n = await wa.add({ name: 'Loja', description: '' })
+    await vi.waitFor(() => expect(last().commands).toContainEqual({ cmd: 'connect', params: {} }))
+    expect(last().opts.dbPath).toBe(join(dir, 'whatsapp-links', `${n.id}.db`))
+    last().emit({ event: 'connecting' })
+    last().emit({ event: 'qr', code: 'QR-CODE-1', timeoutMs: 60_000 })
+    expect(await number(n.id)).toMatchObject({ status: 'pairing', qr: 'QR-CODE-1' })
+    last().emit({ event: 'paired', phone: '5511988887777' })
+    last().emit({ event: 'connected', phone: '5511988887777' })
+    const after = await number(n.id)
+    expect(after).toMatchObject({ status: 'connected', phone: '5511988887777' })
+    expect(after.qr).toBeUndefined()
+    // The names saved on the phone are read once it is connected.
+    await vi.waitFor(async () => expect((await wa.chats(n.id)).map((c) => c.name)).toContain('Caio (agenda)'))
+  })
+
+  it('wakes the agent that answers when a contact writes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const id = await connected()
+    last().emit(message())
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(woken).toHaveLength(1)
+    expect(woken[0]).toMatchObject({ numberId: id, chat: { id: ANA }, send: 'auto' })
+    expect(woken[0]!.messages[0]!.text).toBe('oi, tudo bem?')
+  })
+
+  it('keeps but does not answer what waited on the phone for more than 10 minutes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const id = await connected()
+    last().emit(message({ offline: true, at: Date.now() - 11 * 60_000, content: { type: 'text', text: 'ontem à noite' } }))
+    last().emit(message({ offline: true, at: Date.now() - 9 * 60_000, content: { type: 'text', text: 'ainda aí?' } }))
+    await vi.advanceTimersByTimeAsync(40_000)
+    expect(woken).toHaveLength(1)
+    expect(woken[0]!.messages.map((m) => m.text)).toEqual(['ainda aí?'])
+    const read = await wa.call(agent, 'whatsapp_read', { number: id, chat: ANA })
+    expect(read.text).toContain('ontem à noite')
+  })
+
+  it('stays quiet in a conversation the owner answered from the phone, but not after its own sends', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const id = await connected()
+    last().emit(message({ fromMe: true, ours: true, content: { type: 'text', text: 'enviado por um agente' } }))
+    expect((await wa.chats(id)).find((c) => c.id === ANA)?.pausedUntil).toBeUndefined()
+    last().emit(message({ fromMe: true, ours: false, content: { type: 'text', text: 'deixa comigo' } })) // typed on the phone
+    expect((await wa.chats(id)).find((c) => c.id === ANA)?.pausedUntil).toBeGreaterThan(Date.now())
+    last().emit(message())
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(woken).toEqual([])
+  })
+
+  it('sends like a person: "typing…" in that conversation, then the text', async () => {
+    const id = await connected()
+    last().emit(message()) // Ana wrote first, so the answer goes without asking
+    const out = await wa.call(agent, 'whatsapp_send', { number: id, chat: ANA, text: 'Oi Ana, tudo ótimo!' })
+    expect(out.isError).toBeUndefined()
+    expect(out.approval).toBeUndefined()
+    const cmds = last().commands.filter((c) => c.cmd === 'presence' || c.cmd === 'send_text')
+    expect(cmds.slice(0, 2)).toEqual([
+      { cmd: 'presence', params: { chat: ANA, state: 'composing' } },
+      { cmd: 'send_text', params: { chat: ANA, text: 'Oi Ana, tudo ótimo!' } }
+    ])
+    await vi.waitFor(() => expect(last().commands.at(-1)).toEqual({ cmd: 'presence', params: { chat: ANA, state: 'paused' } }))
+    const read = await wa.call(agent, 'whatsapp_read', { number: id, chat: ANA })
+    expect(read.text).toContain('Oi Ana, tudo ótimo!')
+  })
+
+  it('types for about as long as the words take, within 1.5 to 6 seconds', () => {
+    expect(PACE.typingMs(0)).toBe(1_500)
+    expect(PACE.typingMs(40)).toBeGreaterThan(1_500)
+    expect(PACE.typingMs(5_000)).toBe(6_000)
+  })
+
+  it('downloads a file into the number\'s media folder, under the size limit', async () => {
+    const id = await connected()
+    last().emit(message({ id: 'IMG1', content: { type: 'image', text: 'a nota', media: { kind: 'image', mime: 'image/png', size: 12, ref: 'REF-1' } } }))
+    await vi.waitFor(() => expect(last().cmds()).toContain('download'))
+    const asked = last().commands.find((c) => c.cmd === 'download')!.params
+    expect(asked).toMatchObject({ ref: 'REF-1', maxBytes: MEDIA_IN_MAX })
+    expect(String(asked['path']).startsWith(join(dir, 'whatsapp-media', id) + sep)).toBe(true)
+    await vi.waitFor(async () => expect((await wa.call(agent, 'whatsapp_media', { number: id, chat: ANA, message: 'IMG1' })).image?.mimeType).toBe('image/png'))
+  })
+
+  it('never keeps anything of a group, should one reach it', async () => {
+    const id = await connected()
+    last().emit(message({ chat: GROUP }))
+    last().emit({ event: 'contact', chat: GROUP, name: 'Família' })
+    last().emit({ event: 'change', kind: 'reaction', chat: GROUP, target: 'X', fromMe: false, emoji: '👍', at: Date.now() })
+    expect((await wa.chats(id)).map((c) => c.id)).not.toContain(GROUP)
+  })
+
+  it('says the number needs linking again when WhatsApp ends the link, and lets the program go', async () => {
+    const id = await connected()
+    last().emit({ event: 'disconnected', reason: 'logged_out', loggedOut: true, reconnecting: false })
+    expect(await number(id)).toMatchObject({ status: 'disconnected', error: L('core.whatsapp.wire.whatsappSignedOutOfThisNumber') })
+    await vi.waitFor(() => expect(last().stopped).toBe(true))
+  })
+
+  it('waits on its own while the program mends a dropped connection', async () => {
+    const id = await connected()
+    last().emit({ event: 'disconnected', reason: 'network', loggedOut: false, reconnecting: true })
+    expect(await number(id)).toMatchObject({ status: 'connecting' })
+    expect(last().stopped).toBe(false)
+    last().emit({ event: 'connected', phone: '5511988887777' })
+    expect((await number(id)).status).toBe('connected')
+  })
+
+  it('unlinks on disconnect but keeps the number and its rules; removing deletes the session files', async () => {
+    const id = await connected()
+    const session = join(dir, 'whatsapp-links', `${id}.db`)
+    mkdirSync(join(dir, 'whatsapp-links'), { recursive: true })
+    for (const f of [session, `${session}-wal`, `${session}-shm`]) writeFileSync(f, 'x')
+    const first = last()
+    await wa.disconnect(id)
+    expect(first.cmds().slice(-2)).toEqual(['logout', 'stop'])
+    expect(existsSync(session)).toBe(false)
+    expect(await number(id)).toMatchObject({ status: 'disconnected', access: [{ agentId: 'ag', chat: ALL_CHATS }] })
+
+    await wa.connect(id)
+    for (const f of [session, `${session}-wal`, `${session}-shm`]) writeFileSync(f, 'x')
+    const second = last()
+    expect(second).not.toBe(first)
+    await wa.remove(id)
+    expect(second.cmds()).toContain('logout')
+    expect(second.stopped).toBe(true)
+    for (const f of [session, `${session}-wal`, `${session}-shm`]) expect(existsSync(f), f).toBe(false)
+    expect((await wa.state()).numbers).toEqual([])
+  })
+
+  it('opens again at start only the numbers that have a session, and lets go of one that never finished linking', async () => {
+    const n = await wa.add({ name: 'Loja', description: '' })
+    const other = await wa.add({ name: 'Outro', description: '' })
+    await wa.stop()
+    mkdirSync(join(dir, 'whatsapp-links'), { recursive: true })
+    writeFileSync(join(dir, 'whatsapp-links', `${n.id}.db`), '')
+    links = []
+    wa = make()
+    await wa.start()
+    expect(links.map((l) => l.opts.dbPath)).toEqual([join(dir, 'whatsapp-links', `${n.id}.db`)])
+    expect(last().commands[0]).toEqual({ cmd: 'connect', params: { onlyLinked: true } })
+    expect(last().stopped).toBe(true) // the fake has no link saved
+    expect((await number(n.id)).status).toBe('disconnected')
+    expect((await number(other.id)).status).toBe('disconnected')
+  })
+
+  it('says in words when the WhatsApp program is missing', async () => {
+    const before = process.env['TUCANO_WHATSAPP_BIN']
+    process.env['TUCANO_WHATSAPP_BIN'] = join(dir, 'not-here')
+    const real = new WhatsApp({ dir, agents: () => [agent], changed: () => {}, wake: () => {}, artifact: () => undefined })
+    try {
+      const n = await real.add({ name: 'Loja', description: '' })
+      await vi.waitFor(async () => expect((await real.state()).numbers[0]).toMatchObject({ id: n.id, status: 'disconnected', error: L('core.whatsapp.qr.whatsappProgramIsntInstalled') }))
+    } finally {
+      await real.stop()
+      if (before === undefined) delete process.env['TUCANO_WHATSAPP_BIN']
+      else process.env['TUCANO_WHATSAPP_BIN'] = before
     }
   })
 })

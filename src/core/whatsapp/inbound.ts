@@ -2,13 +2,13 @@
 // with it is downloaded and kept (an audio is also turned into words), edits, deletes and reactions
 // change what is stored, and only then does this decide which arrivals wake an agent, and when. A burst
 // of messages is one wake, a conversation can wake agents only so often, and a chat that never pauses
-// still gets its answer. The service in index.ts lends the host (store, numbers, screen refresh).
+// still gets its answer. Only conversations with contacts count: anything from a group is dropped
+// before it is stored. The service in index.ts lends the host (store, numbers, screen refresh).
 import { L } from '../../shared/lang'
-import { accessFor, MEDIA_IN_MAX, type WhatsAppChat, type WhatsAppMessage } from '../../shared/whatsapp'
+import { accessFor, answererOf, isGroupChat, MEDIA_IN_MAX, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage } from '../../shared/whatsapp'
 import { MAX_AUDIO_BASE64 } from '../transcribe'
-import { isVideoName } from '../../shared/video'
-import type { Runtime, VideoLook } from './agent'
-import { toWav, videoId, type WhatsAppMedia } from './media'
+import type { Runtime } from './agent'
+import { toWav, type WhatsAppMedia } from './media'
 import { jidPhone, type QrChange, type QrMessage } from './qr'
 import type { NumberRow, StoredMessage, WhatsAppStore } from './store'
 import { REACTION_PREFIX, snippet } from './tools'
@@ -18,6 +18,9 @@ const WAKE_MAX_WAIT_MS = 30_000 // a chat that never pauses for 8 s is answered 
 const WAKE_MAX_MESSAGES = 50
 const WAKE_MAX_PER_HOUR = 12 // a bot or a spammer on the other side must not cost a model run per message
 const WAKE_WINDOW_MS = 3_600_000
+// Only something written lately wakes an agent. Linking a number (or coming back after hours away)
+// delivers what waited on the phone; answering that, as the owner, would reply to conversations long settled.
+export const WAKE_MAX_AGE_MS = 10 * 60_000
 const STORED_TEXT_MAX = 8_000
 const SAID_MAX = 4_000 // what one audio's words may take in the stored text
 const LANE_MAX = 30 // downloads of one number waiting in its line: past this a new file is not kept, so a flood of files cannot fill the disk or hold every wake behind it
@@ -38,11 +41,6 @@ export interface Inbound {
   chat: WhatsAppChat
   messages: WhatsAppMessage[] // what arrived, oldest first
   send: 'ask' | 'auto' // how this agent's answers leave that conversation
-}
-
-// A message from either kind of number, in the same shape.
-export interface Incoming extends QrMessage {
-  phone?: string
 }
 
 // What the service lends: how a wake is delivered, and how a failure is logged.
@@ -140,7 +138,6 @@ export interface ArrivalsHost {
   agents(): { id: string; name: string; archived?: boolean }[]
   media: WhatsAppMedia
   transcribe?: (wav: Buffer) => Promise<string | undefined> // undefined: dictation isn't set up
-  video?: Pick<VideoLook, 'warm'> // prepares a video ahead, for whoever reads it now
   withPause(numberId: string, c: WhatsAppChat): WhatsAppChat
   wake(agentId: string, inbound: Inbound): void
   changed(): void
@@ -163,31 +160,29 @@ export class Arrivals {
 
   // ---------- messages ----------
 
-  // Nothing a message does may throw out of here: the link and Meta's webhook both call this.
-  message(numberId: string, m: Incoming): void {
+  // Nothing a message does may throw out of here: the link calls this.
+  message(numberId: string, m: QrMessage): void {
     try {
-      if (this.h.live(numberId)) this.inbound(numberId, m)
+      if (this.h.live(numberId) && !isGroupChat(m.chat)) this.inbound(numberId, m)
     } catch (e) {
       this.h.fail(e)
     }
   }
 
-  private inbound(numberId: string, m: Incoming): void {
+  private inbound(numberId: string, m: QrMessage): void {
     const store = this.h.store()
     const n = store.number(numberId)
     if (!n || m.ours) return // what an agent sent is stored when it is sent
-    const phone = m.phone ?? (m.group ? undefined : jidPhone(m.chat))
-    store.upsertChat(numberId, { id: m.chat, kind: m.group ? 'group' : 'contact', ...(m.chatName ? { softName: m.chatName } : {}), ...(phone ? { phone } : {}), lastAt: m.at, ...(m.fromMe ? {} : { inboundAt: m.at }) })
+    const phone = jidPhone(m.chat)
+    store.upsertChat(numberId, { id: m.chat, ...(m.chatName ? { softName: m.chatName } : {}), ...(phone ? { phone } : {}), lastAt: m.at, ...(m.fromMe ? {} : { inboundAt: m.at }) })
     // The oldest message seen here, kept or not: "earlier messages" are asked backwards from it.
-    store.setAnchor(numberId, m.chat, { id: m.id, fromMe: m.fromMe, ...(m.participant ? { participant: m.participant } : {}), at: m.at })
+    store.setAnchor(numberId, m.chat, { id: m.id, fromMe: m.fromMe, at: m.at })
     const msg: StoredMessage = {
       id: m.id,
       chat: m.chat,
       fromMe: m.fromMe,
-      ...(m.sender ? { sender: m.sender } : {}),
       text: m.text.slice(0, STORED_TEXT_MAX),
       at: m.at,
-      ...(m.participant ? { participant: m.participant } : {}),
       ...(m.media ? { media: m.media.kind, mime: m.media.mime, ...(m.media.fileName ? { fileName: m.media.fileName } : {}), ...(m.media.size !== undefined ? { size: m.media.size } : {}) } : {}),
       ...(m.quoted ? { quoted: m.quoted } : {})
     }
@@ -196,18 +191,12 @@ export class Arrivals {
     // Stored now: the screen shows it, history asked for from the phone included (it is counted and its chat moves up).
     if (readable) this.h.changed()
     // Only an arrival that wakes someone now (see targetsOf) turns its audio into words on arrival.
-    const targets = !m.fromMe && m.live !== false && readable ? this.targetsOf(numberId, n, m) : []
+    const targets = !m.fromMe && m.live !== false && readable && Date.now() - m.at <= WAKE_MAX_AGE_MS ? this.targetsOf(numberId, n, m) : []
     // The file comes after the message is stored: nothing waits for it, and nothing that goes wrong with it loses the message.
     const filing = readable && m.media && m.download ? this.file(numberId, msg, m, targets.length > 0) : undefined
     if (m.live === false) return // history delivered after a reconnect: stored, but it wakes no one and pauses nothing
-    const r = this.h.rt(numberId)
     if (m.fromMe) {
-      // A person answered from the phone: the agents leave that conversation to them for a while.
-      if (n.settings.pauseOnHumanMin > 0) {
-        r.paused.set(m.chat, Date.now() + n.settings.pauseOnHumanMin * 60_000)
-        this.wakes.drop((p) => p.numberId === numberId && p.chat === m.chat)
-      }
-      this.h.changed()
+      this.paused(numberId, n, m.chat, m.at, !!(m.offline || m.stamped))
       return
     }
     if (!targets.length) return
@@ -220,24 +209,52 @@ export class Arrivals {
     else wake(msg.text)
   }
 
-  // The agents this arrival wakes now, in order; none when it wakes nobody: the number does not wake agents, the chat is
-  // paused (a person answered there), a group wants a mention that is not there, or no agent may reply in this chat.
-  private targetsOf(numberId: string, n: NumberRow, m: Incoming): string[] {
-    if (n.settings.inbound !== 'wake') return []
-    if ((this.h.rt(numberId).paused.get(m.chat) ?? 0) > Date.now()) return []
-    if (m.group && n.settings.groupsOnlyMention && !m.mentioned) return []
-    const access = this.h.store().access(numberId)
-    const agents = new Map(this.h.agents().map((a) => [a.id, a]))
-    return [...new Set(access.map((a) => a.agentId))].filter((id) => accessFor(access, id, m.chat)?.level === 'reply' && agents.get(id) && !agents.get(id)!.archived)
+  // A person answered from the phone (or fixed or took back an answer there): the agents leave that conversation
+  // to them for a while. `dated`: `at` is when it was written (the backlog after connecting, or Meta's own time
+  // on a webhook the relay kept while this computer slept), so an old answer pauses only what is left of its time.
+  private paused(numberId: string, n: NumberRow, chat: string, at: number, dated: boolean): void {
+    const r = this.h.rt(numberId)
+    const until = (dated ? Math.min(at, Date.now()) : Date.now()) + n.settings.pauseOnHumanMin * 60_000
+    if (n.settings.pauseOnHumanMin > 0 && until > Date.now()) {
+      r.paused.set(chat, Math.max(until, r.paused.get(chat) ?? 0))
+      this.wakes.drop((p) => p.numberId === numberId && p.chat === chat)
+    }
+    this.h.changed()
   }
 
-  // A burst that is still due when it fires: the conversation must still be open to the agent, and not paused.
+  // The owner fixed or took back a message from the phone (Meta's echo of it): that is answering too.
+  ownerActed(numberId: string, chat: string, at: number): void {
+    try {
+      const n = this.h.live(numberId) && !isGroupChat(chat) ? this.h.store().number(numberId) : undefined
+      if (n) this.paused(numberId, n, chat, at, true)
+    } catch (e) {
+      this.h.fail(e)
+    }
+  }
+
+  // The rows of a number's agents that are still at work: an archived agent's rows answer nothing.
+  private liveAccess(numberId: string): WhatsAppAccess[] {
+    const live = new Set(this.h.agents().filter((a) => !a.archived).map((a) => a.id))
+    return this.h.store().access(numberId).filter((a) => live.has(a.agentId))
+  }
+
+  // The agent this arrival wakes now (one at most: a conversation has one agent that answers, see answererOf);
+  // none when the number does not wake agents, the chat is paused (a person answered there), or no agent answers it.
+  private targetsOf(numberId: string, n: NumberRow, m: QrMessage): string[] {
+    if (n.settings.inbound !== 'wake') return []
+    if ((this.h.rt(numberId).paused.get(m.chat) ?? 0) > Date.now()) return []
+    const id = answererOf(this.liveAccess(numberId), m.chat)
+    return id ? [id] : []
+  }
+
+  // A burst that is still due when it fires: the agent must still be the one that answers there, and the chat not paused.
   private deliver(p: Pending): void {
     const store = this.h.store()
     const n = store.number(p.numberId)
     const chat = store.chat(p.numberId, p.chat)
-    const a = accessFor(store.access(p.numberId), p.agentId, p.chat)
-    if (!n || !chat || a?.level !== 'reply' || (this.h.rt(p.numberId).paused.get(p.chat) ?? 0) > Date.now()) return
+    const access = this.liveAccess(p.numberId)
+    const a = accessFor(access, p.agentId, p.chat)
+    if (!n || !chat || a?.level !== 'reply' || answererOf(access, p.chat) !== p.agentId || (this.h.rt(p.numberId).paused.get(p.chat) ?? 0) > Date.now()) return
     // A message whose audio took longer than a later one still reads in the order it was said.
     const messages = [...p.messages].sort((x, y) => x.at - y.at)
     this.h.wake(p.agentId, { numberId: n.id, numberName: n.name, chat: this.h.withPause(n.id, chat), messages, send: a.send })
@@ -246,8 +263,8 @@ export class Arrivals {
   // ---------- files ----------
 
   // The file goes into the number's download line. Past LANE_MAX waiting there, the file is not kept: the message is,
-  // and whatsapp_midia says the file was not kept.
-  private file(numberId: string, msg: StoredMessage, m: Incoming, speak: boolean): Promise<string | undefined> | undefined {
+  // and whatsapp_media says the file was not kept.
+  private file(numberId: string, msg: StoredMessage, m: QrMessage, speak: boolean): Promise<string | undefined> | undefined {
     const waiting = this.queued.get(numberId) ?? 0
     if (waiting >= LANE_MAX) return undefined
     this.queued.set(numberId, waiting + 1)
@@ -263,25 +280,30 @@ export class Arrivals {
     else this.queued.delete(numberId)
   }
 
-  // Downloads and saves the file of a message; for an audio that someone reads now (`speak`), also its words. Returns the
-  // new text of the message when it changed. A file that is too big stays a label, and a failure is only logged.
-  private async keep(numberId: string, msg: StoredMessage, m: Incoming, speak: boolean): Promise<string | undefined> {
+  // Downloads the file of a message into its place in the media folder; for an audio that someone reads now (`speak`),
+  // also its words. Returns the new text of the message when it changed. A file that is too big stays a label, and a
+  // failure is only logged.
+  private async keep(numberId: string, msg: StoredMessage, m: QrMessage, speak: boolean): Promise<string | undefined> {
     const media = m.media!
+    let rel: string | undefined
     try {
       if (!this.h.live(numberId)) return undefined
       if (media.size !== undefined && media.size > MEDIA_IN_MAX) return undefined
-      const data = await m.download!()
-      if (data.length === 0 || data.length > MEDIA_IN_MAX) return undefined
-      const rel = await this.h.media.save(numberId, msg.id, data, media.mime, media.fileName, msg.chat)
-      // The message may have been taken back, or the number removed, while the file came.
-      if (!this.h.live(numberId) || !this.h.store().setFile(numberId, msg.chat, msg.id, rel, data.length)) {
+      const place = await this.h.media.place(numberId, msg.id, media.mime, media.fileName, msg.chat)
+      rel = place.rel
+      const size = await m.download!(place.full, MEDIA_IN_MAX)
+      if (size <= 0 || size > MEDIA_IN_MAX) {
         await this.h.media.remove([rel])
         return undefined
       }
-      // A video someone reads now is prepared ahead, so whatsapp_midia finds it ready; otherwise on demand.
-      if (speak && this.h.video && (media.kind === 'video' || (media.kind === 'document' && isVideoName(rel)))) this.h.video.warm(videoId(rel), await this.h.media.locate(rel))
-      if (!speak || media.kind !== 'audio') return undefined // no one reads it now: its words are made on demand (whatsapp_midia)
-      const said = await this.speech(data)
+      await this.h.media.added(rel, size)
+      // The message may have been taken back, or the number removed, while the file came.
+      if (!this.h.live(numberId) || !this.h.store().setFile(numberId, msg.chat, msg.id, rel, size)) {
+        await this.h.media.remove([rel])
+        return undefined
+      }
+      if (!speak || media.kind !== 'audio') return undefined // no one reads it now: its words are made on demand (whatsapp_media)
+      const said = await this.speech(await this.h.media.read(rel))
       if (!said) return undefined
       const text = `${msg.text} "${said}"`.slice(0, STORED_TEXT_MAX)
       this.h.store().setText(numberId, msg.chat, msg.id, text, false)
@@ -312,17 +334,15 @@ export class Arrivals {
   // An edit, a delete or a reaction: it changes what is stored and wakes no one, pauses nothing.
   change(numberId: string, c: QrChange): void {
     try {
-      if (!this.h.live(numberId)) return
+      if (!this.h.live(numberId) || isGroupChat(c.chat)) return
       const store = this.h.store()
       if (!store.readable(numberId, c.chat)) return
       let changed = false
       if (c.kind === 'edit' || c.kind === 'delete') {
-        // Anyone in a chat can name any message in an edit or a delete, so only its author may change it. This number's
-        // own messages are its (fromMe). In a group, another person's message answers to the participant that wrote it,
-        // and a change that does not say who sent it is not taken for that person.
+        // Either side of a chat can name any message in an edit or a delete, so only its author may change it:
+        // this number's own messages are its (fromMe), the other person's are theirs.
         const stored = store.message(numberId, c.chat, c.target)
         if (!stored || stored.id !== c.target || stored.fromMe !== c.fromMe) return
-        if (c.chat.endsWith('@g.us') && !stored.fromMe && (c.participant === undefined || stored.participant !== c.participant)) return
       }
       if (c.kind === 'edit') {
         const text = (c.text ?? '').trim()
@@ -340,15 +360,14 @@ export class Arrivals {
         const target = emoji ? store.message(numberId, c.chat, c.target) : undefined
         if (target) {
           const about = snippet(target.deleted ? '' : target.text, 60)
-          const who = c.sender ?? (c.fromMe ? 'me' : 'them')
+          const who = c.fromMe ? 'me' : 'them'
           changed = store.addMessage(numberId, {
             id: `${REACTION_PREFIX}${c.target}:${who}:${c.at}`,
             chat: c.chat,
             fromMe: c.fromMe,
-            ...(c.sender ? { sender: c.sender } : {}),
             text: L('core.whatsapp.inbound.reactedEmojiToAbout', { emoji, about }),
             at: c.at,
-            quoted: { id: target.id, text: about, ...(target.sender ? { sender: target.sender } : {}) }
+            quoted: { id: target.id, text: about }
           })
         }
       }

@@ -1,20 +1,16 @@
-// Calls, the two pieces that live outside the number's screen: the agent's voice (its profile page) and
-// the call inside a conversation (the live line, then the card). Rows come from the core and may be old
-// or partial, so every field is read as if it could be missing.
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+// The agent's voice, on its profile page: the watch reads the agent's replies aloud with it.
+// Rows come from the core and may be old or partial, so every field is read as if it could be missing.
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
-import { VOICE_PROVIDERS, type CallCard, type VoiceChoice, type VoiceOption } from '../../../shared/calls'
+import { VOICE_PROVIDERS, type VoiceChoice, type VoiceOption } from '../../../shared/agent-voice'
 import { call } from '../rpc'
 import { navigate, toast, useStore, type Agent } from '../store'
 import { Card } from './Pages'
-import { Icon, time } from './ui'
+import { Icon } from './ui'
 import { errText } from './WhatsAppParts'
 
 const VOICES_SHOWN = 30 // the list scrolls inside its own box
 const SEARCH_MS = 350
-const SAID_MAX = 80
-
-// ---------- the agent's voice ----------
 
 type Note = { ok: boolean; text: string }
 
@@ -241,131 +237,3 @@ export function VoiceSection({ agent }: { agent: Agent }): ReactNode {
   )
 }
 
-// ---------- a call in a conversation ----------
-
-const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
-const firstName = (full: string): string => full.split(/\s+/)[0] || full
-
-const clock = (seconds: number): string => {
-  // Past 99:59 the display stops: a call never gets there, and a wider number would break the line.
-  const s = Math.min(seconds, 99 * 60 + 59)
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
-}
-
-const spoken = (seconds: number): string => {
-  const total = Math.max(0, Math.round(seconds))
-  const m = Math.floor(total / 60)
-  const s = total % 60
-  if (m === 0) return `${s} s`
-  return s === 0 ? `${m} min` : `${m} min ${s} s`
-}
-
-// Seconds since the call began, ticking while it is on; undefined when the row has no usable start.
-function useElapsed(startedAt: unknown, on: boolean): number | undefined {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (!on) return
-    setNow(Date.now())
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [on])
-  return typeof startedAt === 'number' && Number.isFinite(startedAt) ? Math.max(0, Math.floor((now - startedAt) / 1000)) : undefined
-}
-
-export function CallMessage({ call: c }: { call: CallCard }): ReactNode {
-  const state = str(c.state)
-  const person = str(c.person) || L('ui.callParts.someone')
-  const where = str(c.numberName)
-  const elapsed = useElapsed(c.startedAt, state === 'live')
-  const at = typeof c.startedAt === 'number' && Number.isFinite(c.startedAt) ? time(c.startedAt) : ''
-
-  if (state === 'live')
-    return (
-      <div className="wa-call-line wa-call-line--live">
-        <span className="wa-call__live" aria-hidden />
-        <p>
-          <strong>{L('ui.callParts.onACall')}</strong> {L('ui.callParts.with')} {person}
-          {elapsed !== undefined && <> · <span className="wa-call__clock">{clock(elapsed)}</span></>}
-          {where && <span className="muted small"> · {where}</span>}
-        </p>
-      </div>
-    )
-
-  if (state === 'missed' || state === 'failed')
-    return (
-      <div className="wa-call-line wa-call-line--warn">
-        <Icon name="phone" size={13} />
-        <p>{state === 'missed' ? (c.direction === 'out' ? L('ui.callParts.personDidNotAnswer', { person }) : L('ui.callParts.callFromPersonWasNotAnswered', { person })) : L('ui.callParts.callWithPersonNeverStarted', { person })}</p>
-        {at && <span className="muted">{at}</span>}
-      </div>
-    )
-
-  return <DoneCard c={c} person={person} where={where} at={at} />
-}
-
-function DoneCard({ c, person, where, at }: { c: CallCard; person: string; where: string; at: string }): ReactNode {
-  const out = c.direction === 'out'
-  const summary = str(c.summary)
-  const note = str(c.note)
-  const agreed = Array.isArray(c.agreed) ? c.agreed.map(str).filter(Boolean) : []
-  const turns = (Array.isArray(c.turns) ? c.turns : []).filter((t) => t && typeof t.text === 'string' && t.text.trim())
-  const length = typeof c.seconds === 'number' && Number.isFinite(c.seconds) && c.seconds > 0 ? spoken(c.seconds) : ''
-  return (
-    <div className="wa-call">
-      <div className="wa-call__head">
-        <Icon name="phone" size={15} />
-        <strong>{out ? L('ui.callParts.callMade') : L('ui.callParts.callAnswered')}</strong>
-        <span className="muted wa-call__person">{[person, length, where].filter(Boolean).join(' · ')}</span>
-        {at && <span className="muted small wa-call__at">{at}</span>}
-      </div>
-      {(summary || agreed.length > 0 || note) && (
-        <div className="wa-call__body">
-          {summary && <p className="wa-call__summary">{summary}</p>}
-          {agreed.length > 0 && (
-            <div className="wa-call__agreed">
-              <strong>{L('ui.callParts.whatWasAgreed')}</strong>
-              <ul>
-                {agreed.map((item, i) => (
-                  <li key={i}>
-                    <Icon name="check" size={13} />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {note && <p className="muted small wa-call__note">{note}</p>}
-        </div>
-      )}
-      {turns.length > 0 && <Said turns={turns} person={person} />}
-    </div>
-  )
-}
-
-// "Ver o que foi dito": closed until asked, so a long call doesn't push the conversation away.
-function Said({ turns, person }: { turns: NonNullable<CallCard['turns']>; person: string }): ReactNode {
-  const [open, setOpen] = useState(false)
-  const id = useId()
-  const who = firstName(person)
-  // A very long call shows only its first lines.
-  const more = turns.length - SAID_MAX
-  return (
-    <div className="wa-call__fold">
-      <button type="button" className="wa-call__fold-btn" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}>
-        <Icon name="chevron" size={13} />
-        {open ? L('ui.callParts.hideWhatWasSaid') : L('ui.callParts.seeWhatWasSaid')}
-      </button>
-      {open && (
-        <div id={id} className="wa-call__turns">
-          {turns.slice(0, SAID_MAX).map((t, i) => (
-            <div key={i} className={`wa-call__turn ${t.who === 'agent' ? 'wa-call__turn--agent' : ''}`}>
-              <span>{t.who === 'agent' ? L('ui.callParts.agent2') : who}</span>
-              <div>{t.text}</div>
-            </div>
-          ))}
-          {more > 0 && <p className="muted small">{L('ui.callParts.moreMoreLinesNotShownHere', { more })}</p>}
-        </div>
-      )}
-    </div>
-  )
-}

@@ -227,6 +227,7 @@ export const NEEDS: Record<Method, Need> = {
   docRestoreVersion: 'anyone',
   docToWiki: 'anyone',
   docSearch: 'anyone',
+  searchMessages: 'anyone', // only what this person sees: core/message-search.ts
   docByArtifact: 'anyone',
   docDecide: 'anyone',
   docMakeOfficial: 'anyone',
@@ -381,6 +382,7 @@ export const NEEDS: Record<Method, Need> = {
   // people
   createInvite: 'admin',
   revokeInvite: 'admin',
+  renewInvite: 'admin',
   listInvites: 'admin',
   removedPeople: 'admin',
   myDevices: 'anyone', // one's own
@@ -421,6 +423,7 @@ export const NEEDS: Record<Method, Need> = {
   mcpInfo: 'anyone',
   connectHarness: 'owner', // the desktop's: its config files are the owner's
   harnessNoticeSeen: 'anyone',
+  joinedNoticeSeen: 'anyone',
   removePerson: 'target',
   setRole: 'target',
   setPersonAccess: 'target', // the admins change members' (the owner, admins' too: always everything)
@@ -438,13 +441,11 @@ export const NEEDS: Record<Method, Need> = {
   whatsappDisconnect: 'admin',
   whatsappChats: 'admin',
   whatsappSetAccess: 'admin',
-  whatsappTemplates: 'admin',
   whatsappHistory: 'admin',
-  // Calls: turning them on is the admins'; an agent's voice is part of editing the agent
-  callsState: 'admin',
-  callsEnable: 'admin',
-  callsDisable: 'admin',
-  callsUpdate: 'admin',
+  whatsappTemplates: 'admin',
+  whatsappSubscribe: 'admin',
+  whatsappReplaceKeys: 'admin',
+  // An agent's voice is part of editing the agent
   callsVoices: 'admin',
   callsVoice: 'admin',
   callsSetVoice: 'admin'

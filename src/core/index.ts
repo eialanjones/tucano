@@ -13,7 +13,7 @@ import { isLimited, localUrl, resolveLocal, type LocalReach } from './local-path
 import { basename, join, resolve, sep } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { MessagePortMain } from 'electron'
-import { L, isLang, lang, langOf, locale, setLang, type Lang } from '../shared/lang'
+import { L, inLang, isLang, lang, langOf, locale, setLang, type Lang } from '../shared/lang'
 import { isPersonPicture } from '../shared/person-picture'
 import { validateWorkspacePicture } from '../shared/workspace-picture'
 import { errorFor, UserError } from '../shared/errors'
@@ -39,6 +39,7 @@ import { grokEngine } from './engines/grok'
 import { clineAppDir, clineEngine, clineLoginDir, clineLoginEnv } from './engines/cline'
 import { hermesAppDir, hermesEngine } from './engines/hermes'
 import { endpointEngine, type EndpointTarget } from './engines/endpoint'
+import { copilotAppDir, copilotEngine } from './engines/copilot'
 import { accountDir, accountStatus, adoptLoginShellPath, detectEngines } from './engines/detect'
 import { detectEngine, EngineCheck, type EngineFindings } from './engine-check'
 import { refreshModelLists } from './model-refresh'
@@ -91,12 +92,10 @@ import { applyForeignTeam, readForeignZip } from './agent-import'
 import { hermesPreview, hermesRoot, hermesTeam, readHermes } from './hermes-import'
 import { extractZip, zipFromBuffer, zipFromFile } from './zip'
 import { Telegram } from './telegram'
-import { lineOf, WhatsApp, type Inbound } from './whatsapp'
+import { chatKey, lineOf, WhatsApp, type Inbound } from './whatsapp'
+import { AgentVoices } from './agent-voices'
+import { VOICE_PROVIDERS } from '../shared/agent-voice'
 import { toWav } from './whatsapp/media'
-import { Calls } from './calls'
-import { callLine, callTask, toolValue } from './calls/text'
-import { defaultCallSettings, VOICE_PROVIDERS, type CallCard } from '../shared/calls'
-import { accessFor } from '../shared/whatsapp'
 import { mainCipher, plainCipher, Secrets } from './secrets'
 import { Vault } from './vault'
 import { COFRE, COFRE_LOGIN, pageOrigin } from '../shared/vault'
@@ -134,7 +133,7 @@ import { cleanHeaders } from './hook-checks'
 import { relayBase } from './hook-relay'
 import { Runner } from './runs'
 import { AppChannel } from './app-channel/channel'
-import { agentFromDraft, availableModels, freeHandle, tucaAgent, tucaHello, tucaUpToDate } from './tuca'
+import { agentFromDraft, availableModels, freeHandle, tucaAgent, tucaHello, tucaUpToDate, tucaWelcome } from './tuca'
 import { guideIndex, readGuide } from './guide'
 import { McpDoor, type McpCaller, type McpHttpOut, type RunLine } from './mcp'
 import { startMcpHttp } from './mcp-http'
@@ -142,6 +141,7 @@ import { connectHarness as writeHarnessConfig } from './harness-connect'
 import { CONNECTABLE_LABEL, HARNESS_KEY, MAX_HARNESS_KEYS, MAX_HARNESS_NAME, mcpEntryName, type HarnessKey, type HarnessLevel, type McpInfo } from '../shared/harness-keys'
 import { accessCard, agentStamp, appliesNow, changedSince, renameMention, routineStamp, sameAgentSet, splitChange, UNDO_MS, undoErrors } from './tuca-apply'
 import { initializeWorkspace } from './seed'
+import { SearchGate, searchMessages as searchMessagesFor } from './message-search'
 import { workspacePorts } from './ports'
 import { checkKey, hasQuota, loginsOf, quotaWindows, spentQuota, STALE_MS } from '../shared/accounts'
 import { readQuota } from './account-check'
@@ -179,6 +179,23 @@ const appVersion = process.env['TUCANO_VERSION'] || (() => {
 })()
 // A backup restored at this start (src/server applied it): what only worked on the other computer goes.
 const restored = finishRestore(db, dataDir)
+// Each agent's voice (the watch speaks with it). The connector is looked up only when voices are listed.
+const agentVoices = new AgentVoices({
+  dataDir,
+  connector: () => {
+    // Recognised by the host of its address, not by a piece of the text of the address.
+    const found = connectors.list().filter((c) => {
+      try {
+        return new URL(c.url ?? '').hostname === VOICE_PROVIDERS.elevenlabs.connector
+      } catch {
+        return false
+      }
+    })
+    const c = found.find((x) => x.status === 'connected') ?? found[0]
+    return c ? { id: c.id, connected: c.status === 'connected' } : undefined
+  },
+  call: (id, name, args) => connectors.call(id, name, args)
+})
 if (restored !== undefined) console.log(`[core] a backup was restored; ${restored} routine(s) left off`)
 const codexHome = join(dataDir, 'codex-home')
 mkdirSync(join(codexHome, '.codex'), { recursive: true })
@@ -204,7 +221,7 @@ const DEFAULTS: Omit<Settings, 'engines'> = {
   routerModel: 'haiku',
   memoryModel: 'haiku',
   memoryLearning: 'approve',
-  defaultLimit: 2_000_000,
+  defaultLimit: 0, // agents come with no monthly limit; the person sets one if they want
   approvalTtlHours: 24,
   theme: 'system',
   language: langOf(process.env['TUCANO_LOCALE'])
@@ -246,7 +263,7 @@ const fakeFindings = (): Omit<EngineFindings, 'accounts'> => {
       claude: fakeOne('claude', fakeStatus('0.0.0')), codex: fakeOne('codex', fakeStatus('0.0.0')),
       opencode: fakeOne('opencode', { ...fakeStatus('0.0.0'), route: 'providers', account: 'OpenAI, OpenCode · 3 modelos' }),
       pi: fakeBrokenPi ? { ...fakeStatus('0.0.0'), route: 'providers', account: 'Anthropic · 1 modelo' } : { installed: false, loggedIn: false },
-      antigravity: { installed: false, loggedIn: false }, cursor: { installed: false, loggedIn: false }, grok: { installed: false, loggedIn: false }, cline: { installed: false, loggedIn: false }, hermes: { installed: false, loggedIn: false }, endpoint: { installed: false, loggedIn: false },
+      antigravity: { installed: false, loggedIn: false }, cursor: { installed: false, loggedIn: false }, grok: { installed: false, loggedIn: false }, cline: { installed: false, loggedIn: false }, hermes: { installed: false, loggedIn: false }, endpoint: { installed: false, loggedIn: false }, copilot: { installed: false, loggedIn: false },
       ...over.statuses
     },
     listed: { opencode: ['openai/gpt-5.5', 'opencode/big-pickle', 'opencode-go/qwen3.8-max'], ...(fakeBrokenPi ? { pi: ['anthropic/claude-haiku-4-5'] } : {}), ...over.listed },
@@ -667,7 +684,7 @@ function checkLogins(force = false): void {
 }
 
 const engineImpls: Record<EngineId, Engine> = tracedEngines<EngineId>(fake
-  ? { claude: fakeEngine('claude'), codex: fakeEngine('codex'), opencode: fakeBrokenOpencode ? { ...fakeEngine('opencode'), async *run() { yield { type: 'error' as const, message: OPENCODE_CRASH } } } : fakeEngine('opencode'), pi: fakeBrokenPi ? { ...fakeEngine('pi'), async *run() { yield { type: 'error' as const, message: PI_EXPIRED } } } : fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint') }
+  ? { claude: fakeEngine('claude'), codex: fakeEngine('codex'), opencode: fakeBrokenOpencode ? { ...fakeEngine('opencode'), async *run() { yield { type: 'error' as const, message: OPENCODE_CRASH } } } : fakeEngine('opencode'), pi: fakeBrokenPi ? { ...fakeEngine('pi'), async *run() { yield { type: 'error' as const, message: PI_EXPIRED } } } : fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint: fakeEngine('endpoint'), copilot: fakeEngine('copilot') }
   : {
       claude: relocating(claudeEngine(() => engines.claude.path, async () => quietClaude(userProvider())), moved('claude')),
       codex: relocating(codexEngine(() => engines.codex.path, codexHome, loginEnv, async () => quietCodex(userCodexProvider())), moved('codex')),
@@ -678,7 +695,8 @@ const engineImpls: Record<EngineId, Engine> = tracedEngines<EngineId>(fake
       grok: relocating(grokEngine(() => engines.grok.path, loginEnv), moved('grok')),
       cline: relocating(clineEngine(() => engines.cline.path, clineDir, loginEnv), moved('cline')),
       hermes: relocating(hermesEngine(() => engines.hermes.path, hermesAppDir(), loginEnv), moved('hermes')),
-      endpoint: endpointEngine(endpointTarget)
+      endpoint: endpointEngine(endpointTarget),
+      copilot: relocating(copilotEngine(() => engines.copilot.path, copilotAppDir(dataDir), loginEnv), moved('copilot'))
     })
 
 // A command in the login shell, where SSO tools live; what it prints, trimmed.
@@ -840,7 +858,7 @@ const attention = new Attention({
   watchAsk: (meta, conversationId, to) => {
     const note = withAsk(db, meta, conversationId, to)
     // The server starts making the spoken brief the watch asks for next.
-    const warm = serverMode && note.askId && note.replyId ? warmFor(db, people, note.askId, note.replyId, (id) => calls?.voice(id)?.voiceId) : null
+    const warm = serverMode && note.askId && note.replyId ? warmFor(db, people, note.askId, note.replyId, (id) => agentVoices.voice(id)?.voiceId) : null
     if (warm) toMain({ type: 'watch-warm', text: warm.text, ...(warm.voiceId ? { voiceId: warm.voiceId } : {}), tag: `brief-ask:${note.replyId}` })
     return note
   },
@@ -977,6 +995,7 @@ type ToMain =
   | { type: 'device-key-result'; id: string; data: { key?: string; person?: Person } }
   | { type: 'mcp-result'; id: string; data: McpHttpOut }
   | { type: 'hook-result'; id: string; data: { status: number; text: string } }
+  | { type: 'whatsapp-webhook-result'; id: string; data: { status: number; body: string } }
   | { type: 'person-removed'; id: string }
   | { type: 'person-changed'; id: string } // a role changed: the server forgets what it remembered of them
   | { type: 'login_item'; open: boolean }
@@ -997,7 +1016,7 @@ const shots = new Map<string, { resolve: (b: Buffer) => void; reject: (e: Error)
 // Agents' browsers too (spec §24).
 const pages = new Map<string, { resolve: (r: BrowserReply) => void; reject: (e: Error) => void }>()
 process.parentPort.on('message', (e) => {
-  const r = e.data as { type?: string; id: string; data?: unknown; error?: string; awake?: boolean; agentId?: string; shown?: boolean; conversationId?: string | null; targetDir?: string; name?: string; theme?: unknown; paused?: unknown; parts?: unknown; path?: unknown; person?: unknown; key?: unknown; code?: unknown; label?: unknown; artifact?: unknown; port?: unknown; doc?: unknown; v?: unknown; on?: unknown } | undefined
+  const r = e.data as { type?: string; id: string; data?: unknown; error?: string; awake?: boolean; agentId?: string; shown?: boolean; conversationId?: string | null; targetDir?: string; name?: string; about?: unknown; lang?: unknown; theme?: unknown; paused?: unknown; parts?: unknown; path?: unknown; person?: unknown; key?: unknown; code?: unknown; label?: unknown; artifact?: unknown; port?: unknown; doc?: unknown; v?: unknown; on?: unknown } | undefined
   if (r?.type === 'flush-traces') return void flushTelemetry()
   if (r?.type === 'workspace-pause') {
     try {
@@ -1046,8 +1065,7 @@ process.parentPort.on('message', (e) => {
     routines.stop()
     attention.stop()
     telegram?.stop()
-    calls?.stop()
-    whatsapp?.stop()
+    void whatsapp?.stop()
     hooks.close()
     outsideHooks.stop()
     runner.stopAll()
@@ -1093,6 +1111,15 @@ process.parentPort.on('message', (e) => {
       .then((data) => toMain({ type: 'hook-result', id: r.id, data }))
     return
   }
+  // A server's /whatsapp/webhook (src/server/whatsapp-http.ts): Meta's handshake or its signed events.
+  if (r?.type === 'whatsapp-webhook') {
+    const q = e.data as { method?: unknown; query?: unknown; body?: unknown; signature?: unknown }
+    const req = { method: typeof q.method === 'string' ? q.method : 'GET', query: typeof q.query === 'string' ? q.query : '', body: Buffer.from(typeof q.body === 'string' ? q.body : '', 'base64'), ...(typeof q.signature === 'string' ? { signature: q.signature } : {}) }
+    void (whatsapp ? whatsapp.webhook(req) : Promise.resolve({ status: 404, body: '' }))
+      .catch((err: unknown) => (console.error('[whatsapp]', err), { status: 200, body: 'ok' }))
+      .then((data) => toMain({ type: 'whatsapp-webhook-result', id: r.id, data }))
+    return
+  }
   // A server's sign-in: the person a key opens (src/server keeps the answer a few seconds).
   if (r?.type === 'auth') {
     const person = people.authenticate(r.key)
@@ -1114,21 +1141,25 @@ process.parentPort.on('message', (e) => {
     const file = who && typeof r.doc === 'string' ? docs.fileOf(who, r.doc, typeof r.v === 'number' ? r.v : undefined) : null
     return process.parentPort.postMessage({ type: 'doc-file-result', id: r.id, data: file })
   }
-  // A server's invite page: the name of whom a restoring invite brings back, to fill in.
+  // A server's invite page: what it shows before anyone comes in (people.inviteInfo), for a code that still lets
+  // someone in; nothing for any other (a made-up one learns nothing).
   if (r?.type === 'invite-info') {
-    const name = people.inviteName(r.code)
-    // The company's name, for the page's badge: only its label, and only for a code that still lets someone in
-    // (a made-up one learns nothing).
-    const team = people.inviteOpen(r.code) ? settings().workspaceLabel?.trim() : undefined
-    return process.parentPort.postMessage({ type: 'invite-info-result', id: r.id, data: { ...(name ? { name } : {}), ...(team ? { team } : {}) } })
+    return process.parentPort.postMessage({ type: 'invite-info-result', id: r.id, data: people.inviteInfo(r.code, settings()) })
   }
-  // A server's /join: an invite's code and a name become a person with a key.
+  // A server's /join: an invite's code and a name become a person with a key. What goes wrong is said in the
+  // language the page was read in; someone new finds the Tuca's welcome, and whoever invited them is told.
   if (r?.type === 'join') {
-    const out = people.join(r.code, r.name)
+    const joinLang = isLang(r.lang) ? r.lang : lang()
+    const out = inLang(joinLang, () => people.join(r.code, r.name, Date.now(), { about: r.about, lang: r.lang }))
     if ('person' in out) {
       inherit()
+      if (!out.invite.restore) welcomeGuest(out.person, joinLang)
       emitPeople()
       if (out.routines) routines.resume(out.routines)
+      emit({ type: 'inbox' })
+      emit({ type: 'invites' })
+      const by = db.person(out.invite.createdBy)
+      if (by) notifyAll(L('core.index.nameJoinedTheTeam', { name: out.person.name }), L('core.index.sayHiOrSeeWhatTheySee'), undefined, undefined, { to: [by.id] })
     }
     return toMain({ type: 'join-result', id: r.id, data: 'person' in out ? { person: out.person, key: out.key } : out })
   }
@@ -1172,28 +1203,6 @@ process.parentPort.on('message', (e) => {
       return process.parentPort.postMessage({ type: 'feed-result', id: r.id, data: { error: 'unavailable' } })
     }
     return process.parentPort.postMessage({ type: 'feed-result', id: r.id, data: out })
-  }
-  // A server's /whatsapp/webhook: what Meta sent, handed to the service, whose answer goes back as is. It never throws.
-  if (r?.type === 'whatsapp-webhook') {
-    const reply = (data: { status: number; body: string }): void => process.parentPort.postMessage({ type: 'whatsapp-webhook-result', id: r.id, data })
-    if (!whatsapp) return reply({ status: 404, body: '' })
-    const q = (r.data ?? {}) as { method?: string; query?: Record<string, string>; body?: string; signature?: string }
-    void whatsapp
-      .webhook({ method: q.method === 'GET' ? 'GET' : 'POST', query: q.query ?? {}, body: typeof q.body === 'string' ? q.body : '', ...(q.signature ? { signature: q.signature } : {}) })
-      .then(reply, () => reply({ status: 200, body: 'ok' }))
-    return
-  }
-  // A server's /calls/start and /calls/tool/<name>: the voice service asking who answers, or looking something up
-  // during a call. Always answered; a failure is a 503 (the call is then refused, which is the safe side).
-  if (r?.type === 'calls-start' || r?.type === 'calls-tool') {
-    const type = r.type === 'calls-start' ? 'calls-start-result' : 'calls-tool-result'
-    const reply = (data: { status: number; body: string }): void => process.parentPort.postMessage({ type, id: r.id, data })
-    if (!calls) return reply({ status: 404, body: '' })
-    const q = (r.data ?? {}) as { secret?: string; name?: string; body?: string }
-    const secret = typeof q.secret === 'string' ? q.secret : ''
-    const raw = typeof q.body === 'string' ? q.body : ''
-    void (r.type === 'calls-start' ? calls.start(secret, raw) : calls.tool(secret, typeof q.name === 'string' ? q.name : '', raw)).then(reply, () => reply({ status: 503, body: '' }))
-    return
   }
   // The main process: the servers this computer is lent to now, with their keys (Settings › Servers).
   if (r?.type === 'node-uplinks') {
@@ -1756,16 +1765,13 @@ const wakeAgent = (agentId: string, inbound: Inbound): void => {
   const last = messages[messages.length - 1]!
   const many = messages.length > 1 ? ` (${messages.length})` : ''
   const note = `WhatsApp · ${inbound.numberName} · ${chat.name}${many}: ${clip(last.text.replace(/\s+/g, ' '), 200)}`
-  const kind = chat.kind === 'group' ? L('core.index.group') : L('core.index.contact')
   // Text from outside that spells the block's closing tag would end the block early: its "<" gets a zero-width space.
   const safe = (t: string): string => t.replace(/<\/whatsapp/gi, '<​/whatsapp')
   // Each line carries the message's short id, what it answers and its label ([imagem], an audio's words).
   const lines = messages.map((m) => safe(lineOf(m, chat.name, hm(m.at)))).join('\n')
-  const task = L('core.index.messagesArrivedOnWhatsapp', { safe: safe(inbound.numberName), numberId: inbound.numberId, kind, safe2: safe(chat.name), id: chat.id, lines, send: inbound.send })
-  void runner.runInbound(agent, conv, note, task).catch((e: unknown) => console.error('[whatsapp]', e))
+  const task = L('core.index.messagesArrivedOnWhatsapp', { safe: safe(inbound.numberName), numberId: inbound.numberId, safe2: safe(chat.name), id: chat.id, lines, send: inbound.send })
+  void runner.runInbound(agent, conv, note, task, chatKey(inbound.numberId, chat.id), `WhatsApp · ${inbound.numberName} · ${chat.name}`).catch((e: unknown) => console.error('[whatsapp]', e))
 }
-
-const WHATSAPP_VIDEO_WAIT_MS = 4 * 60_000 // how long whatsapp_midia waits for a video being prepared
 
 // One audio at a time goes through dictation: several numbers receiving at once must not start several whisper runs.
 let transcribing: Promise<unknown> = Promise.resolve()
@@ -1788,7 +1794,6 @@ async function audioWords(data: Buffer): Promise<string | undefined> {
 const whatsapp = defaultWorkspace
   ? new WhatsApp({
       dir: dataDir,
-      cipher,
       agents: () => db.agents().map((a) => ({ id: a.id, name: a.name, ...(a.archived ? { archived: true } : {}) })),
       changed: () => emit({ type: 'whatsapp' }),
       artifact: (id) => {
@@ -1806,105 +1811,15 @@ const whatsapp = defaultWorkspace
         transcribing = run.catch(() => undefined)
         return run
       },
-      // A video of a message: the same preparation as one I attach (frames, speech or Gemini), kept beside its file.
-      // The agent's call waits for it up to WHATSAPP_VIDEO_WAIT_MS; past that it is told to look again.
-      video: {
-        // Ahead of time only when it stays on this computer: with Gemini, a video goes to Google when an agent opens it, not before.
-        warm: (id, file) => void (video.hasKey() || video.outside(id, file)),
-        look: async (id, file, name, args) => {
-          await video.outside(id, file, WHATSAPP_VIDEO_WAIT_MS)
-          const { result } = await videoCall(video, [{ id, name }], args, 'whatsapp_midia')
-          return {
-            text: result.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n'),
-            images: result.content.flatMap((c) => (c.type === 'image' ? [{ data: c.data, mimeType: c.mimeType }] : [])),
-            ...(result.isError ? { isError: true } : {})
-          }
-        }
-      },
-      ...(serverMode && publicUrl?.startsWith('https://') ? { publicUrl } : {}),
       wake: wakeAgent,
       log: (text) => console.log(`[whatsapp] ${text}`),
-      callPermission: (numberId, chat, reply) => calls?.permission(numberId, chat, reply),
-      // A number that leaves takes its calls off at Meta and the voice service first; one that never had them is left alone.
-      numberGone: async (id) => {
-        if (calls && (await calls.state(id)).ready) await calls.disable(id)
-      },
-      dial: async (agentId, args, dry) => (calls ? calls.dial(agentId, args, dry) : { ok: false, text: L('core.index.callsArentAvailableHere') })
+      // Meta's official API: keys sealed with the app's secrets; Meta calls this server's https address, or the relay.
+      secrets,
+      ...(serverMode && publicUrl?.startsWith('https://') ? { server: publicUrl } : {}),
+      relay: relayBase(),
+      // A message an agent sent that Meta couldn't deliver: the owner hears why, in the agent's DM.
+      failed: (agentId, text) => notifyAll(`WhatsApp · ${db.agent(agentId)?.name ?? ''}`, text, dmWith(agentId, db.ownerId()))
     })
-  : undefined
-
-// The agent's DM with the owner holds the message of each call (its card); the same message is updated as the call goes on.
-const callMessage = (agentId: string, card: CallCard, existing?: string): string | undefined => {
-  try {
-    const conv = db.conversation(dmWith(agentId, db.ownerId()))
-    if (!conv) return undefined
-    const prior = existing ? db.message(existing) : undefined
-    const m: Message = prior ? { ...prior, text: callLine(card), call: card } : { id: randomUUID(), conversationId: conv.id, author: { kind: 'system' }, text: callLine(card), at: Date.now(), call: card }
-    db.saveMessage(m)
-    emit({ type: 'message', message: m })
-    return m.id
-  } catch (e) {
-    console.error('[calls]', e)
-    return undefined
-  }
-}
-
-// What an agent finds in its own wiki, for the attendant on the phone: the same access rule as in a reply, and a page held for one
-// person stays out (whoever is on the phone is nobody's DM).
-const callWiki = (agentId: string, query: string): string => {
-  const agent = db.agent(agentId)
-  if (!agent || agent.archived || wikiAccess(agent) === 'none') return ''
-  const view = wiki.view(wiki.heldTitles())
-  return view.count() > 0 ? wikiCall(view, 'wiki_search', { query }).text.slice(0, 6_000) : ''
-}
-
-// Calls on the official-API numbers, answered by an agent with a voice service's voice (src/core/calls). Same store as WhatsApp.
-// Typed by hand: WhatsApp's own deps point back at it.
-// Building the calls opens WhatsApp's database. A corrupt or unwritable file must switch the calls off, not stop the core.
-const openCalls = (build: () => Calls): Calls | undefined => {
-  try {
-    return build()
-  } catch (e) {
-    console.error('[calls]', e instanceof Error ? e.message : String(e))
-    return undefined
-  }
-}
-const calls: Calls | undefined = whatsapp
-  ? openCalls(() => new Calls({
-      ...whatsapp.forCalls(),
-      ...(serverMode && publicUrl?.startsWith('https://') ? { publicUrl } : {}),
-      connector: (provider) => {
-        // Recognised by the host of its address, not by a piece of the text of the address.
-        const found = connectors.list().filter((c) => {
-          try {
-            return new URL(c.url ?? '').hostname === VOICE_PROVIDERS[provider].connector
-          } catch {
-            return false
-          }
-        })
-        const c = found.find((x) => x.status === 'connected') ?? found[0]
-        return c ? { id: c.id, connected: c.status === 'connected' } : undefined
-      },
-      tool: async (connectorId, name, args) => toolValue(await connectors.call(connectorId, name, args)),
-      agent: (id) => {
-        const a = db.agent(id)
-        return a ? { id: a.id, name: a.name, role: a.role, instructions: a.instructions, ...(a.archived ? { archived: true } : {}), wiki: wikiAccess(a) !== 'none' } : undefined
-      },
-      access: (numberId, agentId, chat) => accessFor(whatsapp.forCalls().store.access(numberId), agentId, chat)?.level,
-      chat: (numberId, chat) => whatsapp.forCalls().store.chat(numberId, chat),
-      messages: (numberId, chat, limit) => whatsapp.forCalls().store.messages(numberId, chat, limit),
-      wiki: callWiki,
-      language: () => settings().language,
-      workspace: () => settings().workspaceLabel ?? settings().workspaceName,
-      card: callMessage,
-      // The card is already in the conversation, so the wake has no note of its own.
-      wake: (agentId, card) => {
-        const agent = db.agent(agentId)
-        const conv = agent && !agent.archived ? db.conversation(dmWith(agentId, db.ownerId())) : undefined
-        if (agent && conv) void runner.runInbound(agent, conv, '', callTask(card)).catch((e: unknown) => console.error('[calls]', e))
-      },
-      changed: () => emit({ type: 'whatsapp' })
-    }))
   : undefined
 
 // Replies to the app's contacts (docs/app-channel.md): their own pool, API key and connector slot. The server
@@ -2221,8 +2136,9 @@ function readyModel(s: Settings, first?: string): string | undefined {
   return [first, 'sonnet', 'gpt-5.6-luna', s.routerModel, s.memoryModel, availableModels(s, allListed())[0]?.id].find((id): id is string => !!id && id !== 'jev' && works(id))
 }
 
-// `person`: whose builder screen it is: each person has their own DM with him.
-function ensureTuca(modelId?: string, fresh = false, person = db.ownerId()): { agentId: string; conversationId: string } {
+// `person`: whose builder screen it is: each person has their own DM with him. `hello`: his first message in a
+// DM made now, in place of the usual one (someone invited gets their welcome).
+function ensureTuca(modelId?: string, fresh = false, person = db.ownerId(), hello?: string): { agentId: string; conversationId: string } {
   const s = settings()
   const works = worksWith(s)
   let tuca = db.agents().find((a) => a.kind === 'tuca')
@@ -2251,13 +2167,35 @@ function ensureTuca(modelId?: string, fresh = false, person = db.ownerId()): { a
   if (!dm) {
     const id = randomUUID()
     db.createConversation({ id, kind: 'dm', name: tuca.id, members: [tuca.id], owner: person })
-    const hello: Message = { id: randomUUID(), conversationId: id, author: { kind: 'agent', id: tuca.id }, text: tucaHello(), at: Date.now() }
-    db.saveMessage(hello)
+    const first: Message = { id: randomUUID(), conversationId: id, author: { kind: 'agent', id: tuca.id }, text: hello ?? tucaHello(), at: Date.now() }
+    db.saveMessage(first)
     emitConversations([id])
-    emit({ type: 'message', message: hello })
+    emit({ type: 'message', message: first })
     dm = db.conversation(id)!
   }
   return { agentId: tuca.id, conversationId: dm.id }
+}
+
+// Someone who just came in with an invite: the Tuca's welcome waits in their DM with him, written once, in their
+// language (who invited them and for what, where to begin), and their app opens there. Not before the owner's
+// introduction made the Tuca: there's no one to welcome them yet.
+function welcomeGuest(person: Person, language: Lang): void {
+  if (!settings().onboarding?.done) return
+  const guest = db.prefs(person.id).onboarding?.guest
+  const leve = db.viewModeOf(person.id) === 'leve'
+  const channels = db
+    .conversations()
+    .filter((c) => c.kind === 'channel' && !c.pair && !c.archived && people.canSeeConversation(person, c))
+    .slice(0, 5)
+    .map((c) => (leve ? (c.label ?? c.name) : `#${c.name}`))
+  const others = db
+    .people()
+    .filter((p) => p.id !== person.id)
+    .slice(0, 6)
+    .map((p) => p.name)
+  const team = settings().workspaceLabel?.trim()
+  const hello = inLang(language, () => tucaWelcome({ name: person.name, ...(team ? { team } : {}), ...(guest?.by ? { by: guest.by } : {}), ...(person.about ? { about: person.about } : {}), channels, people: others, leve }))
+  ensureTuca(undefined, false, person.id, hello)
 }
 
 // A person's conversations with the Tuca, the one last talked in first.
@@ -2926,12 +2864,7 @@ function dmFor(ctx: Ctx, agentId: string): string {
   assertAgentVisible(db, ctx.person, agentId)
   // With the Tuca a person has several: the one last talked in.
   if (db.agent(agentId)?.kind === 'tuca') return ensureTuca(undefined, false, ctx.person.id).conversationId
-  const existing = db.conversations().find((c) => c.kind === 'dm' && c.name === agentId && dmOwner(c, db.ownerId()) === ctx.person.id)
-  if (existing) return existing.id
-  const id = randomUUID()
-  db.createConversation({ id, kind: 'dm', name: agentId, members: [agentId], owner: ctx.person.id })
-  emitConversations([id])
-  return id
+  return dmWith(agentId, ctx.person.id)
 }
 // Who does a task and where it's posted: the agent, and the task's channel when the agent is in it, else
 // the agent's DM with this person. Starting a task and repeating it resolve it the same way.
@@ -3037,10 +2970,6 @@ const whatsappElsewhere = (): string => L('core.index.whatsappBelongsToTheDefaul
 const needWhatsApp = (): WhatsApp => {
   if (!whatsapp) throw new UserError(whatsappElsewhere())
   return whatsapp
-}
-const needCalls = (): Calls => {
-  if (!calls) throw new UserError(whatsappElsewhere())
-  return calls
 }
 // A routine's rules: the team's are the admins'; a person's, theirs (and the admins').
 const mayRoutine = (ctx: Ctx, r: Pick<Routine, 'scope' | 'owner'> | undefined): void => must(ctx.person, { kind: 'routine', routine: r ?? { scope: 'channel' } })
@@ -3193,6 +3122,9 @@ const listedModels = async (engine: EngineId): Promise<{ models: string[]; label
     )
   return gatewayLists.get(engine)!
 }
+
+// ⌘K's message search: one per person this often, and one at a time in the whole core (core/message-search.ts).
+const searchGate = new SearchGate(250)
 
 const api: Handlers = {
   markRead: ({ conversationId }, ctx) => {
@@ -3415,7 +3347,6 @@ const api: Handlers = {
       runner.forgetSessions({ agentId: id })
       if (agent.browser) bg(browser.close(id), 'archiveAgent')
       whatsapp?.agentGone(id) // its numbers and conversations go back to nobody
-      calls?.agentGone(id) // a number it answered calls on refuses them until another agent is picked
     }
     db.saveAgent({ ...agent, archived })
     refreshRestricted()
@@ -3957,7 +3888,7 @@ const api: Handlers = {
   // WhatsApp numbers (admins only). Another workspace or the test engines have none.
   whatsappState: async (_, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    return whatsapp ? whatsapp.state() : { numbers: [], cloud: { available: false, why: whatsappElsewhere() } }
+    return whatsapp ? whatsapp.state() : { numbers: [] }
   },
   whatsappAdd: async ({ number }, ctx) => {
     must(ctx.person, { kind: 'admin' })
@@ -3973,8 +3904,9 @@ const api: Handlers = {
     must(ctx.person, { kind: 'admin' })
     const wa = needWhatsApp()
     const name = (await wa.state()).numbers.find((n) => n.id === id)?.name
-    await wa.remove(id)
+    const out = await wa.remove(id)
     record(ctx, 'whatsapp.removed', id, { name })
+    return out
   },
   whatsappConnect: ({ id, phone }, ctx) => {
     must(ctx.person, { kind: 'admin' })
@@ -3994,51 +3926,38 @@ const api: Handlers = {
     record(ctx, 'whatsapp.updated', id, { name: updated.name, access: true })
     return updated
   },
-  whatsappTemplates: ({ id }, ctx) => {
-    must(ctx.person, { kind: 'admin' })
-    return needWhatsApp().templates(id)
-  },
   whatsappHistory: ({ id, chat }, ctx) => {
     must(ctx.person, { kind: 'admin' })
     return needWhatsApp().history(id, chat)
   },
-  // Calls on an official-API number (admins only): the screen reads `callsState` again at each `whatsapp` event.
-  callsState: async ({ id }, ctx) => {
+  whatsappTemplates: ({ id, fresh }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    if (!calls) return { available: false, why: whatsappElsewhere(), ready: false, settings: defaultCallSettings(), usedToday: 0 }
-    const state = await calls.state(id)
-    const step = calls.step(id)
-    return step ? { ...state, step } : state
+    return needWhatsApp().templates(id, fresh === true)
   },
-  callsEnable: async ({ id }, ctx) => {
+  whatsappSubscribe: ({ id }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    const state = await needCalls().enable(id, () => emit({ type: 'whatsapp' }))
-    record(ctx, 'whatsapp.updated', id, { name: whatsapp?.forCalls().number(id)?.name, calls: state.ready })
-    return state
+    return needWhatsApp().subscribe(id)
   },
-  callsDisable: async ({ id }, ctx) => {
+  whatsappReplaceKeys: async ({ id, token, appSecret }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    const state = await needCalls().disable(id)
-    record(ctx, 'whatsapp.updated', id, { name: whatsapp?.forCalls().number(id)?.name, calls: false })
-    return state
+    const updated = await needWhatsApp().replaceKeys(id, { token, appSecret })
+    record(ctx, 'whatsapp.updated', id, { name: updated.name, keys: true })
+    return updated
   },
-  callsUpdate: ({ id, settings: patch }, ctx) => {
-    must(ctx.person, { kind: 'admin' })
-    return needCalls().update(id, patch)
-  },
+  // An agent's voice (admins only), from the connected ElevenLabs.
   callsVoices: ({ q }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    return needCalls().voices(q)
+    return agentVoices.voices(q)
   },
   callsVoice: ({ agentId }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    return needCalls().voice(agentId) ?? null
+    return agentVoices.voice(agentId) ?? null
   },
   callsSetVoice: ({ agentId, voice }, ctx) => {
     must(ctx.person, { kind: 'admin' })
     const agent = db.agent(agentId)
-    if (!agent) throw new UserError(L('core.index.thatAgentNoLongerExists'))
-    needCalls().setVoice(agentId, voice)
+    if (!agent) throw new UserError(L('Esse agente não existe mais.', 'That agent no longer exists.'))
+    agentVoices.setVoice(agentId, voice)
     record(ctx, 'agent.updated', agentId, { name: agent.name })
   },
   exportTeam: (_, ctx) => exportTeam(db, ctx.person.id),
@@ -4812,6 +4731,9 @@ const api: Handlers = {
     return src
   },
   docSearch: ({ q, folderId }, ctx) => viaDocs(() => docs.search(ctx.person, q, folderId)),
+  // One search every SEARCH_GAP_MS per person and one at a time for everyone (SearchGate): the screen waits for
+  // typing to stop, and a loop on /rpc doesn't keep the core busy for everyone. Held back, it throws 'busy'.
+  searchMessages: ({ q }, ctx) => searchGate.run(ctx.person.id, () => searchMessagesFor(db, people, ctx.person, q)),
   docByArtifact: (_p, ctx) => viaDocs(() => docs.docByArtifact(ctx.person)),
   docDecide: async ({ id, ok, note, version }, ctx) => {
     const r = viaDocs(() => docs.decide(ctx.person, id, ok, note, version))
@@ -4973,9 +4895,18 @@ const api: Handlers = {
   createInvite: (p, ctx) => {
     const invite = people.createInvite(ctx.person, p)
     inherit()
+    emit({ type: 'invites' })
     return invite
   },
-  revokeInvite: ({ id }, ctx) => people.revokeInvite(ctx.person, id),
+  revokeInvite: ({ id }, ctx) => {
+    people.revokeInvite(ctx.person, id)
+    emit({ type: 'invites' })
+  },
+  renewInvite: ({ id }, ctx) => {
+    const invite = people.renewInvite(ctx.person, id)
+    emit({ type: 'invites' })
+    return invite
+  },
   listInvites: () => db.invites(),
   removedPeople: () => db.removedPeople(),
   myDevices: (_, ctx) => db.personKeys(ctx.person.id).map((k) => ({ id: k.hash, label: k.label, createdAt: k.createdAt, ...(k.seenAt ? { seenAt: k.seenAt } : {}), ...(k.hash === ctx.device ? { current: true } : {}) })),
@@ -4988,7 +4919,7 @@ const api: Handlers = {
     return { on: push.on }
   },
   // ---------- the Apple Watch app (src/server/watch-api.ts; the rules are in watch.ts) ----------
-  watchState: (_, ctx) => watchState(db, people, ctx.person, (id) => !!calls?.voice(id), false, people.needsOf(ctx.person)),
+  watchState: (_, ctx) => watchState(db, people, ctx.person, (id) => !!agentVoices.voice(id), false, people.needsOf(ctx.person)),
   watchUsage: ({ tz }, ctx) => watchUsage(db, ctx.person, settings(), Date.now(), tz),
   watchDecide: ({ id, decision, held }, ctx) => {
     const out = watchGate(db, people, ctx.person, id, decision, held === true)
@@ -5048,7 +4979,7 @@ const api: Handlers = {
     const m = readableMessage(db, people, ctx.person, replyId)
     const text = m ? spokenParts(replyBlocks(m.text))[part] : undefined
     if (!m || text === undefined) return null
-    const voiceId = own && m.author.kind === 'agent' ? calls?.voice(m.author.id)?.voiceId : undefined
+    const voiceId = own && m.author.kind === 'agent' ? agentVoices.voice(m.author.id)?.voiceId : undefined
     return { text, ...(voiceId ? { voiceId } : {}) }
   },
   // The watch's reply inbox: unread first, then the last week's read ones (each row checked again for who may read it).
@@ -5087,13 +5018,13 @@ const api: Handlers = {
   // The agent's name and the opening of a reply, to speak (the brief), in the agent's own voice if asked for and set.
   watchSpeechBrief: ({ replyId, own, ask }, ctx) => {
     if (replyId.startsWith('digest:')) return digestSpeech(db, ctx.person, replyId.slice('digest:'.length))
-    return briefFor(db, people, ctx.person, replyId, ask === true, (id) => calls?.voice(id)?.voiceId, own)
+    return briefFor(db, people, ctx.person, replyId, ask === true, (id) => agentVoices.voice(id)?.voiceId, own)
   },
   // A line in an agent's voice, to try it in Settings: only an agent this person sees.
   watchSpeechSample: ({ agentId }, ctx) => {
     const a = agentsFor(db, ctx.person, db.agents()).find((x) => x.id === agentId && !x.archived && !x.deleted)
     if (!a) return null
-    const voiceId = calls?.voice(a.id)?.voiceId
+    const voiceId = agentVoices.voice(a.id)?.voiceId
     return { text: L('core.index.hiNameImName2ThisIsHowIRead', { name: ctx.person.name, name2: a.name }), ...(voiceId ? { voiceId } : {}) }
   },
   // This watch's APNs token (Apple's own, hex), kept on its device key. The token goes into a path: only hex gets in.
@@ -5177,6 +5108,10 @@ const api: Handlers = {
   },
   harnessNoticeSeen: (_, ctx) => {
     people.harnessNoticeSeen(ctx.person)
+    emit({ type: 'inbox' })
+  },
+  joinedNoticeSeen: ({ personId }, ctx) => {
+    people.joinedNoticeSeen(ctx.person, personId)
     emit({ type: 'inbox' })
   },
   // Access ends now: keys, open connections, the server's remembered sign-ins. Their agents and
@@ -5554,6 +5489,7 @@ process.parentPort.on('message', (e) => {
 
 process.on('exit', () => {
   for (const e of Object.values(engineImpls)) e.dispose?.() // the Claude Code processes kept open between replies
+  void whatsapp?.stop() // each number's link program is told to shut down (and its input closes with this process anyway)
   db.close()
 })
 // The app stops the core with SIGTERM, which by default skips the 'exit' handlers

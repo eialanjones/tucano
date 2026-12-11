@@ -3,11 +3,11 @@ import type { Answer } from './questions'
 import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
 import type { AttentionPrefs, Channel, DeviceAttention, NoticeRow, NoticeType } from './attention'
-import type { HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView } from './types'
+import type { HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit } from './types'
 import type { BackupSummary, WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
 import type { AppProvider, CatalogCategory, CatalogView, OwnAppGuide } from './connector-catalog'
-import type { CallSettings, CallsState, VoiceChoice, VoiceOption } from './calls'
+import type { VoiceChoice, VoiceOption } from './agent-voice'
 import type { WhatsAppAccess, WhatsAppChat, WhatsAppNumber, WhatsAppNumberInput, WhatsAppSettings, WhatsAppState, WhatsAppTemplate } from './whatsapp'
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from './harness-keys'
 import type { VideoUpload, VideoStatus } from './video'
@@ -240,23 +240,21 @@ export interface Api {
   unpairTelegram(): void
   // WhatsApp for agents (src/shared/whatsapp.ts): admins only. Each throws a message for the screen.
   whatsappState(): Promise<WhatsAppState>
-  whatsappAdd(p: { number: WhatsAppNumberInput }): Promise<WhatsAppNumber> // the official API's keys are checked with Meta first
+  whatsappAdd(p: { number: WhatsAppNumberInput }): Promise<WhatsAppNumber> // QR: linking starts at once, its screen shows the code; cloud: keys checked with Meta, webhook subscribed
   whatsappUpdate(p: { id: string; name?: string; description?: string; settings?: Partial<WhatsAppSettings> }): Promise<WhatsAppNumber>
-  whatsappRemove(p: { id: string }): Promise<void> // unlinks the phone and forgets its conversations
+  whatsappRemove(p: { id: string }): Promise<{ warning?: string }> // unlinks the phone and forgets its conversations; `warning`: what couldn't be undone at Meta
   whatsappConnect(p: { id: string; phone?: string }): Promise<void> // starts the link: a QR code, or with `phone` a code to type there
   whatsappDisconnect(p: { id: string }): Promise<void> // unlinks the phone; the number and its rules stay
   whatsappChats(p: { id: string; q?: string }): Promise<WhatsAppChat[]> // the number's conversations, latest first
   whatsappSetAccess(p: { id: string; access: WhatsAppAccess[] }): Promise<WhatsAppNumber> // replaces who may use what
-  whatsappTemplates(p: { id: string }): Promise<WhatsAppTemplate[]> // the official API's approved templates
-  // Calls on an official-API number, answered by an agent with a voice service's voice (src/shared/calls.ts).
-  callsState(p: { id: string }): Promise<CallsState>
-  callsEnable(p: { id: string }): Promise<CallsState> // prepares the voice service and Meta; the steps come with the whatsapp event
-  callsDisable(p: { id: string }): Promise<CallsState>
-  callsUpdate(p: { id: string; settings: Partial<CallSettings> }): Promise<CallsState>
-  callsVoices(p: { q?: string }): Promise<VoiceOption[]> // the connected voice service's voices
-  callsVoice(p: { agentId: string }): VoiceChoice | null // the voice an agent answers calls with
+  whatsappHistory(p: { id: string; chat: string }): Promise<void> // asks the phone for a conversation's earlier messages; they arrive on their own
+  whatsappTemplates(p: { id: string; fresh?: boolean }): Promise<WhatsAppTemplate[]> // a cloud number's approved templates, from Meta
+  whatsappSubscribe(p: { id: string }): Promise<WhatsAppNumber> // tells Meta again where to send a cloud number's webhooks
+  whatsappReplaceKeys(p: { id: string; token?: string; appSecret?: string }): Promise<WhatsAppNumber> // a cloud number's new access token and/or app secret, checked with Meta first
+  // The voice each agent speaks with (the watch reads its replies aloud): from the connected ElevenLabs (src/core/agent-voices.ts).
+  callsVoices(p: { q?: string }): Promise<VoiceOption[]>
+  callsVoice(p: { agentId: string }): VoiceChoice | null
   callsSetVoice(p: { agentId: string; voice: VoiceChoice | null }): void
-  whatsappHistory(p: { id: string; chat: string }): Promise<void> // asks the phone for a conversation's earlier messages (qr); they arrive on their own
   exportTeam(): string // the team as Markdown
   importTeam(p: { text: string }): string // what was added; throws if it isn't a team file
   importAgents(p: { path?: string; data?: string }): string // agents from another app's .zip (a path on this computer, or base64); what was added
@@ -332,6 +330,7 @@ export interface Api {
   docRestoreVersion(p: { id: string; n: number }): Promise<Doc> // an older version's bytes become a new version
   docToWiki(p: { id: string }): Promise<WikiSource> // the curator reads it into the wiki's pages, as a file dropped there; only from a folder everyone sees
   docSearch(p: { q: string; folderId?: string }): DocHit[]
+  searchMessages(p: { q: string }): MessageHit[] // ⌘K: the messages this person sees that have these words; throws 'busy' when held back
   docByArtifact(): Record<string, { docId: string; folderId: string }> // artifacts kept as documents, for "Guardado em…" in the chat
   docDecide(p: { id: string; ok: boolean; note?: string; version?: number }): Promise<Doc> // approves what waits, or asks for changes (note required); the agent that made it is told
   docMakeOfficial(p: { id: string }): Doc // a draft (or one waiting) that counts as it is
@@ -361,8 +360,9 @@ export interface Api {
   setMyName(p: { name: string; about?: string }): void // about: what I do, for the agents
   setMyPicture(p: { picture?: string }): void // my own picture, a small square image; none takes it off
   setDelegation(p: { to: string | null; until?: number }): void // someone answers and approves for me until then; null ends it
-  createInvite(p: { role: Exclude<Role, 'owner'>; about?: string; restore?: string; access?: PersonAccess }): { code: string; expiresAt: number }
+  createInvite(p: { role: Exclude<Role, 'owner'>; about?: string; name?: string; restore?: string; access?: PersonAccess }): { code: string; expiresAt: number } // name: whom it is for (the page fills it in)
   revokeInvite(p: { id: string }): void
+  renewInvite(p: { id: string }): { id: string; code: string; expiresAt: number } // a new link for an invite not used yet: the old one stops, the new one says the same
   listInvites(): Invite[]
   removedPeople(): (Person & { removedAt: number })[] // admins: who left in the last 30 days (still restorable)
   myDevices(): Device[] // my own keys: the browsers and phones signed in as me
@@ -406,6 +406,7 @@ export interface Api {
   mcpInfo(): McpInfo // where this Tucano answers MCP
   connectHarness(p: { harness: Connectable; replace?: boolean }): Promise<HarnessConnect> // the desktop: a new key, written into that harness's config
   harnessNoticeSeen(): void // the inbox's "Claude Code criou…" read
+  joinedNoticeSeen(p: { personId: string }): void // the inbox's "<Nome> entrou no time" dismissed
   removePerson(p: { id: string }): void // their access ends at once: keys gone, open connections closed; what they owned goes to the owner
   setRole(p: { id: string; role: Exclude<Role, 'owner'> }): void
   setPersonAccess(p: { id: string; access: PersonAccess }): void // what a member sees; admins and the owner always see everything
@@ -479,9 +480,10 @@ export type CoreEvent =
   | { type: 'delegations'; delegations?: Delegation[] } // work handed down the tree changed (each gets what they may see)
   | { type: 'whatsapp' } // a number's state changed (admins read it again: whatsappState)
   | { type: 'leaves'; leaves?: TucaLeave[] } // what a person let the Tuca do himself changed (each gets their own)
+  | { type: 'invites' } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves', 'whatsapp'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves', 'whatsapp'] as const satisfies readonly CoreEvent['type'][, 'invites']
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { ALL_PARTS, GENERAL_SETTINGS, WORKSPACE_PARTS, type WorkspaceParts } from '../shared/workspaces'
 import { dirname, join } from 'node:path'
+import { foldText } from '../shared/fold-text'
 import {
   AVATAR_FINISHES,
   CACHE_READ_WEIGHT,
@@ -903,6 +904,8 @@ const COLUMNS: [string, string, string][] = [
   // What a person sees of the team (PersonAccess, as JSON; empty: everything), and what an invite grants.
   ['people', 'access', 'TEXT'],
   ['invites', 'access', 'TEXT'],
+  // Whom an invite is for, as whoever made it wrote it (its page fills the name in).
+  ['invites', 'name', 'TEXT'],
   // A request that answered as far as it goes before stopping on an approval of mine, and how often
   // the one asked was knocked on after leaving no reply at all (src/core/delegations.ts).
   ['delegations', 'parked_told', 'INTEGER NOT NULL DEFAULT 0'],
@@ -1073,6 +1076,11 @@ function parseProgress(v: unknown): WorkProgress | undefined {
 const COUNTED = `(CASE WHEN cache_read_tokens > input_tokens THEN input_tokens + cache_read_tokens * ${CACHE_READ_WEIGHT} ELSE input_tokens - cache_read_tokens * ${1 - CACHE_READ_WEIGHT} END) + output_tokens`
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
 
+// The message search (⌘K) reads only the SEARCH_SCAN_ROWS newest messages of the person's conversations
+// (besides core/message-search.ts's window of days). Older ones don't show, and the screen doesn't say so:
+// the price of not holding the core up (with 100,000 messages, reading them all took seconds, for everyone).
+export const SEARCH_SCAN_ROWS = 20_000
+
 export const monthStart = (now = new Date()): number => new Date(now.getFullYear(), now.getMonth(), 1).getTime()
 
 // The tests write thousands of small transactions to databases they throw away, and waiting for the
@@ -1092,6 +1100,8 @@ export class Db {
     this.db = new DatabaseSync(file)
     this.keepStatements()
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
+    // The message search compares without accents or case (SQLite's LIKE ignores case in ASCII only).
+    this.db.function('tucano_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? foldText(t) : t) as string | null)
     unsynced(this.db)
     try { this.migrate(file) }
     catch (error) { this.db.close(); throw error }
@@ -2123,6 +2133,24 @@ export class Db {
       .prepare(`WITH ${ranked} SELECT conversation_id, at FROM ranked WHERE thread_id IS NULL AND n = ? AND conversation_id IN (SELECT conversation_id FROM ranked WHERE thread_id IS NULL AND n = ?)`)
       .all(n, n + 1) as Row[]
     return { messages: rows.map((r) => this.toMessage(r)), since: Object.fromEntries(cut.map((r) => [str(r['conversation_id']), Number(r['at'])])) }
+  }
+
+  // Messages whose text has `q`, without accents or case (%, _ and \ are plain letters), newest first, in these
+  // conversations only and since `since`. Only the `scan` newest of them are read: the index on conversation
+  // and time picks them without touching the text, and the fold runs on those alone. Who may see each one is
+  // checked after (core/message-search.ts).
+  searchMessages(q: string, conversationIds: string[], limit: number, since = 0, scan = SEARCH_SCAN_ROWS): Message[] {
+    if (!q || !conversationIds.length) return []
+    const like = `%${foldText(q).replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+    const rows = this.db
+      .prepare(
+        `SELECT m.* FROM (
+           SELECT rowid AS r, at FROM messages WHERE conversation_id IN (SELECT value FROM json_each(?)) AND at > ? ORDER BY at DESC LIMIT ?
+         ) AS recent CROSS JOIN messages m ON m.rowid = recent.r
+         WHERE tucano_fold(m.text) LIKE ? ESCAPE '\\' ORDER BY recent.at DESC LIMIT ?`
+      )
+      .all(JSON.stringify(conversationIds), since, scan, like, limit) as Row[]
+    return rows.map((r) => this.toMessage(r))
   }
 
   // Further back, a page at a time: the `n` messages outside threads before `before` (all of them back
@@ -3282,6 +3310,7 @@ export class Db {
       id: str(r['hash']),
       role: str(r['role']) as Invite['role'],
       about: str(r['about']),
+      ...(r['name'] ? { name: str(r['name']) } : {}),
       ...(r['restore'] ? { restore: str(r['restore']) } : {}),
       ...(parseAccess(r['access']) ? { access: parseAccess(r['access']) } : {}),
       createdBy: str(r['created_by']),
@@ -3293,8 +3322,8 @@ export class Db {
 
   saveInvite(i: Omit<Invite, 'usedAt' | 'usedBy'>): void {
     this.db
-      .prepare('INSERT INTO invites (hash, role, about, restore, created_by, created_at, expires_at, access) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(i.id, i.role, i.about, i.restore ?? null, i.createdBy, i.createdAt, i.expiresAt, i.access ? JSON.stringify(i.access) : null)
+      .prepare('INSERT INTO invites (hash, role, about, name, restore, created_by, created_at, expires_at, access) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(i.id, i.role, i.about, i.name || null, i.restore ?? null, i.createdBy, i.createdAt, i.expiresAt, i.access ? JSON.stringify(i.access) : null)
   }
 
   invites(): Invite[] {

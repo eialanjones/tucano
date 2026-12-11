@@ -49,14 +49,14 @@ let gateway: Gateway
 beforeEach(async () => {
   db = new Db(join(mkdtempSync(join(tmpdir(), 'ad-db-')), 'test.db'))
   events = []
-  settings = { workspaceName: 'Edu', context: '', engines: { claude: ready, codex: ready, opencode: ready, pi: ready, antigravity: ready, cursor: ready, grok: ready, cline: ready, hermes: ready, endpoint: { ...ready, route: 'endpoint' } }, routerModel: 'haiku', memoryModel: 'haiku', memory: 'auto', chainDepth: 3 } as unknown as Settings
+  settings = { workspaceName: 'Edu', context: '', engines: { claude: ready, codex: ready, opencode: ready, pi: ready, antigravity: ready, cursor: ready, grok: ready, cline: ready, hermes: ready, endpoint: { ...ready, route: 'endpoint' }, copilot: ready }, routerModel: 'haiku', memoryModel: 'haiku', memory: 'auto', chainDepth: 3 } as unknown as Settings
   gateway = new Gateway()
   await gateway.start()
 })
 afterEach(() => gateway.stop())
 
 function runner(endpoint: Engine, web?: { search: (q: string, n: number) => Promise<{ url: string; title?: string; text?: string }[]>; read: (url: string) => Promise<string> }): Runner {
-  const engines: Record<EngineId, Engine> = { claude: fakeEngine('claude', { delayMs: 1 }), codex: fakeEngine('codex'), opencode: fakeEngine('opencode'), pi: fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint }
+  const engines: Record<EngineId, Engine> = { claude: fakeEngine('claude', { delayMs: 1 }), codex: fakeEngine('codex'), opencode: fakeEngine('opencode'), pi: fakeEngine('pi'), antigravity: fakeEngine('antigravity'), cursor: fakeEngine('cursor'), grok: fakeEngine('grok'), cline: fakeEngine('cline'), hermes: fakeEngine('hermes'), endpoint, copilot: fakeEngine('copilot') }
   return new Runner({ db, engines, settings: async () => settings, emit: (e) => events.push(e), workDir: mkdtempSync(join(tmpdir(), 'ad-work-')), gateway, ...(web ? { web } : {}) })
 }
 const reply = (): Message => db.messages().filter((m) => m.author.kind === 'agent').at(-1)!
@@ -98,6 +98,17 @@ describe('an agent on an endpoint, with no harness', () => {
     expect(second.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'c1', content: expect.stringContaining('entregue a Clara') })
     // No key, no header: a local server.
     expect(p.sent[0]!.headers['authorization']).toBeUndefined()
+  })
+
+  it('puts no cap on the model calls: past 60 it goes on until it answers in words', async () => {
+    db.saveAgent(agent('lia'))
+    db.createConversation({ id: 'd1', kind: 'dm', name: 'lia', members: ['lia'] })
+    const p = provider([...Array.from({ length: 70 }, (_, i) => () => call('no_such_tool', {}, `c${i}`)), () => words('Pronto.')])
+    const r = runner(endpointEngine(async () => ({ baseUrl: 'http://localhost:11434/v1' }), p.f))
+    await r.send('d1', 'arruma tudo')
+    await r.idle()
+    expect(p.sent).toHaveLength(71)
+    expect(reply()).toMatchObject({ text: 'Pronto.', run: { status: 'done' } })
   })
 
   it('searches the web and reads a page with the app\'s own tools, only for an agent with Web on', async () => {

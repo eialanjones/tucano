@@ -4,13 +4,13 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { L } from '../../../shared/lang'
 import { ALL_CHATS, clampSettings, phoneDigits, type WhatsAppAccess, type WhatsAppChat, type WhatsAppNumber, type WhatsAppSettings, type WhatsAppState } from '../../../shared/whatsapp'
 import { call } from '../rpc'
-import { useStore, type Agent } from '../store'
+import { toast, useStore, type Agent } from '../store'
 import { confirmDialog } from './Dialogs'
 import { Card } from './Pages'
 import { Qr } from './People'
-import { CallsCard } from './Calls'
 import { AddNumber, ChatPicker } from './WhatsAppAdd'
-import { AccessCard, CloudCard, DraftText, InboundCard, KindTag, LimitsCard, StatusTag, WaIcon, errText, phoneText } from './WhatsAppParts'
+import { CloudCard } from './WhatsAppCloud'
+import { AccessCard, BanRisk, DraftText, InboundCard, LimitsCard, StatusTag, WaIcon, errText, phoneText } from './WhatsAppParts'
 import { AgentAvatar, Icon } from './ui'
 
 // `onOpen`: told when one number's screen opens or closes, so the tab can show it alone.
@@ -67,7 +67,7 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
       </Card>
     )
 
-  if (open) return <NumberScreen n={open} agents={agents} cloud={state.cloud} replace={replace} reload={load} loadError={error} onBack={() => setOpenId(null)} />
+  if (open) return <NumberScreen n={open} agents={agents} replace={replace} reload={load} loadError={error} onBack={() => setOpenId(null)} />
 
   const add = (
     <button className="btn btn--primary btn--sm" onClick={() => setAdding(true)}>
@@ -105,7 +105,6 @@ export function WhatsAppPane({ onOpen }: { onOpen?: (open: boolean) => void }): 
       </Card>
       {adding && (
         <AddNumber
-          cloud={state.cloud}
           onClose={() => setAdding(false)}
           onAdded={(n) => {
             setState((s) => (s ? { ...s, numbers: [...s.numbers.filter((x) => x.id !== n.id), n] } : s))
@@ -139,8 +138,8 @@ function NumberRow({ n, agents, onOpen, onChanged }: { n: WhatsAppNumber; agents
     try {
       await call('whatsappConnect', { id: n.id })
       onChanged()
-      // A QR number shows its code only inside its own screen, so the person lands there.
-      if (n.kind === 'qr') onOpen()
+      // A number shows its code only inside its own screen, so the person lands there.
+      onOpen()
     } catch (e) {
       setError(errText(e))
     } finally {
@@ -160,7 +159,6 @@ function NumberRow({ n, agents, onOpen, onChanged }: { n: WhatsAppNumber; agents
         <div className="row wa-wrap wa-row__title">
           <strong>{n.name}</strong>
           <StatusTag n={n} />
-          <KindTag kind={n.kind} />
         </div>
         {n.description && <div className="muted small">{n.description}</div>}
         {off && n.error && <div className="small wa-row__error">{n.error}</div>}
@@ -187,10 +185,9 @@ function NumberRow({ n, agents, onOpen, onChanged }: { n: WhatsAppNumber; agents
 
 // ---------- one number ----------
 
-function NumberScreen({ n, agents, cloud, replace, reload, loadError, onBack }: {
+function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
   n: WhatsAppNumber
   agents: Agent[]
-  cloud: WhatsAppState['cloud']
   replace: (n: WhatsAppNumber) => void
   reload: () => Promise<void>
   loadError: string
@@ -259,16 +256,10 @@ function NumberScreen({ n, agents, cloud, replace, reload, loadError, onBack }: 
   // Merged and clamped from the newest copy. A change that leaves the settings as they were is not sent.
   const settings = (patch: Partial<WhatsAppSettings>): WhatsAppSettings => {
     const base = latest.current
-    const next = clampSettings(base.kind, { ...base.settings, ...patch })
-    // A list is compared by its content: clamping always builds a new one.
-    const same = (Object.keys(next) as (keyof WhatsAppSettings)[]).every((k) => JSON.stringify(next[k]) === JSON.stringify(base.settings[k]))
+    const next = clampSettings({ ...base.settings, ...patch }, base.kind)
+    const same = (Object.keys(next) as (keyof WhatsAppSettings)[]).every((k) => next[k] === base.settings[k])
     if (!same) go(save({ ...base, settings: next }, () => call('whatsappUpdate', { id: n.id, settings: next })))
     return next
-  }
-  // One agent in or out of the group managers; the others are kept because it starts from the newest list.
-  const groupManager = (agentId: string, on: boolean): void => {
-    const cur = latest.current.settings.groupManagers
-    settings({ groupManagers: on ? [...cur.filter((id) => id !== agentId), agentId] : cur.filter((id) => id !== agentId) })
   }
   // The access list is one whole list on the core, so each change is applied to its newest copy.
   const setAccess = (edit: (rows: WhatsAppAccess[]) => WhatsAppAccess[], names: WhatsAppChat[] = []): Promise<void> => {
@@ -276,21 +267,25 @@ function NumberScreen({ n, agents, cloud, replace, reload, loadError, onBack }: 
     const next = edit(base.access)
     return save({ ...base, access: next, chats: [...base.chats.filter((c) => !names.some((x) => x.id === c.id)), ...names] }, () => call('whatsappSetAccess', { id: n.id, access: next }))
   }
-  // Takes an agent off this number: all its conversations, or only the one row given. An agent left with no
-  // access here also leaves the group managers, so it can't keep the right to change groups. Reads the newest copy.
+  // Takes an agent off this number: all its conversations, or only the one row given. Reads the newest copy.
   const revoke = (agentId: string, row?: WhatsAppAccess): void => {
     go(setAccess((rows) => rows.filter((r) => r.agentId !== agentId || (row !== undefined && r.chat !== row.chat))))
-    if (!latest.current.access.some((r) => r.agentId === agentId) && latest.current.settings.groupManagers.includes(agentId)) groupManager(agentId, false)
   }
 
   const remove = async (): Promise<void> => {
     const ok = await confirmDialog({
       title: L('ui.whatsApp.removeName', { name: n.name }),
-      body: L('ui.whatsApp.phoneIsDisconnectedAndTucano'),
+      body: n.kind === 'cloud' ? L('ui.whatsApp.tucanoForgetsThisNumbers') : L('ui.whatsApp.phoneIsDisconnectedAndTucano'),
       confirm: L('ui.whatsApp.removeNumber'),
       danger: true
     })
-    if (ok) await act('remove', async () => { await call('whatsappRemove', { id: n.id }); onBack() })
+    if (ok)
+      await act('remove', async () => {
+        const out = await call('whatsappRemove', { id: n.id })
+        // What couldn't be undone at Meta (its webhook address): the number is gone, and the person is told.
+        if (out?.warning) toast(out.warning)
+        onBack()
+      })
   }
 
   const disconnect = async (ask: boolean): Promise<void> => {
@@ -323,6 +318,7 @@ function NumberScreen({ n, agents, cloud, replace, reload, loadError, onBack }: 
         </div>
       )}
       {error && <p className="note note--error" role="alert">{error}</p>}
+      {n.kind !== 'cloud' && <BanRisk />}
 
       <Card title={L('ui.whatsApp.aboutTheNumber')}>
         <label className="field">
@@ -335,13 +331,15 @@ function NumberScreen({ n, agents, cloud, replace, reload, loadError, onBack }: 
         </label>
       </Card>
 
-      <ConnectionCard n={n} busy={busy} onConnect={(phone) => void act('connect', () => call('whatsappConnect', { id: n.id, ...(phone ? { phone } : {}) }))} onDisconnect={(ask) => void disconnect(ask)} />
+      {n.kind === 'cloud' ? (
+        <CloudCard n={n} busy={busy} onCheck={() => void act('connect', () => call('whatsappConnect', { id: n.id }))} onSubscribe={() => void act('subscribe', () => call('whatsappSubscribe', { id: n.id }))} onChanged={() => void reload()} />
+      ) : (
+        <ConnectionCard n={n} busy={busy} onConnect={(phone) => void act('connect', () => call('whatsappConnect', { id: n.id, ...(phone ? { phone } : {}) }))} onDisconnect={(ask) => void disconnect(ask)} />
+      )}
 
-      <AccessCard n={n} agents={agents} onAccess={(edit) => go(setAccess(edit))} onPick={setPickFor} onGroupManager={groupManager} onRevoke={revoke} />
+      <AccessCard n={n} agents={agents} onAccess={(edit) => go(setAccess(edit))} onPick={setPickFor} onRevoke={revoke} />
       <InboundCard n={n} onSettings={settings} />
-      <CallsCard n={n} agents={agents} />
       <LimitsCard n={n} onSettings={settings} />
-      {n.kind === 'cloud' && <CloudCard n={n} webhookUrl={cloud.webhookUrl} verifyToken={cloud.verifyToken} />}
 
       <Card title={L('ui.whatsApp.removeNumber')} lead={L('ui.whatsApp.disconnectsThePhoneAndDeletes')}>
         <button className="btn btn--danger" disabled={busy === 'remove'} onClick={() => void remove()}>
@@ -375,7 +373,7 @@ function ConnectionCard({ n, busy, onConnect, onDisconnect }: { n: WhatsAppNumbe
       </label>
     </div>
   )
-  const phoneLink = n.kind === 'qr' && (
+  const phoneLink = (
     <button className="btn btn--sm btn--ghost wa-link" onClick={() => setByPhone((v) => !v)}>
       {byPhone ? L('ui.whatsApp.backToTheQrCode') : L('ui.whatsApp.connectWithAn8CharacterCode')}
     </button>
@@ -386,7 +384,7 @@ function ConnectionCard({ n, busy, onConnect, onDisconnect }: { n: WhatsAppNumbe
         <StatusTag n={n} />
         {n.phone && <span className="num mono muted small">{phoneText(n.phone)}</span>}
         <span className="grow" />
-        {n.status === 'connected' && n.kind === 'qr' && (
+        {n.status === 'connected' && (
           <button className="btn btn--sm" disabled={working} onClick={() => onDisconnect(true)}>
             {busy === 'disconnect' ? L('ui.whatsApp.disconnecting') : L('ui.whatsApp.disconnect')}
           </button>
@@ -401,13 +399,10 @@ function ConnectionCard({ n, busy, onConnect, onDisconnect }: { n: WhatsAppNumbe
         )}
       </div>
       {n.status === 'connected' && <p className="muted small wa-conn__text">{L('ui.whatsApp.allGoodTheAllowedAgentsCan')}</p>}
-      {n.status === 'connected' && n.kind === 'cloud' && (
-        <p className="muted small wa-conn__text">{L('ui.whatsApp.thisNumberIsAlwaysOnThrough')}</p>
-      )}
       {n.status === 'connecting' && <p className="muted small wa-conn__text"><span className="spinner wa-inline-spinner" />{L('ui.whatsApp.connectingToWhatsappItUsually')}</p>}
       {n.status === 'disconnected' && (
         <>
-          {n.error ? <p className="note note--error">{n.error}</p> : <p className="muted small wa-conn__text">{n.kind === 'qr' ? L('ui.whatsApp.thisNumberIsntLinkedToAPhone') : L('ui.whatsApp.thisNumberIsDisconnected')}</p>}
+          {n.error ? <p className="note note--error">{n.error}</p> : <p className="muted small wa-conn__text">{L('ui.whatsApp.thisNumberIsntLinkedToAPhone')}</p>}
           {phoneLink}
           {phoneForm}
         </>

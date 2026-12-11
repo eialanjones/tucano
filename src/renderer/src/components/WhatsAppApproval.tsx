@@ -1,5 +1,5 @@
 // WhatsApp for agents, what an approval card says for each WhatsApp tool: a send (text, answer to a
-// message, file, poll, template), a correction of a sent message, a group change and a call.
+// message, file, poll), a correction of a sent message and a reaction.
 // `args` come from the core, but an old approval or another version may have other shapes: every
 // field is read defensively and a card that can't be understood falls back to a plain sentence.
 import type { ReactNode } from 'react'
@@ -11,42 +11,25 @@ type Args = Record<string, unknown>
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : '')
 const rec = (v: unknown): Args | undefined => (typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Args) : undefined)
-const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
-const strings = (v: unknown): string[] => list(v).map(str).filter(Boolean)
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v : []).map(str).filter(Boolean)
 
-// "Always send in this conversation" only makes sense for a plain send to someone who already wrote.
-// A correction, a group change, a first contact and anything marked high risk are decided one by one.
+// "Always send in this conversation" is for a plain send. A correction, anything marked high risk and a template
+// opening a conversation on the official API (which always asks) are decided one by one.
 export function whatsappCanAlways(a: Approval): boolean {
-  return a.tool === 'whatsapp_enviar' && rec(a.args)?.['primeiro_contato'] !== true && !a.highRisk
+  const args = rec(a.args)
+  return a.tool === 'whatsapp_send' && !a.highRisk && !(args?.['first_contact'] === true && args?.['template'] !== undefined)
 }
-
-type Person = { name: string; phone: string }
-
-// The people of a group change. A phone is shown only when the id really is one: other ids are
-// internal and would look like a random number.
-function peopleOf(v: unknown): Person[] {
-  return list(v).flatMap((p): Person[] => {
-    const o = rec(p)
-    const raw = typeof p === 'string' ? p : str(o?.['id'])
-    const digits = /^\d{6,15}(@s\.whatsapp\.net)?$/.test(raw) ? raw.replace(/\D/g, '') : ''
-    const name = str(o?.['nome'])
-    if (!name && !digits) return []
-    return [{ name: name && name !== digits ? name : '', phone: digits ? `+${digits}` : '' }]
-  })
-}
-
-const countText = (n: number): string => (n === 1 ? L('ui.whatsAppApproval.n1Person') : L('ui.whatsAppApproval.nPeople', { n }))
 
 // ---------- the title ----------
 
 export function WhatsAppTitle({ approval, agent }: { approval: Approval; agent: string }): ReactNode {
   const a = rec(approval.args) ?? {}
-  const number = str(a['numero'])
+  const number = str(a['number'])
   const where = number ? ` (${number})` : ''
-  const chat = str(a['conversa'])
+  const chat = str(a['chat'])
   const who = chat ? <strong>{chat}</strong> : null
 
-  if (approval.tool === 'whatsapp_corrigir') {
+  if (approval.tool === 'whatsapp_edit') {
     return (
       <>
         {agent} {L('ui.whatsAppApproval.wantsToCorrectAMessage')} {who ? <>{L('ui.whatsAppApproval.in')} {who}</> : L('ui.whatsAppApproval.onWhatsapp')}
@@ -55,38 +38,17 @@ export function WhatsAppTitle({ approval, agent }: { approval: Approval; agent: 
     )
   }
 
-  if (approval.tool === 'whatsapp_ligar') {
-    const sentence = chat ? <>{L('ui.whatsAppApproval.wantsToCall')} {who}</> : L('ui.whatsAppApproval.wantsToMakeACallOnWhatsapp')
+  if (approval.tool === 'whatsapp_react') {
     return (
       <>
-        {agent} {sentence}
-        {number ? <> {L('ui.whatsAppApproval.fromTheNumber')} {number}</> : null}
-      </>
-    )
-  }
-
-  if (approval.tool === 'whatsapp_grupo') {
-    const action = str(a['acao'])
-    const group = str(a['grupo'])
-    const name = str(a['nome'])
-    const count = peopleOf(a['pessoas']).length
-    const groupTag = group ? <strong>{group}</strong> : L('ui.whatsAppApproval.group')
-    let sentence: ReactNode
-    if (action === 'criar') sentence = name ? <>{L('ui.whatsAppApproval.wantsToCreateTheGroup')} <strong>{name}</strong></> : L('ui.whatsAppApproval.wantsToCreateAGroup')
-    else if (action === 'adicionar') sentence = <>{count ? L('ui.whatsAppApproval.wantsToAddCounttextTo', { countText: countText(count) }) : L('ui.whatsAppApproval.wantsToAddPeopleTo')} {groupTag}</>
-    else if (action === 'remover') sentence = <>{count ? L('ui.whatsAppApproval.wantsToRemoveCounttextFrom', { countText: countText(count) }) : L('ui.whatsAppApproval.wantsToRemovePeopleFrom')} {groupTag}</>
-    else if (action === 'convite') sentence = <>{L('ui.whatsAppApproval.wantsToMakeTheInviteLink')} {groupTag}</>
-    else sentence = L('ui.whatsAppApproval.wantsToChangeAGroupOnWhatsapp')
-    return (
-      <>
-        {agent} {sentence}
+        {agent} {L('ui.whatsAppApproval.wantsToReactToAMessage')} {who ? <>{L('ui.whatsAppApproval.in')} {who}</> : L('ui.whatsAppApproval.onWhatsapp')}
         {where}
       </>
     )
   }
 
-  if (approval.tool === 'whatsapp_enviar') {
-    const kind = rec(a['enquete']) ? 'poll' : rec(a['arquivo']) ? 'file' : rec(a['responder_a']) ? 'reply' : 'text'
+  if (approval.tool === 'whatsapp_send') {
+    const kind = rec(a['poll']) ? 'poll' : rec(a['file']) ? 'file' : rec(a['reply_to']) ? 'reply' : 'text'
     const target = (words: ReactNode, noTarget: string): ReactNode =>
       who ? (
         <>
@@ -126,21 +88,32 @@ function Plain(): ReactNode {
 }
 
 function SendBody({ a }: { a: Args }): ReactNode {
-  const text = str(a['texto'])
-  const model = rec(a['modelo'])
-  const values = strings(model?.['variaveis']).join(', ')
-  const first = a['primeiro_contato'] === true
-  const quote = str(rec(a['responder_a'])?.['texto'])
-  const replying = rec(a['responder_a']) !== undefined
-  const file = rec(a['arquivo'])
-  const fileName = str(file?.['nome'])
-  const poll = rec(a['enquete'])
-  const question = str(poll?.['pergunta'])
-  const options = strings(poll?.['opcoes'])
-  const mentions = strings(a['mencionar'])
-  const hasBody = Boolean(text || model || file || poll)
+  const text = str(a['text'])
+  const first = a['first_contact'] === true
+  const quote = str(rec(a['reply_to'])?.['text'])
+  const replying = rec(a['reply_to']) !== undefined
+  const file = rec(a['file'])
+  const fileName = str(file?.['name'])
+  const poll = rec(a['poll'])
+  const question = str(poll?.['question'])
+  const options = strings(poll?.['options'])
+  const template = rec(a['template'])
+  const templateName = str(template?.['name'])
+  // A template's parts, as the contact will read them (an older approval has only its filled text).
+  const header = str(template?.['header'])
+  const footer = str(template?.['footer'])
+  const buttons = strings(template?.['buttons'])
+  const templateBody = str(template?.['body'])
+  const parts = templateName && templateBody ? { header, body: templateBody, footer, buttons } : undefined
+  const hasBody = Boolean(text || file || poll || parts)
   return (
     <div className="wa-send">
+      {templateName && (
+        <p className="wa-send__first">
+          <span className="tag">{L('ui.whatsAppApproval.metaTemplate')}</span>
+          <span className="muted small mono">{templateName}{str(template?.['language']) ? ` · ${str(template?.['language'])}` : ''}</span>
+        </p>
+      )}
       {first && (
         <p className="wa-send__first">
           <span className="tag tag--warn">{L('ui.whatsAppApproval.firstContact')}</span>
@@ -155,14 +128,9 @@ function SendBody({ a }: { a: Args }): ReactNode {
       )}
       {hasBody ? (
         <div className="wa-bubble">
-          {model ? (
+          {poll ? (
             <>
-              <strong>{L('ui.whatsAppApproval.templateMessage')} “{str(model['nome'])}”</strong>
-              {values && <div>{values}</div>}
-            </>
-          ) : poll ? (
-            <>
-              <span className="wa-poll__label"><Icon name="chart" size={13} />{poll['multipla'] === true ? L('ui.whatsAppApproval.pollSeveralAnswers') : L('ui.whatsAppApproval.pollOneAnswer')}</span>
+              <span className="wa-poll__label"><Icon name="chart" size={13} />{poll['multiple'] === true ? L('ui.whatsAppApproval.pollSeveralAnswers') : L('ui.whatsAppApproval.pollOneAnswer')}</span>
               <strong className="wa-poll__q">{question || L('ui.whatsAppApproval.pollWithoutAQuestion')}</strong>
               {options.length > 0 && (
                 <ul className="wa-poll__opts">
@@ -170,6 +138,19 @@ function SendBody({ a }: { a: Args }): ReactNode {
                     <li key={i}>{o}</li>
                   ))}
                 </ul>
+              )}
+            </>
+          ) : parts ? (
+            <>
+              {parts.header && <strong className="wa-send__part">{parts.header}</strong>}
+              <span className="wa-send__part">{parts.body}</span>
+              {parts.footer && <span className="wa-send__part muted small">{parts.footer}</span>}
+              {parts.buttons.length > 0 && (
+                <span className="wa-send__part row wa-wrap">
+                  {parts.buttons.map((b, i) => (
+                    <span className="tag" key={i}>{b}</span>
+                  ))}
+                </span>
               )}
             </>
           ) : (
@@ -187,21 +168,13 @@ function SendBody({ a }: { a: Args }): ReactNode {
       ) : (
         <Plain />
       )}
-      {mentions.length > 0 && (
-        <p className="wa-mentions">
-          <span className="muted small">{L('ui.whatsAppApproval.tags')}</span>
-          {mentions.map((m, i) => (
-            <span className="tag" key={i}>@{m.replace(/^@/, '')}</span>
-          ))}
-        </p>
-      )}
     </div>
   )
 }
 
 function EditBody({ a }: { a: Args }): ReactNode {
-  const before = str(a['texto_antigo'])
-  const after = str(a['texto'])
+  const before = str(a['old_text'])
+  const after = str(a['text'])
   if (!after) return <Plain />
   return (
     <div className="wa-send wa-edit">
@@ -217,54 +190,21 @@ function EditBody({ a }: { a: Args }): ReactNode {
   )
 }
 
-function GroupBody({ a }: { a: Args }): ReactNode {
-  const action = str(a['acao'])
-  const people = peopleOf(a['pessoas'])
-  const name = str(a['nome'])
-  if (!['criar', 'adicionar', 'remover', 'convite'].includes(action)) return <Plain />
+function ReactBody({ a }: { a: Args }): ReactNode {
+  const emoji = str(a['emoji'])
+  const about = str(a['message_text'])
   return (
-    <div className="wa-send wa-group">
-      {action === 'criar' && name && <p className="wa-group__line"><span className="muted small">{L('ui.whatsAppApproval.groupName')}</span> <strong>{name}</strong></p>}
-      {action === 'convite' && <p className="muted small wa-group__line">{L('ui.whatsAppApproval.anyoneWhoGetsTheLinkCanJoin')}</p>}
-      {action !== 'convite' && people.length > 0 && (
-        <>
-          <span className="wa-edit__label">{action === 'remover' ? L('ui.whatsAppApproval.whoLeaves') : action === 'adicionar' ? L('ui.whatsAppApproval.whoJoins') : L('ui.whatsAppApproval.whoIsIn')}</span>
-          <ul className="wa-people">
-            {people.map((p, i) => (
-              <li key={i}>
-                <span className="wa-people__name">{p.name || p.phone}</span>
-                {p.name && p.phone && <span className="muted small">{p.phone}</span>}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {action !== 'convite' && people.length === 0 && action !== 'criar' && <Plain />}
-    </div>
-  )
-}
-
-// A call: the reason the agent gives, and what a call means for the person and the number's minutes.
-function CallBody({ a }: { a: Args }): ReactNode {
-  const reason = typeof a['motivo'] === 'string' ? a['motivo'].trim() : ''
-  return (
-    <div className="wa-send">
-      {reason ? (
-        <>
-          <span className="wa-edit__label">{L('ui.whatsAppApproval.reason')}</span>
-          <div className="wa-bubble">{reason}</div>
-        </>
-      ) : null}
-      <p className="muted small">{L('ui.whatsAppApproval.personHearsTheAgentsVoice')}</p>
+    <div className="wa-send wa-edit">
+      {about && <div className="wa-bubble wa-bubble--old">{about}</div>}
+      <span className="wa-edit__label">{emoji ? L('ui.whatsAppApproval.reactionEmoji', { emoji }) : L('ui.whatsAppApproval.takesTheReactionBack')}</span>
     </div>
   )
 }
 
 export function WhatsAppBody({ approval }: { approval: Approval }): ReactNode {
   const a = rec(approval.args) ?? {}
-  if (approval.tool === 'whatsapp_ligar') return <CallBody a={a} />
-  if (approval.tool === 'whatsapp_corrigir') return <EditBody a={a} />
-  if (approval.tool === 'whatsapp_grupo') return <GroupBody a={a} />
-  if (approval.tool === 'whatsapp_enviar') return <SendBody a={a} />
+  if (approval.tool === 'whatsapp_edit') return <EditBody a={a} />
+  if (approval.tool === 'whatsapp_react') return <ReactBody a={a} />
+  if (approval.tool === 'whatsapp_send') return <SendBody a={a} />
   return <Plain />
 }

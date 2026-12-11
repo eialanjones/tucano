@@ -4,36 +4,25 @@
 // or a conversation by name, and turning a refusal into what the agent should do next.
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
-import { GROUP_ACTIONS_PER_DAY, GROUP_PEOPLE_PER_ACTION, MAX_TEXT, POLL_OPTIONS_MAX, type SendRefusal, type WhatsAppMessage } from '../../shared/whatsapp'
+import { MAX_TEXT, POLL_OPTIONS_MAX, type SendRefusal, type WhatsAppMessage } from '../../shared/whatsapp'
 import type { ToolDef } from '../gateway'
 import { shortId } from './store'
 
-export const WHATSAPP_TOOL_NAMES: ReadonlySet<string> = new Set(['whatsapp_conversas', 'whatsapp_ler', 'whatsapp_enviar', 'whatsapp_midia', 'whatsapp_reagir', 'whatsapp_corrigir', 'whatsapp_grupo', 'whatsapp_ligar'])
+export const WHATSAPP_TOOL_NAMES: ReadonlySet<string> = new Set(['whatsapp_chats', 'whatsapp_read', 'whatsapp_send', 'whatsapp_media', 'whatsapp_react', 'whatsapp_edit'])
 
 export const READ_DEFAULT = 30
 export const READ_MAX = 100
 // A reaction that arrived is kept as a line of its own; its id starts with this so it is never mistaken for a message.
 export const REACTION_PREFIX = 'rx:'
-export const GROUP_ACTIONS = ['criar', 'adicionar', 'remover', 'convite', 'participantes'] as const
-export type GroupAction = (typeof GROUP_ACTIONS)[number]
 
 const numberProp = (): { type: string; description: string } => ({ type: 'string', description: L('core.whatsapp.tools.nameOrIdOfTheNumberSeeWhatsapp') })
 const chatProp = (): { type: string; description: string } => ({ type: 'string', description: L('core.whatsapp.tools.nameOrIdOfTheConversation') })
-const messageProp = (): { type: string; description: string } => ({ type: 'string', description: L('core.whatsapp.tools.codeWhatsappLerShowsBetween') })
-
-// A field the screen sends, checked: text, trimmed, within its size.
-export function field(v: unknown, label: string, max: number, required: boolean): string {
-  if (v !== undefined && typeof v !== 'string') throw new UserError(L('core.whatsapp.tools.labelMustBeText', { label }))
-  const t = (v ?? '').trim()
-  if (required && !t) throw new UserError(L('core.whatsapp.tools.writeLabel', { label: label.toLowerCase() }))
-  if (t.length > max) throw new UserError(L('core.whatsapp.tools.labelIsOverMaxCharacters', { label, max }))
-  return t
-}
+const messageProp = (): { type: string; description: string } => ({ type: 'string', description: L('core.whatsapp.tools.codeWhatsappReadShowsBetween') })
 
 export function tools(): ToolDef[] {
   return [
     {
-      name: 'whatsapp_conversas',
+      name: 'whatsapp_chats',
       get description() {
         return L('core.whatsapp.tools.listsTheWhatsappNumbersYou')
       },
@@ -42,7 +31,7 @@ export function tools(): ToolDef[] {
       }
     },
     {
-      name: 'whatsapp_ler',
+      name: 'whatsapp_read',
       get description() {
         return L('core.whatsapp.tools.readsTheLatestMessagesOf')
       },
@@ -50,16 +39,16 @@ export function tools(): ToolDef[] {
         return {
           type: 'object' as const,
           properties: {
-            numero: numberProp(),
-            conversa: chatProp(),
-            quantidade: { type: 'number', description: L('core.whatsapp.tools.howManyMessagesDefaultReaddefault', { readDefault: READ_DEFAULT, readMax: READ_MAX }) }
+            number: numberProp(),
+            chat: chatProp(),
+            count: { type: 'number', description: L('core.whatsapp.tools.howManyMessagesDefaultReaddefault', { readDefault: READ_DEFAULT, readMax: READ_MAX }) }
           },
-          required: ['numero', 'conversa']
+          required: ['number', 'chat']
         }
       }
     },
     {
-      name: 'whatsapp_enviar',
+      name: 'whatsapp_send',
       get description() {
         return L('core.whatsapp.tools.sendsExactlyOneThingPerSend')
       },
@@ -67,117 +56,69 @@ export function tools(): ToolDef[] {
         return {
           type: 'object' as const,
           properties: {
-            numero: { type: 'string', description: L('core.whatsapp.tools.nameOrIdOfTheNumberToSend') },
-            conversa: { type: 'string', description: L('core.whatsapp.tools.nameOrIdOfAnExistingConversation') },
-            telefone: { type: 'string', description: L('core.whatsapp.tools.phoneWithCountryCodeToStart') },
-            texto: { type: 'string', description: L('core.whatsapp.tools.textUpToMaxtextCharacters', { maxText: MAX_TEXT }) },
-            responder_a: { ...messageProp(), description: L('core.whatsapp.tools.answersThatMessageTheCode') },
-            mencionar: { type: 'array', items: { type: 'string' }, description: L('core.whatsapp.tools.groupsOnAQrNumberOnlyNames') },
-            arquivo: { type: 'string', description: L('core.whatsapp.tools.nameOfAFileOfThisConversation') },
-            enquete: {
+            number: { type: 'string', description: L('core.whatsapp.tools.nameOrIdOfTheNumberToSend') },
+            chat: { type: 'string', description: L('core.whatsapp.tools.nameOrIdOfAnExistingConversation') },
+            phone: { type: 'string', description: L('core.whatsapp.tools.phoneWithCountryCodeToStart') },
+            text: { type: 'string', description: L('core.whatsapp.tools.textUpToMaxtextCharacters', { maxText: MAX_TEXT }) },
+            reply_to: { ...messageProp(), description: L('core.whatsapp.tools.answersThatMessageTheCode') },
+            file: { type: 'string', description: L('core.whatsapp.tools.nameOfAFileOfThisConversation') },
+            poll: {
               type: 'object',
-              description: L('core.whatsapp.tools.qrNumberOnlyAPollInstead'),
+              description: L('core.whatsapp.tools.aPollInsteadOfTheText'),
               properties: {
-                pergunta: { type: 'string', description: L('core.whatsapp.tools.question') },
-                opcoes: { type: 'array', items: { type: 'string' }, description: L('core.whatsapp.tools.from2ToPolloptionsmaxDifferent', { pollOptionsMax: POLL_OPTIONS_MAX }) },
-                multipla: { type: 'boolean', description: L('core.whatsapp.tools.letsPeoplePickMoreThanOne') }
+                question: { type: 'string', description: L('core.whatsapp.tools.question') },
+                options: { type: 'array', items: { type: 'string' }, description: L('core.whatsapp.tools.from2ToPolloptionsmaxDifferent', { pollOptionsMax: POLL_OPTIONS_MAX }) },
+                multiple: { type: 'boolean', description: L('core.whatsapp.tools.letsPeoplePickMoreThanOne') }
               },
-              required: ['pergunta', 'opcoes']
+              required: ['question', 'options']
             },
-            modelo: {
+            template: {
               type: 'object',
-              description: L('core.whatsapp.tools.onlyOnAnOfficialApiNumber'),
+              description: L('core.whatsapp.tools.officialApiNumbersOnlyOne'),
               properties: {
-                nome: { type: 'string', description: L('core.whatsapp.tools.templateName') },
-                idioma: { type: 'string', description: L('core.whatsapp.tools.templateLanguageEGPtBr') },
-                variaveis: { type: 'array', items: { type: 'string' }, description: L('core.whatsapp.tools.valuesFor12InOrder') }
+                name: { type: 'string' },
+                language: { type: 'string', description: L('core.whatsapp.tools.eGPtBr') },
+                variables: { type: 'array', items: { type: 'string' }, description: L('core.whatsapp.tools.valuesOf12InOrder') }
               },
-              required: ['nome', 'idioma']
+              required: ['name']
             }
           },
-          required: ['numero']
+          required: ['number']
         }
       }
     },
     {
-      name: 'whatsapp_midia',
+      name: 'whatsapp_media',
       get description() {
         return L('core.whatsapp.tools.looksAtTheFileOfAWhatsapp')
       },
       get inputSchema() {
-        return {
-          type: 'object' as const,
-          properties: {
-            numero: numberProp(),
-            conversa: chatProp(),
-            mensagem: messageProp(),
-            de: { type: 'number', description: L('core.whatsapp.tools.videosOnlyStartOfTheStretch') },
-            ate: { type: 'number', description: L('core.whatsapp.tools.videosOnlyEndOfTheStretch') },
-            pergunta: { type: 'string', description: L('core.whatsapp.tools.videosOnlyWithGeminiConnected') }
-          },
-          required: ['numero', 'conversa', 'mensagem']
-        }
+        return { type: 'object' as const, properties: { number: numberProp(), chat: chatProp(), message: messageProp() }, required: ['number', 'chat', 'message'] }
       }
     },
     {
-      name: 'whatsapp_reagir',
+      name: 'whatsapp_react',
       get description() {
         return L('core.whatsapp.tools.reactsToAMessageWithAnEmoji')
       },
       get inputSchema() {
         return {
           type: 'object' as const,
-          properties: { numero: numberProp(), conversa: chatProp(), mensagem: messageProp(), emoji: { type: 'string', description: L('core.whatsapp.tools.oneEmojiEGEmptyRemovesThe') } },
-          required: ['numero', 'conversa', 'mensagem']
+          properties: { number: numberProp(), chat: chatProp(), message: messageProp(), emoji: { type: 'string', description: L('core.whatsapp.tools.oneEmojiEGEmptyRemovesThe') } },
+          required: ['number', 'chat', 'message']
         }
       }
     },
     {
-      name: 'whatsapp_corrigir',
+      name: 'whatsapp_edit',
       get description() {
         return L('core.whatsapp.tools.fixesOrDeletesAMessageYou')
       },
       get inputSchema() {
         return {
           type: 'object' as const,
-          properties: { numero: numberProp(), conversa: chatProp(), mensagem: messageProp(), texto: { type: 'string', description: L('core.whatsapp.tools.newTextLeaveItOutToDelete') } },
-          required: ['numero', 'conversa', 'mensagem']
-        }
-      }
-    },
-    {
-      name: 'whatsapp_grupo',
-      get description() {
-        return L('core.whatsapp.tools.whatsappGroupsOnAQrCodeNumber', { groupActionsPerDay: GROUP_ACTIONS_PER_DAY, groupPeoplePerAction: GROUP_PEOPLE_PER_ACTION })
-      },
-      get inputSchema() {
-        return {
-          type: 'object' as const,
-          properties: {
-            numero: numberProp(),
-            acao: { type: 'string', enum: [...GROUP_ACTIONS], description: L('core.whatsapp.tools.whatToDo') },
-            grupo: { type: 'string', description: L('core.whatsapp.tools.nameOrIdOfTheGroupOneYou') },
-            nome: { type: 'string', description: L('core.whatsapp.tools.nameOfTheNewGroupCriarOnly') },
-            pessoas: { type: 'array', items: { type: 'string' }, description: L('core.whatsapp.tools.phonesWithCountryCodeOfWho') }
-          },
-          required: ['numero', 'acao']
-        }
-      }
-    },
-    {
-      name: 'whatsapp_ligar',
-      get description() {
-        return L('core.whatsapp.tools.callsAPersonOnWhatsappWith')
-      },
-      get inputSchema() {
-        return {
-          type: 'object' as const,
-          properties: {
-            numero: numberProp(),
-            conversa: { ...chatProp(), description: L('core.whatsapp.tools.nameOrIdOfTheConversation2') },
-            motivo: { type: 'string', description: L('core.whatsapp.tools.whyYouAreCallingInOnePlain') }
-          },
-          required: ['numero', 'conversa', 'motivo']
+          properties: { number: numberProp(), chat: chatProp(), message: messageProp(), text: { type: 'string', description: L('core.whatsapp.tools.newTextLeaveItOutToDelete') } },
+          required: ['number', 'chat', 'message']
         }
       }
     }
@@ -196,24 +137,24 @@ export function listOf(v: unknown, max = 200): string[] {
 }
 
 export interface Poll {
-  pergunta: string
-  opcoes: string[]
-  multipla: boolean
+  question: string
+  options: string[]
+  multiple: boolean
 }
 
 // A poll as the agent wrote it (or as it was stored with an approval); undefined when there is none.
 export function pollOf(v: unknown): Poll | undefined {
   if (v === undefined || v === null) return undefined
-  if (typeof v !== 'object' || Array.isArray(v)) throw new UserError(L('core.whatsapp.tools.pollNeedsPerguntaAndOpcoes'))
+  if (typeof v !== 'object' || Array.isArray(v)) throw new UserError(L('core.whatsapp.tools.pollNeedsQuestionAndOptions'))
   const o = v as Record<string, unknown>
-  const pergunta = str(o['pergunta'])
-  const opcoes = listOf(o['opcoes'], POLL_OPTIONS_MAX + 5)
-  if (!pergunta || opcoes.length === 0) throw new UserError(L('core.whatsapp.tools.pollNeedsPerguntaAndOpcoes'))
-  if (pergunta.length > 255) throw new UserError(L('core.whatsapp.tools.pollsQuestionIsOver255Characters'))
-  if (opcoes.length < 2 || opcoes.length > POLL_OPTIONS_MAX) throw new UserError(L('core.whatsapp.tools.pollHas2ToPolloptionsmax', { pollOptionsMax: POLL_OPTIONS_MAX }))
-  if (opcoes.some((x) => x.length > 100)) throw new UserError(L('core.whatsapp.tools.eachPollOptionHasAtMost100'))
-  if (new Set(opcoes.map((x) => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase())).size !== opcoes.length) throw new UserError(L('core.whatsapp.tools.pollOptionsMustBeDifferent'))
-  return { pergunta, opcoes, multipla: o['multipla'] === true }
+  const question = str(o['question'])
+  const options = listOf(o['options'], POLL_OPTIONS_MAX + 5)
+  if (!question || options.length === 0) throw new UserError(L('core.whatsapp.tools.pollNeedsQuestionAndOptions'))
+  if (question.length > 255) throw new UserError(L('core.whatsapp.tools.pollsQuestionIsOver255Characters'))
+  if (options.length < 2 || options.length > POLL_OPTIONS_MAX) throw new UserError(L('core.whatsapp.tools.pollHas2ToPolloptionsmax', { pollOptionsMax: POLL_OPTIONS_MAX }))
+  if (options.some((x) => x.length > 100)) throw new UserError(L('core.whatsapp.tools.eachPollOptionHasAtMost100'))
+  if (new Set(options.map((x) => x.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase())).size !== options.length) throw new UserError(L('core.whatsapp.tools.pollOptionsMustBeDifferent'))
+  return { question, options, multiple: o['multiple'] === true }
 }
 
 export const snippet = (t: string, n: number): string => {
@@ -221,25 +162,11 @@ export const snippet = (t: string, n: number): string => {
   return one.length > n ? `${one.slice(0, n - 1)}…` : one
 }
 
-export interface Template {
-  nome: string
-  idioma: string
-  variaveis: string[]
-}
-
-// A template as the agent wrote it (or as it was stored with an approval); undefined when there is none.
-export function templateOf(v: unknown): Template | undefined {
-  if (!v || typeof v !== 'object') return undefined
-  const o = v as Record<string, unknown>
-  const nome = str(o['nome'])
-  const idioma = str(o['idioma'])
-  if (!nome && !idioma) return undefined
-  if (!nome || !idioma) throw new UserError(L('core.whatsapp.tools.templateNeedsANameAndALanguage'))
-  const variaveis = Array.isArray(o['variaveis']) ? o['variaveis'].map(str) : []
-  return { nome, idioma, variaveis }
-}
-
 // ---------- matching by name ----------
+
+// A refusal that names conversations (their contacts' names come from outside): the runner counts it as text
+// read from outside, from no one conversation in particular.
+export class OutsideError extends UserError {}
 
 export const fold = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
 
@@ -259,17 +186,25 @@ export function pick<T extends { id: string; name: string; phone?: string }>(ite
   const loose = items.filter((i) => fold(i.name).includes(q) || (digits.length >= 6 && !!i.phone?.includes(digits)))
   const hits = byId.length ? byId : byName.length ? byName : exact ? [] : loose
   if (hits.length === 1) return hits[0]!
+  // Listing conversations shows their names: someone else's words.
+  const Refusal = what === 'chat' ? OutsideError : UserError
   if (!hits.length) {
-    if (exact && loose.length) throw new UserError(L('core.whatsapp.tools.toSendUseTheConversations', { query, options: options(loose) }))
+    if (exact && loose.length) throw new Refusal(L('core.whatsapp.tools.toSendUseTheConversations', { query, options: options(loose) }))
     if (!items.length) throw new UserError(what === 'number' ? L('core.whatsapp.tools.youHaveNoWhatsappNumberOpen') : L('core.whatsapp.tools.youHaveNoConversationOpen'))
-    throw new UserError(
+    throw new Refusal(
       what === 'number' ? L('core.whatsapp.tools.iCouldntFindTheNumberQuery', { query, options: options(items) }) : L('core.whatsapp.tools.iCouldntFindTheConversation', { query, options: options(items) })
     )
   }
-  throw new UserError(L('core.whatsapp.tools.moreThanOneMatchesQueryOptions', { query, options: options(hits) }))
+  throw new Refusal(L('core.whatsapp.tools.moreThanOneMatchesQueryOptions', { query, options: options(hits) }))
 }
 
 // ---------- sentences ----------
+
+// A conversation of a number, as the runner tells conversations apart (what was read where).
+export const chatKey = (numberId: string, chatId: string): string => `${numberId}/${chatId}`
+
+// The agent's own rules say it never sends messages: nothing goes, and nothing is asked.
+export const neverSends = (): string => L('core.whatsapp.tools.iDidntSendingMessagesIsTurned')
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 
@@ -282,12 +217,12 @@ export function stamp(at: number): string {
 // One message as a line an agent reads: "[14/11 09:32] (#3EB0A1) Maria: [imagem] nota fiscal", with what it
 // answers under it. `when` is the time as the caller shows it. A reaction is a line with no id of its own.
 export function lineOf(m: WhatsAppMessage, chatName: string, when: string): string {
-  const who = m.fromMe ? (m.agentId ? L('core.whatsapp.tools.agent') : L('core.whatsapp.tools.me')) : (m.sender ?? chatName)
+  const who = m.fromMe ? (m.agentId ? L('core.whatsapp.tools.agent') : L('core.whatsapp.tools.me')) : chatName
   if (m.id.startsWith(REACTION_PREFIX)) return `[${when}] ${who}: ${m.text}`
   const body = m.deleted ? L('core.whatsapp.tools.messageDeleted') : m.text
   const edited = m.edited && !m.deleted ? L('core.whatsapp.tools.edited') : ''
   const quoted = m.quoted && !m.deleted ? m.quoted : undefined
-  const quote = quoted ? `\n    ↪ ${L('core.whatsapp.tools.replyingTo')} ${quoted.text ? `${quoted.sender ? `${quoted.sender}: ` : ''}"${snippet(quoted.text, 80)}"` : L('core.whatsapp.tools.olderMessage')}` : ''
+  const quote = quoted ? `\n    ↪ ${L('core.whatsapp.tools.replyingTo')} ${quoted.text ? `"${snippet(quoted.text, 80)}"` : L('core.whatsapp.tools.olderMessage')}` : ''
   return `[${when}] (#${shortId(m.id)}) ${who}: ${body}${edited}${quote}`
 }
 
@@ -314,13 +249,13 @@ export function refusalText(why: SendRefusal, c: RefusalContext): string {
       return L('core.whatsapp.tools.numberNumberAlreadySentTodays', { number: c.number, daily: c.daily })
     case 'new_chats_limit':
       return L('core.whatsapp.tools.numberNumberAlreadyStarted', { number: c.number, newChats: c.newChats })
-    case 'needs_template':
-      return L('core.whatsapp.tools.chatHasNotWrittenInTheLast', { chat: c.chat })
     case 'too_long':
       return L('core.whatsapp.tools.messageIsOverMaxtextCharacters', { maxText: MAX_TEXT })
     case 'empty':
       return L('core.whatsapp.tools.messageIsEmptyNothingWas')
     case 'paused':
       return L('core.whatsapp.tools.personIsAnsweringInChatFrom', { chat: c.chat })
+    case 'needs_template':
+      return L('core.whatsapp.tools.nothingWasSentChatHasntWritten', { chat: c.chat })
   }
 }

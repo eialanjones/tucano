@@ -1,6 +1,6 @@
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { L, locale } from '../shared/lang'
 import { monthlyCeiling } from '../shared/limits'
 import { friendly, toolLabel, UserError } from '../shared/errors'
@@ -19,7 +19,7 @@ import { SEARCH_MEMORIES, contextWindow, ESQUECER, REMEMBER, searchThreads, type
 import { WIKI_TOOL_NAMES, WIKI_TOOLS, wikiCall, type Wiki } from './wiki'
 import { BROWSER_TOOL_NAMES, browserStep, browserTools, NAVEGADOR, type Browser } from './browser'
 import { APP_TOOL_NAMES, APPS, appStep, appTools, type DesktopApps } from './apps'
-import { WHATSAPP, WHATSAPP_TOOL_NAMES, type WhatsApp } from './whatsapp'
+import { chatKey, WHATSAPP, WHATSAPP_TOOL_NAMES, type WhatsApp } from './whatsapp'
 import { artifactKind, COMPUTER_TOOL_NAMES, computerTools, folderToLend, stepFor, type Computers } from './computer'
 import type { Vault } from './vault'
 import { COFRE, COFRE_LOGIN, keyNameError, loginOrigin, REQUEST_KEY, SALVAR_LOGIN } from '../shared/vault'
@@ -514,7 +514,7 @@ const tracedTools = (session: Session, reply: ReplyTrace, where: { sessionId: st
 // `replyTo`: the message a person wrote that this reply answers (a mention's, a DM's), kept on its run.
 // `routineAsk`: on a routine's run, the message the routine posted (the reply keeps it, so the conversation shows them together).
 // `askedIn`: the agent's reply that handed this one the turn or called it in, for its trace's link.
-type ReplyOpts = { askedIn?: string; depth: number; job?: string; autoContinued?: number; existing?: Message; task?: string; work?: string; routine?: boolean; routineAsk?: string; threadId?: string; trigger?: string; replyTo?: string; for?: Person; outside?: boolean; handed?: string; followed?: boolean; origin?: Origin; clarify?: string } // for: whom it's for, when it isn't read from the conversation (an answer back). clarify: the waiting question (its message) this quiet turn rewrites the context of
+type ReplyOpts = { askedIn?: string; depth: number; job?: string; autoContinued?: number; existing?: Message; task?: string; work?: string; routine?: boolean; routineAsk?: string; threadId?: string; trigger?: string; replyTo?: string; for?: Person; outside?: boolean; handed?: string; followed?: boolean; origin?: Origin; clarify?: string; whatsapp?: string } // for: whom it's for, when it isn't read from the conversation (an answer back). clarify: the waiting question (its message) this quiet turn rewrites the context of
 
 // What a person wrote into a reply that was already running (`send` with mode 'steer'): the agent
 // reads it with its next tool result, and the reply's own chain carries it, in their words, from the
@@ -1460,10 +1460,25 @@ export class Runner {
   // WhatsApp messages arrived for an agent: a note in its conversation (what people read) and a reply
   // that starts from `task` (what the agent reads). What was written there is from outside.
   // Resolves with the reply, or undefined when it can't run.
-  async runInbound(agent: Agent, conv: Conversation, note: string, task: string): Promise<Message | undefined> {
+  // `chat`: the conversation they came from (chatKey): what was read there may be answered there alone.
+  // `chat`: woken by a WhatsApp conversation (chatKey). Each one is a thread of its own in the DM, titled `title`:
+  // its own session, so what one contact wrote never counts as read when answering another (whatsappHold).
+  async runInbound(agent: Agent, conv: Conversation, note: string, task: string, chat?: string, title?: string): Promise<Message | undefined> {
     if (this.paused || agent.archived) return undefined
-    if (note) this.post(conv.id, undefined, note) // a call's card is already in the conversation: no note
-    return this.startReply(agent, conv, { depth: 1, task, outside: true })
+    const threadId = chat ? this.inboundThread(conv.id, chat, title ?? note) : undefined
+    this.post(conv.id, threadId, note)
+    return this.startReply(agent, conv, { depth: 1, task, outside: true, ...(threadId ? { threadId } : {}), ...(chat ? { whatsapp: chat } : {}) })
+  }
+
+  // The thread a WhatsApp conversation's wakes go to in this DM: found by an id made from both, or started.
+  private inboundThread(conversationId: string, chat: string, title: string): string {
+    const id = `wa-${createHash('sha256').update(`${conversationId}\n${chat}`).digest('hex').slice(0, 32)}`
+    if (!this.deps.db.message(id)) {
+      const m: Message = { id, conversationId, author: { kind: 'system' }, text: title, at: Date.now() }
+      this.deps.db.saveMessage(m)
+      this.deps.emit({ type: 'message', message: m })
+    }
+    return id
   }
 
   // The app channel (src/core/app-channel): a contact's message, already saved, answered by the app's agent in the
@@ -2236,6 +2251,11 @@ export class Runner {
     // Something from outside read before what goes out (OUTBOUND in src/shared/actions.ts): a trigger's event, or an
     // earlier reply of this agent here that read some (a kept session still holds it), or what this reply reads.
     let outside = !!opts.outside || !!routineAsk?.routine?.event || history.some((m) => m.author.kind === 'agent' && m.author.id === agent.id && !!m.run?.outside)
+    // The same, by where it came from, for WhatsApp (whatsappHold): the conversations whose messages were read
+    // (chatKey), and whether anything else from outside was. An earlier reply here that read only WhatsApp says which.
+    const readBefore = history.filter((m) => m.author.kind === 'agent' && m.author.id === agent.id && !!m.run?.outside)
+    let outsideElse = (!!opts.outside && !opts.whatsapp) || !!routineAsk?.routine?.event || readBefore.some((m) => !m.run!.outsideChats)
+    const chatsRead = new Set<string>([...(opts.whatsapp ? [opts.whatsapp] : []), ...readBefore.flatMap((m) => m.run!.outsideChats ?? [])])
     // The web was read in this app conversation (by any earlier reply of this agent's, not only the window: a kept
     // session holds it): from then on, a change runs only in the reply to a confirmed card (the web guard, run-scope.ts).
     let webRead = !!app && db.agentReadWeb(conv.id, agent.id)
@@ -2298,7 +2318,8 @@ export class Runner {
     let computerDown: string | undefined // found off in the middle of the turn: what the person has to do
     const browser = this.deps.gateway && agent.browser ? this.deps.browser : undefined
     const apps = this.deps.gateway && agent.apps?.length ? this.deps.apps : undefined
-    const whatsapp = this.deps.gateway ? this.deps.whatsapp : undefined
+    // The team's WhatsApp numbers send as their owner: an agent reaches them working for an admin, or woken there.
+    const whatsapp = this.deps.gateway && (!!opts.whatsapp || isAdmin(db.person(requester.id) ?? requester)) ? this.deps.whatsapp : undefined
     const routines = this.deps.gateway ? this.deps.routines : undefined
     // Board tasks: a team agent leaves suggestions for the person; a routine that works on a task can end it.
     const suggests = !!routines && isTeam(agent)
@@ -2688,7 +2709,7 @@ ${note}`,
       ...(computers ? computerTools(agent).map((t) => withKeys(t.name === 'bash' ? withRules(t) : t)) : []),
       ...(browser ? browserTools() : []),
       ...(apps ? appTools(agent) : []),
-      ...(whatsapp?.has(agent.id) ? whatsapp.tools(agent.id) : []),
+      ...(whatsapp?.has(agent.id) ? whatsapp.tools() : []),
       ...(routines ? [SCHEDULE_ROUTINE, CANCEL_ROUTINE, VER_ROTINAS] : []),
       ...(suggests ? [SUGERIR_TAREFA] : []),
       ...(creates ? [CRIAR_TAREFA] : []),
@@ -2758,7 +2779,15 @@ ${note}`,
     // It read something from outside: kept on the reply too, so its next one here knows.
     const sawOutside = (): void => {
       outside = true
-      if (!msg.run?.outside) msg.run = { ...msg.run!, outside: true }
+      outsideElse = true
+      if (!msg.run?.outside || msg.run.outsideChats) msg.run = { ...msg.run!, outside: true, outsideChats: undefined }
+    }
+    // What people wrote in WhatsApp conversations (chatKey); none named: from no one conversation in particular.
+    const sawWhatsApp = (chats: readonly string[] | undefined): void => {
+      if (!chats?.length) return sawOutside()
+      outside = true
+      for (const c of chats) chatsRead.add(c)
+      msg.run = { ...msg.run!, outside: true, outsideChats: outsideElse ? undefined : [...chatsRead] }
     }
     // A search or a page: someone else's text, and in the app channel the web guard's trigger.
     const sawWeb = (): void => {
@@ -3946,24 +3975,35 @@ ${note}`,
           save()
           const close = (status: Step['status'], patch: Partial<Step> = {}): Step[] => msg.run!.steps.map((s) => (s.id === step.id ? { ...s, ...patch, status, ms: Date.now() - t0 } : s))
           // A file the agent may send: one of this conversation that it showed or a person attached, by its exact name, the newest first.
-          const file = (nome: string): { id: string; path: string; name: string } | undefined => {
-            const found = this.deps.dataDir ? db.artifacts().filter((a) => a.conversationId === conv.id && a.name === nome && (a.agentId === '' || a.agentId === agent.id) && (ids.has(a.messageId) || a.messageId === msg.id)).sort((x, y) => y.createdAt - x.createdAt)[0] : undefined
+          const file = (fileName: string): { id: string; path: string; name: string } | undefined => {
+            const found = this.deps.dataDir ? db.artifacts().filter((a) => a.conversationId === conv.id && a.name === fileName && (a.agentId === '' || a.agentId === agent.id) && (ids.has(a.messageId) || a.messageId === msg.id)).sort((x, y) => y.createdAt - x.createdAt)[0] : undefined
             return found ? { id: found.id, path: join(this.deps.dataDir!, 'artifacts', found.id, found.name), name: found.name } : undefined
+          }
+          // Whether something may go out alone in a conversation, by this agent's own rules ("send" is the kind of a
+          // message, a reaction or a fix) and the outside-content guard: anything from outside read in this reply
+          // that isn't that very conversation's messages (an email, a page, another contact) makes it wait for a person.
+          const p = await policyNow()
+          const hold = (numberId: string, chatId: string): 'auto' | 'ask' | 'off' => {
+            const v = verdict({ cls: 'sensitive', kinds: ['send'], p, alwaysAllowed: true })
+            if (v.off) return 'off'
+            if (!v.run) return 'ask'
+            const here = chatKey(numberId, chatId)
+            return p.guard !== false && (outsideElse || [...chatsRead].some((c) => c !== here)) ? 'ask' : 'auto'
           }
           let out: Awaited<ReturnType<typeof whatsapp.call>>
           try {
-            out = await whatsapp.call({ id: agent.id, name: agent.name }, name, args, { file })
+            out = await whatsapp.call({ id: agent.id, name: agent.name }, name, args, { file, hold })
           } catch (e) {
-            msg.run = { ...msg.run!, steps: [...close('error'), thinking()] }
+            msg.run = { ...msg.run!, steps: andThink(close('error')) }
             stepStarted = Date.now()
             save()
             return textResult(e instanceof Error && e.message ? e.message : L('core.runs.whatsappDidntAnswerJustNow'), true)
           }
-          if (out.outside) sawOutside() // what people wrote in a chat is someone else's text
+          if (out.outside) sawWhatsApp(out.seen) // what people wrote in a chat (or their names) is someone else's text
           const shown = { label: out.step.label, detail: out.step.detail }
           if (out.approval) {
             if (questions || approval) {
-              msg.run = { ...msg.run!, steps: [...close('error', shown), thinking()] }
+              msg.run = { ...msg.run!, steps: andThink(close('error', shown)) }
               save()
               return textResult(L('core.runs.thereIsAlreadyARequestWaiting'), true)
             }
@@ -3978,7 +4018,7 @@ ${note}`,
               tool: name,
               args: out.approval.args,
               why: out.approval.why,
-              highRisk: out.approval.highRisk ?? false, // a group change is always marked: its card says so and never offers "always"
+              highRisk: false,
               state: 'pending',
               createdAt: Date.now(),
               expiresAt: Date.now() + settings.approvalTtlHours * 3_600_000,
@@ -3987,20 +4027,19 @@ ${note}`,
             }
             db.createApproval(approval)
             emit({ type: 'approval', approval })
-            msg.run = { ...msg.run!, approvalId: approval.id, steps: [...close('done', { label: L('core.runs.askedForApproval'), detail: out.approval.detail }), thinking()] }
+            msg.run = { ...msg.run!, approvalId: approval.id, steps: andThink(close('done', { label: L('core.runs.askedForApproval'), detail: out.approval.detail })) }
             stepStarted = Date.now()
             save()
             notifyApproval(L('core.runs.nameAsksForApproval', { name: agent.name }), `${out.approval.detail}: ${out.approval.why}`, approval)
             return textResult(
-              L('core.runs.approvalRequestCreatedThe3', { workspaceName: settings.workspaceName })
+              L('core.runs.approvalRequestCreatedThe3', { pt: okFrom(approval).pt, en: okFrom(approval).en })
             )
           }
-          msg.run = { ...msg.run!, steps: [...close(out.isError ? 'error' : 'done', shown), thinking()] }
+          msg.run = { ...msg.run!, steps: andThink(close(out.isError ? 'error' : 'done', shown)) }
           stepStarted = Date.now()
           save()
-          // An image of a message goes in as an image (like ver_imagem), with its words after it; so do the frames of a video.
-          const pictures = [...(out.image ? [out.image] : []), ...(out.images ?? [])]
-          if (pictures.length) return clip({ content: [...pictures.map((p) => ({ type: 'image' as const, data: p.data, mimeType: p.mimeType })), { type: 'text', text: out.text }], ...(out.isError ? { isError: true } : {}) })
+          // An image of a message goes in as an image (like ver_imagem), with its words after it.
+          if (out.image) return clip({ content: [{ type: 'image', data: out.image.data, mimeType: out.image.mimeType }, { type: 'text', text: out.text }] })
           return clip(textResult(out.text, !!out.isError))
         }
 
@@ -4714,7 +4753,7 @@ ${note}`,
 
     // Handed work, as it stands now (cancelled meanwhile, it's no one's any more).
     const handedNow = handed ? this.handedIn(msg) : undefined
-    const base = { endedAt, ...attempt, ...(followedOn ? { followed: true as const } : {}), depth: opts.depth, work, receipt, question, questions, ...(delegated.length ? { delegations: delegated } : {}), ...(question && (askedTo.id !== requester.id || db.people().length > 1) ? { askedTo: askedTo.id } : {}), ...(question && askContext ? { askContext } : {}), approvalId: approval?.id, memoryIds: memoryIds.length ? memoryIds : undefined, artifactIds: artifactIds.length ? artifactIds : undefined, services: services.length ? services : undefined, routineIds: routineIds.length ? routineIds : undefined, browser: msg.run?.browser, agentDraft: msg.run?.agentDraft, ...(msg.run?.result ? { result: msg.run.result } : {}), feedbackDraft: msg.run?.feedbackDraft, ...(msg.run?.leave ? { leave: msg.run.leave } : {}), proposal: msg.run?.proposal, proposals: msg.run?.proposals, ...(outside ? { outside: true } : {}), ...(webRead && msg.run?.webRead ? { webRead: true as const } : {}), ...(readPrivate && agent.kind === 'tuca' ? { readService: true as const } : {}), ...(replyTo ? { replyTo } : {}), ...(handedId ? { handed: handedId } : {}), ...(routineAskId ? { routineAsk: routineAskId } : {}), job: jobId, origin, ...(msg.run?.raised ? { raised: msg.run.raised } : {}), ...spanOn, ...(opts.clarify ? { contextTurn: true as const } : {}) }
+    const base = { endedAt, ...attempt, ...(followedOn ? { followed: true as const } : {}), depth: opts.depth, work, receipt, question, questions, ...(delegated.length ? { delegations: delegated } : {}), ...(question && (askedTo.id !== requester.id || db.people().length > 1) ? { askedTo: askedTo.id } : {}), ...(question && askContext ? { askContext } : {}), approvalId: approval?.id, memoryIds: memoryIds.length ? memoryIds : undefined, artifactIds: artifactIds.length ? artifactIds : undefined, services: services.length ? services : undefined, routineIds: routineIds.length ? routineIds : undefined, browser: msg.run?.browser, agentDraft: msg.run?.agentDraft, ...(msg.run?.result ? { result: msg.run.result } : {}), feedbackDraft: msg.run?.feedbackDraft, ...(msg.run?.leave ? { leave: msg.run.leave } : {}), proposal: msg.run?.proposal, proposals: msg.run?.proposals, ...(outside ? { outside: true, ...(!outsideElse && chatsRead.size ? { outsideChats: [...chatsRead] } : {}) } : {}), ...(webRead && msg.run?.webRead ? { webRead: true as const } : {}), ...(readPrivate && agent.kind === 'tuca' ? { readService: true as const } : {}), ...(replyTo ? { replyTo } : {}), ...(handedId ? { handed: handedId } : {}), ...(routineAskId ? { routineAsk: routineAskId } : {}), job: jobId, origin, ...(msg.run?.raised ? { raised: msg.run.raised } : {}), ...spanOn, ...(opts.clarify ? { contextTurn: true as const } : {}) }
     if (control.reason === 'stopped') {
       save({ run: { ...base, ...again, status: 'stopped', steps: closeThinking('error', L('core.runs.stopped')) } })
     } else if (control.reason === 'loop' || control.reason === 'errors' || control.reason === 'stall' || control.reason === 'sleeping') {
@@ -4904,6 +4943,8 @@ ${note}`,
     if (ap?.account && decision !== 'expired' && decider !== ap.account) return
     if (ap?.account) always = false
     if (ap?.connectorId === COFRE_LOGIN) always = false // a save of a login is never allowed for good
+    // A WhatsApp message goes out as the number's owner: only an admin says yes or no to one (People.canDecide).
+    if (ap?.connectorId === WHATSAPP && decider && !isAdmin(db.person(decider) ?? { role: 'member' })) return
     // A request to connect an account (request_account) is never said yes to: only the account itself, connected, settles it.
     if (ap?.tool === CONNECT_ACCOUNT && decision === 'approved' && !(ap.account && this.accountLinked(ap.connectorId, ap.account))) return
     if (!ap || ap.state !== 'pending' || !db.decideApproval(id, decision, reason, decider)) return
@@ -4940,8 +4981,8 @@ ${note}`,
       db.addActivity({ personId: decider, kind: 'approval.always', target: owner.id, detail: { connector: ap.connectorName, tool: fresh.map((r) => r.slice(r.indexOf(':') + 1)).join(', ') } })
     }
     // "Always" on a WhatsApp send: that conversation's sends go alone from now on (the number's page shows it).
-    // Never for a fix or a group change, nor for something marked high risk or a first contact.
-    if (always && decision === 'approved' && ap.connectorId === WHATSAPP && ap.tool === 'whatsapp_enviar' && !ap.highRisk && !ap.args['primeiro_contato'] && this.deps.whatsapp) {
+    // Never for a fix, nor for something marked high risk, nor for a template opening a conversation on the official API.
+    if (always && decision === 'approved' && ap.connectorId === WHATSAPP && ap.tool === 'whatsapp_send' && !ap.highRisk && !(ap.args['first_contact'] && ap.args['template']) && this.deps.whatsapp) {
       this.deps.whatsapp.always(ap.agentId, ap.args)
       db.addActivity({ personId: decider, kind: 'approval.always', target: ap.agentId, detail: { connector: ap.connectorName, tool: ap.tool } })
     }
@@ -5039,10 +5080,11 @@ ${note}`,
         task = L('core.runs.meDidntAnswerTheRequestFor3', { me, decision, what, hasReason: (decision === 'refused') ? (!!reason) : undefined, reason })
       }
     } else if (ap.connectorId === WHATSAPP) {
-      // A WhatsApp message, fix or group change: done exactly as approved, with the limits, the permission and the agent's access checked again.
+      // A WhatsApp message or fix: done exactly as approved, with the limits, the permission and the agent's access checked again.
       const wa = this.deps.whatsapp
       const what = wa ? wa.what(ap.args, ap.tool) : L('core.runs.sendingAWhatsappMessage')
       if (decision === 'approved' && wa) {
+        attempted = true
         let r: { ok: boolean; text: string }
         try {
           r = await wa.approved(ap.agentId, ap.args, ap.tool)
@@ -5050,23 +5092,17 @@ ${note}`,
           r = { ok: false, text: e instanceof Error && e.message ? e.message : L('core.runs.whatsappDidntAnswer') }
         }
         ok = r.ok
-        const sends = ap.tool === 'whatsapp_enviar'
-        const rings = ap.tool === 'whatsapp_ligar' // a call: it starts now and its summary comes when it ends
-        outcome = r.ok ? (sends ? L('core.runs.sent') : rings ? L('core.runs.calling') : L('core.runs.done')) : sends ? L('core.runs.didntSendText', { text: r.text }) : rings ? L('core.runs.didntCallText', { text: r.text }) : L('core.runs.didntDoItText', { text: r.text })
-        task = rings
-          ? r.ok
-            ? L('core.runs.meApprovedWhatTextTellMe', { me, what, text: r.text })
-            : L('core.runs.meApprovedWhatButTheCall', { me, what, text: r.text })
-          : r.ok
+        const sends = ap.tool === 'whatsapp_send'
+        outcome = r.ok ? (sends ? L('core.runs.sent') : L('core.runs.done')) : sends ? L('core.runs.didntSendText', { text: r.text }) : L('core.runs.didntDoItText', { text: r.text })
+        task = r.ok
           ? L('core.runs.meApprovedWhatAndTheAppDid', { me, what, hasSends: !!sends, text: r.text })
           : L('core.runs.meApprovedWhatButItWasNot', { me, what, hasSends: !!sends, text: r.text })
       } else if (decision === 'approved') {
         outcome = L('core.runs.didntSendWhatsappIsntAvailable')
         task = L('core.runs.meApprovedWhatButWhatsapp', { me, what })
       } else {
-        const rings = ap.tool === 'whatsapp_ligar'
-        outcome = decision === 'refused' ? (rings ? L('core.runs.noOneWasCalled') : L('core.runs.nothingWasSent')) : expired
-        task = L('core.runs.meDidntAnswerTheRequestFor6', { me, decision, what, hasReason: (decision === 'refused') ? (!!reason) : undefined, reason, hasRings: !!rings })
+        outcome = decision === 'refused' ? L('core.runs.nothingWasSent') : expired
+        task = L('core.runs.meDidntAnswerTheRequestFor6', { me, decision, what, hasReason: (decision === 'refused') ? (!!reason) : undefined, reason })
       }
     } else if (ap.connectorId === COFRE_LOGIN) {
       // A new login the agent asked to save: saved now, in the drawer its browser uses, if it still holds.

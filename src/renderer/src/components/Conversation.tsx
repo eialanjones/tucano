@@ -119,7 +119,6 @@ import { PersonFace } from './leve/team/bits'
 import { PersonAvatar } from './PersonPicture'
 import { AgentAvatar, Icon, MeAvatar, ago, ownColor, duration, time, tokens, usd, useJustEnded } from './ui'
 import { WhatsAppBody, WhatsAppTitle, whatsappCanAlways } from './WhatsAppApproval'
-import { CallMessage } from './CallParts'
 import { MuteButton } from './attention/MuteMenu'
 import { KeyRequestCard } from './Vault'
 import { ConnectAccountCard, isConnectRequest } from './ConnectorStore'
@@ -344,13 +343,37 @@ export function ConversationView({ id }: { id: string }): ReactNode {
         {showSummary && <SummaryPanel conv={conv} messages={timeline} onClose={() => setShowSummary(false)} />}
 
         <MessageList messages={timeline} replies={replies} older={older} conversationId={id} empty={conv.kind === 'channel' && !conv.pair && members.length === 0} focus={jump ? (jump.rootId ? undefined : jump.id) : focus} focusKey={jump && !jump.rootId ? jump.n : undefined} />
+        {dmAgent?.kind === 'tuca' && <GuestStart conversationId={id} />}
         {gone ? (
           <p className="composer-off muted small">{L('ui.conversation.nameWasDeletedTheConversation', { name: gone.name })}</p>
         ) : (
-          <Composer conversationId={id} members={members} onJump={onJump} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : calledOnly ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && <ComputerOff agent={dmAgent} />} />
+          <Composer conversationId={id} members={members} onJump={onJump} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : conv.pair ? L('ui.conversation.messageName', { name: title }) : calledOnly ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && <ComputerOff agent={dmAgent} />} />
         )}
       </section>
       {thread ? <ThreadPanel rootId={thread} conv={conv} title={conv.kind === 'channel' ? `#${title}` : title} members={members} onJump={onJump} {...(jump && jump.rootId === thread ? { focusId: jump.id, focusKey: jump.n } : {})} /> : <SidePanel />}
+    </div>
+  )
+}
+
+// Someone who just came in with an invite, in their DM with the Tuca (his welcome waits there): three ways
+// to start, until they say something. A click sends it, as the Tuca's other starting points do.
+export function GuestStart({ conversationId }: { conversationId: string }): ReactNode {
+  const guest = useStore((s) => !!s.settings.onboarding?.guest)
+  const said = useStore((s) => messagesIn(s, conversationId).some((m) => m.author.kind === 'person'))
+  const channel = useStore((s) => s.conversations.find((c) => c.kind === 'channel' && !c.pair && !c.archived)?.name)
+  if (!guest || said) return null
+  const ideas = [
+    { label: L('ui.conversation.guestMeetTheAgents'), say: L('ui.conversation.guestMeetTheAgentsSay') },
+    { label: L('ui.conversation.guestWhatTheTeamDoes'), say: L('ui.conversation.guestWhatTheTeamDoesSay') },
+    ...(channel ? [{ label: L('ui.conversation.guestSumUpChannel', { channel }), say: L('ui.conversation.guestSumUpChannelSay', { channel }) }] : [])
+  ]
+  return (
+    <div className="guest-start" aria-label={L('ui.conversation.guestIdeas')}>
+      {ideas.map((i) => (
+        <button key={i.label} className="guest-start__idea" onClick={() => sendMessage(conversationId, i.say)}>
+          {i.label}
+        </button>
+      ))}
     </div>
   )
 }
@@ -390,6 +413,43 @@ const NO_DELEGATIONS: Delegation[] = []
 // `older`: there's more before the first message, loaded as the scroll gets near the top.
 // `focus` / `focusKey`: bring one message into view and flash it, and again every time the key changes
 // (pressing the same drawer row twice moves again instead of doing nothing).
+// An empty group with more than one person here (one rule, the same the field's hint and placeholder say):
+// who is in it, and that an agent acts only when called with @, its answer in a thread (in the Leve, right
+// below the message; between two people, in the conversation itself). In the Leve's words: colleagues, groups.
+export function GroupStart({ conversationId }: { conversationId: string }): ReactNode {
+  const conv = useStore((s) => s.conversations.find((c) => c.id === conversationId))
+  const people = useStore((s) => s.people)
+  const you = useStore((s) => s.you)
+  const agents = useStore((s) => s.agents)
+  const leve = useStore(isLeve)
+  if (!conv) return null
+  const list = (xs: string[]): string => new Intl.ListFormat(locale(), { type: 'conjunction' }).format(xs)
+  const here = conv.people ? people.filter((p) => conv.people!.some((x) => x.id === p.id)) : people
+  const others = here.filter((p) => p.id !== you).map((p) => p.name)
+  const team = agents.filter((a) => conv.members.includes(a.id) && isTeam(a)).map((a) => a.name)
+  const who = [...others, L('ui.conversation.groupStartYou'), ...(team.length ? [L('ui.conversation.groupStartAgents', { n: team.length, agents: list(team), leve })] : [])]
+  const other = conv.pair ? others[0] : undefined
+  const title = conv.pair
+    ? L('ui.conversation.groupStartPairTitle', { name: other ?? '', hasName: !!other })
+    : leve
+      ? L('ui.conversation.groupStartLeveTitle', { open: !conv.people })
+      : L('ui.conversation.groupStartTitle', { name: conv.name })
+  const rule = conv.pair ? L('ui.conversation.groupStartPairRule', { leve }) : leve ? L('ui.conversation.groupStartLeveRule') : L('ui.conversation.groupStartRule')
+  return (
+    <div className="messages messages--empty">
+      <div className="empty group-start">
+        <span className="group-start__at" aria-hidden>
+          @
+        </span>
+        <p className="group-start__title">{title}</p>
+        <p className="muted">
+          {L('ui.conversation.groupStartHere', { who: list(who) })} {rule}
+        </p>
+      </div>
+    </div>
+  )
+}
+
 export function MessageList({ messages: all, replies, older, conversationId, empty, focus, focusKey, lead }: { messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode }): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
@@ -430,6 +490,7 @@ export function MessageList({ messages: all, replies, older, conversationId, emp
     const c = s.conversations.find((x) => x.id === conversationId)
     return !!c && canEditChannel(s, c)
   })
+  const calledOnly = useStore((s) => mentionsOnly(s) && s.conversations.find((x) => x.id === conversationId)?.kind === 'channel')
   const ref = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
   const [farFromBottom, setFarFromBottom] = useState(false)
@@ -536,6 +597,9 @@ export function MessageList({ messages: all, replies, older, conversationId, emp
       </div>
     )
   }
+
+  // With more than one person here, a group's agents act only when called with @: an empty one says so, and who is in it.
+  if (messages.length === 0 && !lead && calledOnly) return <GroupStart conversationId={conversationId} />
 
   if (messages.length === 0 && !lead) {
     return (
@@ -729,13 +793,6 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   const agentMarkdown = useMemo(() => ({ pre: CodeBlock, a: localLinkFor(message.id), span: MentionSpan }), [message.id])
 
   if (message.author.kind === 'system') {
-    // A WhatsApp call an agent answered: the live line, then its card, instead of the plain sentence.
-    if (message.call)
-      return (
-        <div className="wa-call-row" data-id={message.id}>
-          <CallMessage call={message.call} />
-        </div>
-      )
     if (message.stop) return <StopNote message={message} />
     // Among people, Leve says it as a quiet line in the middle: no reason, no clock.
     if (among)
@@ -3089,8 +3146,14 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   // "Sempre permitir": a connector tool for good, or, for a command or a PR, that kind of action on the agent's page.
   // A WhatsApp send: shown as the message itself. "Always" means that conversation's sends go alone, never for a first contact.
   const whatsapp = approval.connectorId === 'whatsapp'
-  const canAlways = !approval.account && approval.tool !== ACCESS_REQUEST && approval.tool !== 'open_pr' && approval.connectorId !== COFRE_LOGIN && approval.connectorId !== 'navegador' && approval.connectorId !== 'apps' && !runner && !neverAllowedForGood(approval.tool) && (!command || kinds.length > 0) && !(whatsapp && !whatsappCanAlways(approval))
-  const alwaysTitle = whatsapp
+  // It changes who answers alone on the number, which is the admins' to set (Configurações › Celular).
+  const admin = useStore(amAdmin)
+  const canAlways = !approval.account && approval.tool !== ACCESS_REQUEST && approval.tool !== 'open_pr' && approval.connectorId !== COFRE_LOGIN && approval.connectorId !== 'navegador' && approval.connectorId !== 'apps' && !runner && !neverAllowedForGood(approval.tool) && (!command || kinds.length > 0) && !(whatsapp && !(admin && whatsappCanAlways(approval)))
+  // The agent answers every conversation of the number: "always" lets it answer all of them alone, and says so.
+  const everyChat = whatsapp && approval.args['every_chat'] === true
+  const alwaysTitle = everyChat
+    ? L('ui.conversation.fromNowOnTheAgentSendsOnEvery', { name: agent?.name, hasName: agent?.name != null })
+    : whatsapp
     ? L('ui.conversation.fromNowOnTheAgentSendsOn', { name: agent?.name, hasName: agent?.name != null })
     : command
     ? L('ui.conversation.fromNowOnTheAgentDoesItAlone', { name: agent?.name, hasName: agent?.name != null, kinds: kinds.map((k) => kindLabel(k).toLowerCase()).join(', ') })
@@ -3294,7 +3357,7 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
               {(canAlways || forGood) && <span className="approval__grow" />}
               {canAlways && (
                 <button className="btn approval__allow" disabled={asking} title={alwaysTitle} onClick={() => decide('approved', undefined, true)}>
-                  <span className="approval__allow-label">{whatsapp ? L('ui.conversation.approveAndAlwaysSendInThis') : L('ui.conversation.approveAndAlwaysAllow')}</span>
+                  <span className="approval__allow-label">{everyChat ? L('ui.conversation.approveAndAlwaysSendAlone') : whatsapp ? L('ui.conversation.approveAndAlwaysSendInThis') : L('ui.conversation.approveAndAlwaysAllow')}</span>
                 </button>
               )}
               {forGood && (
