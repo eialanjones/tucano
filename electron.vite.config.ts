@@ -28,12 +28,14 @@ export default defineConfig({
   preload: {
     build: {
       rolldownOptions: {
-        input: { index: 'src/preload/index.ts', server: 'src/preload/server.ts' },
+        input: { index: 'src/preload/index.ts', server: 'src/preload/server.ts', tray: 'src/preload/tray.ts' },
         output: { format: 'cjs', entryFileNames: '[name].cjs' }
       }
     }
   },
   renderer: {
-    plugins: [catalogPart(['ui', 'shared']), react()]
+    plugins: [catalogPart(['ui', 'shared']), react()],
+    // The app's page, and the panel under the toucan in a Mac's menu bar (src/main/tray-panel.ts).
+    build: { rolldownOptions: { input: { index: 'src/renderer/index.html', tray: 'src/renderer/tray.html' } } }
   }
 })

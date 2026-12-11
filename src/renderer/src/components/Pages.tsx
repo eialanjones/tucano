@@ -4129,6 +4129,16 @@ export function SettingsPage(): ReactNode {
                   <Toggle on={!!settings.menuBarOnly} onChange={(v) => updateSettings({ menuBarOnly: v })} />
                 </div>
               )}
+              {platform === 'mac' && defaultWorkspace && !!window.tucano.workspaces && (
+                <div className="key-row">
+                  <Icon name="chart" />
+                  <div className="grow">
+                    <strong>{L('ui.pages.useInTheMenuBar')}</strong>
+                    <p className="muted small">{L('ui.pages.showsNextToTheToucanHowMuch')}</p>
+                  </div>
+                  <Toggle on={!!settings.menuBarUsage} onChange={(v) => updateSettings({ menuBarUsage: v })} />
+                </div>
+              )}
               {/* A member's language is their own; an admin's is the workspace's, in Geral. */}
               {!admin && (
                 <div className="field">
