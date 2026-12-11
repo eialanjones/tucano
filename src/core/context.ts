@@ -317,8 +317,8 @@ export function liveContext(opts: Pick<PromptOpts, 'settings' | 'memories' | 'of
     routines &&
       routines.length > 0 &&
       `${L(
-        '## Suas rotinas\nPedidos agendados que você roda sozinho. Pra mudar ou apagar, use agendar_rotina com substitui, ou cancelar_rotina.',
-        '## Your routines\nScheduled requests you run on your own. To change or delete one, use agendar_rotina with substitui, or cancelar_rotina.'
+        '## Suas rotinas\nPedidos agendados que você roda sozinho. Pra mudar ou apagar, use agendar_rotina com substitui, ou cancelar_rotina. Pra ver as rotinas do time, use ver_rotinas.',
+        '## Your routines\nScheduled requests you run on your own. To change or delete one, use agendar_rotina with substitui, or cancelar_rotina. To see the team\'s routines, use ver_rotinas.'
       )}\n${routines.map((r) => `- [${r.id}] ${r.name}: ${describeSchedule(r.schedule).toLowerCase()} · ${r.prompt.replace(/\s+/g, ' ').slice(0, 160)}`).join('\n')}`,
     offline?.length &&
       L(
