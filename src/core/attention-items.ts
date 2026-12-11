@@ -15,6 +15,7 @@ import { isAdmin } from './policy-people'
 import { approvalTitle } from './watch'
 import { humanize } from './watch-skill'
 import { assignedWhen, assignmentWords } from './human-tasks'
+import { outsideWords, stuckWords } from './board-wait'
 
 export interface RoutineProblem {
   routineId: string
@@ -48,10 +49,18 @@ const rankOf = (t: NoticeType): number => NEED_RANK[t] ?? 10
 
 // The keys the sweep owns: its items come from the live state, never from the log. A task_for_me's 24 h reminder is one
 // of them (its task is still the person's while it is open). The owner's 72 h row is not: the owner's list does not hold
-// that task, so the sweep would close it at once; human-tasks closes it when the task closes.
-const MANAGED = /^(delivery|suggest|stuck|goal|limit|routine):|^task_for_me:[^:]+:\d+(:again|:cover|:knock|:24h)?$/
+// that task, so the sweep would close it at once; human-tasks closes it when the task closes. A board wait (`wait:`) is
+// one: told by board-wait.ts when it starts, it leaves when the task no longer waits that way (accepted, moved on, extended).
+const MANAGED = /^(delivery|suggest|stuck|goal|limit|routine|wait):|^task_for_me:[^:]+:\d+(:again|:cover|:knock|:24h)?$/
 const SUFFIX = /:(again|cover|knock|24h)$/
 const DECIDED = /^(approval|question):/ // closed when the inbox no longer lists them (decided, answered)
+// What opening an item from the list settles: nothing is left to do about it but look. An account limit, a goal alert, a
+// routine problem, a board wait, a hand raised, a person who could not do a task or left it, a person's 72 h silence.
+// It leaves the list until it goes away and comes back (a log row: it is done). The others leave when their thing is
+// done: decided, answered, accepted, asked again.
+// A stuck wait is not one: it waits on a choice (one more day, or back to To do, on the board).
+const SEEN_ON_OPEN = /^(limit|goal|routine|raise|cant|left):|^wait:[^:]+:outside:|^task_for_me:[^:]+:\d+:72h$/
+export const settledByOpening = (key: string): boolean => SEEN_ON_OPEN.test(key)
 const BASELINE = 'baseline' // the marker row: this person's existing items were taken as already told
 // Of these kinds a cover only gets the nudge row; the inbox already lists them for whoever may decide.
 const INBOX_KINDS: readonly NoticeType[] = ['approval_risk', 'approval', 'question', 'review_for_me']
@@ -133,6 +142,30 @@ function assignedToMe(db: Db, person: Person): Keyed[] {
     at: assignedWhen(t)
   }))
 }
+
+// A task whose agent waits on someone outside the team, and one that stopped waiting (it waited WAIT_MAX_ROUNDS times on
+// the same thing). The keys and words are the ones board-wait.ts told, so the row it logged is this one; it leaves when
+// the wait ends or changes, or the task is accepted or removed. An outside wait is kept by its kind and about, not by
+// waitingOn: a clock wake clears waitingOn for the round (countWake) and the wait is still the same one. When a task is
+// both, the list shows only the stuck one (attentionItems), but both stay live, so one more day does not tell it again.
+function waits(db: Db, tasks: Task[]): Keyed[] {
+  const out: Keyed[] = []
+  for (const t of tasks) {
+    const p = t.progress
+    if (t.state !== 'doing' || !p || !t.agentId || !t.workMessageId) continue
+    const conversationId = db.messageConversation(t.workMessageId)
+    if (!conversationId) continue // the same rule board-wait.ts tells by: no thread, no notice
+    const agent = nameOf(db, t.agentId)
+    const words = [
+      ...(p.stuckAt !== undefined ? [{ ...stuckWords(t, p.stuckAt, agent, p.rounds ?? 0, p.waitingOn ?? p.text), origin: 'board' as const, at: p.stuckAt }] : []),
+      ...(p.kind === 'outside' && p.about ? [{ ...outsideWords(t, agent, p.about, p.waitingOn ?? p.text), origin: 'agent' as const, at: p.at }] : [])
+    ]
+    for (const w of words) out.push({ key: w.key, type: 'task_waiting', origin: w.origin, title: w.title, body: w.body, agentId: t.agentId, conversationId, meta: { agentId: t.agentId, taskId: t.id }, ref: t.id, at: w.at })
+  }
+  return out
+}
+const STUCK_WAIT = /^wait:([^:]+):stuck:/
+const OUTSIDE_WAIT = /^wait:([^:]+):outside:/
 
 // An agent the board stopped asking: it tried twice and nothing changed on the task. The task's owner, or an admin
 // when it has none, is who it waits on.
@@ -233,7 +266,7 @@ function keyedFor(deps: ItemsDeps, person: Person, now: number): Keyed[] {
   const tasks = deps.db.tasks(person.id)
   // The same visibility the log's rows get: the conversation is the person's and the agent is not hidden from them.
   const visible = (k: Keyed): boolean => (!k.conversationId || deps.people.canSeeFrom(person, k.conversationId)) && (!k.agentId || !deps.people.agentHidden(person, k.agentId))
-  return [...deliveries(deps.db, tasks).filter(visible), ...suggestions(deps.db, tasks).filter(visible), ...assignedToMe(deps.db, person), ...stuck(deps, person), ...goalsOf(deps.db, person, tasks), ...limits(deps, person, now), ...routines(deps, person)]
+  return [...deliveries(deps.db, tasks).filter(visible), ...suggestions(deps.db, tasks).filter(visible), ...waits(deps.db, tasks).filter(visible), ...assignedToMe(deps.db, person), ...stuck(deps, person), ...goalsOf(deps.db, person, tasks), ...limits(deps, person, now), ...routines(deps, person)]
 }
 
 // ---------- the list ----------
@@ -271,8 +304,13 @@ export function attentionItems(deps: ItemsDeps, personId: string): AttentionItem
   const row = new Map(open.map((r): [string, NoticeRow] => [r.key!, r]))
   // Opened already (noticeSeen): the item stays out of the list until it goes away and comes back.
   const seen = new Set(db.seenNeeds(person.id).map((r) => r.key!))
-  for (const k of keyedFor(deps, person, now)) {
+  const keyed = keyedFor(deps, person, now)
+  // A task both stuck and waiting outside is one row: the stuck one, which asks for the choice.
+  const stuckTasks = new Set(keyed.map((k) => STUCK_WAIT.exec(k.key)?.[1]).filter(Boolean))
+  for (const k of keyed) {
     if (seen.has(k.key)) continue
+    const outside = OUTSIDE_WAIT.exec(k.key)?.[1]
+    if (outside && stuckTasks.has(outside)) continue
     const r = row.get(k.key)
     add({ id: k.key, type: k.type, ...(k.agentId ? { agentId: k.agentId } : {}), title: k.title, why: k.body, at: r?.at ?? (k.at || now), ref: k.ref, ...(k.conversationId ? { conversationId: k.conversationId } : {}), ...(r ? { noticeId: r.id } : {}) })
   }
@@ -331,9 +369,11 @@ function baseline(deps: ItemsDeps, personId: string, keyed: Map<string, Keyed>, 
 }
 
 // Per-minute tick order (from index.ts, after the held and batched flushes): sweepNeeds, escalateNeeds, runDigests.
-// sweepNeeds tells each new item once (a key not yet open in the log) and closes the rows whose item went away.
-export function sweepNeeds(deps: ItemsDeps, now: number): void {
+// sweepNeeds tells each new item once (a key not yet open in the log) and closes the rows whose item went away. True when
+// it did either: the open screens read their list again (an item that went away by itself would stay there otherwise).
+export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
   const { db } = deps
+  let changed = false
   const persons = db.people()
   const byPerson = new Map<string, Map<string, Keyed>>()
   const all = new Set<string>()
@@ -379,6 +419,7 @@ export function sweepNeeds(deps: ItemsDeps, now: number): void {
       if (db.noticeByKey(p.id, key)?.actedAt) continue
       // The item came back after its old episode was acted on: that row goes, so the new episode is told.
       db.forgetActed(p.id, key)
+      changed = true
       deps.notice({ type: k.type, origin: k.origin, title: k.title, body: k.body, key, to: [p.id], ...(k.agentId ? { agentId: k.agentId } : {}), ...(k.conversationId ? { conversationId: k.conversationId } : {}), ...(k.meta ? { meta: k.meta } : {}) })
     }
     // An approval decided or a question answered leaves the inbox: its rows (and nudges) are done.
@@ -403,6 +444,7 @@ export function sweepNeeds(deps: ItemsDeps, now: number): void {
       // A cover's row lives while the covered person's item does.
       if (cover ? all.has(base) : keyed.has(base)) continue
       db.closeNotice(r.id, now)
+      changed = true
     }
     for (const r of db.seenNeeds(p.id)) {
       const key = r.key!
@@ -413,6 +455,7 @@ export function sweepNeeds(deps: ItemsDeps, now: number): void {
     }
   }
   for (const mark of told) if (!current.has(mark)) told.delete(mark)
+  return changed
 }
 
 // ---------- escalation ----------
