@@ -34,6 +34,7 @@ import { DOCS_TOOL_NAMES, DOCS_TOOLS, docsCall } from './docs-tools'
 import { BUSCAR_NA_WEB, formatResults, LER_PAGINA, pagePart, readPage, searchWeb, type WebResult } from './web-tools'
 import { approvalContext, approvalContextSchema, ENTREGAR_RESULTADO, parseResult, withoutContext } from './result-card'
 import { AGENDAR, CANCELAR, outcome, ROUTINE_TOOL_NAMES, whenText, type Routines } from './routines'
+import { cancelRoutine, listRoutines, VER_ROTINAS } from './routine-team'
 import { CONCLUIR_TAREFA, concludeTask, routineTaskLine, CRIAR_TAREFA, createTask, SUGERIR_TAREFA, suggestTask, TASK_TOOL_NAMES } from './task-tools'
 import { createForPerson } from './human-tasks'
 import { noNewsPhrase, noNewsRun } from '../shared/routine-news'
@@ -392,7 +393,7 @@ export interface RunnerDeps {
   browser?: Pick<Browser, 'call' | 'approved'> & Partial<Pick<Browser, 'loginSites'>> // without it, no agent has a browser
   apps?: Pick<DesktopApps, 'call' | 'approved'> // without it, no agent uses the person's apps
   whatsapp?: Pick<WhatsApp, 'has' | 'tools' | 'call' | 'approved' | 'always' | 'what'> // without it, no agent has WhatsApp
-  routines?: Pick<Routines, 'schedule' | 'cancel' | 'forAgent' | 'remove' | 'save'> // without it, agents can't schedule
+  routines?: Pick<Routines, 'schedule' | 'cancel' | 'forAgent' | 'remove' | 'save' | 'mayChange'> // without it, agents can't schedule
   keepReply?: (messageId: string, conversationId: string, personId: string) => void // a routine's finished reply, kept for the person who asked (no push)
   notice?: (n: NoticeInput) => void // everything told to a person goes through here, with its type and origin: the notifier decides who is called (src/core/attention.ts)
   // The classifier that picks who replies, when one is chosen in Settings › Classifiers. `key` and
@@ -2395,10 +2396,12 @@ export class Runner {
     const docsAsker: Person | null = opts.routine ? (routinePerson(db, routineOf) ?? null) : requester
     const readers = conv.kind === 'dm' ? [] : db.people().filter((p) => sees.canSeeConversation(p, conv))
     const docsRequester: Requester = conv.kind === 'dm' ? docsAsker : readers.length ? readers : null
-    // The board (src/core/board-sight.ts): that of the person the agent works for (a routine's: its person), read only
-    // where no one else reads the reply: their DM, or a conversation only they see.
-    const boardOwner: Person | undefined = (suggests || plans) ? (opts.routine ? routinePerson(db, routineOf) : requester) : undefined
-    const seesBoard = !!boardOwner && (conv.kind === 'dm' ? dmOwner(conv, db.ownerId()) === boardOwner.id : readers.length > 0 && readers.every((p) => p.id === boardOwner.id))
+    // The board (src/core/board-sight.ts): that of the person the agent works for (a routine's: its person; a team
+    // routine's: the Tucano's owner). Read in their DM, in a conversation only they see, and in a channel by a team
+    // agent when none of its readers is restricted (what the agent tells about the board is then no leak).
+    const boardOwner: Person | undefined = (suggests || plans) ? (opts.routine ? (routinePerson(db, routineOf) ?? db.owner()) : requester) : undefined
+    const teamChannel = isTeam(agent) && (readers.length > 0 || !!opts.routine) && !readers.some((p) => restricted(p))
+    const seesBoard = !!boardOwner && (conv.kind === 'dm' ? dmOwner(conv, db.ownerId()) === boardOwner.id : (readers.length > 0 && readers.every((p) => p.id === boardOwner.id)) || teamChannel)
     // Goals and epics for a team agent: it reads them (where the board is read) and proposes them on cards, or, with
     // "Cria e organiza direto no Quadro" on (`creates`), writes them, edits a task and deletes what is empty (src/core/goal-manage.ts).
     const managesGoals = suggests && !!board && !!boardOwner
@@ -2499,7 +2502,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, NEXT_STEPS.name, ENTREGAR_RESULTADO.name, FAZER_EU.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VER_IMAGEM.name, LER_ANEXO.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, PEDIR_CHAVE, SALVAR_LOGIN, PEDIR_CONTA, SEGUIR_NA_DM, LEMBRAR.name, BUSCAR_THREADS.name, LER_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
+    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, NEXT_STEPS.name, ENTREGAR_RESULTADO.name, FAZER_EU.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VER_IMAGEM.name, LER_ANEXO.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, PEDIR_CHAVE, SALVAR_LOGIN, PEDIR_CONTA, SEGUIR_NA_DM, LEMBRAR.name, BUSCAR_THREADS.name, LER_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     const policy: Policy = policyOf(agent, settings)
@@ -2763,7 +2766,7 @@ ${note}`,
       ...(browser ? browserTools() : []),
       ...(apps ? appTools(agent) : []),
       ...(whatsapp?.has(agent.id) ? whatsapp.tools(agent.id) : []),
-      ...(routines ? [AGENDAR, CANCELAR] : []),
+      ...(routines ? [AGENDAR, CANCELAR, VER_ROTINAS] : []),
       ...(suggests ? [SUGERIR_TAREFA] : []),
       ...(creates ? [CRIAR_TAREFA] : []),
       ...(concludes ? [CONCLUIR_TAREFA] : []),
@@ -3702,13 +3705,16 @@ ${note}`,
           return textResult(r.reply, r.error)
         }
 
-        if (routines && ROUTINE_TOOL_NAMES.has(name)) {
+        if (routines && (ROUTINE_TOOL_NAMES.has(name) || name === VER_ROTINAS.name)) {
           const current = db.agent(agent.id) ?? agent
-          const r = name === AGENDAR.name ? routines.schedule(current, conv, args, requester.id, visible) : routines.cancel(current, typeof args['id'] === 'string' ? args['id'] : '', visible, requester.id)
+          // In a channel everyone reading gets the reply: only routines all of them may see are listed or matched.
+          const routineSeen = (id: string): boolean => visible(id) && readers.every((p) => sees.canSeeFrom(p, id))
+          if (name === VER_ROTINAS.name) return textResult(listRoutines(db, args, routineSeen))
+          const r = name === AGENDAR.name ? routines.schedule(current, conv, args, requester.id, visible) : cancelRoutine(db, routines, current, args, routineSeen, requester.id)
           if (!r.routine) return textResult(r.reply, r.error)
           if (name === AGENDAR.name && !routineIds.includes(r.routine.id)) routineIds.push(r.routine.id)
           msg.run = { ...msg.run!, routineIds: routineIds.length ? [...routineIds] : undefined }
-          addSteps({ id: randomUUID(), label: name === AGENDAR.name ? L('Agendou rotina', 'Scheduled a routine') : L('Apagou rotina', 'Deleted a routine'), detail: r.routine.name, ...(name === AGENDAR.name ? { card: true as const } : {}), status: 'done' })
+          addSteps({ id: randomUUID(), label: name === AGENDAR.name ? L('Agendou rotina', 'Scheduled a routine') : !('other' in r) || !r.other ? L('Apagou rotina', 'Deleted a routine') : L(`Apagou rotina de ${r.other}`, `Deleted ${r.other}'s routine`), detail: r.routine.name, ...(name === AGENDAR.name ? { card: true as const } : {}), status: 'done' })
           return textResult(r.reply)
         }
 

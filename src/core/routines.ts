@@ -81,10 +81,19 @@ export const AGENDAR: ToolDef = {
 export const CANCELAR: ToolDef = {
   name: 'cancelar_rotina',
   get description() {
-    return L('Apaga uma rotina sua.', 'Deletes one of your routines.')
+    return L(
+      'Apaga uma rotina: sua ou, se quem pediu pode mudá-la, de outro agente do time (veja com ver_rotinas). Passe o id, os 8 primeiros caracteres do id ou o nome exato.',
+      "Deletes a routine: yours or, if the person asking may change it, another agent's on the team (see them with ver_rotinas). Pass the id, the first 8 characters of the id or the exact name."
+    )
   },
   get inputSchema() {
-    return { type: 'object' as const, properties: { id: { type: 'string', description: L('O id da rotina.', "The routine's id.") } }, required: ['id'] }
+    return {
+      type: 'object' as const,
+      properties: {
+        rotina: { type: 'string', description: L('O id da rotina, os 8 primeiros caracteres do id ou o nome exato.', "The routine's id, the first 8 characters of the id or its exact name.") },
+        id: { type: 'string', description: L('Igual a rotina (aceito por compatibilidade).', 'Same as rotina (accepted for compatibility).') }
+      }
+    }
   }
 }
 
@@ -425,7 +434,7 @@ export class Routines {
 
   // Whether the person an agent works for (`owner`, unset: the Tucano's owner) may change a routine through it:
   // someone's own routine by them, the team's (a channel's) by an admin.
-  private mayChange(r: Routine, owner?: string): boolean {
+  mayChange(r: Routine, owner?: string): boolean {
     const asker = this.deps.db.person(owner ?? this.deps.db.ownerId())
     return r.scope === 'channel' ? asker?.role === 'owner' || asker?.role === 'admin' : (r.owner ?? this.deps.db.ownerId()) === asker?.id
   }

@@ -1,4 +1,4 @@
-// The board seen from the agents' side. Before this an agent could put a task on a person's board but never
+// The board seen from the agents' side (read in the person's DM, and in a channel by a team agent when no reader is restricted). Before this an agent could put a task on a person's board but never
 // read it back, so asked "what is in A fazer?" it could only guess. `ver_quadro` reads the board of the person
 // it works for; a line in its context says how the board stands without asking; `arrumar_quadro` leaves a card
 // (tasks done but still open, repeated, no longer needed) that only that person applies, item by item, and can
@@ -23,8 +23,8 @@ export const VER_QUADRO: ToolDef = {
   name: 'ver_quadro',
   get description() {
     return L(
-      'Lê o Quadro de tarefas da pessoa para quem você trabalha: A fazer, Fazendo, Em revisão, as sugestões esperando ela decidir e as feitas na última semana, e no fim quem do time está livre agora e pode começar outra tarefa. Cada tarefa vem com uma referência curta, quem faz, quem sugeriu e há quantos dias está parada. Chame antes de falar do Quadro ou de contar tarefas: não chute.',
-      'Reads the task board of the person you work for: A fazer (to do), Fazendo (doing), Em revisão (in review), the suggestions waiting for them to decide and the ones done in the last week, and at the end who on the team is free right now and can start another task. Each task comes with a short reference, who does it, who suggested it and how many days it has been waiting. Call it before talking about the board or counting tasks: do not guess.'
+      'Lê o Quadro de tarefas da pessoa para quem você trabalha: A fazer, Fazendo, Em revisão, as sugestões esperando ela decidir e as feitas na última semana, e no fim quem do time está livre agora e pode começar outra tarefa. Cada tarefa vem com uma referência curta, quem faz, quem sugeriu e há quantos dias está parada. Chame antes de falar do Quadro ou de contar tarefas: não chute. Num canal, todo mundo que lê a conversa vê o que você contar do Quadro.',
+      'Reads the task board of the person you work for: A fazer (to do), Fazendo (doing), Em revisão (in review), the suggestions waiting for them to decide and the ones done in the last week, and at the end who on the team is free right now and can start another task. Each task comes with a short reference, who does it, who suggested it and how many days it has been waiting. Call it before talking about the board or counting tasks: do not guess. In a channel, everyone who reads the conversation sees what you tell about the board.'
     )
   },
   get inputSchema() {
