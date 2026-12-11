@@ -33,7 +33,7 @@ const pick = (o: unknown, ...keys: string[]): string => {
 // The tool's answer: the first text block, as JSON when it is.
 function value(r: { isError?: boolean; content?: unknown }): unknown {
   const texts = (Array.isArray(r.content) ? (r.content as { type?: unknown; text?: unknown }[]) : []).filter((b) => b?.type === 'text' && typeof b.text === 'string').map((b) => b.text as string)
-  if (r.isError) throw new UserError(texts.join(' ').trim().slice(0, 160) || L('O ElevenLabs recusou o pedido.', 'ElevenLabs refused the request.'))
+  if (r.isError) throw new UserError(texts.join(' ').trim().slice(0, 160) || L('core.agentVoices.elevenlabsRefusedTheRequest'))
   try {
     return JSON.parse(texts[0] ?? '')
   } catch {
@@ -45,7 +45,7 @@ function value(r: { isError?: boolean; content?: unknown }): unknown {
 function describe(o: Record<string, unknown>): string {
   const labels = rec(o['labels'])
   const gender = pick(labels, 'gender')
-  const parts = [gender === 'female' ? L('feminina', 'female') : gender === 'male' ? L('masculina', 'male') : gender, pick(labels, 'descriptive', 'descriptives', 'age', 'accent')].filter(Boolean)
+  const parts = [gender === 'female' ? L('core.agentVoices.female') : gender === 'male' ? L('core.agentVoices.male') : gender, pick(labels, 'descriptive', 'descriptives', 'age', 'accent')].filter(Boolean)
   return parts.length ? parts.join(' · ') : pick(o, 'description').slice(0, 80)
 }
 
@@ -110,21 +110,21 @@ export class AgentVoices {
       return
     }
     const ok = v && typeof v === 'object' && Object.hasOwn(VOICE_PROVIDERS, v.provider) && typeof v.voiceId === 'string' && /^[\w-]{1,100}$/.test(v.voiceId) && typeof v.name === 'string' && v.name.trim() && v.name.length <= 120
-    if (!ok) throw new UserError(L('Essa voz não é válida. Escolha uma da lista.', "That voice isn't valid. Pick one from the list."))
+    if (!ok) throw new UserError(L('core.agentVoices.thatVoiceIsntValidPickOne'))
     this.db.prepare('INSERT OR REPLACE INTO voices (agent_id, provider, voice_id, name) VALUES (?, ?, ?, ?)').run(agentId, v.provider, v.voiceId, v.name.trim())
   }
 
   // The voices of the connected ElevenLabs, searched by name.
   async voices(q?: string): Promise<VoiceOption[]> {
     const c = this.deps.connector()
-    if (!c?.connected) throw new UserError(L('O ElevenLabs não está conectado. Conecte-o na loja de conectores.', 'ElevenLabs is not connected. Connect it in the connector store.'))
+    if (!c?.connected) throw new UserError(L('core.agentVoices.elevenlabsIsNotConnected'))
     const search = q?.trim().slice(0, 60)
     let timer: NodeJS.Timeout | undefined
     try {
       const r = await Promise.race([
         this.deps.call(c.id, 'creative_list_voices', search ? { search } : {}),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new UserError(L('O ElevenLabs demorou demais para responder. Tente de novo.', 'ElevenLabs took too long to answer. Try again.'))), TIMEOUT_MS)
+          timer = setTimeout(() => reject(new UserError(L('core.agentVoices.elevenlabsTookTooLongToAnswer'))), TIMEOUT_MS)
           timer.unref()
         })
       ])

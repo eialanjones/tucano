@@ -1054,15 +1054,6 @@ function parseAccess(v: unknown): PersonAccess | undefined {
   } catch { return undefined }
 }
 
-// A stored call card back to its shape; anything unreadable is no card.
-function parseCall(v: unknown): Message['call'] {
-  if (typeof v !== 'string') return undefined
-  try {
-    const c = JSON.parse(v) as Message['call']
-    return c && typeof c === 'object' && typeof c.id === 'string' && typeof c.state === 'string' ? c : undefined
-  } catch { return undefined }
-}
-
 // The task's progress as the agent last wrote it; a bad row leaves it out rather than breaking the task list.
 function parseProgress(v: unknown): WorkProgress | undefined {
   if (typeof v !== 'string') return undefined
@@ -2019,7 +2010,6 @@ export class Db {
       run: r['run'] ? (JSON.parse(str(r['run'])) as Run) : undefined,
       routine: r['routine'] ? (JSON.parse(str(r['routine'])) as RoutineRun) : undefined,
       threadId: r['thread_id'] ? str(r['thread_id']) : undefined,
-      ...(parseCall(r['call']) ? { call: parseCall(r['call'])! } : {}),
       ...(r['thread_summary'] ? { threadSummary: JSON.parse(str(r['thread_summary'])) as ThreadSummary } : {}),
       ...(r['send_mode'] === 'queue' ? { sendMode: 'queue' as const } : {}),
       ...(r['title'] ? { title: str(r['title']) } : {}),
@@ -2216,7 +2206,7 @@ export class Db {
         m.run ? JSON.stringify(m.run) : null,
         m.routine ? JSON.stringify(m.routine) : null,
         m.threadId ?? null,
-        m.call ? JSON.stringify(m.call) : null,
+        null, // call: the calls are gone; the column stays for old rows
         m.via ?? null,
         m.stop?.job ?? null,
         m.sendMode ?? null,

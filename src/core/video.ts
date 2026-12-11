@@ -192,7 +192,7 @@ export class VideoService {
     const stored = idx.gemini && idx.gemini.expires > Date.now() + 60_000 ? idx.gemini : undefined
     if (stored) {
       try {
-        return await askVideo(key, stored, question, range, lang())
+        return await askVideo(key, stored, question, range, lang() === 'en' ? 'en' : 'pt')
       } catch (e) {
         // Google can forget a file before its time is up: the stored reference is tried once more, uploaded again.
         if (!existsSync(this.file(id, a))) throw e
@@ -201,7 +201,7 @@ export class VideoService {
     if (a.size > MAX_VIDEO_GEMINI) throw new Error(L('core.video.thatVideoIsTooBigForGemini'))
     const ref = await uploadVideo(key, this.file(id, a), videoMime(a.name))
     this.write(id, { ...(this.read(id) ?? idx), gemini: ref }, false)
-    return askVideo(key, ref, question, range, lang())
+    return askVideo(key, ref, question, range, lang() === 'en' ? 'en' : 'pt')
   }
 
   // A video that is no attachment (it came in a WhatsApp message): prepared where it is, with its index
@@ -356,7 +356,7 @@ export class VideoService {
         const ref = await uploadVideo(key, file, videoMime(a.name), { onProgress: (p) => progress('gemini-upload', p * 100) })
         idx.gemini = ref
         set({ phase: 'gemini-watching' })
-        idx.description = await describeVideo(key, ref, lang())
+        idx.description = await describeVideo(key, ref, lang() === 'en' ? 'en' : 'pt')
         const page = await frames
         if (page && !page.error) Object.assign(idx, { duration: page.duration, width: page.width, height: page.height, frames: page.frames, ...(page.sheet ? { sheet: page.sheet } : {}) })
         return set({ phase: 'ready', engine: 'gemini', duration: idx.duration ?? 0 })

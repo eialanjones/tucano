@@ -1159,7 +1159,7 @@ process.parentPort.on('message', (e) => {
       emit({ type: 'inbox' })
       emit({ type: 'invites' })
       const by = db.person(out.invite.createdBy)
-      if (by) notifyAll(L('core.index.nameJoinedTheTeam', { name: out.person.name }), L('core.index.sayHiOrSeeWhatTheySee'), undefined, undefined, { to: [by.id] })
+      if (by) attention.notice({ type: 'done_mine', origin: 'person', title: L('core.index.nameJoinedTheTeam', { name: out.person.name }), body: L('core.index.sayHiOrSeeWhatTheySee'), to: [by.id] })
     }
     return toMain({ type: 'join-result', id: r.id, data: 'person' in out ? { person: out.person, key: out.key } : out })
   }
@@ -1818,7 +1818,7 @@ const whatsapp = defaultWorkspace
       ...(serverMode && publicUrl?.startsWith('https://') ? { server: publicUrl } : {}),
       relay: relayBase(),
       // A message an agent sent that Meta couldn't deliver: the owner hears why, in the agent's DM.
-      failed: (agentId, text) => notifyAll(`WhatsApp · ${db.agent(agentId)?.name ?? ''}`, text, dmWith(agentId, db.ownerId()))
+      failed: (agentId, text) => attention.notice({ type: 'failed', origin: 'outside', title: `WhatsApp · ${db.agent(agentId)?.name ?? ''}`, body: text, conversationId: dmWith(agentId, db.ownerId()), to: [db.ownerId()], agentId })
     })
   : undefined
 
@@ -3956,7 +3956,7 @@ const api: Handlers = {
   callsSetVoice: ({ agentId, voice }, ctx) => {
     must(ctx.person, { kind: 'admin' })
     const agent = db.agent(agentId)
-    if (!agent) throw new UserError(L('Esse agente não existe mais.', 'That agent no longer exists.'))
+    if (!agent) throw new UserError(L('core.index.thatAgentNoLongerExists'))
     agentVoices.setVoice(agentId, voice)
     record(ctx, 'agent.updated', agentId, { name: agent.name })
   },

@@ -4,7 +4,7 @@
 // there, a high-risk command needs a deliberate hold. Every answer is a value, never an error text.
 import type { AttentionItem } from '../shared/attention'
 import { L } from '../shared/lang'
-import { ACCESS_REQUEST, LIGAR_CONTA, type Agent, type Approval, type Person } from '../shared/types'
+import { ACCESS_REQUEST, CONNECT_ACCOUNT, type Agent, type Approval, type Person } from '../shared/types'
 import { toolLabel } from '../shared/errors'
 import { COFRE, COFRE_LOGIN } from '../shared/vault'
 import type { WatchAgent, WatchAnswerResult, WatchApprovalKind, WatchDecideResult, WatchNeed, WatchPending, WatchReply, WatchSpeech, WatchState } from '../shared/watch'
@@ -38,7 +38,7 @@ export function avatarOf(a: Pick<Agent, 'avatar'>): WatchAgent['avatar'] {
 // What kind of ask this is, which decides how it may be answered.
 export function approvalKind(a: Pick<Approval, 'connectorId' | 'tool' | 'highRisk'>): WatchApprovalKind {
   if (a.connectorId === COFRE) return 'paste'
-  if (a.tool === LIGAR_CONTA) return 'account'
+  if (a.tool === CONNECT_ACCOUNT) return 'account'
   return a.highRisk ? 'risk' : 'normal'
 }
 
@@ -49,7 +49,7 @@ export function approvalTitle(a: Pick<Approval, 'connectorId' | 'connectorName' 
     return nome ? L('core.watch.asksForTheNomeKey', { nome }) : L('core.watch.asksForALogin')
   }
   if (a.connectorId === COFRE_LOGIN) return L('core.watch.wantsToKeepALoginInTheVault')
-  if (a.tool === LIGAR_CONTA) return L('core.watch.asksYouToConnectYourConnectorname', { connectorName: a.connectorName })
+  if (a.tool === CONNECT_ACCOUNT) return L('core.watch.asksYouToConnectYourConnectorname', { connectorName: a.connectorName })
   if (a.tool === ACCESS_REQUEST) return L('core.watch.asksForAccessToConnectorname', { connectorName: a.connectorName })
   if (BASH_TOOLS.has(a.tool)) return L('core.watch.runACommandOnTheComputer')
   if (a.tool === 'browser_click') return L('core.watch.clickInTheBrowser')

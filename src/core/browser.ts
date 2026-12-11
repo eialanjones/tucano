@@ -70,7 +70,7 @@ export const browserTools = (): ToolDef[] => {
         required: ['target']
       }
     },
-    enviarTool(alvo),
+    enviarTool(target),
     {
       name: 'browser_type',
       description: L('core.browser.typesInAFieldReplacingWhat'),
