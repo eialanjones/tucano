@@ -432,7 +432,7 @@ export type TaskInput = Pick<Task, 'title'> &
   }
 export const MAX_TASK_RESULT = 600
 export const MAX_AGENT_SUGGESTIONS = 5 // how many suggestions of one agent may wait on one person
-export const MAX_AGENT_TASKS = 20 // how many open tasks one agent may have put on one person's list
+export const MAX_AGENT_TASKS = 20 // how many tasks one agent may have put on one person's list that still wait in To do
 export const MAX_TASK_TITLE = 300
 export const MAX_TASK_NOTES = 8_000
 

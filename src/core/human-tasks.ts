@@ -194,8 +194,8 @@ export function createForPerson(deps: AssignDeps, agent: Agent, owner: Person, a
   if (!title) return { reply: L('Falta o título da tarefa (titulo).', 'The task title (titulo) is missing.'), error: true }
   const mine = db.tasks(owner.id)
   if (mine.some((t) => t.state !== 'done' && plain(t.title) === plain(title))) return { reply: L(`Essa tarefa já está lá: "${title}". Não criei outra.`, `That task is already there: "${title}". I did not create another.`) }
-  const made = mine.filter((t) => t.createdBy === agent.id && t.state !== 'done').length
-  if (made >= MAX_AGENT_TASKS) return { reply: L(`Você já tem ${made} tarefas abertas que criou pra ${owner.name}. Espere alguma terminar antes de criar mais.`, `You already have ${made} open tasks you created for ${owner.name}. Wait for some to finish before creating more.`), error: true }
+  const made = mine.filter((t) => t.createdBy === agent.id && !t.state).length
+  if (made >= MAX_AGENT_TASKS) return { reply: L(`Você já tem ${made} tarefas criadas por você esperando em A fazer no Quadro de ${owner.name}. Espere alguma começar antes de criar mais.`, `You already have ${made} tasks you created waiting in To do on ${owner.name}'s board. Wait for some to start before creating more.`), error: true }
   // The same caps as handToPerson: open requests to this person, and to all people, per agent.
   const open = openRequests(db, owner.id, agent.id)
   if (open.filter((t) => t.personId === person.id).length >= MAX_OPEN_PER_PERSON) return { reply: L(`Você já tem ${MAX_OPEN_PER_PERSON} pedidos abertos com ${person.name}. Espere alguns terminarem antes de pedir mais.`, `You already have ${MAX_OPEN_PER_PERSON} open requests with ${person.name}. Wait for some to finish before asking more.`), error: true }

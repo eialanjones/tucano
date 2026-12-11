@@ -84,6 +84,31 @@ export function startWork(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ow
   }
 }
 
+// `criar_tarefa` with `comecar_agora`: the agent made a task for itself for work it is already doing in this reply, so
+// it is born in "doing", tied to this reply's message, the way the dispatcher would have started it later (an epic's
+// task too: the dispatcher starts those). `reviewerId`: the dispatcher's reviewer, who checks the delivery first.
+// Refused, with the task left in To do for the app to start, when it would break a rule of starting.
+export function startNow(db: Db, emit: (e: CoreEvent) => void, agent: Agent, t: Task, messageId: string, opts: { allowed: boolean; served: boolean; reviewerId?: string }, now = Date.now()): { reply: string; started: boolean } {
+  const left = (why: string): { reply: string; started: boolean } => ({ started: false, reply: L(`Ela ficou em A fazer, sem começar: ${why}`, `It stayed in To do, not started: ${why}`) })
+  if (!opts.allowed) return left(L('você não começa tarefas do Quadro. Quem começa é a pessoa.', 'you do not start board tasks. The person does.'))
+  if (t.agentId !== agent.id) return left(L('comecar_agora só vale para tarefa sua.', 'comecar_agora only works for a task of yours.'))
+  if (onClock(t, now)) return left(L('ela tem comeca_em, então espera o relógio.', 'it has comeca_em, so it waits for the clock.'))
+  if (t.blockedBy) return left(L('ela espera outra tarefa.', 'it waits on another task.'))
+  // Only the dispatcher starts an epic's task for an agent (as startWork): the person does it from the board otherwise.
+  if (t.epicId && !opts.served) return left(L('ela é de um épico: a pessoa começa pelo Quadro.', 'it belongs to an epic: the person starts it from the board.'))
+  const held = startedBy(db.tasks(t.owner), agent.id)
+  const here = held.find((x) => x.workMessageId === messageId)
+  if (here) return left(L(`você já começou "${here.title}" nesta resposta, e uma resposta segura uma tarefa só.`, `you already started "${here.title}" in this reply, and one reply holds one task.`))
+  const active = opts.served ? held.find((x) => activeWork(x, now)) : undefined
+  if (active) return left(L(`você já tem [${taskRef(active)}] ${active.title} em andamento. Entregue ou diga o que ela espera com andamento_tarefa, e o app começa esta depois.`, `you already have [${taskRef(active)}] ${active.title} in progress. Hand it in or say what it waits on with andamento_tarefa, and the app starts this one after.`))
+  const quiet = opts.served ? undefined : held.find((x) => quietFor(x, now) !== undefined)
+  if (quiet) return left(L(`antes entregue "${quiet.title}" com entregar_tarefa ou diga onde parou com andamento_tarefa.`, `first hand in "${quiet.title}" with entregar_tarefa or say where it stopped with andamento_tarefa.`))
+  const review: Partial<Task> = opts.reviewerId ? { reviewerAgentId: opts.reviewerId } : { personOk: true }
+  db.saveTask({ ...t, state: 'doing', startedAt: now, startedBy: agent.id, workMessageId: messageId, progress: undefined, ...review })
+  emit({ type: 'tasks', for: t.owner })
+  return { started: true, reply: L(`Ela já está em Fazendo, ligada a esta conversa. Quando terminar, entregue com entregar_tarefa (tarefa: ${taskRef(t)}), com a prova. Se for esperar alguém, diga com andamento_tarefa.`, `It is already in Fazendo (doing), tied to this conversation. When done, hand it in with entregar_tarefa (tarefa: ${taskRef(t)}), with proof. If it will wait on someone, say so with andamento_tarefa.`) }
+}
+
 // Whether `waitingOn` names the person (their first name or full name, as a whole word, ignoring case and accents).
 const plain = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 function namesPerson(waitingOn: string, fullName: string): boolean {
