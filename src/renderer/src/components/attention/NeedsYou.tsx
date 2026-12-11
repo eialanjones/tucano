@@ -43,11 +43,15 @@ const KIND_PREFIX = /^(approval|question|doc|skill|delivery|suggest|stuck):/
 const bare = (id: string): string => id.replace(KIND_PREFIX, '')
 // The ids a row may carry: its own and its ref, each with its kind prefix taken off.
 const idsOf = (item: AttentionItem): string[] => [item.id, item.ref, bare(item.id), bare(item.ref)]
-// The task a row is about: `<task>:<when>` for a delivery, `stuck:<kind>:<task>` for a stuck one.
+// The task a row is about, read from its key: `delivery:<task>:<when>`, `suggest:<task>`, `task_for_me:<task>:<when>`,
+// `wait:<task>:...`, `cant:<task>:<when>`, `left:<task>:<when>`, `stuck:<agent>:<task>`. (Its ref is a bare id, not a key.)
+const TASK_KEY = /^(?:delivery|suggest|task_for_me|wait|cant|left):([^:]+)|^stuck:[^:]*:([^:]+)/
 const taskOf = (item: AttentionItem): string | undefined => {
-  const parts = item.ref.split(':')
-  return parts[0] === 'stuck' ? parts[2] : parts[1]
+  const m = TASK_KEY.exec(item.id)
+  return (m?.[1] ?? m?.[2]) || undefined
 }
+// The kinds that may leave the list when opened (the core says which rows really do: noticeSeen).
+const LOOK_KINDS: readonly NoticeType[] = ['account_limit', 'goal_alert', 'task_waiting', 'raised_hand', 'failed']
 
 // How many rows show before "Ver mais".
 const FIRST = 5
@@ -75,8 +79,10 @@ function open(item: AttentionItem): void {
       return navigate(id ? { kind: 'board', task: id } : { kind: 'board' })
     }
     case 'task_suggested':
-    case 'task_for_me':
-      return navigate({ kind: 'board' })
+    case 'task_for_me': {
+      const id = taskOf(item)
+      return navigate(id ? { kind: 'board', task: id } : { kind: 'board' })
+    }
     case 'review_for_me':
       return navigate({ kind: 'skills' })
     case 'account_limit':
@@ -84,6 +90,9 @@ function open(item: AttentionItem): void {
     case 'goal_alert':
       return navigate({ kind: 'board' })
     default: {
+      // A stuck wait: the choice (one more day, or back to To do) is on the task's card.
+      const stuckTask = /^wait:[^:]+:stuck:/.test(item.id) ? taskOf(item) : undefined
+      if (stuckTask) return navigate({ kind: 'board', task: stuckTask })
       if (item.conversationId) return navigate({ kind: 'conversation', id: item.conversationId })
       const id = taskOf(item)
       return navigate(item.type === 'failed' && id ? { kind: 'board', task: id } : { kind: 'board' })
@@ -155,17 +164,15 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
       )
       .finally(() => setBusy(null))
   }
-  // An account limit or a goal alert has nothing to do but look: opening it takes it off the list (until it comes back).
+  // What has nothing to do but look (a limit, a goal, a wait, a raised hand...): opening it takes it off the list, until
+  // it comes back. The core decides which rows those are; the row only leaves here once it took it.
   const go = (n: AttentionItem): void => {
-    if (n.type === 'account_limit' || n.type === 'goal_alert') {
-      setGone((g) => new Set(g).add(n.id))
-      // If the core didn't take it, the row comes back rather than hiding something still open.
-      call('noticeSeen', { key: n.id }).catch(() =>
-        setGone((g) => {
-          const next = new Set(g)
-          next.delete(n.id)
-          return next
-        })
+    if (LOOK_KINDS.includes(n.type)) {
+      call('noticeSeen', { key: n.id }).then(
+        (took) => {
+          if (took) setGone((g) => new Set(g).add(n.id))
+        },
+        () => {}
       )
     }
     open(n)

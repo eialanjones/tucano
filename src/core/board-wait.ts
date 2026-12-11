@@ -39,15 +39,26 @@ export function raiseWaitNotice(db: Db, notice: Notify | undefined, task: Task, 
 
 // An agent said it waits on someone outside the team: told once per such wait, so someone on our side can act on it.
 export function outsideNotice(db: Db, notice: Notify | undefined, task: Task, agentName: string, about: string, waitingOn: string): void {
-  raiseWaitNotice(
-    db,
-    notice,
-    task,
-    `wait:${task.id}:outside:${normAbout(about)}`,
-    L('core.boardWait.agentnameWaitsOnSomeoneOutside', { agentName }),
-    L('core.boardWait.agentnameDependsOnSomeone', { agentName, about, waitingOn }),
-    'agent'
-  )
+  const w = outsideWords(task, agentName, about, waitingOn)
+  raiseWaitNotice(db, notice, task, w.key, w.title, w.body, 'agent')
+}
+
+// The key and words of a wait's notice. The "needs you" list builds the same ones from the task as it is now
+// (attention-items.ts), so a wait that ends, changes or is accepted leaves the list by itself.
+export function outsideWords(task: Pick<Task, 'id'>, agentName: string, about: string, waitingOn: string): { key: string; title: string; body: string } {
+  return {
+    key: `wait:${task.id}:outside:${normAbout(about)}`,
+    title: L('core.boardWait.agentnameWaitsOnSomeoneOutside', { agentName }),
+    body: L('core.boardWait.agentnameDependsOnSomeone', { agentName, about, waitingOn })
+  }
+}
+
+export function stuckWords(task: Pick<Task, 'id' | 'title'>, stuckAt: number, agent: string, rounds: number, waitingOn: string): { key: string; title: string; body: string } {
+  return {
+    key: `wait:${task.id}:stuck:${stuckAt}`,
+    title: L('core.boardWait.taskStuckTitle', { title: task.title }),
+    body: L('core.boardWait.titleStoppedAgentWaitedRounds', { title: task.title, agent, rounds, waitingOn })
+  }
 }
 
 // A clock wake that is about to happen. Returns the task as it stays after it (the progress kept, one round more) and
@@ -66,15 +77,8 @@ export function countWake(deps: Pick<DeliveryDeps, 'db' | 'emit' | 'notice'>, ta
   deps.db.saveTask(saved)
   deps.emit({ type: 'tasks', for: task.owner })
   const agent = (task.agentId ? deps.db.agent(task.agentId)?.name : undefined) ?? L('core.boardWait.agent')
-  raiseWaitNotice(
-    deps.db,
-    deps.notice,
-    saved,
-    `wait:${task.id}:stuck:${now}`,
-    L('core.boardWait.taskStuckTitle', { title: task.title }),
-    L('core.boardWait.titleStoppedAgentWaitedRounds', { title: task.title, agent, rounds, waitingOn: p.waitingOn ?? p.text }),
-    'board'
-  )
+  const w = stuckWords(task, now, agent, rounds, p.waitingOn ?? p.text)
+  raiseWaitNotice(deps.db, deps.notice, saved, w.key, w.title, w.body, 'board')
   return { task: saved, stuck: true }
 }
 

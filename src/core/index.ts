@@ -50,7 +50,7 @@ import { LoginTerminal, type LoginKey } from './login-terminal'
 import { Push, pushUrl } from './push'
 import { Apns } from './apns'
 import { Attention } from './attention'
-import { attentionItems, COVER_KINDS, escalateNeeds, runDigests, sweepNeeds, type ItemsDeps, type RoutineProblem } from './attention-items'
+import { attentionItems, COVER_KINDS, escalateNeeds, runDigests, settledByOpening, sweepNeeds, type ItemsDeps, type RoutineProblem } from './attention-items'
 import { needsPersonJudge, type NeedsPersonDeps } from './attention-jev'
 import * as attentionRpc from './attention-rpc'
 import type { Level, NoticeType } from '../shared/attention'
@@ -1992,7 +1992,9 @@ void ready.then(async () => {
       }
     }
     step('tick', () => attention.tick(now))
-    step('sweep', () => sweepNeeds(itemsDeps, now))
+    step('sweep', () => {
+      if (sweepNeeds(itemsDeps, now)) emit({ type: 'inbox' })
+    })
     step('escalate', () => escalateNeeds(itemsDeps, now))
     step('digest', () => runDigests(itemsDeps, now))
     workspaceSummary()
@@ -5056,12 +5058,13 @@ const api: Handlers = {
     return prefs
   },
   noticeWhy: (p, ctx) => attentionRpc.why(attentionDeps, ctx.person, p),
-  // An account limit or a goal alert opened from the list: nothing else to do about it, so it leaves the list until
-  // it goes away and comes back (attention-items.ts). Only these kinds: the others leave when their thing is done.
-  // Only the person's own rows: the item and its "again" nudge, or the cover's own copy when they open that one.
+  // Something opened from the list with nothing left to do about it but look (settledByOpening: a limit, a goal, a
+  // routine problem, a board wait, a raised hand...): it leaves the list until it goes away and comes back
+  // (attention-items.ts). The other kinds leave when their thing is done. Only the person's own rows: the item and its
+  // "again" nudge, or the cover's own copy when they open that one. True when a row left the list.
   noticeSeen: ({ key }, ctx) => {
     const base = key.replace(/:cover$/, '')
-    if (!/^(limit|goal):[^]+$/.test(base) || /:(again|cover|knock)$/.test(base)) return
+    if (!settledByOpening(base) || /:(again|cover|knock)$/.test(base)) return false
     const now = Date.now()
     let acted = false
     for (const k of key === base ? [base, `${base}:again`] : [key]) {
@@ -5071,6 +5074,7 @@ const api: Handlers = {
       acted = true
     }
     if (acted) emit({ type: 'inbox' })
+    return acted
   },
   noticeRecent: (p, ctx) => attentionRpc.recent(attentionDeps, ctx.person, p),
   noticeStats: (_, ctx) => attentionRpc.stats(attentionDeps, ctx.person),
