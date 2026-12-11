@@ -74,7 +74,7 @@ export function watchUsage(db: Db, person: Person, settings: Settings, now: numb
     const usedPct = Math.round(p.used * 100)
     return usedPct >= PACE_MIN_USED && -(Math.round(p.pace * 100) - usedPct) > PACE_OVER
   })
-  const name = (l: Login): string => l.account?.name ?? L('A de sempre', 'The usual one')
+  const name = (l: Login): string => l.account?.name ?? L('core.watchUsage.usualOne')
   const reported: WatchUsageLogin[] = logins.map((l) => {
     const budget = budgetOf(l)
     return {

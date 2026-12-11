@@ -33,53 +33,53 @@ const DAY = 86_400_000
 const FAR = 365 * DAY // past this, a date means nothing
 const SPAN = 120 * DAY // the chart shows at most this far past today; a later arrival is drawn at its edge
 // A far arrival is said in the sub-line; the chart keeps its edge and its date only in words.
-const farWords = (): string => L('Ainda longe: mais de 4 meses nesse ritmo', 'Still far: more than 4 months at this pace')
+const farWords = (): string => L('ui.epics.outlook.stillFarMoreThan4MonthsAt')
 const dayOf = (at: number): number => {
   const d = new Date(at)
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
 }
-const none = (sub: string): Outlook => ({ headline: L('Ainda não dá para prever', "It's too early to tell"), sub, chart: null })
+const none = (sub: string): Outlook => ({ headline: L('ui.epics.outlook.itsTooEarlyToTell'), sub, chart: null })
 
 // What is left to accept in a group of tasks, day by day, and the day this pace reaches zero.
 export function burnOutlook(tasks: Task[], now: number, who: string): Outlook {
   const series = burnSeries(tasks, now)
-  if (!series.length) return none(L('Quando houver tarefas, o gráfico aparece aqui.', 'Once there are tasks, the chart shows up here.'))
-  if (series.length < 2) return none(L('Com dois dias de trabalho já dá para ver o ritmo.', 'With two days of work the pace shows.'))
+  if (!series.length) return none(L('ui.epics.outlook.onceThereAreTasksTheChart'))
+  if (series.length < 2) return none(L('ui.epics.outlook.withTwoDaysOfWorkThePace'))
   const p = progressOf(tasks)
   const last = series[series.length - 1]!
   const days = series.length
-  const points: ChartPoint[] = series.map((s) => ({ at: s.at, value: s.left, what: L(`${s.left} ${s.left === 1 ? 'tarefa falta' : 'tarefas faltam'}`, `${s.left} ${s.left === 1 ? 'task left' : 'tasks left'}`), more: dayLabel(s.at) }))
-  const base: Omit<ChartModel, 'projection' | 'summary'> = { kind: 'left', name: L('Tarefas que faltam', 'Tasks left'), points, marks: [], nowLabel: L(`${last.left} ${last.left === 1 ? 'falta' : 'faltam'}`, `${last.left} left`) }
-  const summaryBase = L(`Tarefas que faltam por dia: de ${series[0]!.left} em ${dayLabel(series[0]!.at)} para ${last.left} hoje.`, `Tasks left by day: from ${series[0]!.left} on ${dayLabel(series[0]!.at)} to ${last.left} today.`)
-  if (last.left === 0) return { headline: L('Tudo aceito: o trabalho está pronto', 'All accepted: the work is done'), sub: L(`${p.accepted} ${p.accepted === 1 ? 'tarefa aceita' : 'tarefas aceitas'} em ${days} dias.`, `${p.accepted} ${p.accepted === 1 ? 'task' : 'tasks'} accepted in ${days} days.`), chart: { ...base, summary: summaryBase } }
+  const points: ChartPoint[] = series.map((s) => ({ at: s.at, value: s.left, what: L('ui.epics.outlook.leftTasksLeft', { left: s.left }), more: dayLabel(s.at) }))
+  const base: Omit<ChartModel, 'projection' | 'summary'> = { kind: 'left', name: L('ui.epics.outlook.tasksLeft'), points, marks: [], nowLabel: L('ui.epics.outlook.leftLeft', { left: last.left }) }
+  const summaryBase = L('ui.epics.outlook.tasksLeftByDayFromLeftOn', { left: series[0]!.left, dayLabel: dayLabel(series[0]!.at), left2: last.left })
+  if (last.left === 0) return { headline: L('ui.epics.outlook.allAcceptedTheWorkIsDone'), sub: L('ui.epics.outlook.acceptedTasksAcceptedInDays', { accepted: p.accepted, days }), chart: { ...base, summary: summaryBase } }
   // The pace is what gets accepted per day, not the first day against today: an epic is rarely written in one
   // day, and the tasks added on the way would hide a pace that is there.
   const elapsed = last.at - series[0]!.at
   const at = p.accepted > 0 && elapsed > 0 ? last.at + (last.left * elapsed) / p.accepted : undefined
   const weak = days < 4 || p.accepted < 3
-  const pace = weak ? L(`Estimativa ainda fraca: ${p.accepted} ${p.accepted === 1 ? 'aceita' : 'aceitas'} em ${days} dias.`, `Weak estimate for now: ${p.accepted} accepted in ${days} days.`) : L(`${p.accepted} aceitas em ${days} dias.`, `${p.accepted} accepted in ${days} days.`)
+  const pace = weak ? L('ui.epics.outlook.weakEstimateForNowAccepted', { accepted: p.accepted, days }) : L('ui.epics.outlook.acceptedAcceptedInDaysDays', { accepted: p.accepted, days })
   if (at === undefined)
     return {
-      headline: L('Ainda não dá para dizer quando termina', "It's too early to say when it ends"),
-      sub: L('Nenhuma tarefa foi aceita ainda.', 'No task has been accepted yet.'),
+      headline: L('ui.epics.outlook.itsTooEarlyToSayWhenItEnds'),
+      sub: L('ui.epics.outlook.noTaskHasBeenAcceptedYet'),
       chart: { ...base, summary: summaryBase }
     }
-  if (at - last.at > FAR) return { headline: L('Nesse ritmo, vai levar mais de um ano', 'At this pace it takes over a year'), sub: pace, chart: { ...base, summary: summaryBase } }
+  if (at - last.at > FAR) return { headline: L('ui.epics.outlook.atThisPaceItTakesOverAYear'), sub: pace, chart: { ...base, summary: summaryBase } }
   const end = Math.max(last.at, dayOf(Math.ceil(at)))
   const far = end - last.at > SPAN
   return {
-    headline: weak ? L(`Se continuar assim, ${who} chega por volta de ${dayLabel(end)}`, `If this pace holds, ${who} gets there around ${dayLabel(end)}`) : L(`Nesse ritmo, ${who} chega por volta de ${dayLabel(end)}`, `At this pace, ${who} arrives around ${dayLabel(end)}`),
+    headline: weak ? L('ui.epics.outlook.ifThisPaceHoldsWhoGetsThere', { who, dayLabel: dayLabel(end) }) : L('ui.epics.outlook.atThisPaceWhoArrivesAround', { who, dayLabel: dayLabel(end) }),
     sub: far ? `${farWords()}. ${pace}` : pace,
-    chart: { ...base, projection: { at: far ? last.at + SPAN : end, far, what: L('Chegada nesse ritmo', 'Arrival at this pace'), more: L('Muda a cada tarefa aceita', 'Changes with every accepted task') }, summary: L(`${summaryBase} Nesse ritmo chega a zero por volta de ${dayLabel(end)}.`, `${summaryBase} At this pace it reaches zero around ${dayLabel(end)}.`) }
+    chart: { ...base, projection: { at: far ? last.at + SPAN : end, far, what: L('ui.epics.outlook.arrivalAtThisPace'), more: L('ui.epics.outlook.changesWithEveryAccepted') }, summary: L('ui.epics.outlook.summarybaseAtThisPaceItReaches', { summaryBase, dayLabel: dayLabel(end) }) }
   }
 }
 
 // A number goal: where the number has been, where it has to get, and when this pace gets there.
 export function climbOutlook(goal: Goal, epics: Epic[], readings: Reading[]): Outlook {
   const target = goal.measure.target
-  const name = goal.measure.label || L('O número', 'The number')
-  if (target === undefined) return none(L('Falta dizer a meta para mostrar o caminho.', 'Set the target to show the way.'))
-  if (readings.length < 2) return none(readings.length ? L('Falta mais uma medição para mostrar o ritmo.', 'One more reading shows the pace.') : L('Com duas medições do número, o gráfico aparece.', 'With two readings of the number, the chart shows up.'))
+  const name = goal.measure.label || L('ui.epics.outlook.number')
+  if (target === undefined) return none(L('ui.epics.outlook.setTheTargetToShowTheWay'))
+  if (readings.length < 2) return none(readings.length ? L('ui.epics.outlook.oneMoreReadingShowsThePace') : L('ui.epics.outlook.withTwoReadingsOfTheNumber'))
   const unit = goal.measure.unit
   const last = readings[readings.length - 1]!
   const first = readings[0]!
@@ -90,27 +90,27 @@ export function climbOutlook(goal: Goal, epics: Epic[], readings: Reading[]): Ou
     .map(({ e, n }) => ({ n, at: e.doneAt!, title: e.title }))
   const from = goal.measure.start ?? first.value
   const reached = target >= from ? last.value >= target : last.value <= target
-  const base: Omit<ChartModel, 'projection' | 'summary'> = { kind: 'climb', name, points, target, marks, nowLabel: L(`${fmt(last.value)} hoje`, `${fmt(last.value)} today`) }
-  const summaryBase = L(`${name}: de ${fmt(first.value)} em ${dayLabel(first.at)} para ${fmt(last.value)} hoje. Meta ${fmt(target)}.`, `${name}: from ${fmt(first.value)} on ${dayLabel(first.at)} to ${fmt(last.value)} today. Target ${fmt(target)}.`)
-  const weak = readings.length < 4 ? L(`Estimativa ainda fraca: só ${readings.length} medições.`, `Weak estimate for now: only ${readings.length} readings.`) : undefined
-  const note = weak ?? (marks.length ? L('Os números marcam o dia em que cada épico foi concluído.', 'The numbers mark the day each epic was done.') : L('Cada ponto é uma medição.', 'Each point is a reading.'))
-  if (reached) return { headline: L(`${name} chegou a ${withUnit(target, unit)}`, `${name} reached ${withUnit(target, unit)}`), sub: note, chart: { ...base, summary: summaryBase } }
+  const base: Omit<ChartModel, 'projection' | 'summary'> = { kind: 'climb', name, points, target, marks, nowLabel: L('ui.epics.outlook.fmtToday', { fmt: fmt(last.value) }) }
+  const summaryBase = L('ui.epics.outlook.nameFromFmtOnDaylabelToFmt2', { name, fmt: fmt(first.value), dayLabel: dayLabel(first.at), fmt2: fmt(last.value), fmt3: fmt(target) })
+  const weak = readings.length < 4 ? L('ui.epics.outlook.weakEstimateForNowOnlyReadingscount', { readingsCount: readings.length }) : undefined
+  const note = weak ?? (marks.length ? L('ui.epics.outlook.numbersMarkTheDayEachEpic') : L('ui.epics.outlook.eachPointIsAReading'))
+  if (reached) return { headline: L('ui.epics.outlook.nameReachedWithunit', { name, withUnit: withUnit(target, unit) }), sub: note, chart: { ...base, summary: summaryBase } }
   const at = forecast(points.map((x) => ({ at: x.at, value: x.value })), target)
   if (at === undefined) {
     const still = last.value === first.value
     return {
-      headline: still ? L(`${name} está parado`, `${name} is standing still`) : L(`${name} está se afastando da meta`, `${name} is moving away from the target`),
-      sub: L('Nesse ritmo a meta não chega. Vale olhar o que os épicos estão mudando.', "At this pace the target isn't reached. It's worth checking what the epics change."),
+      headline: still ? L('ui.epics.outlook.nameIsStandingStill', { name }) : L('ui.epics.outlook.nameIsMovingAwayFromTheTarget', { name }),
+      sub: L('ui.epics.outlook.atThisPaceTheTargetIsntReached'),
       chart: { ...base, summary: summaryBase }
     }
   }
-  if (at - last.at > FAR) return { headline: L('Nesse ritmo, a meta ainda está longe: mais de um ano', 'At this pace the target is still far: over a year'), sub: note, chart: { ...base, summary: summaryBase } }
+  if (at - last.at > FAR) return { headline: L('ui.epics.outlook.atThisPaceTheTargetIsStill'), sub: note, chart: { ...base, summary: summaryBase } }
   const end = Math.max(last.at, dayOf(Math.ceil(at)))
   const far = end - last.at > SPAN
   const soft = readings.length < 4 // a few readings: the arrival is a guess, and the words say so
   return {
-    headline: soft ? L(`Se continuar assim, ${name} chega a ${withUnit(target, unit)} por volta de ${dayLabel(end)}`, `If this pace holds, ${name} gets to ${withUnit(target, unit)} around ${dayLabel(end)}`) : L(`Nesse ritmo, ${name} chega a ${withUnit(target, unit)} por volta de ${dayLabel(end)}`, `At this pace, ${name} gets to ${withUnit(target, unit)} around ${dayLabel(end)}`),
+    headline: soft ? L('ui.epics.outlook.ifThisPaceHoldsNameGetsTo', { name, withUnit: withUnit(target, unit), dayLabel: dayLabel(end) }) : L('ui.epics.outlook.atThisPaceNameGetsToWithunit', { name, withUnit: withUnit(target, unit), dayLabel: dayLabel(end) }),
     sub: far ? `${farWords()}. ${note}` : note,
-    chart: { ...base, projection: { at: far ? last.at + SPAN : end, far, what: L('Chegada nesse ritmo', 'Arrival at this pace'), more: L('Muda a cada medição', 'Changes with every reading') }, summary: L(`${summaryBase} Nesse ritmo chega por volta de ${dayLabel(end)}.`, `${summaryBase} At this pace it arrives around ${dayLabel(end)}.`) }
+    chart: { ...base, projection: { at: far ? last.at + SPAN : end, far, what: L('ui.epics.outlook.arrivalAtThisPace'), more: L('ui.epics.outlook.changesWithEveryReading') }, summary: L('ui.epics.outlook.summarybaseAtThisPaceItArrives', { summaryBase, dayLabel: dayLabel(end) }) }
   }
 }

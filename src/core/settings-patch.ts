@@ -79,10 +79,10 @@ export function settingsPatchError(patch: Record<string, unknown>): string | und
   for (const [key, v] of Object.entries(patch)) {
     const rule = Object.hasOwn(RULES, key) ? RULES[key as keyof Settings] : undefined
     // Plain, without the key: one called "quota" would read as a plan at its limit (see errors.ts).
-    if (!rule) return L('Essa configuração não existe.', "That setting doesn't exist.")
+    if (!rule) return L('core.settingsPatch.thatSettingDoesntExist')
     if (v === undefined || (v === null && rule.nullable)) continue
-    if (!fits(rule.kind, v)) return L(`Valor inválido pra ${key}.`, `Invalid value for ${key}.`)
-    if (JSON.stringify(v).length > rule.max) return L(`Valor grande demais pra ${key}.`, `Value too big for ${key}.`)
+    if (!fits(rule.kind, v)) return L('core.settingsPatch.invalidValueForKey', { key })
+    if (JSON.stringify(v).length > rule.max) return L('core.settingsPatch.valueTooBigForKey', { key })
   }
   return undefined
 }

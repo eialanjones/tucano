@@ -35,10 +35,10 @@ import { askState, blockerOf, doneTime, epicBoard, justStarted, notesOf } from '
 type Col = 'todo' | 'doing' | 'you' | 'done'
 type Group = 'none' | 'agent' | 'sector'
 const COLS: { id: Col; name: () => string; hint?: () => string }[] = [
-  { id: 'todo', name: () => L('A fazer', 'To do') },
-  { id: 'doing', name: () => L('Fazendo', 'Doing'), hint: () => L('anda sozinho', 'runs on its own') },
-  { id: 'you', name: () => L('Revisão', 'Review') },
-  { id: 'done', name: () => L('Feito', 'Done'), hint: () => L('hoje', 'today') }
+  { id: 'todo', name: () => L('ui.board.toDo') },
+  { id: 'doing', name: () => L('ui.board.doing'), hint: () => L('ui.board.runsOnItsOwn') },
+  { id: 'you', name: () => L('ui.board.review') },
+  { id: 'done', name: () => L('ui.board.done'), hint: () => L('ui.board.today') }
 ]
 const RETRYABLE = new Set(['failed', 'stopped', 'interrupted', 'limit_reached'])
 const NO_TASKS: Task[] = []
@@ -72,7 +72,7 @@ const span = (ms: number): string => {
   if (m < 1) return `${Math.max(1, Math.round(ms / 1000))} s`
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ''}`.trim()
 }
-const names = (list: string[]): string => (list.length > 1 ? `${list.slice(0, -1).join(', ')} ${L('e', 'and')} ${list.at(-1)}` : (list[0] ?? ''))
+const names = (list: string[]): string => (list.length > 1 ? `${list.slice(0, -1).join(', ')} ${L('ui.board.and')} ${list.at(-1)}` : (list[0] ?? ''))
 const firstLine = (text: string): string => text.split('\n').map((l) => l.replace(/[*_`#>]+/g, '').trim()).find(Boolean) ?? ''
 const fold = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 
@@ -251,11 +251,11 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
 
   type Lane = { key: string; label?: ReactNode; has: (agentId: string | undefined) => boolean }
   const lanes: Lane[] = useMemo(() => {
-    if (group === 'agent') return [...team.map((a) => ({ key: a.id, label: <><Face agent={a} size={28} />{a.name}<small>{a.role}</small></>, has: (id: string | undefined) => id === a.id })), { key: '_', label: <><Face agent={undefined} size={28} />{L('Sem agente', 'No agent')}</>, has: (id: string | undefined) => !id || !team.some((a) => a.id === id) }]
+    if (group === 'agent') return [...team.map((a) => ({ key: a.id, label: <><Face agent={a} size={28} />{a.name}<small>{a.role}</small></>, has: (id: string | undefined) => id === a.id })), { key: '_', label: <><Face agent={undefined} size={28} />{L('ui.board.noAgent')}</>, has: (id: string | undefined) => !id || !team.some((a) => a.id === id) }]
     if (group === 'sector') {
       const heads = headsOf(team)
       const head = (id: string | undefined): string | undefined => (id ? sectorOf(team, id)?.id : undefined)
-      return [...heads.map((h) => ({ key: h.id, label: <>{sectorName(h, L('Setor de', 'Sector of'))}</>, has: (id: string | undefined) => head(id) === h.id })), { key: '_', label: <>{L('Sem setor', 'No sector')}</>, has: (id: string | undefined) => !head(id) }]
+      return [...heads.map((h) => ({ key: h.id, label: <>{sectorName(h, L('ui.board.sectorOf'))}</>, has: (id: string | undefined) => head(id) === h.id })), { key: '_', label: <>{L('ui.board.noSector')}</>, has: (id: string | undefined) => !head(id) }]
     }
     return [{ key: 'all', has: () => true }]
   }, [group, team])
@@ -299,16 +299,16 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     try {
       return await call('saveTask', { task })
     } catch (e) {
-      toast(e instanceof Error ? e.message : L('Não consegui salvar a tarefa.', "Couldn't save the task."))
+      toast(e instanceof Error ? e.message : L('ui.board.couldntSaveTheTask'))
       // The save may have failed because the task is gone on the server: reload, so the board stops showing it.
       void loadTasks()
       return undefined
     }
   }
   const start = async (t: Task, anchor?: HTMLElement | null): Promise<void> => {
-    if (t.personId) return void toast(L('Essa tarefa é de uma pessoa: ela mesma marca quando terminar.', 'This task is for a person: they mark it done themselves.'))
+    if (t.personId) return void toast(L('ui.board.thisTaskIsForAPersonThey'))
     const waitsOn = blockerOf(t, allTasks)
-    if (waitsOn) return void toast(L(`Ainda não dá: espera “${waitsOn.title}” ser aceita.`, `Not yet: it waits for “${waitsOn.title}” to be accepted.`))
+    if (waitsOn) return void toast(L('ui.board.notYetItWaitsForTitleToBe', { title: waitsOn.title }))
     if (!t.agentId) {
       const r = (anchor ?? root.current!.querySelector(`[data-card="t:${t.id}"]`))?.getBoundingClientRect()
       setPop({ x: r?.left ?? 200, y: r?.bottom ?? 200, kind: 'pick', task: t.id })
@@ -317,9 +317,9 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     try {
       await call('startTask', { id: t.id })
       if (open === `t:${t.id}`) setOpen(null)
-      toast(L(`${agents.get(t.agentId)?.name ?? 'O agente'} começou.`, `${agents.get(t.agentId)?.name ?? 'The agent'} started.`))
+      toast(L('ui.board.agentStarted', { name: agents.get(t.agentId)?.name, hasName: agents.get(t.agentId)?.name != null }))
     } catch (e) {
-      toast(e instanceof Error ? e.message : L('Não consegui começar.', "Couldn't start the task."))
+      toast(e instanceof Error ? e.message : L('ui.board.couldntStartTheTask'))
     }
   }
   // `picks`: who the field's own picker chose for each "@" token, so a picked person is never lost to a name clash.
@@ -409,8 +409,8 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       if (who) {
         land()
         // A person's task never gets an agent: the same answer as the Start button.
-        if (d.person) return void toast(L('Essa tarefa é de uma pessoa: ela mesma marca quando terminar.', 'This task is for a person: they mark it done themselves.'))
-        void save({ id: t.id, title: t.title, agentId: who, ...(d.own ? { state: 'todo' as const } : {}) }).then((x) => x && toast(L(`Agora é ${agents.get(who)?.name ? `de ${agents.get(who)!.name}` : 'dele'}.`, `It's ${agents.get(who)?.name ?? 'theirs'} now.`)))
+        if (d.person) return void toast(L('ui.board.thisTaskIsForAPersonThey'))
+        void save({ id: t.id, title: t.title, agentId: who, ...(d.own ? { state: 'todo' as const } : {}) }).then((x) => x && toast(L('ui.board.itsTheirsNow', { hasName: !!agents.get(who)?.name, name: agents.get(who)?.name ? agents.get(who)!.name : undefined, name2: agents.get(who)?.name, hasName2: agents.get(who)?.name != null })))
         return
       }
       if (d.own) {
@@ -549,7 +549,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     const busy = mine.filter((c) => c.column === 'doing' && c.state === 'working')
     const parts = mine.some((c) => c.column === 'doing' && c.state === 'parts')
     const state = waiting ? 'wait' : busy.length ? 'busy' : 'idle'
-    const line = waiting ? <small className="wait">{L('Esperando você', 'Waiting for you')}</small> : busy.length ? <small>{busy[0]!.title}{busy.length > 1 ? ` · +${busy.length - 1}` : ''}</small> : parts ? <small>{L('Esperando o time', 'Waiting on the team')}</small> : chatIds.has(a.id) ? <small>{L('Respondendo uma conversa', 'Answering a conversation')}</small> : <small>{L('Livre', 'Free')}</small>
+    const line = waiting ? <small className="wait">{L('ui.board.waitingForYou')}</small> : busy.length ? <small>{busy[0]!.title}{busy.length > 1 ? ` · +${busy.length - 1}` : ''}</small> : parts ? <small>{L('ui.board.waitingOnTheTeam')}</small> : chatIds.has(a.id) ? <small>{L('ui.board.answeringAConversation')}</small> : <small>{L('ui.board.free')}</small>
     return (
       <button key={a.id} className={`bd-mate ${only && only !== a.id ? 'dim' : ''} ${only === a.id ? 'on' : ''} ${over === `who:${a.id}` ? 'drop' : ''}`} data-who={a.id} aria-pressed={only === a.id} onClick={() => setOnly(only === a.id ? null : a.id)}>
         <span className={`bd-ring ${state}`}>
@@ -571,8 +571,8 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   // ---------- actions on cards ----------
   const decide = (id: string, decision: 'approved' | 'refused'): void => {
     void call('decideApproval', { id, decision }).then(
-      () => toast(decision === 'approved' ? L('Aprovado. O agente continua.', 'Approved. The agent continues.') : L('Recusado. Nada foi feito.', 'Refused. Nothing was done.')),
-      (e: unknown) => toast(e instanceof Error ? e.message : L('Não consegui decidir.', "Couldn't record the decision."))
+      () => toast(decision === 'approved' ? L('ui.board.approvedTheAgentContinues') : L('ui.board.refusedNothingWasDone')),
+      (e: unknown) => toast(e instanceof Error ? e.message : L('ui.board.couldntRecordTheDecision'))
     )
   }
   const answerOne = (messageId: string, index: number): void => {
@@ -601,20 +601,20 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     if (kind === 'done') return <DoneTaskCard key={t.id} {...card} />
     return (
       <div key={t.id} data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${focus === `t:${t.id}` ? 'focus' : ''}`} onPointerDown={(e) => onTaskDown(e, t)} onClick={() => !justDragged.current && openCard(`t:${t.id}`)} aria-label={t.title}>
-        <div className="bd-c-top">{who ? <><span className="bd-pav"><PersonAvatar id={who.id} initials={initials(who.name)} size={22} /></span><span className="nm">{who.name}</span><span className="bd-pe-tag">· {L('pessoa', 'person')}</span></> : <><Face agent={a} /><span className="nm">{a?.name ?? L('Sem agente', 'No agent')}</span></>}<span className="time">{ago(t.createdAt)}</span></div>
+        <div className="bd-c-top">{who ? <><span className="bd-pav"><PersonAvatar id={who.id} initials={initials(who.name)} size={22} /></span><span className="nm">{who.name}</span><span className="bd-pe-tag">· {L('ui.board.person')}</span></> : <><Face agent={a} /><span className="nm">{a?.name ?? L('ui.board.noAgent')}</span></>}<span className="time">{ago(t.createdAt)}</span></div>
         <div className="bd-c-title">{t.title}</div>
-        {!t.agentId && !t.personId && !t.state && t.progress?.text && <div className="bd-back-note"><b>{L('Voltou para você', 'Back to you')}</b>{t.progress.text}</div>}
+        {!t.agentId && !t.personId && !t.state && t.progress?.text && <div className="bd-back-note"><b>{L('ui.board.backToYou')}</b>{t.progress.text}</div>}
         <EpicExtras epic={epicOf} blocker={t.epicId ? blocker : undefined} showTag={!epic} />
         {blocker && !t.epicId && (
           <div className="wk-after-task">
-            <b>{L(`Começa quando “${blocker.title}” for aceita`, `Starts when “${blocker.title}” is accepted`)}</b>
-            <small>{[blocker.agentId ? agents.get(blocker.agentId)?.name : undefined, blocker.state === 'doing' ? L('Fazendo', 'Doing') : blocker.state === 'review' ? L('Revisão', 'Review') : blocker.state === 'todo' ? L('A fazer', 'To do') : undefined].filter(Boolean).join(' · ')}</small>
+            <b>{L('ui.board.startsWhenTitleIsAccepted', { title: blocker.title })}</b>
+            <small>{[blocker.agentId ? agents.get(blocker.agentId)?.name : undefined, blocker.state === 'doing' ? L('ui.board.doing') : blocker.state === 'review' ? L('ui.board.review') : blocker.state === 'todo' ? L('ui.board.toDo') : undefined].filter(Boolean).join(' · ')}</small>
           </div>
         )}
         {onClock(t, now) && !(blocker && !t.epicId) && <ClockLine t={t} now={now} todo />}
-        {t.createdBy && <div className="bd-made">{L(`Criada por ${agents.get(t.createdBy)?.name ?? 'um agente'}`, `Created by ${agents.get(t.createdBy)?.name ?? 'an agent'}`)}{t.fromRoutine ? L(` · rotina “${t.fromRoutine}”`, ` · routine “${t.fromRoutine}”`) : ''}</div>}
-        <div className="bd-c-foot">{t.dueAt ? <span>{L('até', 'by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('Você', 'You')}</span>}{conv?.kind === 'channel' && <Where conv={conv} />}</div>
-        {!blocker && !t.personId && !onClock(t, now) && <button className="bd-go" onClick={(e) => (t.epicId && e.stopPropagation(), void start(t, e.currentTarget))}>{L('Começar', 'Start')} <kbd>S</kbd></button>}
+        {t.createdBy && <div className="bd-made">{L('ui.board.createdByAnAgent', { name: agents.get(t.createdBy)?.name, hasName: agents.get(t.createdBy)?.name != null })}{t.fromRoutine ? L('ui.board.routineFromroutine', { fromRoutine: t.fromRoutine }) : ''}</div>}
+        <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{conv?.kind === 'channel' && <Where conv={conv} />}</div>
+        {!blocker && !t.personId && !onClock(t, now) && <button className="bd-go" onClick={(e) => (t.epicId && e.stopPropagation(), void start(t, e.currentTarget))}>{L('ui.board.start')} <kbd>S</kbd></button>}
       </div>
     )
   }
@@ -642,15 +642,15 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
         {col === 'todo' && first && <QuickAdd team={team} people={people} tasks={[...new Map([...allTasks, ...(forMe ?? [])].map((t) => [t.id, t])).values()]} you={you} inputRef={addRef} onCreate={create} />}
         {tasksShown.filter((t) => (col !== 'doing' || !onClock(t, now)) && (col !== 'you' || mineReview(t))).map(renderTask)}
         {list.map(renderCard)}
-        {withReviewer.length > 0 && <div className="bd-clock-h">{reviewerName ? L(`Com ${reviewerName} · ${withReviewer.length}`, `With ${reviewerName} · ${withReviewer.length}`) : L(`Em conferência · ${withReviewer.length}`, `Being checked · ${withReviewer.length}`)}</div>}
+        {withReviewer.length > 0 && <div className="bd-clock-h">{reviewerName ? L('ui.board.withReviewernameWithreviewercount', { reviewerName, withReviewerCount: withReviewer.length }) : L('ui.board.beingCheckedWithreviewercount', { withReviewerCount: withReviewer.length })}</div>}
         {withReviewer.map(renderTask)}
-        {col === 'doing' && tasksShown.some((t) => onClock(t, now)) && <div className="bd-clock-h">{L('No relógio', 'On the clock')} · {tasksShown.filter((t) => onClock(t, now)).length}</div>}
+        {col === 'doing' && tasksShown.some((t) => onClock(t, now)) && <div className="bd-clock-h">{L('ui.board.onTheClock')} · {tasksShown.filter((t) => onClock(t, now)).length}</div>}
         {col === 'doing' && tasksShown.filter((t) => onClock(t, now)).map(renderTask)}
-        {total > shownCount && <button className="bd-more-done" onClick={() => setAllDone(true)}>{L(`Ver os ${total} de hoje`, `See all ${total} from today`)} ›</button>}
-        {col === 'done' && allDone && group === 'none' && total > DONE_SHOWN && <button className="bd-more-done" onClick={() => setAllDone(false)}>{L('Mostrar menos', 'Show fewer')}</button>}
+        {total > shownCount && <button className="bd-more-done" onClick={() => setAllDone(true)}>{L('ui.board.seeAllTotalFromToday', { total })} ›</button>}
+        {col === 'done' && allDone && group === 'none' && total > DONE_SHOWN && <button className="bd-more-done" onClick={() => setAllDone(false)}>{L('ui.board.showFewer')}</button>}
         {empty && col !== 'todo' && group === 'none' && (
           <div className="bd-empty">
-            {col === 'you' ? <><Glyph col="done" />{L('Nada em revisão', 'Nothing in review')}</> : col === 'doing' ? (over === 'doing' ? L('Solte aqui pra começar', 'Drop here to start') : L('Ninguém trabalhando agora', 'Nobody working right now')) : epic ? L('Nada aceito ainda', 'Nothing accepted yet') : L('Nada ainda hoje', 'Nothing yet today')}
+            {col === 'you' ? <><Glyph col="done" />{L('ui.board.nothingInReview')}</> : col === 'doing' ? (over === 'doing' ? L('ui.board.dropHereToStart') : L('ui.board.nobodyWorkingRightNow')) : epic ? L('ui.board.nothingAcceptedYet') : L('ui.board.nothingYetToday')}
           </div>
         )}
       </div>
@@ -669,21 +669,21 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   // as the epic first and its tasks after, not as the whole board with cards on top.
   const tools = (
     <>
-      <div className="bd-seg" role="group" aria-label={L('Agrupar', 'Group')}>
-        <button aria-pressed={group === 'none'} onClick={() => setGroup('none')}>{L('Tudo', 'All')}</button>
-        <button aria-pressed={group === 'agent'} onClick={() => setGroup('agent')}>{L('Por agente', 'By agent')}</button>
-        {headsOf(team).length > 0 && <button aria-pressed={group === 'sector'} onClick={() => setGroup('sector')}>{L('Por setor', 'By sector')}</button>}
+      <div className="bd-seg" role="group" aria-label={L('ui.board.group')}>
+        <button aria-pressed={group === 'none'} onClick={() => setGroup('none')}>{L('ui.board.all')}</button>
+        <button aria-pressed={group === 'agent'} onClick={() => setGroup('agent')}>{L('ui.board.byAgent')}</button>
+        {headsOf(team).length > 0 && <button aria-pressed={group === 'sector'} onClick={() => setGroup('sector')}>{L('ui.board.bySector')}</button>}
       </div>
       <label className="bd-field">
         <Search />
-        <input ref={searchRef} type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (e.currentTarget.blur(), setQ(''))} placeholder={L('Buscar', 'Search')} aria-label={L('Buscar cartões', 'Search cards')} />
+        <input ref={searchRef} type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (e.currentTarget.blur(), setQ(''))} placeholder={L('ui.board.search')} aria-label={L('ui.board.searchCards')} />
         <kbd>/</kbd>
       </label>
-      <button className="bd-icon-btn bd-help-btn" aria-label={L('Atalhos do teclado', 'Keyboard shortcuts')} onClick={(e) => {
+      <button className="bd-icon-btn bd-help-btn" aria-label={L('ui.board.keyboardShortcuts')} onClick={(e) => {
         const r = e.currentTarget.getBoundingClientRect()
         setPop(pop?.kind === 'help' ? null : { x: r.right - 300, y: r.bottom + 8, kind: 'help' })
       }}>?</button>
-      <button className="bd-btn ink" onClick={() => addRef.current?.focus()}>{L('Nova tarefa', 'New task')} <kbd>N</kbd></button>
+      <button className="bd-btn ink" onClick={() => addRef.current?.focus()}>{L('ui.board.newTask')} <kbd>N</kbd></button>
     </>
   )
   return (
@@ -694,12 +694,12 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
           <div>
             {epic ? (
               <>
-                <button className="ep-back" onClick={() => navigate({ kind: 'board', tab: 'epics' })}>‹ {L('Épicos', 'Epics')}</button>
+                <button className="ep-back" onClick={() => navigate({ kind: 'board', tab: 'epics' })}>‹ {L('ui.board.epics')}</button>
                 <h1 className="sm">{epic.title}</h1>
               </>
             ) : (
               <>
-                <h1>{L('Quadro', 'Board')}</h1>
+                <h1>{L('ui.board.board')}</h1>
                 <div className="bd-date">{new Date(now).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })}</div>
               </>
             )}
@@ -708,7 +708,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
           {!epic && <div className="bd-tools"><BoardSeg mode="tasks" />{tools}</div>}
         </header>
         {!epic && team.length > 0 && (
-          <div className="bd-now" role="group" aria-label={L('O time agora', 'The team now')}>
+          <div className="bd-now" role="group" aria-label={L('ui.board.teamNow')}>
             <span className="bd-now-faces">
               {[...askingTeam, ...busyTeam].map((a) => (
                 <button key={a.id} data-who={a.id} className={`${only === a.id ? 'on' : ''} ${over === `who:${a.id}` ? 'drop' : ''}`} title={a.name} aria-pressed={only === a.id} onClick={() => setOnly(only === a.id ? null : a.id)}>
@@ -716,15 +716,15 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
                 </button>
               ))}
             </span>
-            <span><b>{busyTeam.length}</b> {L('fazendo', 'doing')}</span>
-            {askingTeam.length > 0 && <span className="w">· {L(`${names(askingTeam.map((a) => a.name))} esperando você`, `${names(askingTeam.map((a) => a.name))} waiting for you`)}</span>}
-            {chatTeam.length > 0 && <span className="free">· {L(`${names(chatTeam.map((a) => a.name))} respondendo`, `${names(chatTeam.map((a) => a.name))} answering`)}</span>}
-            <span className="free">· {L(`${freeN} ${freeN === 1 ? 'livre' : 'livres'}`, `${freeN} free`)}</span>
+            <span><b>{busyTeam.length}</b> {L('ui.board.doing2')}</span>
+            {askingTeam.length > 0 && <span className="w">· {L('ui.board.namesWaitingForYou', { names: names(askingTeam.map((a) => a.name)) })}</span>}
+            {chatTeam.length > 0 && <span className="free">· {L('ui.board.namesAnswering', { names: names(chatTeam.map((a) => a.name)) })}</span>}
+            <span className="free">· {L('ui.board.freenFree', { freeN })}</span>
             <QueuedCount dispatch={dispatch} />
-            {only && <button className="bd-now-clear" onClick={() => setOnly(null)}>{L(`Só ${agents.get(only)?.name ?? ''}`, `Only ${agents.get(only)?.name ?? ''}`)} ✕</button>}
+            {only && <button className="bd-now-clear" onClick={() => setOnly(null)}>{L('ui.board.onlyName', { name: agents.get(only)?.name ?? '' })} ✕</button>}
             <span className="bd-grow" />
             <RhythmControl admin={admin} open={showQueue} onToggle={() => setShowQueue(!showQueue)} dispatch={dispatch} />
-            <button className="bd-now-toggle" aria-expanded={showTeam} onClick={() => setShowTeam(!showTeam)}>{showTeam ? L('Esconder o time', 'Hide the team') : L('Ver o time', 'See the team')} ›</button>
+            <button className="bd-now-toggle" aria-expanded={showTeam} onClick={() => setShowTeam(!showTeam)}>{showTeam ? L('ui.board.hideTheTeam') : L('ui.board.seeTheTeam')} ›</button>
           </div>
         )}
         {!epic && team.length > 0 && <RhythmPanel dispatch={dispatch} team={team} admin={admin} open={showQueue} onOpenTask={(id) => setOpen(`t:${id}`)} />}
@@ -738,16 +738,16 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
                 <div key={c.id} className={`bd-stuck-row ${paused ? 'paused' : ''}`}>
                   <span className="bd-bang">{paused ? '‖' : '!'}</span>
                   <Face agent={a} />
-                  <span className="bd-stuck-msg"><b>{a?.name}</b> {paused ? L('pausou em', 'paused on') : L('parou em', 'stopped on')} “{c.title}” {c.last?.run?.error && <em>· {firstLine(c.last.run.error)}</em>}</span>
+                  <span className="bd-stuck-msg"><b>{a?.name}</b> {paused ? L('ui.board.pausedOn') : L('ui.board.stoppedOn')} “{c.title}” {c.last?.run?.error && <em>· {firstLine(c.last.run.error)}</em>}</span>
                   <span className="bd-grow" />
-                  <button className="bd-btn quiet sm" onClick={() => openCard(c.id)}>{L('Ver', 'See')}</button>
-                  {c.last && (paused || canContinue(c.last.run!) ? <button className="bd-btn ink sm" onClick={() => continueRun(c.last!.id)}>{L('Continuar', 'Continue')}</button> : RETRYABLE.has(c.last.run!.status) && <button className="bd-btn ink sm" onClick={() => retryRun(c.last!.id)}>{L('Tentar de novo', 'Try again')}</button>)}
+                  <button className="bd-btn quiet sm" onClick={() => openCard(c.id)}>{L('ui.board.see')}</button>
+                  {c.last && (paused || canContinue(c.last.run!) ? <button className="bd-btn ink sm" onClick={() => continueRun(c.last!.id)}>{L('ui.board.continue')}</button> : RETRYABLE.has(c.last.run!.status) && <button className="bd-btn ink sm" onClick={() => retryRun(c.last!.id)}>{L('ui.board.tryAgain')}</button>)}
                 </div>
               )
             })}
             {stuck.length > 2 && (
               <button className="bd-stuck-more" onClick={() => setAllStuck(!allStuck)}>
-                {allStuck ? L('Mostrar menos', 'Show fewer') : L(`+${stuck.length - 2} ${stuck.length - 2 === 1 ? 'parou' : 'pararam'}: ${names(stuck.slice(2).map((c) => agents.get(c.agentId)?.name ?? '').filter((n, i, all) => all.indexOf(n) === i))}`, `+${stuck.length - 2} stopped: ${names(stuck.slice(2).map((c) => agents.get(c.agentId)?.name ?? '').filter((n, i, all) => all.indexOf(n) === i))}`)} ›
+                {allStuck ? L('ui.board.showFewer') : L('ui.board.stuckcountStoppedNames', { stuckCount: stuck.length - 2, names: names(stuck.slice(2).map((c) => agents.get(c.agentId)?.name ?? '').filter((n, i, all) => all.indexOf(n) === i)) })} ›
               </button>
             )}
           </div>
@@ -758,8 +758,8 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
         {epic && epicGoal && <EpicHeader epic={epic} goal={epicGoal} tasks={tasks} allTasks={allTasks} notes={goalsState ? notesOf(goalsState, epic.id) : []} agents={agents} now={now} onEdit={() => setEditEpic(true)} onDecide={(t) => openCard(`t:${t.id}`)} onAddTask={() => addRef.current?.focus()} />}
         {epic && (
           <div className="ep-tasks-h">
-            <h3>{L('Tarefas deste épico', "This epic's tasks")}</h3>
-            <small>{tasks.length ? L('só as deste épico; o quadro inteiro fica em Tarefas', 'only this epic’s; the whole board is in Tasks') : ''}</small>
+            <h3>{L('ui.board.thisEpicsTasks')}</h3>
+            <small>{tasks.length ? L('ui.board.onlyThisEpicsTheWholeBoard') : ''}</small>
             <span className="bd-grow" />
             <div className="bd-tools">{tools}</div>
           </div>
@@ -771,7 +771,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
             const mine = col.id === 'you' ? taskCol.you.filter(mineReview).length + shownCards.filter((c) => c.column === 'you').length : 0
             return (
               <div key={`h:${col.id}`} className={`bd-ch ${col.id === 'you' && mine ? 'wait' : ''}`}>
-                <Glyph col={col.id} /><h2>{col.name()}</h2><span className="n">{n}</span>{mine > 0 && mine < n && <span className="bd-ch-me">{L(`· ${mine} para você`, `· ${mine} for you`)}</span>}{col.hint && !(epic && col.id === 'done') && <span className="hint">{col.hint()}</span>}
+                <Glyph col={col.id} /><h2>{col.name()}</h2><span className="n">{n}</span>{mine > 0 && mine < n && <span className="bd-ch-me">{L('ui.board.mineForYou', { mine })}</span>}{col.hint && !(epic && col.id === 'done') && <span className="hint">{col.hint()}</span>}
               </div>
             )
           })}
@@ -782,7 +782,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
               // Nothing open and nothing done today: one line at the end, not a row of empty boxes.
               if (!any) return null
               return [
-                <div key={`l:${lane.key}`} className="bd-lane">{lane.label}<small>{L(`${count} em aberto`, `${count} open`)}</small></div>,
+                <div key={`l:${lane.key}`} className="bd-lane">{lane.label}<small>{L('ui.board.countOpen', { count })}</small></div>,
                 ...COLS.map((col) => column(col.id, lane, i === 0))
               ]
             }
@@ -791,8 +791,8 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
           {group !== 'none' && (() => {
             const idle = lanes.filter((lane) => lane.key !== '_' && !shownCards.some((c) => lane.has(c.agentId)) && !openTasks.some((t) => lane.has(t.agentId)) && !taskCol.done.some((t) => lane.has(t.agentId)))
             if (!idle.length) return null
-            const label = (lane: Lane): string => (group === 'agent' ? (agents.get(lane.key)?.name ?? '') : (() => { const h = agents.get(lane.key); return h ? sectorName(h, L('Setor de', 'Sector of')) : '' })())
-            return <div className="bd-idle">{L('Sem nada em aberto: ', 'Nothing open: ')}{idle.map(label).filter(Boolean).join(', ')}</div>
+            const label = (lane: Lane): string => (group === 'agent' ? (agents.get(lane.key)?.name ?? '') : (() => { const h = agents.get(lane.key); return h ? sectorName(h, L('ui.board.sectorOf')) : '' })())
+            return <div className="bd-idle">{L('ui.board.nothingOpen')}{idle.map(label).filter(Boolean).join(', ')}</div>
           })()}
         </div>
       </div>
@@ -810,32 +810,32 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
         const freed = t.state === 'done' ? [] : allTasks.filter((x) => x.blockedBy === t.id && x.state !== 'done')
         const above = blockerOf(t, allTasks)
         setOpen(null)
-        const ok = await call('removeTask', { id: t.id }).then(() => true, () => (toast(L('Não consegui apagar a tarefa.', "Couldn't delete the task.")), false))
+        const ok = await call('removeTask', { id: t.id }).then(() => true, () => (toast(L('ui.board.couldntDeleteTheTask')), false))
         if (!ok || !freed.length) return
         const one = freed[0]!.title
         toast(freed.length === 1
-          ? (above ? L(`Tarefa apagada. “${one}” agora espera “${above.title}”.`, `Task deleted. “${one}” now waits for “${above.title}”.`) : L(`Tarefa apagada. “${one}” ficou liberada.`, `Task deleted. “${one}” is free to start.`))
-          : (above ? L(`Tarefa apagada. ${freed.length} tarefas agora esperam “${above.title}”.`, `Task deleted. ${freed.length} tasks now wait for “${above.title}”.`) : L(`Tarefa apagada. ${freed.length} tarefas ficaram liberadas.`, `Task deleted. ${freed.length} tasks are free to start.`)))
+          ? (above ? L('ui.board.taskDeletedOneNowWaitsFor', { one, title: above.title }) : L('ui.board.taskDeletedOneIsFreeToStart', { one }))
+          : (above ? L('ui.board.taskDeletedFreedcountTasks', { freedCount: freed.length, title: above.title }) : L('ui.board.taskDeletedFreedcountTasks2', { freedCount: freed.length })))
       }} />}
 
       {pop && (
         <Pop x={pop.x} y={pop.y} onClose={() => setPop(null)}>
           {pop.kind === 'help' ? (
             <div className="bd-help">
-              <h4>{L('Atalhos', 'Shortcuts')}</h4>
-              {([[L('Navegar', 'Move'), ['←', '↑', '↓', '→']], [L('Abrir o cartão', 'Open the card'), ['Enter']], [L('Aprovar', 'Approve'), ['A']], [L('Responder', 'Answer'), ['1', '2', '3']], [L('Começar', 'Start'), ['S']], [L('Nova tarefa', 'New task'), ['N']], [L('Buscar', 'Search'), ['/']], [L('Fechar', 'Close'), ['Esc']]] as [string, string[]][]).map(([what, keys]) => (
+              <h4>{L('ui.board.shortcuts')}</h4>
+              {([[L('ui.board.move'), ['←', '↑', '↓', '→']], [L('ui.board.openTheCard'), ['Enter']], [L('ui.board.approve'), ['A']], [L('ui.board.answer2'), ['1', '2', '3']], [L('ui.board.start'), ['S']], [L('ui.board.newTask'), ['N']], [L('ui.board.search'), ['/']], [L('ui.board.close'), ['Esc']]] as [string, string[]][]).map(([what, keys]) => (
                 <div key={what}><span>{what}</span><span>{keys.map((k) => <kbd key={k}>{k}</kbd>)}</span></div>
               ))}
-              <p style={{ margin: '10px 0 0' }}>{L('Arraste uma tarefa de “A fazer” pra “Fazendo” pra começar, ou pra cima de um agente lá no topo. Uma tarefa que você mesmo faz vai pra “Feito” quando você a solta lá. Passe o mouse num pedido dividido pra ver as partes dele.', 'Drag a task from “To do” to “Doing” to start it, or onto an agent at the top. A task you do yourself goes to “Done” when you drop it there. Hover a split request to see its parts.')}</p>
+              <p style={{ margin: '10px 0 0' }}>{L('ui.board.dragATaskFromToDoToDoing2')}</p>
             </div>
           ) : (
             <>
-              <p>{L('Quem faz?', 'Who does it?')}</p>
+              <p>{L('ui.board.whoDoesIt')}</p>
               <button onClick={async () => {
                 const t = tasks.find((x) => x.id === pop.task)
                 setPop(null)
                 if (t) await save({ id: t.id, title: t.title, state: 'doing' })
-              }}><MeAvatar initials={me.initials} size={26} /><span>{L('Eu mesmo faço', "I'll do it myself")}</span></button>
+              }}><MeAvatar initials={me.initials} size={26} /><span>{L('ui.board.illDoItMyself')}</span></button>
               {team.map((a) => (
                 <button key={a.id} onClick={async () => {
                   const t = tasks.find((x) => x.id === pop.task)
@@ -935,7 +935,7 @@ function QuickAdd({ team, people, tasks, you, inputRef, onCreate }: { team: Agen
   return (
     <label className="bd-add">
       <span className="plus">+</span>
-      <input ref={inputRef} value={text} maxLength={MAX_TASK_TITLE + 40} placeholder={L('Nova tarefa, @ pra escolher quem faz', 'New task, @ to pick who does it')} aria-label={L('Nova tarefa', 'New task')} autoComplete="off" onChange={(e) => (setText(e.target.value), look(e.target.value, e.target.selectionStart ?? e.target.value.length))} onKeyDown={(e) => void key(e)} onBlur={() => setTimeout(() => setMention(null), 120)} />
+      <input ref={inputRef} value={text} maxLength={MAX_TASK_TITLE + 40} placeholder={L('ui.board.newTaskToPickWhoDoesIt')} aria-label={L('ui.board.newTask')} autoComplete="off" onChange={(e) => (setText(e.target.value), look(e.target.value, e.target.selectionStart ?? e.target.value.length))} onKeyDown={(e) => void key(e)} onBlur={() => setTimeout(() => setMention(null), 120)} />
       {tagged && <span className={`bd-who-tag ${tagged.kind}`}><WhoAvatar who={tagged} size={18} />{tagged.kind === 'person' ? tagged.person.name : tagged.agent.name}</span>}
       {mention && <WhoPicker hits={mention.hits} sel={mention.sel} tasks={tasks} you={you} onPick={pick} />}
     </label>
@@ -946,16 +946,16 @@ function QuickAdd({ team, people, tasks, you, inputRef, onCreate }: { team: Agen
 
 // Where a card is, in a few words (a part in the open card's team, an agent's line on top).
 function statusOf(k: BoardCard, ctx: Ctx): string {
-  if (k.column === 'done') return k.last?.run?.cancelled ? L('pergunta cancelada', 'question cancelled') : k.state === 'stopped' ? L('parado', 'stopped') : firstLine(k.last?.text ?? '') || L('pronto', 'done')
-  if (k.column === 'you') return k.state === 'approval' ? L('quer sua aprovação', 'wants your approval') : L('perguntou pra você', 'asked you')
-  if (k.column === 'stuck') return firstLine(k.last?.run?.error ?? '') || L('parou', 'stopped')
-  if (k.state === 'asked-up') return L(`perguntou pra ${k.waitingOn}`, `asked ${k.waitingOn}`)
-  if (k.state === 'other') return L(`esperando ${k.waitingOn}`, `waiting for ${k.waitingOn}`)
+  if (k.column === 'done') return k.last?.run?.cancelled ? L('ui.board.questionCancelled') : k.state === 'stopped' ? L('ui.board.stopped') : firstLine(k.last?.text ?? '') || L('ui.board.done2')
+  if (k.column === 'you') return k.state === 'approval' ? L('ui.board.wantsYourApproval') : L('ui.board.askedYou')
+  if (k.column === 'stuck') return firstLine(k.last?.run?.error ?? '') || L('ui.board.stopped2')
+  if (k.state === 'asked-up') return L('ui.board.askedWaitingon', { waitingOn: k.waitingOn })
+  if (k.state === 'other') return L('ui.board.waitingForWaitingon', { waitingOn: k.waitingOn })
   if (k.state === 'parts') {
     const open = k.parts.map((p) => ctx.cards.get(p)).filter((x) => x && x.column !== 'done').map((x) => ctx.agents.get(x!.agentId)?.name ?? '')
-    return L(`esperando ${names(open)}`, `waiting on ${names(open)}`)
+    return L('ui.board.waitingOnNames', { names: names(open) })
   }
-  return liveStep(k) ?? L('trabalhando', 'working')
+  return liveStep(k) ?? L('ui.board.working')
 }
 
 const single = (q: { decisions?: { kind: string; options?: { label: string }[] }[] } | undefined): { options?: { label: string }[] } | undefined => (q?.decisions?.length === 1 && q.decisions[0]!.kind === 'single' ? q.decisions[0] : undefined)
@@ -963,12 +963,12 @@ const single = (q: { decisions?: { kind: string; options?: { label: string }[] }
 // Who's on a task, in a few words: "Otto e Xavi fazendo · Davi ✓", or just its agent.
 function crewLine(c: BoardTask, ctx: Ctx): string {
   const name = (m: CrewMember): string => ctx.agents.get(m.agentId)?.name ?? ''
-  if (c.family.length <= 1) return ctx.agents.get(c.agentId)?.name ?? L('Agente', 'Agent')
+  if (c.family.length <= 1) return ctx.agents.get(c.agentId)?.name ?? L('ui.board.agent')
   const of = (s: CrewMember['state']): string[] => c.crew.filter((m) => m.state === s).map(name)
   const working = of('working')
   const done = of('done')
   const waiting = c.crew.filter((m) => m.state === 'waiting' && m.agentId !== c.agentId).map(name)
-  const head = working.length ? L(`${names(working)} fazendo`, `${names(working)} on it`) : waiting.length ? L(`esperando ${names(waiting)}`, `waiting on ${names(waiting)}`) : (ctx.agents.get(c.agentId)?.name ?? '')
+  const head = working.length ? L('ui.board.namesOnIt', { names: names(working) }) : waiting.length ? L('ui.board.waitingOnNames', { names: names(waiting) }) : (ctx.agents.get(c.agentId)?.name ?? '')
   return done.length && c.column !== 'done' ? `${head} · ${names(done)} ✓` : head
 }
 
@@ -994,7 +994,7 @@ function CardView({ c, ctx, extra, focus, fresh, fam, onOpen, onDecide, onCancel
   let body: ReactNode
   if (c.column === 'done') {
     const cancelled = !!c.last?.run?.cancelled // the person dismissed its question: not a result, so grey like a stop
-    const result = cancelled ? L('Pergunta cancelada', 'Question cancelled') : c.state === 'stopped' ? L('Parado antes de terminar', 'Stopped before finishing') : firstLine(c.last?.text ?? '') || (c.parts.length ? L('O time entregou', 'The team delivered') : L('Pronto', 'Done'))
+    const result = cancelled ? L('ui.board.questionCancelled2') : c.state === 'stopped' ? L('ui.board.stoppedBeforeFinishing') : firstLine(c.last?.text ?? '') || (c.parts.length ? L('ui.board.teamDelivered') : L('ui.board.done3'))
     body = (
       <>
         <div className="bd-done-row"><Face agent={a} /><div className="bd-c-title">{c.title}</div><span className="time">{c.endedAt ? new Date(c.endedAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : ''}</span></div>
@@ -1011,7 +1011,7 @@ function CardView({ c, ctx, extra, focus, fresh, fam, onOpen, onDecide, onCancel
     const text = approval ? approval.why || `${approval.connectorName} · ${approval.tool}` : (question?.decisions?.[0]?.question ?? question?.text ?? q.last?.run?.question ?? '')
     body = (
       <>
-        <div className="bd-c-top"><Face agent={asker} /><span className="nm">{asker?.name ?? L('Agente', 'Agent')}</span><span className="st">{approval ? L('quer aprovação', 'wants approval') : L('perguntou', 'asked')}</span></div>
+        <div className="bd-c-top"><Face agent={asker} /><span className="nm">{asker?.name ?? L('ui.board.agent')}</span><span className="st">{approval ? L('ui.board.wantsApproval') : L('ui.board.asked')}</span></div>
         <div className="bd-c-title">{c.title}</div>
         {extra}
         <div className="bd-ask"><b>{asker?.name}:</b> {text}</div>
@@ -1019,28 +1019,28 @@ function CardView({ c, ctx, extra, focus, fresh, fam, onOpen, onDecide, onCancel
           {approval?.tool === LIGAR_CONTA ? (
             // Asked to connect my own account: done in its card, which the task opens.
             <>
-              <button className="bd-btn go sm" onClick={onOpen}>{L('Conectar a minha conta', 'Connect my account')}</button>
-              <button className="bd-btn quiet sm" onClick={() => onDecide(approval.id, 'refused')}>{L('Agora não', 'Not now')}</button>
+              <button className="bd-btn go sm" onClick={onOpen}>{L('ui.board.connectMyAccount')}</button>
+              <button className="bd-btn quiet sm" onClick={() => onDecide(approval.id, 'refused')}>{L('ui.board.notNow')}</button>
             </>
           ) : approval ? (
             <>
-              <button className="bd-btn go sm" onClick={() => onDecide(approval.id, 'approved')}>{L('Aprovar', 'Approve')}</button>
-              <button className="bd-btn quiet sm" onClick={() => onDecide(approval.id, 'refused')}>{L('Recusar', 'Refuse')}</button>
+              <button className="bd-btn go sm" onClick={() => onDecide(approval.id, 'approved')}>{L('ui.board.approve')}</button>
+              <button className="bd-btn quiet sm" onClick={() => onDecide(approval.id, 'refused')}>{L('ui.board.refuse')}</button>
             </>
           ) : (
             <>
-              <button className="bd-btn ink sm" onClick={onOpen}>{L('Responder', 'Answer')}</button>
-              {question?.decisions?.length ? <button className="bd-btn quiet sm" onClick={() => onCancel(question.id)}>{L('Cancelar', 'Cancel')}</button> : null}
+              <button className="bd-btn ink sm" onClick={onOpen}>{L('ui.board.answer2')}</button>
+              {question?.decisions?.length ? <button className="bd-btn quiet sm" onClick={() => onCancel(question.id)}>{L('ui.board.cancel')}</button> : null}
             </>
           )}
-          {parts > 0 && <span className="bd-of">{L(`pedido a ${a?.name ?? ''} · ${ready} de ${parts} prontas`, `asked of ${a?.name ?? ''} · ${ready} of ${parts} done`)}</span>}
+          {parts > 0 && <span className="bd-of">{L('ui.board.askedOfNameReadyOfPartsDone', { name: a?.name ?? '', ready, parts })}</span>}
         </div>
       </>
     )
   } else {
     const waitLine =
-      c.family.length <= 1 && c.state === 'asked-up' ? L(`Perguntou pra ${c.waitingOn}`, `Asked ${c.waitingOn}`)
-      : c.family.length <= 1 && c.state === 'other' ? L(`Esperando ${c.waitingOn}`, `Waiting for ${c.waitingOn}`)
+      c.family.length <= 1 && c.state === 'asked-up' ? L('ui.board.askedWaitingon2', { waitingOn: c.waitingOn })
+      : c.family.length <= 1 && c.state === 'other' ? L('ui.board.waitingForWaitingon2', { waitingOn: c.waitingOn })
       : undefined
     const since = c.family.flatMap((k) => k.replies.map((r) => r.at))
     body = (
@@ -1055,8 +1055,8 @@ function CardView({ c, ctx, extra, focus, fresh, fam, onOpen, onDecide, onCancel
         {waitLine && <div className="bd-c-wait"><Hourglass /><span>{waitLine}</span></div>}
         {(parts > 0 || conv?.kind === 'channel') && (
           <div className="bd-c-foot">
-            {parts > 0 && <span className="bd-bar" aria-label={L(`${ready} de ${parts} partes prontas`, `${ready} of ${parts} parts done`)}><i style={{ width: `${Math.round((ready / parts) * 100)}%` }} /></span>}
-            {parts > 0 && <span>{L(`${ready} de ${parts} ${parts === 1 ? 'parte' : 'partes'}`, `${ready} of ${parts} ${parts === 1 ? 'part' : 'parts'}`)}</span>}
+            {parts > 0 && <span className="bd-bar" aria-label={L('ui.board.readyOfPartsPartsDone', { ready, parts })}><i style={{ width: `${Math.round((ready / parts) * 100)}%` }} /></span>}
+            {parts > 0 && <span>{L('ui.board.readyOfPartsParts', { ready, parts })}</span>}
             {conv?.kind === 'channel' && <Where conv={conv} />}
           </div>
         )}
@@ -1072,9 +1072,9 @@ function CardView({ c, ctx, extra, focus, fresh, fam, onOpen, onDecide, onCancel
 
 // ---------- the open card ----------
 
-const PILL: Record<BoardCard['column'], () => string> = { doing: () => L('Fazendo', 'Doing'), you: () => L('Precisa de você', 'Needs you'), done: () => L('Feito', 'Done'), stuck: () => L('Parou', 'Stopped') }
+const PILL: Record<BoardCard['column'], () => string> = { doing: () => L('ui.board.doing'), you: () => L('ui.board.needsYou'), done: () => L('ui.board.done'), stuck: () => L('ui.board.stopped3') }
 
-const BEAT_MARK: Record<CrewMember['state'], () => string> = { working: () => L('fazendo', 'on it'), you: () => L('esperando você', 'waiting for you'), waiting: () => L('na fila', 'queued'), done: () => '✓', stuck: () => L('parou', 'stopped') }
+const BEAT_MARK: Record<CrewMember['state'], () => string> = { working: () => L('ui.board.onIt'), you: () => L('ui.board.waitingForYou2'), waiting: () => L('ui.board.queued'), done: () => '✓', stuck: () => L('ui.board.stopped2') }
 
 // A task's story, one line per step of the team: who asked, who split it, each part (nested when a
 // part was handed on again). A line opens that agent's part, with its steps.
@@ -1084,12 +1084,12 @@ function Story({ task, ctx, onNav }: { task: BoardTask; ctx: Ctx; onNav: (id: st
     <ol className="bd-story">
       {storyOf(task).map((b, i) => {
         const ag = b.agentId ? ctx.agents.get(b.agentId) : undefined
-        const who = b.kind === 'asked' ? (b.by?.kind === 'routine' ? L(`Rotina “${b.by.name}”`, `Routine “${b.by.name}”`) : (b.by?.name ?? '')) : (ag?.name ?? '')
+        const who = b.kind === 'asked' ? (b.by?.kind === 'routine' ? L('ui.board.routineName', { name: b.by.name }) : (b.by?.name ?? '')) : (ag?.name ?? '')
         const to = ctx.agents.get(task.agentId)?.name ?? ''
         const what =
-          b.kind === 'asked' ? (b.by?.kind === 'routine' ? L(`rodou pro ${to}`, `ran for ${to}`) : L(`pediu a ${to}`, `asked ${to}`))
-          : b.kind === 'split' ? L(`dividiu em ${b.title}`, `split it into ${b.title}`)
-          : b.kind === 'delivered' ? L('juntou as partes e entregou', 'put the parts together and delivered')
+          b.kind === 'asked' ? (b.by?.kind === 'routine' ? L('ui.board.ranForTo', { to }) : L('ui.board.askedTo', { to }))
+          : b.kind === 'split' ? L('ui.board.splitItIntoTitle', { title: b.title })
+          : b.kind === 'delivered' ? L('ui.board.putThePartsTogetherAndDelivered')
           : b.title
         const opens = b.kind === 'part'
         const line = (
@@ -1147,7 +1147,7 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
     if (!t) return
     sendMessage(c.conversationId, t, [], c.threadId)
     setDraft('')
-    toast(L(`Mandei pra ${a?.name ?? 'o agente'}.`, `Sent to ${a?.name ?? 'the agent'}.`))
+    toast(L('ui.board.sentToTheAgent', { name: a?.name, hasName: a?.name != null }))
   }
   const goConversation = (): void => {
     navigate({ kind: 'conversation', id: c.conversationId, message: c.threadId ?? c.requestId ?? last?.id })
@@ -1157,8 +1157,8 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
     ...(request && request.text.trim() ? [{ me: request.author.kind === 'person', text: request.text, id: request.id }] : []),
     ...c.replies.filter((r) => r.text.trim() && !(c.column === 'done' && r === last)).map((r) => ({ me: false, text: r.text, id: r.id }))
   ]
-  const by = c.by.kind === 'routine' ? L(`Rodou pela rotina “${c.by.name}”`, `Run by the routine “${c.by.name}”`) : c.by.kind === 'agent' ? L(`Pedido por ${c.by.name}`, `Asked by ${c.by.name}`) : L(`Pedido por ${c.by.name}`, `Asked by ${c.by.name}`)
-  const where = conv ? (conv.kind === 'channel' ? L(`em #${conv.name}`, `in #${conv.name}`) : L('na DM', 'in the DM')) : ''
+  const by = c.by.kind === 'routine' ? L('ui.board.runByTheRoutineName', { name: c.by.name }) : c.by.kind === 'agent' ? L('ui.board.askedByName', { name: c.by.name }) : L('ui.board.askedByName', { name: c.by.name })
+  const where = conv ? (conv.kind === 'channel' ? L('ui.board.inName', { name: conv.name }) : L('ui.board.inTheDm')) : ''
   const working = c.column === 'doing' && c.state === 'working'
   return (
     <aside className="bd-side" role="dialog" aria-label={c.title}>
@@ -1167,7 +1167,7 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
           {team ? (
             <>
               <span className="bd-crew big">{team.crew.map((m) => <span key={m.agentId} className="bd-crew-face"><AgentAvatar agent={ctx.agents.get(m.agentId) ?? { name: '?', color: 'graphite' }} size={30} busy={m.state === 'working'} /></span>)}</span>
-              <div><b>{names(team.crew.map((m) => ctx.agents.get(m.agentId)?.name ?? ''))}</b><small>{L(`${team.family.length - 1} partes · ${team.family.slice(1).filter((k) => k.column === 'done').length} prontas`, `${team.family.length - 1} parts · ${team.family.slice(1).filter((k) => k.column === 'done').length} done`)}</small></div>
+              <div><b>{names(team.crew.map((m) => ctx.agents.get(m.agentId)?.name ?? ''))}</b><small>{L('ui.board.familycountPartsFamilycount2Done', { familyCount: team.family.length - 1, familyCount2: team.family.slice(1).filter((k) => k.column === 'done').length })}</small></div>
             </>
           ) : (
             <>
@@ -1177,39 +1177,39 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
           )}
           <span className="bd-grow" />
           <span className={`bd-pill ${c.column}`}>{PILL[c.column]()}</span>
-          <button className="bd-icon-btn" onClick={onClose} aria-label={L('Fechar', 'Close')}>✕</button>
+          <button className="bd-icon-btn" onClick={onClose} aria-label={L('ui.board.close')}>✕</button>
         </div>
-        {parent && <div className="bd-crumb">↳ {L('parte de', 'part of')} <button onClick={() => onNav(parent.id)}>{parent.title}</button> · {ctx.agents.get(parent.agentId)?.name}</div>}
+        {parent && <div className="bd-crumb">↳ {L('ui.board.partOf')} <button onClick={() => onNav(parent.id)}>{parent.title}</button> · {ctx.agents.get(parent.agentId)?.name}</div>}
         <h3>{c.title}</h3>
         <div className="bd-by">
           {by} · {where} · {ago(c.at)}
-          {working && c.replies[0] && <> · {L('trabalhando há', 'working for')} <Since at={c.replies[0].at} /></>}
+          {working && c.replies[0] && <> · {L('ui.board.workingFor')} <Since at={c.replies[0].at} /></>}
         </div>
 
-        {approval && <div className="bd-box">{q !== c && <div className="bd-box-who">{L(`${qAgent?.name ?? ''} pediu`, `${qAgent?.name ?? ''} asks`)}</div>}<ApprovalCard approval={approval} /></div>}
+        {approval && <div className="bd-box">{q !== c && <div className="bd-box-who">{L('ui.board.nameAsks', { name: qAgent?.name ?? '' })}</div>}<ApprovalCard approval={approval} /></div>}
         {question && q.last && (
           <div className="bd-box">
             <QuestionCard id={q.last.id} agentName={qAgent?.name} {...(qAgent ? { agentId: qAgent.id } : {})} {...(question.conversationId ? { conversationId: question.conversationId } : {})} {...(question.context ? { context: question.context } : {})} askedTo={question.askedTo} question={question.text} {...(question.decisions ? { decisions: question.decisions, ...(question.answers ? { answers: question.answers } : {}) } : {})} answered={false} inbox />
           </div>
         )}
-        {c.column === 'stuck' && run?.error && <div className="bd-box bad"><b>{c.state === 'paused' ? L('Pausou:', 'Paused:') : L('Parou:', 'Stopped:')}</b> {run.error}</div>}
+        {c.column === 'stuck' && run?.error && <div className="bd-box bad"><b>{c.state === 'paused' ? L('ui.board.paused') : L('ui.board.stopped4')}</b> {run.error}</div>}
 
         {c.column === 'done' && (
           <>
-            <div className="bd-sec">{L('Resultado', 'Result')}</div>
-            <div className="bd-reply">{last?.text.trim() ? <ReplyText text={last.text} /> : <p>{c.state === 'stopped' ? L('Parado antes de terminar.', 'Stopped before finishing.') : L('Pronto, sem texto na resposta.', 'Done, with no text in the reply.')}</p>}</div>
+            <div className="bd-sec">{L('ui.board.result')}</div>
+            <div className="bd-reply">{last?.text.trim() ? <ReplyText text={last.text} /> : <p>{c.state === 'stopped' ? L('ui.board.stoppedBeforeFinishing2') : L('ui.board.doneWithNoTextInTheReply')}</p>}</div>
           </>
         )}
         {artifacts.length > 0 && <div className="bd-outs">{artifacts.map((id) => <ArtifactCard key={id} id={id} />)}</div>}
 
         {team ? (
           <>
-            <div className="bd-sec">{L('Histórico', 'History')}</div>
+            <div className="bd-sec">{L('ui.board.history')}</div>
             <Story task={team} ctx={ctx} onNav={onNav} />
           </>
         ) : kids.length > 0 && (
           <>
-            <div className="bd-sec">{L(`O time · ${kids.filter((k) => k.column === 'done').length} de ${kids.length} partes prontas`, `The team · ${kids.filter((k) => k.column === 'done').length} of ${kids.length} parts done`)}</div>
+            <div className="bd-sec">{L('ui.board.teamKidscountOfKidscount2', { kidsCount: kids.filter((k) => k.column === 'done').length, kidsCount2: kids.length })}</div>
             <div className="bd-tree">
               {kids.map((k) => {
                 const ka = ctx.agents.get(k.agentId)
@@ -1226,11 +1226,11 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
         )}
 
         {(steps.length > 0 || c.state === 'parts') && !showSteps && (
-          <button className="bd-sec bd-sec-btn" onClick={() => setShowSteps(true)}>› {L(`Passos de ${a?.name ?? ''} · ${steps.length}`, `${a?.name ?? ''}'s steps · ${steps.length}`)}</button>
+          <button className="bd-sec bd-sec-btn" onClick={() => setShowSteps(true)}>› {L('ui.board.nameSStepsStepscount', { name: a?.name ?? '', stepsCount: steps.length })}</button>
         )}
         {(steps.length > 0 || c.state === 'parts') && showSteps && (
           <>
-            <div className="bd-sec">{L('Passos', 'Steps')}</div>
+            <div className="bd-sec">{L('ui.board.steps')}</div>
             {briefIds.length > 0 ? <StepsLoading failed={whole.failed} retry={whole.retry} /> : <ul className="bd-tl">
               {steps.map((s, i) => {
                 const key = `${s.replyId}:${s.id ?? i}`
@@ -1242,39 +1242,39 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
                     <span className="lbl">
                       {s.label}
                       {s.note && <span className="note">{s.note}</span>}
-                      {more && <button className="more" onClick={() => setDetails((d) => { const n = new Set(d); if (n.has(key)) n.delete(key); else n.add(key); return n })}>{details.has(key) ? L('Esconder detalhes', 'Hide details') : L('Ver detalhes', 'See details')}</button>}
+                      {more && <button className="more" onClick={() => setDetails((d) => { const n = new Set(d); if (n.has(key)) n.delete(key); else n.add(key); return n })}>{details.has(key) ? L('ui.board.hideDetails') : L('ui.board.seeDetails')}</button>}
                       {more && details.has(key) && <pre>{more}</pre>}
                     </span>
-                    <span className="dur">{isLive ? L('agora', 'now') : s.ms ? span(s.ms) : ''}</span>
+                    <span className="dur">{isLive ? L('ui.board.now') : s.ms ? span(s.ms) : ''}</span>
                   </li>
                 )
               })}
-              {c.state === 'parts' && <li><span className="pt"><i /></span><span className="lbl" style={{ color: 'var(--text)' }}>{L('Esperando as partes do time', 'Waiting on the team’s parts')}</span><span className="dur" /></li>}
+              {c.state === 'parts' && <li><span className="pt"><i /></span><span className="lbl" style={{ color: 'var(--text)' }}>{L('ui.board.waitingOnTheTeamsParts')}</span><span className="dur" /></li>}
             </ul>}
           </>
         )}
 
-        <div className="bd-sec">{L('Na conversa', 'In the conversation')}</div>
+        <div className="bd-sec">{L('ui.board.inTheConversation')}</div>
         <div className="bd-chat">
           {chat.map((m) => (m.me ? <div key={m.id} className="bd-bub me">{m.text}</div> : <div key={m.id} className="bd-bub it"><Face agent={a} /><span>{m.text}</span></div>))}
-          {working && <div className="bd-bub it"><Face agent={a} busy /><span className="bd-shimmer">{liveStep(c) ?? L('Pensando', 'Thinking')}…</span></div>}
+          {working && <div className="bd-bub it"><Face agent={a} busy /><span className="bd-shimmer">{liveStep(c) ?? L('ui.board.thinking2')}…</span></div>}
         </div>
         {a && c.column !== 'stuck' && (!question || plainQuestion) && (
           <>
             <div className="bd-composer">
-              <textarea ref={area} rows={1} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} placeholder={plainQuestion ? L(`Responder pra ${a.name}…`, `Answer ${a.name}…`) : L(`Escrever pra ${a.name}…`, `Write to ${a.name}…`)} aria-label={L('Escrever pro agente', 'Write to the agent')} />
-              <button onClick={send} disabled={!draft.trim()} aria-label={L('Enviar', 'Send')}><Send /></button>
+              <textarea ref={area} rows={1} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send() } }} placeholder={plainQuestion ? L('ui.board.answerName', { name: a.name }) : L('ui.board.writeToName', { name: a.name })} aria-label={L('ui.board.writeToTheAgent')} />
+              <button onClick={send} disabled={!draft.trim()} aria-label={L('ui.board.send')}><Send /></button>
             </div>
-            <div className="bd-hint">{plainQuestion && !people ? L('A sua resposta vai pra conversa, e o agente continua.', 'Your answer goes to the conversation and the agent continues.') : c.threadId ? (c.column === 'done' ? L('Pede um ajuste: vai pra mesma thread.', 'Ask for a change: it goes to the same thread.') : L('Muda o rumo sem parar o trabalho: vai pra mesma thread.', 'Change course without stopping: it goes to the same thread.')) : L(`Vai pra ${where.replace(/^(em|na|in) /, '') || 'conversa'}, como uma mensagem sua.`, `Goes to ${where.replace(/^in (the )?/, '') || 'the conversation'}, as your message.`)}</div>
+            <div className="bd-hint">{plainQuestion && !people ? L('ui.board.yourAnswerGoesToTheConversation') : c.threadId ? (c.column === 'done' ? L('ui.board.askForAChangeItGoesToThe') : L('ui.board.changeCourseWithoutStopping')) : L('ui.board.goesToTheConversationAsYour', { where: where.replace(/^(em|na|in) /, ''), hasWhere: !!where.replace(/^(em|na|in) /, ''), where2: where.replace(/^in (the )?/, ''), hasWhere2: !!where.replace(/^in (the )?/, '') })}</div>
           </>
         )}
       </div>
       <div className="bd-side-foot">
         <span className="cost">{span(cost.ms)}{cost.tokens ? ` · ${tokenWords(cost.tokens)} tokens` : ''}</span>
-        {working && last && <button className="bd-btn quiet danger" onClick={() => stopRun(last.id)}>{L('Parar', 'Stop')}</button>}
-        {c.column === 'stuck' && last && (c.state === 'paused' || canContinue(run!) ? <button className="bd-btn soft" onClick={() => continueRun(last.id)}>{L('Continuar', 'Continue')}</button> : RETRYABLE.has(run!.status) && <button className="bd-btn soft" onClick={() => retryRun(last.id)}>{L('Tentar de novo', 'Try again')}</button>)}
-        {c.column === 'done' && !c.parent && <button className="bd-btn soft" onClick={() => onAgain(c)}>{L('Fazer de novo', 'Do it again')}</button>}
-        <button className="bd-btn ink" onClick={goConversation}>{L('Abrir na conversa', 'Open in the conversation')}</button>
+        {working && last && <button className="bd-btn quiet danger" onClick={() => stopRun(last.id)}>{L('ui.board.stop')}</button>}
+        {c.column === 'stuck' && last && (c.state === 'paused' || canContinue(run!) ? <button className="bd-btn soft" onClick={() => continueRun(last.id)}>{L('ui.board.continue')}</button> : RETRYABLE.has(run!.status) && <button className="bd-btn soft" onClick={() => retryRun(last.id)}>{L('ui.board.tryAgain')}</button>)}
+        {c.column === 'done' && !c.parent && <button className="bd-btn soft" onClick={() => onAgain(c)}>{L('ui.board.doItAgain')}</button>}
+        <button className="bd-btn ink" onClick={goConversation}>{L('ui.board.openInTheConversation')}</button>
       </div>
     </aside>
   )

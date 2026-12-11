@@ -23,7 +23,7 @@ function noteLines(notes: string | undefined): { label?: string; text: string }[
       const m = /^(por qu[eê]|why|onde|where|o qu[eê]|what)\s*:\s*(.+)$/i.exec(l)
       if (!m) return { text: l }
       const key = m[1]!.toLowerCase()
-      const label = key.startsWith('por') || key === 'why' ? L('Por quê', 'Why') : key.startsWith('onde') || key === 'where' ? L('Onde', 'Where') : L('O quê', 'What')
+      const label = key.startsWith('por') || key === 'why' ? L('ui.myLane.why') : key.startsWith('onde') || key === 'where' ? L('ui.myLane.where') : L('ui.myLane.what')
       return { label, text: m[2]! }
     })
 }
@@ -35,9 +35,9 @@ function useAsker(t: Task): { name: string; face: ReactNode; line: string } {
   const me = useStore((s) => s.me)
   const you = useStore((s) => s.you)
   const agent = t.createdBy ? agents.find((a) => a.id === t.createdBy) : undefined
-  if (agent) return { name: agent.name, face: <Face agent={agent} size={26} />, line: L(`Pedido do ${agent.name}`, `Asked by ${agent.name}`) }
+  if (agent) return { name: agent.name, face: <Face agent={agent} size={26} />, line: L('ui.myLane.askedByName', { name: agent.name }) }
   const name = personName({ you, people, me, former }, t.owner)
-  return { name, face: <span className="bd-pav"><PersonAvatar id={t.owner} initials={initials(name)} size={26} /></span>, line: L(`De ${name}`, `From ${name}`) }
+  return { name, face: <span className="bd-pav"><PersonAvatar id={t.owner} initials={initials(name)} size={26} /></span>, line: L('ui.myLane.fromName', { name }) }
 }
 
 function Focus({ t }: { t: Task }): ReactNode {
@@ -69,11 +69,11 @@ function Focus({ t }: { t: Task }): ReactNode {
   const passTo = (): void => {
     if (busy !== null || !target) return
     const who = people.find((p) => p.id === target)?.name
-    void run('pass', () => call('myTaskPass', { taskId: t.id, personId: target }), L(`Passada para ${who ?? 'a pessoa'}.`, `Passed to ${who ?? 'them'}.`), L('Não consegui passar a tarefa. Tente de novo.', "Couldn't pass the task. Try again."))
+    void run('pass', () => call('myTaskPass', { taskId: t.id, personId: target }), L('ui.myLane.passedToThem', { who, hasWho: who != null }), L('ui.myLane.couldntPassTheTaskTryAgain'))
   }
   return (
-    <div className="bd-my-focus" aria-label={L(`Agora: ${t.title}`, `Now: ${t.title}`)}>
-      <div className="bd-my-now">{L('Agora', 'Now')}</div>
+    <div className="bd-my-focus" aria-label={L('ui.myLane.nowTitle', { title: t.title })}>
+      <div className="bd-my-now">{L('ui.myLane.now')}</div>
       <div className="bd-my-who">{asker.face}<b>{asker.line}</b><span>· {ago(arrived(t))}</span></div>
       <div className="bd-my-title">{t.title}</div>
       {lines.length > 0 && (
@@ -84,37 +84,37 @@ function Focus({ t }: { t: Task }): ReactNode {
       {mode === null && (
         <>
           {showNote ? (
-            <textarea className="bd-my-note" rows={2} autoFocus value={note} maxLength={1000} placeholder={L(`Uma nota para ${asker.name} (opcional): o que você fez ou o que mudou`, `A note for ${asker.name} (optional): what you did or what changed`)} onChange={(e) => setNote(e.target.value)} />
+            <textarea className="bd-my-note" rows={2} autoFocus value={note} maxLength={1000} placeholder={L('ui.myLane.noteForNameOptionalWhatYou', { name: asker.name })} onChange={(e) => setNote(e.target.value)} />
           ) : (
-            <button type="button" className="bd-my-link" onClick={() => setShowNote(true)}>{L('Adicionar nota', 'Add note')}</button>
+            <button type="button" className="bd-my-link" onClick={() => setShowNote(true)}>{L('ui.myLane.addNote')}</button>
           )}
           <div className="bd-my-acts">
-            <button className="bd-btn ink" disabled={busy !== null} onClick={() => void run('done', () => call('myTaskDone', { taskId: t.id, ...(showNote && note.trim() ? { note: note.trim() } : {}) }), L(`Feito. ${asker.name} foi avisado.`, `Done. ${asker.name} was told.`), L('Não consegui marcar como feito. Tente de novo.', "Couldn't mark it done. Try again."))}>{busy === 'done' ? L('Enviando…', 'Sending…') : L('Feito', 'Done')}</button>
-            <button className="bd-btn soft" disabled={busy !== null} onClick={() => setMode('cant')}>{L('Não consigo agora', "I can't now")}</button>
-            {others.length > 0 && <button className="bd-btn quiet" disabled={busy !== null} onClick={() => setMode('pass')}>{L('Passar para outra pessoa', 'Pass to someone else')}</button>}
+            <button className="bd-btn ink" disabled={busy !== null} onClick={() => void run('done', () => call('myTaskDone', { taskId: t.id, ...(showNote && note.trim() ? { note: note.trim() } : {}) }), L('ui.myLane.doneNameWasTold', { name: asker.name }), L('ui.myLane.couldntMarkItDoneTryAgain'))}>{busy === 'done' ? L('ui.myLane.sending') : L('ui.myLane.done')}</button>
+            <button className="bd-btn soft" disabled={busy !== null} onClick={() => setMode('cant')}>{L('ui.myLane.iCantNow')}</button>
+            {others.length > 0 && <button className="bd-btn quiet" disabled={busy !== null} onClick={() => setMode('pass')}>{L('ui.myLane.passToSomeoneElse')}</button>}
           </div>
         </>
       )}
       {mode === 'cant' && (
         <div className="bd-my-ask">
-          <label>{L(`Conte para ${asker.name} o que está impedindo`, `Tell ${asker.name} what is in the way`)}</label>
-          <textarea className="bd-my-note" rows={2} autoFocus value={reason} maxLength={1000} placeholder={L('Por exemplo: ainda não tenho acesso', "For example: I don't have access yet")} onChange={(e) => setReason(e.target.value)} />
+          <label>{L('ui.myLane.tellNameWhatIsInTheWay', { name: asker.name })}</label>
+          <textarea className="bd-my-note" rows={2} autoFocus value={reason} maxLength={1000} placeholder={L('ui.myLane.forExampleIDontHaveAccess')} onChange={(e) => setReason(e.target.value)} />
           <div className="bd-my-acts">
-            <button className="bd-btn ink" disabled={busy !== null || !reason.trim()} onClick={() => void run('cant', () => call('myTaskCant', { taskId: t.id, reason: reason.trim() }), L(`Motivo enviado. ${asker.name} foi avisado.`, `Reason sent. ${asker.name} was told.`), L('Não consegui enviar o motivo. Tente de novo.', "Couldn't send the reason. Try again."))}>{busy === 'cant' ? L('Enviando…', 'Sending…') : L('Enviar motivo', 'Send reason')}</button>
-            <button className="bd-btn quiet" disabled={busy !== null} onClick={() => setMode(null)}>{L('Cancelar', 'Cancel')}</button>
+            <button className="bd-btn ink" disabled={busy !== null || !reason.trim()} onClick={() => void run('cant', () => call('myTaskCant', { taskId: t.id, reason: reason.trim() }), L('ui.myLane.reasonSentNameWasTold', { name: asker.name }), L('ui.myLane.couldntSendTheReasonTryAgain'))}>{busy === 'cant' ? L('ui.myLane.sending') : L('ui.myLane.sendReason')}</button>
+            <button className="bd-btn quiet" disabled={busy !== null} onClick={() => setMode(null)}>{L('ui.myLane.cancel')}</button>
           </div>
         </div>
       )}
       {mode === 'pass' && (
         <div className="bd-my-ask">
-          <label>{L('Para quem você quer passar?', 'Who do you want to pass it to?')}</label>
+          <label>{L('ui.myLane.whoDoYouWantToPassItTo')}</label>
           <select className="bd-my-select" autoFocus value={target} onChange={(e) => setTarget(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); passTo() } }}>
-            <option value="">{L('Escolha uma pessoa', 'Pick a person')}</option>
+            <option value="">{L('ui.myLane.pickAPerson')}</option>
             {others.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
           <div className="bd-my-acts">
-            <button className="bd-btn ink" disabled={busy !== null || !target} onClick={passTo}>{busy === 'pass' ? L('Passando…', 'Passing…') : L('Passar', 'Pass')}</button>
-            <button className="bd-btn quiet" disabled={busy !== null} onClick={() => setMode(null)}>{L('Cancelar', 'Cancel')}</button>
+            <button className="bd-btn ink" disabled={busy !== null || !target} onClick={passTo}>{busy === 'pass' ? L('ui.myLane.passing') : L('ui.myLane.pass')}</button>
+            <button className="bd-btn quiet" disabled={busy !== null} onClick={() => setMode(null)}>{L('ui.myLane.cancel')}</button>
           </div>
         </div>
       )}
@@ -125,10 +125,10 @@ function Focus({ t }: { t: Task }): ReactNode {
 function Row({ t, onPick }: { t: Task; onPick: () => void }): ReactNode {
   const asker = useAsker(t)
   return (
-    <button className="bd-my-row" onClick={onPick} aria-label={L(`Ver “${t.title}”`, `Open “${t.title}”`)}>
+    <button className="bd-my-row" onClick={onPick} aria-label={L('ui.myLane.openTitle', { title: t.title })}>
       {asker.face}
       <span className="t">{t.title}</span>
-      <small>{L(`de ${asker.name} · ${ago(arrived(t))}`, `from ${asker.name} · ${ago(arrived(t))}`)}</small>
+      <small>{L('ui.myLane.fromNameAgo', { name: asker.name, ago: ago(arrived(t)) })}</small>
     </button>
   )
 }
@@ -142,22 +142,22 @@ export function MyLane(): ReactNode {
   // A read that failed says so calmly, with a retry; a list already on screen stays.
   const errorLine = failed ? (
     <div className="bd-my-err">
-      <span>{L('Não consegui carregar suas tarefas.', "Couldn't load your tasks.")}</span>
-      <button type="button" className="bd-my-link" onClick={() => void loadTasks()}>{L('Tentar de novo', 'Try again')}</button>
+      <span>{L('ui.myLane.couldntLoadYourTasks')}</span>
+      <button type="button" className="bd-my-link" onClick={() => void loadTasks()}>{L('ui.myLane.tryAgain')}</button>
     </div>
   ) : null
-  if (forMe === null) return errorLine ? <section className="bd-my" aria-label={L('Comigo', 'With me')}>{errorLine}</section> : null
+  if (forMe === null) return errorLine ? <section className="bd-my" aria-label={L('ui.myLane.withMe')}>{errorLine}</section> : null
   if (!open.length) {
-    if (failed) return <section className="bd-my" aria-label={L('Comigo', 'With me')}>{errorLine}</section>
+    if (failed) return <section className="bd-my" aria-label={L('ui.myLane.withMe')}>{errorLine}</section>
     // Nothing for a single person's desktop: the lane is for a team. Empty but loaded, it says so calmly.
     if (!teamMode({ people })) return null
-    return <div className="bd-my bd-my-empty"><b>{L('Nada com você agora.', 'Nothing with you right now.')}</b><span>{L('Quando alguém te passar uma tarefa, ela aparece aqui.', 'When someone gives you a task, it shows up here.')}</span></div>
+    return <div className="bd-my bd-my-empty"><b>{L('ui.myLane.nothingWithYouRightNow')}</b><span>{L('ui.myLane.whenSomeoneGivesYouATask')}</span></div>
   }
   const focus = open.find((t) => t.id === picked) ?? open[0]!
   const rest = open.filter((t) => t.id !== focus.id)
   return (
-    <section className="bd-my" aria-label={L('Comigo', 'With me')}>
-      <div className="bd-my-h"><b>{L('Comigo', 'With me')}</b><span>{open.length === 1 ? L('1 tarefa', '1 task') : L(`${open.length} tarefas`, `${open.length} tasks`)}</span></div>
+    <section className="bd-my" aria-label={L('ui.myLane.withMe')}>
+      <div className="bd-my-h"><b>{L('ui.myLane.withMe')}</b><span>{open.length === 1 ? L('ui.myLane.n1Task') : L('ui.myLane.opencountTasks', { openCount: open.length })}</span></div>
       {errorLine}
       <Focus key={focus.id} t={focus} />
       {rest.map((t) => <Row key={t.id} t={t} onPick={() => setPicked(t.id)} />)}

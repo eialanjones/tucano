@@ -29,9 +29,9 @@ export function EpicPanel({ epic, goal, team, onClose, onSaved, onRemoved }: { e
 
   const save = async (state?: 'open' | 'done'): Promise<void> => {
     const err: typeof errors = {}
-    if (!title.trim()) err.title = L('Dê um nome ao épico.', 'Give the epic a name.')
+    if (!title.trim()) err.title = L('ui.epics.epicPanel.giveTheEpicAName')
     const b = bet.trim() ? Number(bet.replace(',', '.')) : undefined
-    if (b !== undefined && !Number.isFinite(b)) err.bet = L('A aposta precisa ser um número.', 'The bet has to be a number.')
+    if (b !== undefined && !Number.isFinite(b)) err.bet = L('ui.epics.epicPanel.betHasToBeANumber')
     setErrors(err)
     if (Object.keys(err).length) return
     const input: EpicInput = {
@@ -46,71 +46,71 @@ export function EpicPanel({ epic, goal, team, onClose, onSaved, onRemoved }: { e
       ...(state ? { state } : {})
     }
     setBusy(true)
-    const r = await act(() => call('saveEpic', input), L('Não consegui salvar o épico.', "I couldn't save the epic."))
+    const r = await act(() => call('saveEpic', input), L('ui.epics.epicPanel.iCouldntSaveTheEpic'))
     setBusy(false)
     if (!r) return
-    toast(!epic ? L('Épico criado. Agora escreva as tarefas dele.', 'Epic created. Now write its tasks.') : state === 'done' ? L('Épico concluído.', 'Epic done.') : state === 'open' ? L('Épico reaberto.', 'Epic reopened.') : L('Épico salvo.', 'Epic saved.'))
+    toast(!epic ? L('ui.epics.epicPanel.epicCreatedNowWriteItsTasks') : state === 'done' ? L('ui.epics.epicPanel.epicDone') : state === 'open' ? L('ui.epics.epicPanel.epicReopened') : L('ui.epics.epicPanel.epicSaved'))
     onSaved(r.value)
   }
   const remove = async (): Promise<void> => {
     if (!epic) return
     setBusy(true)
-    const r = await act(() => call('removeEpic', { id: epic.id }), L('Não consegui apagar o épico.', "I couldn't delete the epic."))
+    const r = await act(() => call('removeEpic', { id: epic.id }), L('ui.epics.epicPanel.iCouldntDeleteTheEpic'))
     setBusy(false)
     if (!r) return
-    toast(L('Épico apagado. As tarefas dele continuam na lista.', 'Epic deleted. Its tasks stay on the list.'))
+    toast(L('ui.epics.epicPanel.epicDeletedItsTasksStayOn'))
     onRemoved()
   }
 
   return (
     <>
       <div className="rv-shade" onClick={tryClose} />
-      <aside className="bd-side" role="dialog" aria-label={epic ? L('Editar épico', 'Edit epic') : L('Novo épico', 'New epic')}>
+      <aside className="bd-side" role="dialog" aria-label={epic ? L('ui.epics.epicPanel.editEpic') : L('ui.epics.epicPanel.newEpic')}>
         <div className="bd-side-body">
           <div className="bd-side-top">
-            <div><b>{epic ? L('Editar épico', 'Edit epic') : L('Novo épico', 'New epic')}</b><small>{goal.title}</small></div>
+            <div><b>{epic ? L('ui.epics.epicPanel.editEpic') : L('ui.epics.epicPanel.newEpic')}</b><small>{goal.title}</small></div>
             <span className="bd-grow" />
-            <button className="bd-icon-btn" onClick={tryClose} aria-label={L('Fechar', 'Close')}>✕</button>
+            <button className="bd-icon-btn" onClick={tryClose} aria-label={L('ui.epics.epicPanel.close')}>✕</button>
           </div>
           <div className="bd-form">
-            <input className="title-in" value={title} maxLength={MAX_EPIC_TITLE} autoFocus placeholder={L('Nome do épico', 'Epic name')} aria-label={L('Nome do épico', 'Epic name')} aria-invalid={!!errors.title} onChange={(e) => setTitle(e.target.value)} />
+            <input className="title-in" value={title} maxLength={MAX_EPIC_TITLE} autoFocus placeholder={L('ui.epics.epicPanel.epicName')} aria-label={L('ui.epics.epicPanel.epicName')} aria-invalid={!!errors.title} onChange={(e) => setTitle(e.target.value)} />
             {errors.title && <div className="ep-err" role="alert">{errors.title}</div>}
             <label>
-              {L('Por que ele existe?', 'Why does it exist?')}
-              <textarea value={why} maxLength={MAX_EPIC_TEXT} placeholder={L('Quem pega uma tarefa daqui lê isto antes de começar.', 'Whoever takes a task from here reads this first.')} onChange={(e) => setWhy(e.target.value)} />
+              {L('ui.epics.epicPanel.whyDoesItExist')}
+              <textarea value={why} maxLength={MAX_EPIC_TEXT} placeholder={L('ui.epics.epicPanel.whoeverTakesATaskFromHere')} onChange={(e) => setWhy(e.target.value)} />
             </label>
             <label>
-              {L('Pronto quando…', 'Done when…')}
-              <textarea value={doneWhen} maxLength={MAX_EPIC_TEXT} placeholder={L('Como saber que o épico terminou.', 'How to tell the epic is finished.')} onChange={(e) => setDoneWhen(e.target.value)} />
+              {L('ui.epics.epicPanel.doneWhen')}
+              <textarea value={doneWhen} maxLength={MAX_EPIC_TEXT} placeholder={L('ui.epics.epicPanel.howToTellTheEpicIsFinished')} onChange={(e) => setDoneWhen(e.target.value)} />
             </label>
             <label>
-              {L('Fora deste épico', 'Out of this epic')}
-              <textarea value={outOfScope} maxLength={MAX_EPIC_TEXT} placeholder={L('O que não é daqui, para ninguém se perder.', "What isn't part of it, so nobody wanders off.")} onChange={(e) => setOutOfScope(e.target.value)} />
+              {L('ui.epics.epicPanel.outOfThisEpic')}
+              <textarea value={outOfScope} maxLength={MAX_EPIC_TEXT} placeholder={L('ui.epics.epicPanel.whatIsntPartOfItSoNobody')} onChange={(e) => setOutOfScope(e.target.value)} />
             </label>
             <label>
-              {L('Quem cuida dele', 'Who looks after it')}
+              {L('ui.epics.epicPanel.whoLooksAfterIt')}
               <select value={agentId} onChange={(e) => setAgentId(e.target.value)}>
-                <option value="">{L('Ninguém em especial', 'Nobody in particular')}</option>
+                <option value="">{L('ui.epics.epicPanel.nobodyInParticular')}</option>
                 {team.map((a) => <option key={a.id} value={a.id}>{a.name}{a.role ? ` · ${a.role}` : ''}</option>)}
               </select>
-              {agent && <span className="ep-hint" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><AgentAvatar agent={agent} size={18} />{L(`${agent.name} responde por este épico.`, `${agent.name} answers for this epic.`)}</span>}
+              {agent && <span className="ep-hint" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><AgentAvatar agent={agent} size={18} />{L('ui.epics.epicPanel.nameAnswersForThisEpic', { name: agent.name })}</span>}
             </label>
             {number && (
               <label>
-                {L(`Quanto este épico deve mover ${goal.measure.label || 'o número'}?`, `How much should this epic move ${goal.measure.label || 'the number'}?`)}
+                {L('ui.epics.epicPanel.howMuchShouldThisEpicMove', { label: goal.measure.label, hasLabel: !!goal.measure.label })}
                 <span className="ep-bet-row">
                   <input type="number" step="any" inputMode="decimal" value={bet} aria-invalid={!!errors.bet} onChange={(e) => setBet(e.target.value)} />
                   {goal.measure.unit && <span>{goal.measure.unit}</span>}
                 </span>
-                {errors.bet ? <span className="ep-err" role="alert">{errors.bet}</span> : <span className="ep-hint">{L('É uma aposta, não uma promessa. A tela mostra depois o que o número fez.', 'It is a bet, not a promise. The screen shows later what the number did.')}</span>}
+                {errors.bet ? <span className="ep-err" role="alert">{errors.bet}</span> : <span className="ep-hint">{L('ui.epics.epicPanel.itIsABetNotAPromiseTheScreen')}</span>}
               </label>
             )}
             {ask && epic && (
               <div className="ep-confirm" role="alert">
-                {L('Apagar este épico? As tarefas dele continuam na lista, mas sem épico. Não dá para desfazer.', "Delete this epic? Its tasks stay on the list, with no epic. This can't be undone.")}
+                {L('ui.epics.epicPanel.deleteThisEpicItsTasksStay')}
                 <div className="acts">
-                  <button className="bd-btn quiet sm" disabled={busy} onClick={() => setAsk(false)}>{L('Voltar', 'Back')}</button>
-                  <button className="bd-btn ink sm" disabled={busy} onClick={() => void remove()}>{L('Apagar épico', 'Delete epic')}</button>
+                  <button className="bd-btn quiet sm" disabled={busy} onClick={() => setAsk(false)}>{L('ui.epics.epicPanel.back')}</button>
+                  <button className="bd-btn ink sm" disabled={busy} onClick={() => void remove()}>{L('ui.epics.epicPanel.deleteEpic')}</button>
                 </div>
               </div>
             )}
@@ -121,10 +121,10 @@ export function EpicPanel({ epic, goal, team, onClose, onSaved, onRemoved }: { e
             <LeaveAsk onStay={stay} onLeave={onClose} />
           ) : (
             <>
-              {epic && <button className="bd-btn quiet danger" disabled={busy} onClick={() => setAsk(true)}>{L('Apagar', 'Delete')}</button>}
+              {epic && <button className="bd-btn quiet danger" disabled={busy} onClick={() => setAsk(true)}>{L('ui.epics.epicPanel.delete')}</button>}
               <span className="bd-grow" />
-              {epic && <button className="bd-btn soft" disabled={busy} onClick={() => void save(epic.state === 'done' ? 'open' : 'done')}>{epic.state === 'done' ? L('Reabrir', 'Reopen') : L('Marcar como concluído', 'Mark as done')}</button>}
-              <button className="bd-btn ink" disabled={busy} onClick={() => void save()}>{epic ? L('Salvar', 'Save') : L('Criar épico', 'Create epic')}</button>
+              {epic && <button className="bd-btn soft" disabled={busy} onClick={() => void save(epic.state === 'done' ? 'open' : 'done')}>{epic.state === 'done' ? L('ui.epics.epicPanel.reopen') : L('ui.epics.epicPanel.markAsDone')}</button>}
+              <button className="bd-btn ink" disabled={busy} onClick={() => void save()}>{epic ? L('ui.epics.epicPanel.save') : L('ui.epics.epicPanel.createEpic')}</button>
             </>
           )}
         </div>

@@ -99,7 +99,7 @@ export function Burn({ model }: { model: ChartModel }): ReactNode {
           <g>
             <line className="goal-line" x1={PAD.l} x2={W - PAD.r} y1={y(model.target)} y2={y(model.target)} />
             <text x={PAD.l - 8} y={y(model.target) + 4} textAnchor="end">{axis(model.target)}</text>
-            <text className="mid" x={PAD.l + 4} y={y(model.target) - 7}>{L('meta', 'target')}</text>
+            <text className="mid" x={PAD.l + 4} y={y(model.target) - 7}>{L('ui.epics.burn.target')}</text>
           </g>
         )}
         <path className="area" d={`M${line.join(' L')} L${nowX},${y(lo)} L${x(first.at)},${y(lo)} Z`} />
@@ -119,11 +119,11 @@ export function Burn({ model }: { model: ChartModel }): ReactNode {
           </g>
         ))}
         {nowX - x(first.at) > 90 && <text x={x(first.at)} y={H - 6} textAnchor="start">{dayLabel(first.at)}</text>}
-        {(endX === undefined || endX - nowX > 60) && <text className="mid" x={nowX} y={H - 6} textAnchor={endX === undefined ? 'end' : 'middle'}>{L('hoje', 'today')}</text>}
+        {(endX === undefined || endX - nowX > 60) && <text className="mid" x={nowX} y={H - 6} textAnchor={endX === undefined ? 'end' : 'middle'}>{L('ui.epics.burn.today')}</text>}
         {model.projection && !model.projection.far && <text className="mid" x={endX} y={H - 6} textAnchor="end">{dayLabel(model.projection.at)}</text>}
         {pts.map((p, i) => hit(`h${i}`, x(p.at), y(p.value), pts.length > MAX_RINGS ? 8 : 16, p.what, p.more ?? ''))}
         {model.projection && !model.projection.far && hit('hp', endX!, y(goalValue), 16, model.projection.what, `${dayLabel(model.projection.at)} · ${model.projection.more}`)}
-        {marks.map((m) => hit(`hm${m.n}`, x(m.at), markY(m.row), 13, L(`Épico ${m.n} concluído`, `Epic ${m.n} done`), `${dayLabel(m.at)} · ${m.title}`))}
+        {marks.map((m) => hit(`hm${m.n}`, x(m.at), markY(m.row), 13, L('ui.epics.burn.epicNDone', { n: m.n }), `${dayLabel(m.at)} · ${m.title}`))}
       </svg>
       {tip && (
         <div className="burn-tip" style={{ left: tip.x, top: tip.y }} role="status">
@@ -138,8 +138,8 @@ export function Burn({ model }: { model: ChartModel }): ReactNode {
 // The card under the goal: the sentence first, then what it rests on, then the drawing.
 export function BurnCard({ outlook, foot }: { outlook: Outlook; foot?: string }): ReactNode {
   return (
-    <section className="ep-card w2" aria-label={L('Quanto falta', 'How much is left')}>
-      <div className="ep-eyebrow">{L('Quanto falta', 'How much is left')}</div>
+    <section className="ep-card w2" aria-label={L('ui.epics.burn.howMuchIsLeft')}>
+      <div className="ep-eyebrow">{L('ui.epics.burn.howMuchIsLeft')}</div>
       <h2>{outlook.headline}</h2>
       <div className="ep-sub">{[outlook.sub, foot].filter(Boolean).join(' ')}</div>
       {outlook.chart ? (
@@ -147,7 +147,7 @@ export function BurnCard({ outlook, foot }: { outlook: Outlook; foot?: string })
       ) : (
         <div className="ep-nochart">
           <svg width="120" height="34" viewBox="0 0 120 34" aria-hidden="true"><path d="M4 28 L116 8" fill="none" stroke="var(--bd-line2)" strokeWidth="2" strokeDasharray="2 6" strokeLinecap="round" /><circle cx="4" cy="28" r="4" fill="var(--panel)" stroke="var(--bd-line2)" strokeWidth="2" /></svg>
-          <span>{L('O desenho aparece aqui quando houver o que mostrar.', 'The drawing shows up here once there is something to show.')}</span>
+          <span>{L('ui.epics.burn.drawingShowsUpHereOnceThere')}</span>
         </div>
       )}
     </section>

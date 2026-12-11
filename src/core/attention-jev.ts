@@ -29,19 +29,10 @@ export function needsPersonJudge(deps: NeedsPersonDeps | undefined): ((text: str
       {
         name: 'needs',
         type: 'choice',
-        instructions: L(
-          'Esta resposta de trabalho automático pede que a pessoa decida, aprove, forneça algo, ou avisa de um problema que só ela pode resolver?',
-          'Does this reply from automatic work ask the person to decide, approve, provide something, or report a problem only they can solve?'
-        ),
+        instructions: L('core.attentionJev.doesThisReplyFromAutomatic'),
         criteria: {
-          sim: L(
-            'Pede uma decisão, uma aprovação ou algo da pessoa, ou relata um problema que só ela resolve (acesso, pagamento, conta, escolha).',
-            'It asks for a decision, an approval or something from the person, or reports a problem only they can solve (access, payment, account, a choice).'
-          ),
-          nao: L(
-            'É só um resultado, um relatório ou um aviso de que deu certo: nada que a pessoa precise fazer.',
-            'It is only a result, a report or a note that it went well: nothing the person has to do.'
-          )
+          sim: L('core.attentionJev.itAsksForADecisionAnApproval'),
+          nao: L('core.attentionJev.itIsOnlyAResultAReportOr')
         }
       }
     ]

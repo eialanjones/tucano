@@ -20,14 +20,14 @@ const browserZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZo
 const cityOf = (zone: string): string => (zone.split('/').pop() ?? zone).replace(/_/g, ' ')
 
 // Sunday first, like the days in the settings.
-const dayNames = (): string[] => [L('Dom', 'Sun'), L('Seg', 'Mon'), L('Ter', 'Tue'), L('Qua', 'Wed'), L('Qui', 'Thu'), L('Sex', 'Fri'), L('Sáb', 'Sat')]
+const dayNames = (): string[] => [L('ui.calls.sun'), L('ui.calls.mon'), L('ui.calls.tue'), L('ui.calls.wed'), L('ui.calls.thu'), L('ui.calls.fri'), L('ui.calls.sat')]
 
 export function CallsCard({ n, agents }: { n: WhatsAppNumber; agents: Agent[] }): ReactNode {
   // Only the official API takes calls: no question is asked of the core for a QR number.
   if (n.kind === 'qr')
     return (
-      <Card title={L('Ligações', 'Calls')}>
-        <p className="muted small">{L('Ligações só existem em um número da API oficial. Este número foi ligado por QR code.', 'Calls only exist on a number of the official API. This number was linked by QR code.')}</p>
+      <Card title={L('ui.calls.calls')}>
+        <p className="muted small">{L('ui.calls.callsOnlyExistOnANumberOf')}</p>
       </Card>
     )
   return <CallsBody n={n} agents={agents} />
@@ -139,9 +139,9 @@ function CallsBody({ n, agents }: { n: WhatsAppNumber; agents: Agent[] }): React
 
   const disable = async (): Promise<void> => {
     const ok = await confirmDialog({
-      title: L('Desligar as ligações?', 'Turn calls off?'),
-      body: L('Quem ligar para este número deixa de ser atendido pelo agente. As ligações que já aconteceram continuam guardadas nas conversas.', 'Whoever calls this number is no longer answered by the agent. Calls that already happened stay saved in the conversations.'),
-      confirm: L('Desligar as ligações', 'Turn calls off'),
+      title: L('ui.calls.turnCallsOff'),
+      body: L('ui.calls.whoeverCallsThisNumberIs'),
+      confirm: L('ui.calls.turnCallsOff2'),
       danger: true
     })
     if (!ok) return
@@ -160,15 +160,15 @@ function CallsBody({ n, agents }: { n: WhatsAppNumber; agents: Agent[] }): React
     }
   }
 
-  const title = L('Ligações', 'Calls')
-  const lead = L('Um agente atende quem ligar para este número.', 'An agent answers whoever calls this number.')
+  const title = L('ui.calls.calls')
+  const lead = L('ui.calls.agentAnswersWhoeverCalls')
 
   if (!state)
     return readError ? (
       <Card title={title} lead={lead}>
         <div className="note note--error" role="alert">
           <p>{readError}</p>
-          <button className="btn btn--sm" onClick={() => void load()}>{L('Tentar de novo', 'Try again')}</button>
+          <button className="btn btn--sm" onClick={() => void load()}>{L('ui.calls.tryAgain')}</button>
         </div>
       </Card>
     ) : (
@@ -180,7 +180,7 @@ function CallsBody({ n, agents }: { n: WhatsAppNumber; agents: Agent[] }): React
   if (!state.available)
     return (
       <Card title={title} lead={lead}>
-        <p className="muted small">{state.why || L('As ligações ainda não estão disponíveis para este número.', 'Calls aren’t available for this number yet.')}</p>
+        <p className="muted small">{state.why || L('ui.calls.callsArentAvailableForThis')}</p>
       </Card>
     )
 
@@ -205,22 +205,22 @@ function CallsBody({ n, agents }: { n: WhatsAppNumber; agents: Agent[] }): React
   const connectNow = (): void => navigate({ kind: 'connectors' })
   // Off with a problem left behind, "Got it" only reads the state again. On and not ready, it tries turning on.
   const retry = (): void => void (s.enabled && !state.ready ? enable() : load())
-  const retryLabel = s.enabled ? L('Tentar de novo', 'Try again') : L('Entendi', 'Got it')
+  const retryLabel = s.enabled ? L('ui.calls.tryAgain') : L('ui.calls.gotIt')
 
   const tag = preparing ? (
-    <span className="tag tag--warn">{L('Preparando', 'Getting ready')}</span>
+    <span className="tag tag--warn">{L('ui.calls.gettingReady')}</span>
   ) : s.enabled && attending ? (
-    <span className="tag tag--ok">{L('Atendendo', 'Answering')}</span>
+    <span className="tag tag--ok">{L('ui.calls.answering')}</span>
   ) : s.enabled ? (
-    <span className="tag tag--warn">{L('Precisa de atenção', 'Needs attention')}</span>
+    <span className="tag tag--warn">{L('ui.calls.needsAttention')}</span>
   ) : !connected ? (
-    <span className="tag">{L('Sem serviço de voz', 'No voice service')}</span>
+    <span className="tag">{L('ui.calls.noVoiceService')}</span>
   ) : (
-    <span className="tag">{L('Desligadas', 'Off')}</span>
+    <span className="tag">{L('ui.calls.off')}</span>
   )
   const action = (
     <span className="row wa-call__tags">
-      {saved && <span className="tag tag--ok wa-saved" role="status"><Icon name="check" size={11} />{L('Salvo', 'Saved')}</span>}
+      {saved && <span className="tag tag--ok wa-saved" role="status"><Icon name="check" size={11} />{L('ui.calls.saved')}</span>}
       {tag}
     </span>
   )
@@ -236,32 +236,32 @@ function CallsBody({ n, agents }: { n: WhatsAppNumber; agents: Agent[] }): React
   const setupWarn = !answering ? (
     <div className="hint hint--warn wa-call__warn">
       <Icon name="user" size={13} />
-      <span className="grow">{L('Ninguém está atendendo: escolha um agente abaixo.', 'Nobody is answering: choose an agent below.')}</span>
+      <span className="grow">{L('ui.calls.nobodyIsAnsweringChooseAn')}</span>
     </div>
   ) : !state.ready ? (
     <div className="hint hint--warn wa-call__warn">
       <Icon name="shield" size={13} />
-      <span className="grow">{L('As ligações estão ligadas aqui, mas faltou terminar a preparação.', 'Calls are on here, but the setup was not finished.')}</span>
-      <button className="btn btn--primary btn--sm" disabled={busy !== ''} onClick={() => void enable()}>{L('Terminar de ligar', 'Finish turning on')}</button>
+      <span className="grow">{L('ui.calls.callsAreOnHereButTheSetup')}</span>
+      <button className="btn btn--primary btn--sm" disabled={busy !== ''} onClick={() => void enable()}>{L('ui.calls.finishTurningOn')}</button>
     </div>
   ) : null
 
   // (c) no voice service connected, and nothing prepared yet: one row, one button.
   if (!connected && !state.ready && !preparing)
     return (
-      <Card title={title} lead={L('Um agente atende quem ligar para este número. Para isso o Tucano precisa de um serviço de voz.', 'An agent answers whoever calls this number. For that, Tucano needs a voice service.')} action={action}>
+      <Card title={title} lead={L('ui.calls.agentAnswersWhoeverCalls2')} action={action}>
         {problemBlock}
         {errorLine}
         <div className="wa-call__service">
           <span className="wa-who">{providerName.slice(0, 2)}</span>
           <div className="grow">
-            <strong>{providerName}</strong> <span className="muted small">{L('voz e transcrição · gasta créditos', 'voice and transcription · uses credits')}</span>
+            <strong>{providerName}</strong> <span className="muted small">{L('ui.calls.voiceAndTranscriptionUses')}</span>
           </div>
-          <button className="btn btn--primary btn--sm" onClick={connectNow}>{L('Conectar', 'Connect')}</button>
+          <button className="btn btn--primary btn--sm" onClick={connectNow}>{L('ui.calls.connect')}</button>
         </div>
         <p className="hint">
           <Icon name="shield" size={13} />
-          {L(`Abre os conectores. Você entra com a sua conta do ${providerName}, uma vez.`, `Opens the connectors. You sign in with your ${providerName} account, once.`)}
+          {L('ui.calls.opensTheConnectorsYouSign', { providerName })}
         </p>
       </Card>
     )
@@ -269,20 +269,20 @@ function CallsBody({ n, agents }: { n: WhatsAppNumber; agents: Agent[] }): React
   // (d) the service is connected and calls are off: one button, then the steps one by one.
   if (!s.enabled || preparing)
     return (
-      <Card title={title} lead={L('Um agente atende quem ligar para este número. O Tucano prepara tudo e mostra cada passo.', 'An agent answers whoever calls this number. Tucano gets everything ready and shows each step.')} action={action}>
+      <Card title={title} lead={L('ui.calls.agentAnswersWhoeverCalls3')} action={action}>
         {problemBlock}
         {errorLine}
         <div className="row wa-wrap wa-call__start">
-          <span className="muted small">{L('Serviço de voz', 'Voice service')}: <strong>{providerName}</strong></span>
+          <span className="muted small">{L('ui.calls.voiceService')}: <strong>{providerName}</strong></span>
           <span className="grow" />
           <button className="btn btn--primary" disabled={busy !== '' || answerers.length === 0} onClick={() => void enable()}>
-            {preparing ? L('Ligando…', 'Turning on…') : L('Ligar as ligações', 'Turn calls on')}
+            {preparing ? L('ui.calls.turningOn') : L('ui.calls.turnCallsOn')}
           </button>
         </div>
         {answerers.length === 0 && !preparing && (
           <p className="hint hint--warn">
             <Icon name="user" size={13} />
-            {L('Antes, libere uma conversa para um agente com “Ler e responder”, em “Quem pode usar”. É ele quem vai atender.', 'First, allow a conversation for an agent with “Read and reply”, under “Who can use it”. It is the one who will answer.')}
+            {L('ui.calls.firstAllowAConversationFor')}
           </p>
         )}
         {preparing && <Steps step={step} providerName={providerName} />}
@@ -291,10 +291,10 @@ function CallsBody({ n, agents }: { n: WhatsAppNumber; agents: Agent[] }): React
 
   // (e) and (f): calls are on.
   const hours = s.hours
-  const withNumber = n.phone ? L(`Quem ligar para ${phoneText(n.phone)} fala com`, `Whoever calls ${phoneText(n.phone)} talks to`) : L('Quem ligar fala com', 'Whoever calls talks to')
-  const greetingFor = chosen?.name ?? L('o agente', 'the agent')
+  const withNumber = n.phone ? L('ui.calls.whoeverCallsPhonetextTalks', { phoneText: phoneText(n.phone) }) : L('ui.calls.whoeverCallsTalksTo')
+  const greetingFor = chosen?.name ?? L('ui.calls.agent')
   const hoursOn = (on: boolean): void => {
-    if (on && !(hours.from < hours.to)) return setError(L('Antes de ligar o horário, deixe a hora de começar antes da hora de terminar.', 'Before turning the hours on, make the start time earlier than the end time.'))
+    if (on && !(hours.from < hours.to)) return setError(L('ui.calls.beforeTurningTheHoursOnMake'))
     save({ hours: { ...hours, on, tz: browserZone() } })
   }
   const limit = (field: 'minutesPerDay' | 'minutesPerCall', v: number): number => {
@@ -310,78 +310,78 @@ function CallsBody({ n, agents }: { n: WhatsAppNumber; agents: Agent[] }): React
       {!connected && (
         <div className="hint hint--warn wa-call__warn">
           <Icon name="shield" size={13} />
-          <span className="grow">{attending ? L(`O ${providerName} está desconectado. As ligações continuam sendo atendidas, mas para trocar quem atende ou a voz é preciso conectar de novo.`, `${providerName} is disconnected. Calls keep being answered, but to change who answers or the voice you need to connect again.`) : L(`O ${providerName} está desconectado. Conecte de novo para as ligações voltarem a funcionar.`, `${providerName} is disconnected. Connect it again for the calls to work.`)}</span>
-          <button className="btn btn--primary btn--sm" onClick={connectNow}>{L('Conectar', 'Connect')}</button>
+          <span className="grow">{attending ? L('ui.calls.providernameIsDisconnected', { providerName }) : L('ui.calls.providernameIsDisconnected2', { providerName })}</span>
+          <button className="btn btn--primary btn--sm" onClick={connectNow}>{L('ui.calls.connect')}</button>
         </div>
       )}
 
       <div className="field">
-        <span className="field__label">{L('Quem atende', 'Who answers')}</span>
+        <span className="field__label">{L('ui.calls.whoAnswers')}</span>
         {options.length === 0 ? (
-          <p className="hint hint--text">{L('Nenhum agente pode atender ainda. Abra uma conversa para um agente com “Ler e responder”, em “Quem pode usar”.', 'No agent can answer yet. Open a conversation to an agent with “Read and reply”, under “Who can use it”.')}</p>
+          <p className="hint hint--text">{L('ui.calls.noAgentCanAnswerYetOpenA')}</p>
         ) : (
           <div className="wa-call__who">
             {chosen && <AgentAvatar agent={chosen} size={28} still />}
             <div className="wa-call__select">
-              <Select aria-label={L('Quem atende', 'Who answers')} value={s.agentId ?? null} placeholder={L('Escolha quem atende', 'Pick who answers')} disabled={busy !== ''} options={options} onChange={(v) => v && save({ agentId: v })} />
+              <Select aria-label={L('ui.calls.whoAnswers')} value={s.agentId ?? null} placeholder={L('ui.calls.pickWhoAnswers')} disabled={busy !== ''} options={options} onChange={(v) => v && save({ agentId: v })} />
             </div>
           </div>
         )}
-        <span className="hint">{L('Atende com o objetivo e o comportamento que o agente já tem. Na ligação ele só consulta e anota; o que combinar, faz depois por mensagem.', 'Answers with the goal and behaviour the agent already has. On the call it only looks things up and takes notes; what it agrees to, it does afterwards by message.')}</span>
+        <span className="hint">{L('ui.calls.answersWithTheGoalAndBehaviour')}</span>
       </div>
 
       <label className="field">
-        <span className="field__label">{L('Como atende (a primeira frase)', 'How it answers (the first sentence)')}</span>
+        <span className="field__label">{L('ui.calls.howItAnswersTheFirstSentence')}</span>
         <DraftText
-          label={L('A primeira frase da ligação', 'The first sentence of the call')}
+          label={L('ui.calls.firstSentenceOfTheCall')}
           value={s.greeting}
           maxLength={GREETING_MAX}
-          placeholder={team ? L(`Olá, aqui é ${greetingFor}, assistente virtual de ${team}. Como posso ajudar?`, `Hi, this is ${greetingFor}, virtual assistant at ${team}. How can I help?`) : L(`Olá, aqui é ${greetingFor}, assistente virtual. Como posso ajudar?`, `Hi, this is ${greetingFor}, virtual assistant. How can I help?`)}
+          placeholder={team ? L('ui.calls.hiThisIsGreetingforVirtual', { greetingFor, team }) : L('ui.calls.hiThisIsGreetingforVirtual2', { greetingFor })}
           onCommit={(greeting) => save({ greeting })}
         />
-        <span className="hint">{L('Deixe vazio para usar a frase de sempre.', 'Leave it empty to use the usual sentence.')}</span>
+        <span className="hint">{L('ui.calls.leaveItEmptyToUseTheUsual')}</span>
       </label>
 
       <div className="wa-toggles">
         <div className="key-row" role="group" aria-labelledby="wa-call-hours-title">
           <div className="grow">
-            <strong id="wa-call-hours-title">{L('Só atender no horário', 'Only answer during set hours')}</strong>
-            <p className="muted small">{L('Fora do horário a ligação não é atendida: o WhatsApp mostra o número como fechado.', 'Outside the hours the call isn’t answered: WhatsApp shows the number as closed.')}</p>
+            <strong id="wa-call-hours-title">{L('ui.calls.onlyAnswerDuringSetHours')}</strong>
+            <p className="muted small">{L('ui.calls.outsideTheHoursTheCallIsnt')}</p>
           </div>
           <Toggle on={hours.on} onChange={hoursOn} />
         </div>
         {hours.on && <Hours hours={hours} onSave={(h) => save({ hours: h })} />}
         <div className="key-row" role="group" aria-labelledby="wa-call-out-title">
           <div className="grow">
-            <strong id="wa-call-out-title">{L('Agentes podem ligar para as pessoas', 'Agents can call people')}</strong>
-            <p className="muted small">{L('Sempre com a sua aprovação, e só depois que a pessoa aceitar receber ligações.', 'Always with your approval, and only after the person accepts receiving calls.')}</p>
+            <strong id="wa-call-out-title">{L('ui.calls.agentsCanCallPeople')}</strong>
+            <p className="muted small">{L('ui.calls.alwaysWithYourApprovalAnd')}</p>
           </div>
           <Toggle on={s.outbound} onChange={(outbound) => save({ outbound })} />
         </div>
       </div>
 
-      <h3 className="wa-call__sub">{L('Limites', 'Limits')}</h3>
-      <p className="muted small wa-call__subtext">{L('Minutos de voz custam. O Tucano para de atender quando o limite do dia acaba.', 'Voice minutes cost money. Tucano stops answering when the day’s limit is used up.')}</p>
-      <p className="muted small wa-call__subtext">{L(`Cada minuto de ligação gasta créditos do ${providerName}.`, `Each minute of a call uses ${providerName} credits.`)}</p>
+      <h3 className="wa-call__sub">{L('ui.calls.limits')}</h3>
+      <p className="muted small wa-call__subtext">{L('ui.calls.voiceMinutesCostMoneyTucano')}</p>
+      <p className="muted small wa-call__subtext">{L('ui.calls.eachMinuteOfACallUsesProvidername', { providerName })}</p>
       <div className="wa-quotas">
         <LimitRow
-          label={L('Minutos por dia', 'Minutes per day')}
+          label={L('ui.calls.minutesPerDay')}
           value={s.minutesPerDay}
           onCommit={(v) => limit('minutesPerDay', v)}
           used={state.usedToday}
-          caption={L(`Hoje: ${state.usedToday} de ${s.minutesPerDay} min · máximo ${CALL_LIMITS.minutesPerDayMax.toLocaleString()}`, `Today: ${state.usedToday} of ${s.minutesPerDay} min · at most ${CALL_LIMITS.minutesPerDayMax.toLocaleString()}`)}
+          caption={L('ui.calls.todayUsedtodayOfMinutesperday', { usedToday: state.usedToday, minutesPerDay: s.minutesPerDay, minutesPerDayMax: CALL_LIMITS.minutesPerDayMax.toLocaleString() })}
         />
         <LimitRow
-          label={L('Minutos por ligação', 'Minutes per call')}
+          label={L('ui.calls.minutesPerCall')}
           value={s.minutesPerCall}
           onCommit={(v) => limit('minutesPerCall', v)}
-          caption={L(`A ligação termina sozinha nesse tempo · máximo ${CALL_LIMITS.minutesPerCallMax}`, `The call ends by itself at this time · at most ${CALL_LIMITS.minutesPerCallMax}`)}
+          caption={L('ui.calls.callEndsByItselfAtThisTime', { minutesPerCallMax: CALL_LIMITS.minutesPerCallMax })}
         />
       </div>
 
       <div className="wa-call__off">
         <button className="btn btn--danger" disabled={busy !== ''} onClick={() => void disable()}>
-          {busy === 'disable' ? L('Desligando…', 'Turning off…') : L('Desligar as ligações', 'Turn calls off')}
+          {busy === 'disable' ? L('ui.calls.turningOff') : L('ui.calls.turnCallsOff2')}
         </button>
       </div>
     </Card>
@@ -393,10 +393,10 @@ function Steps({ step, providerName }: { step?: CallSetupStep; providerName: str
   // Until the core says where it is, the first step is the one in progress.
   const at = Math.max(0, step ? STEPS.indexOf(step) : 0)
   const labels: Record<CallSetupStep, string> = {
-    connector: L(`Conferindo a conexão com o ${providerName}`, `Checking the connection with ${providerName}`),
-    attendant: L('Criando o atendente de voz', 'Creating the voice attendant'),
-    number: L('Apontando as ligações deste número para ele', 'Pointing this number’s calls to it'),
-    done: L('Tudo pronto para atender', 'All set to answer')
+    connector: L('ui.calls.checkingTheConnectionWith', { providerName }),
+    attendant: L('ui.calls.creatingTheVoiceAttendant'),
+    number: L('ui.calls.pointingThisNumbersCalls'),
+    done: L('ui.calls.allSetToAnswer')
   }
   return (
     <ul className="wa-call__steps" role="status" aria-live="polite">
@@ -428,7 +428,7 @@ function Hours({ hours, onSave }: { hours: CallHours; onSave: (h: CallHours) => 
   }, [hours.from, hours.to])
   const day = (d: number): void => {
     const has = hours.days.includes(d)
-    if (has && hours.days.length === 1) return setWarn(L('Deixe pelo menos um dia marcado.', 'Keep at least one day selected.'))
+    if (has && hours.days.length === 1) return setWarn(L('ui.calls.keepAtLeastOneDaySelected'))
     setWarn('')
     onSave({ ...hours, days: has ? hours.days.filter((x) => x !== d) : [...hours.days, d].sort(), tz: browserZone() })
   }
@@ -437,13 +437,13 @@ function Hours({ hours, onSave }: { hours: CallHours; onSave: (h: CallHours) => 
     const nextTo = which === 'to' ? v : to
     if (which === 'from') setFrom(v)
     else setTo(v)
-    if (!nextFrom || !nextTo || nextFrom >= nextTo) return setWarn(L('A hora de começar precisa ser antes da hora de terminar.', 'The start time needs to be before the end time.'))
+    if (!nextFrom || !nextTo || nextFrom >= nextTo) return setWarn(L('ui.calls.startTimeNeedsToBeBefore'))
     setWarn('')
     onSave({ ...hours, from: nextFrom, to: nextTo, tz: browserZone() })
   }
   return (
     <div className="wa-call__hours">
-      <div className="wa-chips" role="group" aria-label={L('Dias em que atende', 'Days it answers')}>
+      <div className="wa-chips" role="group" aria-label={L('ui.calls.daysItAnswers')}>
         {dayNames().map((name, d) => (
           <button key={d} type="button" className={`chip ${hours.days.includes(d) ? 'is-on' : ''}`} aria-pressed={hours.days.includes(d)} onClick={() => day(d)}>
             {name}
@@ -452,15 +452,15 @@ function Hours({ hours, onSave }: { hours: CallHours; onSave: (h: CallHours) => 
       </div>
       <div className="row wa-wrap wa-call__times">
         <label className="row wa-call__time">
-          <span className="muted small">{L('Das', 'From')}</span>
-          <input type="time" value={from} aria-label={L('Hora de começar', 'Start time')} aria-invalid={!!warn || undefined} onChange={(e) => time('from', e.target.value)} />
+          <span className="muted small">{L('ui.calls.from')}</span>
+          <input type="time" value={from} aria-label={L('ui.calls.startTime')} aria-invalid={!!warn || undefined} onChange={(e) => time('from', e.target.value)} />
         </label>
         <label className="row wa-call__time">
-          <span className="muted small">{L('às', 'to')}</span>
-          <input type="time" value={to} aria-label={L('Hora de terminar', 'End time')} aria-invalid={!!warn || undefined} onChange={(e) => time('to', e.target.value)} />
+          <span className="muted small">{L('ui.calls.to')}</span>
+          <input type="time" value={to} aria-label={L('ui.calls.endTime')} aria-invalid={!!warn || undefined} onChange={(e) => time('to', e.target.value)} />
         </label>
       </div>
-      <span className="muted small">{L(`No horário de ${zone}.`, `In ${zone} time.`)}</span>
+      <span className="muted small">{L('ui.calls.inZoneTime', { zone })}</span>
       {warn && <span className="field__error" role="alert">{warn}</span>}
     </div>
   )

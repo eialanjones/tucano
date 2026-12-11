@@ -75,7 +75,7 @@ export function parseConversation(v: unknown): { seconds: number; summary?: stri
 function describe(o: Record<string, unknown>): string {
   const labels = rec(o['labels'])
   const gender = pick(labels, 'gender')
-  const parts = [gender === 'female' ? L('feminina', 'female') : gender === 'male' ? L('masculina', 'male') : gender, pick(labels, 'descriptive', 'descriptives', 'age', 'accent')].filter(Boolean)
+  const parts = [gender === 'female' ? L('core.calls.elevenlabs.female') : gender === 'male' ? L('core.calls.elevenlabs.male') : gender, pick(labels, 'descriptive', 'descriptives', 'age', 'accent')].filter(Boolean)
   return parts.length ? parts.join(' · ') : pick(o, 'description').slice(0, 80)
 }
 
@@ -101,7 +101,7 @@ const CREDENTIAL = /(sk_[A-Za-z0-9]{8,}|[A-Za-z0-9_-]{32,})/g
 function refused(e: unknown): UserError {
   if (e instanceof UserError) return e
   const why = (e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').replace(CREDENTIAL, '…').trim().slice(0, 160)
-  return new UserError(L(`O ElevenLabs recusou${why ? `: ${why}` : '.'}`, `ElevenLabs refused${why ? `: ${why}` : '.'}`))
+  return new UserError(L('core.calls.elevenlabs.elevenlabsRefused', { hasWhy: !!why, why }))
 }
 
 const gone = (e: unknown): boolean => /not.?found|404|does not exist|já foi|no such/i.test(e instanceof Error ? e.message : String(e))
@@ -123,7 +123,7 @@ export class ElevenLabs implements VoiceProvider {
       return await Promise.race([
         this.tool(name, args),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new UserError(L('O ElevenLabs demorou demais para responder. Tente de novo.', 'ElevenLabs took too long to answer. Try again.'))), TIMEOUT_MS)
+          timer = setTimeout(() => reject(new UserError(L('core.calls.elevenlabs.elevenlabsTookTooLongToAnswer'))), TIMEOUT_MS)
           timer.unref()
         })
       ])
@@ -135,7 +135,7 @@ export class ElevenLabs implements VoiceProvider {
   }
 
   private missing(what: string): UserError {
-    return new UserError(L(`O ElevenLabs não devolveu ${what}. Tente de novo.`, `ElevenLabs did not return ${what}. Try again.`))
+    return new UserError(L('core.calls.elevenlabs.elevenlabsDidNotReturnWhat', { what }))
   }
 
   // ---------- setting up ----------
@@ -150,7 +150,7 @@ export class ElevenLabs implements VoiceProvider {
     await this.call('agents_update_agent_behavior', {
       agent_id: agentId,
       first_message: `{{${FIRST_VAR}}}`,
-      dynamic_variables: { dynamic_variable_placeholders: { [PROMPT_VAR]: L('Esta ligação não pôde ser preparada. Peça desculpas com educação e encerre a ligação.', 'This call could not be prepared. Apologise politely and end the call.'), [FIRST_VAR]: L('Desculpe, não consigo atender agora. Tente de novo mais tarde.', "Sorry, I can't take your call right now. Please try again later.") } }
+      dynamic_variables: { dynamic_variable_placeholders: { [PROMPT_VAR]: L('core.calls.elevenlabs.thisCallCouldNotBePrepared'), [FIRST_VAR]: L('core.calls.elevenlabs.sorryICantTakeYourCallRight') } }
     })
     await this.overrides(agentId, p.urls.start, secrets.start)
     p.onStep?.('number')
@@ -173,7 +173,7 @@ export class ElevenLabs implements VoiceProvider {
     }
     // A failure here is the UserError from call(), the sentence the person sees.
     const made = pick(await this.call('agents_create_secret', { name: secretName, value }), 'secret_id', 'id')
-    if (!made) throw this.missing(L('o código de segurança', 'the security code'))
+    if (!made) throw this.missing(L('core.calls.elevenlabs.securityCode'))
     return made
   }
 
@@ -188,8 +188,8 @@ export class ElevenLabs implements VoiceProvider {
     }
     const found = pick(rows(await this.call('agents_list', {})).find((r) => pick(r, 'name') === ATTENDANT), 'agent_id', 'id')
     if (found) return found
-    const made = pick(await this.call('agents_create', { name: ATTENDANT, prompt: `{{${PROMPT_VAR}}}`, first_message: `{{${FIRST_VAR}}}`, language: L('pt', 'en'), tags: ['tucano'] }), 'agent_id', 'id')
-    if (!made) throw this.missing(L('o atendente', 'the attendant'))
+    const made = pick(await this.call('agents_create', { name: ATTENDANT, prompt: `{{${PROMPT_VAR}}}`, first_message: `{{${FIRST_VAR}}}`, language: L('core.calls.elevenlabs.en'), tags: ['tucano'] }), 'agent_id', 'id')
+    if (!made) throw this.missing(L('core.calls.elevenlabs.attendant'))
     return made
   }
 
@@ -198,9 +198,9 @@ export class ElevenLabs implements VoiceProvider {
   private async tools(base: string, secretId: string): Promise<string[]> {
     const text = (description: string) => ({ type: 'string', description })
     const defs: { name: string; description: string; props: Record<string, unknown> }[] = [
-      { name: 'consultar_wiki', description: L('Busca na base de conhecimento da equipe. Use antes de responder qualquer pergunta sobre produtos, preços, regras ou como algo funciona. Resuma com as suas palavras; não leia em voz alta.', "Searches the team's knowledge base. Use it before answering any question about products, prices, rules or how something works. Summarise in your own words; do not read it out."), props: { busca: text(L('O que procurar, em poucas palavras.', 'What to look for, in a few words.')) } },
-      { name: 'ver_conversa', description: L('Mostra as mensagens recentes dessa pessoa no WhatsApp. Use quando ela se referir a algo que já foi conversado. Resuma com as suas palavras; não leia em voz alta.', "Shows this person's recent WhatsApp messages. Use it when they refer to something already discussed. Summarise in your own words; do not read it out."), props: {} },
-      { name: 'anotar_recado', description: L('Anota, em uma frase clara, cada coisa que você prometeu ou que a pessoa pediu, para ser feita depois da ligação. Chame uma vez para cada uma. Resuma com as suas palavras; não leia em voz alta.', 'Writes down, in one clear sentence, each thing you promised or the person asked for, so it is done after the call. Call it once for each. Summarise in your own words; do not read it out.'), props: { texto: text(L('O que ficou combinado.', 'What was agreed.')) } }
+      { name: 'consultar_wiki', description: L('core.calls.elevenlabs.searchesTheTeamsKnowledge'), props: { busca: text(L('core.calls.elevenlabs.whatToLookForInAFewWords')) } },
+      { name: 'ver_conversa', description: L('core.calls.elevenlabs.showsThisPersonsRecentWhatsapp'), props: {} },
+      { name: 'anotar_recado', description: L('core.calls.elevenlabs.writesDownInOneClearSentence'), props: { texto: text(L('core.calls.elevenlabs.whatWasAgreed')) } }
     ]
     const existing = rows(await this.call('agents_list_tools', {}))
     const ids: string[] = []
@@ -224,7 +224,7 @@ export class ElevenLabs implements VoiceProvider {
         continue
       }
       const made = pick(await this.call('agents_create_tool', { body: { tool_config } }), 'tool_id', 'id')
-      if (!made) throw this.missing(L('a ferramenta do atendente', "the attendant's tool"))
+      if (!made) throw this.missing(L('core.calls.elevenlabs.attendantsTool'))
       ids.push(made)
     }
     return ids
@@ -252,7 +252,7 @@ export class ElevenLabs implements VoiceProvider {
     // counts as "not ours": the account-wide setting is never overwritten blind.
     const current = typeof address === 'string' ? address.trim() : undefined
     if (current === undefined || (current !== '' && current !== startUrl))
-      throw new UserError(L('O ElevenLabs já tem outro endereço configurado para o início das conversas, e eu não mexo no que não fui eu que pus. Tire esse endereço nas configurações de agentes do ElevenLabs e tente de novo.', 'ElevenLabs already has another address set for the start of conversations, and I don’t change what I didn’t set. Remove that address in ElevenLabs’ agent settings and try again.'))
+      throw new UserError(L('core.calls.elevenlabs.elevenlabsAlreadyHasAnother'))
     await this.call('agents_update_settings', { body: { conversation_initiation_client_data_webhook: webhook } })
   }
 
@@ -272,7 +272,7 @@ export class ElevenLabs implements VoiceProvider {
       return found
     }
     const made = pick(await this.call('agents_create_phone_number', { provider: 'sip_trunk', phone_number: p.number, label: p.label, agent_id: agentId, inbound_trunk_config, outbound_trunk_config }), 'phone_number_id', 'id')
-    if (!made) throw this.missing(L('o número', 'the number'))
+    if (!made) throw this.missing(L('core.calls.elevenlabs.number'))
     return made
   }
 

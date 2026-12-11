@@ -10,23 +10,23 @@ import { Seg } from './attention-parts'
 export const NEVER_OFF: readonly NoticeType[] = ['approval_risk', 'question']
 
 const GROUPS = (): { title: string; types: NoticeType[] }[] => [
-  { title: L('Precisa de você', 'Needs you'), types: ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_suggested', 'raised_hand', 'task_waiting', 'task_for_me'] },
-  { title: L('Deu errado', 'Went wrong'), types: ['failed', 'goal_alert', 'account_limit'] },
-  { title: L('Terminou', 'Finished'), types: ['done_mine', 'done_auto', 'routine_result'] },
-  { title: L('Conversa', 'Conversation'), types: ['mention', 'direct_message'] },
-  { title: L('Resumo', 'Summary'), types: ['digest'] }
+  { title: L('ui.attention.attentionTypes.needsYou'), types: ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_suggested', 'raised_hand', 'task_waiting', 'task_for_me'] },
+  { title: L('ui.attention.attentionTypes.wentWrong'), types: ['failed', 'goal_alert', 'account_limit'] },
+  { title: L('ui.attention.attentionTypes.finished'), types: ['done_mine', 'done_auto', 'routine_result'] },
+  { title: L('ui.attention.attentionTypes.conversation'), types: ['mention', 'direct_message'] },
+  { title: L('ui.attention.attentionTypes.summary'), types: ['digest'] }
 ]
 
 const SUB = (t: NoticeType): string | undefined => {
   switch (t) {
-    case 'delivery_for_me': return L('Uma entrega que só você pode aceitar.', 'A delivery only you can accept.')
-    case 'raised_hand': return L('O agente levanta a mão quando precisa de você.', 'The agent raises a hand when it needs you.')
-    case 'task_for_me': return L('Alguém passou uma tarefa para você: ela fica na raia "Comigo" do Quadro.', 'Someone gave you a task: it sits in the "With me" lane of the Board.')
-    case 'task_waiting': return L('Uma tarefa esperou três vezes pela mesma coisa e parou.', 'A task waited three times for the same thing and stopped.')
-    case 'done_auto': return L('Quadro, revisão e pedidos entre agentes.', 'Board, review and requests between agents.')
-    case 'routine_result': return L('"Sem novidade." nunca avisa.', '"Nothing new." never notifies.')
-    case 'approval_risk': return L('Nunca fica desligado.', 'Never switched off.')
-    case 'question': return L('Nunca fica desligado.', 'Never switched off.')
+    case 'delivery_for_me': return L('ui.attention.attentionTypes.deliveryOnlyYouCanAccept')
+    case 'raised_hand': return L('ui.attention.attentionTypes.agentRaisesAHandWhenItNeeds')
+    case 'task_for_me': return L('ui.attention.attentionTypes.someoneGaveYouATaskItSits')
+    case 'task_waiting': return L('ui.attention.attentionTypes.taskWaitedThreeTimesForThe')
+    case 'done_auto': return L('ui.attention.attentionTypes.boardReviewAndRequestsBetween')
+    case 'routine_result': return L('ui.attention.attentionTypes.nothingNewNeverNotifies')
+    case 'approval_risk': return L('ui.attention.attentionTypes.neverSwitchedOff')
+    case 'question': return L('ui.attention.attentionTypes.neverSwitchedOff')
     default: return undefined
   }
 }
@@ -38,8 +38,8 @@ function countWords(stats: Stats | null, t: NoticeType): string {
   if (!stats) return ''
   const c = stats.byType[t]
   const n = c ? c.call + c.quiet + c.off : 0
-  if (n === 0) return L('nenhum ainda', 'none yet')
-  return stats.days >= 7 ? L(`${n} na semana`, `${n} this week`) : L(`${n} até agora`, `${n} so far`)
+  if (n === 0) return L('ui.attention.attentionTypes.noneYet')
+  return stats.days >= 7 ? L('ui.attention.attentionTypes.nThisWeek', { n }) : L('ui.attention.attentionTypes.nSoFar', { n })
 }
 
 export function AttentionTypes({ prefs, stats }: { prefs: AttentionPrefs; stats: Stats | null }): ReactNode {
@@ -70,7 +70,7 @@ export function AttentionTypes({ prefs, stats }: { prefs: AttentionPrefs; stats:
           })}
         </div>
       ))}
-      <p className="note">{L('Desligado não apaga nada: a resposta continua na conversa e em Respostas.', 'Off deletes nothing: the reply stays in the conversation and in Replies.')}</p>
+      <p className="note">{L('ui.attention.attentionTypes.offDeletesNothingTheReply')}</p>
     </div>
   )
 }

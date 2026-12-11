@@ -39,10 +39,10 @@ export function parseClock(v: unknown, now: number): { until?: number; error?: s
   if (v === undefined || v === null || (typeof v === 'string' && !v.trim())) return {}
   const s = typeof v === 'string' ? v.trim() : ''
   const at = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i.test(s) ? Date.parse(s) : NaN
-  const nowWords = L(` Agora são ${clockWords(now)}.`, ` It is now ${clockWords(now)}.`)
-  if (!Number.isFinite(at)) return { error: L('Hora inválida: use data e hora com o fuso, como 2026-12-04T15:35:00Z.', 'Invalid time: use a date and time with its zone, like 2026-12-04T15:35:00Z.') + nowWords }
-  if (at < now + 60_000) return { error: L('Essa hora já passou ou está a menos de um minuto: confira agora em vez de esperar.', 'That time has passed or is less than a minute away: check now instead of waiting.') + nowWords }
-  if (at > now + MAX_CLOCK_MS) return { error: L('O relógio vai até 14 dias. Para mais que isso, devolva a tarefa e crie outra para depois.', 'The clock goes up to 14 days. For longer, return the task and create another for later.') + nowWords }
+  const nowWords = L('shared.boardWork.itIsNowClockwords', { clockWords: clockWords(now) })
+  if (!Number.isFinite(at)) return { error: L('shared.boardWork.invalidTimeUseADateAndTime') + nowWords }
+  if (at < now + 60_000) return { error: L('shared.boardWork.thatTimeHasPassedOrIsLess') + nowWords }
+  if (at > now + MAX_CLOCK_MS) return { error: L('shared.boardWork.clockGoesUpTo14DaysForLonger') + nowWords }
   return { until: at }
 }
 

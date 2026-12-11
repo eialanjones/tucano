@@ -32,12 +32,12 @@ const MIMES: Record<string, string> = { '.mp4': 'video/mp4', '.m4v': 'video/mp4'
 
 export const videoMime = (name: string): string => MIMES[extname(name).toLowerCase()] ?? 'video/mp4'
 
-const unreachable = (): Error => new Error(L('Não consegui falar com o Gemini. Confira a internet e tente de novo.', "I couldn't reach Gemini. Check the internet and try again."))
+const unreachable = (): Error => new Error(L('core.videoGemini.iCouldntReachGeminiCheck'))
 
 // A refused request, said in words. Google puts the reason in error.message; only the cases a person
 // can act on get their own sentence.
 async function refused(res: Response): Promise<Error> {
-  const keyRefused = (): Error => new Error(L('O Gemini recusou essa chave.', 'Gemini refused that key.'))
+  const keyRefused = (): Error => new Error(L('core.videoGemini.geminiRefusedThatKey'))
   // An unread body would hold the connection open, so it is released before answering.
   if (res.status === 401 || res.status === 403) {
     await res.body?.cancel().catch(() => {})
@@ -45,7 +45,7 @@ async function refused(res: Response): Promise<Error> {
   }
   if (res.status === 429) {
     await res.body?.cancel().catch(() => {})
-    return new Error(L('O Gemini pediu para esperar um pouco (limite de uso). Tente de novo daqui a pouco.', 'Gemini asked to wait a moment (usage limit). Try again shortly.'))
+    return new Error(L('core.videoGemini.geminiAskedToWaitAMoment'))
   }
   const raw = await res.text().catch(() => '')
   // A wrong key can also come back as 400 "API key not valid": the same answer as 401/403.
@@ -56,16 +56,16 @@ async function refused(res: Response): Promise<Error> {
   } catch {
     // not JSON: there is no message to quote
   }
-  if (res.status === 400 && /too (long|large|big)|exceeds|maximum/i.test(said)) return new Error(L('Esse vídeo é longo demais para o Gemini assistir.', 'That video is too long for Gemini to watch.'))
-  if (res.status >= 500) return new Error(L('O Gemini está fora do ar agora. Tente de novo daqui a pouco.', 'Gemini is down right now. Try again shortly.'))
-  return new Error(L(`O Gemini respondeu ${res.status}.`, `Gemini answered ${res.status}.`))
+  if (res.status === 400 && /too (long|large|big)|exceeds|maximum/i.test(said)) return new Error(L('core.videoGemini.thatVideoIsTooLongForGemini'))
+  if (res.status >= 500) return new Error(L('core.videoGemini.geminiIsDownRightNowTryAgain'))
+  return new Error(L('core.videoGemini.geminiAnsweredStatus', { status: res.status }))
 }
 
 const call = async (f: Fetch, url: string, init: RequestInit, ms: number, signal?: AbortSignal): Promise<Response> => {
   try {
     return await f(url, { ...init, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms) })
   } catch {
-    if (signal?.aborted) throw new Error(L('Cancelado.', 'Cancelled.'))
+    if (signal?.aborted) throw new Error(L('core.videoGemini.cancelled'))
     throw unreachable()
   }
 }
@@ -124,7 +124,7 @@ export async function uploadVideo(
     const buf = Buffer.allocUnsafe(Math.min(CHUNK, Math.max(size, 1)))
     for (let offset = 0; offset < size || !sent; ) {
       const { bytesRead } = await handle.read(buf, 0, buf.length, offset)
-      if (bytesRead === 0 && offset < size) throw new Error(L('Não consegui ler o vídeo até o fim.', "I couldn't read the video to the end."))
+      if (bytesRead === 0 && offset < size) throw new Error(L('core.videoGemini.iCouldntReadTheVideoToThe'))
       const last = offset + bytesRead >= size
       // copied: fetch may still hold the view while the next read overwrites the shared buffer
       const init: RequestInit = {
@@ -162,14 +162,14 @@ export async function uploadVideo(
   if (!info?.name || !info.uri) throw unreachable()
   const deadline = Date.now() + POLL_LIMIT_MS
   while (info.state === 'PROCESSING') {
-    if (Date.now() > deadline) throw new Error(L('O Gemini está demorando demais para preparar o vídeo. Tente de novo mais tarde.', 'Gemini is taking too long to prepare the video. Try again later.'))
+    if (Date.now() > deadline) throw new Error(L('core.videoGemini.geminiIsTakingTooLongToPrepare'))
     await new Promise((r) => setTimeout(r, POLL_MS))
-    if (signal?.aborted) throw new Error(L('Cancelado.', 'Cancelled.'))
+    if (signal?.aborted) throw new Error(L('core.videoGemini.cancelled'))
     const res = await call(f, `${API}/v1beta/${info.name}`, { headers: { 'x-goog-api-key': key } }, 30_000, signal)
     if (!res.ok) throw await refused(res)
     info = ((await res.json().catch(() => null)) as RawFile | null) ?? info
   }
-  if (info.state === 'FAILED') throw new Error(L('O Gemini não conseguiu abrir esse vídeo. O arquivo pode estar com defeito.', "Gemini couldn't open that video. The file may be damaged."))
+  if (info.state === 'FAILED') throw new Error(L('core.videoGemini.geminiCouldntOpenThatVideo'))
   return { uri: info.uri ?? '', mime: info.mimeType ?? mime, expires: expiryOf(info) }
 }
 
@@ -246,14 +246,14 @@ async function generate(key: string, ref: GeminiFile, prompt: string, deps: Gemi
       const raw = await res.clone().text().catch(() => '')
       if (/files\/|\bfile\b/i.test(raw)) {
         await res.body?.cancel().catch(() => {})
-        throw new Error(L('O Gemini já esqueceu esse vídeo. Envie de novo.', 'Gemini has already forgotten that video. Send it again.'))
+        throw new Error(L('core.videoGemini.geminiHasAlreadyForgotten'))
       }
     }
     throw await refused(res)
   }
   const body = (await res.json().catch(() => null)) as { candidates?: { content?: { parts?: { text?: string }[] } }[] } | null
   const text = (body?.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? '').join('').trim()
-  if (!text) throw new Error(L('O Gemini não conseguiu responder sobre esse vídeo.', "Gemini couldn't answer about that video."))
+  if (!text) throw new Error(L('core.videoGemini.geminiCouldntAnswerAbout'))
   return text
 }
 

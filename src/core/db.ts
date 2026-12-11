@@ -3111,7 +3111,7 @@ export class Db {
       const now = Date.now()
       for (const t of left) {
         const { personId: _p, assignedAt: _a, ...rest } = t
-        this.saveTask({ ...rest, progress: { text: L(`${str(name) || 'A pessoa'} saiu`, `${str(name) || 'They'} left`), at: now } })
+        this.saveTask({ ...rest, progress: { text: L('core.db.theyLeft', { str: str(name), hasStr: !!str(name) }), at: now } })
       }
       this.db.prepare("UPDATE people SET removed_at = ? WHERE id = ? AND role <> 'owner'").run(Date.now(), id)
       // Only the hashes stay, to tell their browsers "you no longer have access" instead of counting a guess.

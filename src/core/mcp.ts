@@ -976,12 +976,12 @@ export function harnessSummary(name: string, made: Record<string, number>, chang
       const [one, many, oneEn, manyEn] = WORDS[k]
       return `${n} ${L(n === 1 ? one : many, n === 1 ? oneEn : manyEn)}`
     })
-    return parts.length ? (parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} ${L('e', 'and')} ${parts.at(-1)}`) : undefined
+    return parts.length ? (parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} ${L('core.mcp.and')} ${parts.at(-1)}`) : undefined
   }
   const a = list(made)
   const b = list(changed)
-  if (a && b) return L(`${name} criou ${a}, e mudou ${b}`, `${name} created ${a}, and changed ${b}`)
-  if (a) return L(`${name} criou ${a}`, `${name} created ${a}`)
-  if (b) return L(`${name} mudou ${b}`, `${name} changed ${b}`)
-  return L(`${name} mexeu no Tucano`, `${name} worked on the Tucano`)
+  if (a && b) return L('core.mcp.nameCreatedAAndChangedB', { name, a, b })
+  if (a) return L('core.mcp.nameCreatedA', { name, a })
+  if (b) return L('core.mcp.nameChangedB', { name, b })
+  return L('core.mcp.nameWorkedOnTheTucano', { name })
 }

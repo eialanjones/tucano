@@ -12,11 +12,11 @@ export function muteItems(kind: 'agent' | 'conversation', id: string, name: stri
   const say = (text: string) => (ok: boolean): void => {
     if (ok) toast(text)
   }
-  if (muted.has(`${kind}:${id}`)) return [{ label: L('Religar avisos', 'Turn notices back on'), icon: 'bell', onClick: () => void setMute(kind, id, null).then(say(L(`Avisos de ${name} ligados de novo.`, `Notices from ${name} are back on.`))) }]
+  if (muted.has(`${kind}:${id}`)) return [{ label: L('ui.attention.muteMenu.turnNoticesBackOn'), icon: 'bell', onClick: () => void setMute(kind, id, null).then(say(L('ui.attention.muteMenu.noticesFromNameAreBackOn', { name }))) }]
   return [
-    { label: L('Silenciar por 1 hora', 'Mute for 1 hour'), icon: 'bell-off', onClick: () => void setMute(kind, id, '1h').then(say(L(`${name} em silêncio por 1 hora.`, `${name} muted for 1 hour.`))) },
-    { label: L('Silenciar até amanhã', 'Mute until tomorrow'), icon: 'bell-off', onClick: () => void setMute(kind, id, 'tomorrow').then(say(L(`${name} em silêncio até amanhã.`, `${name} muted until tomorrow.`))) },
-    { label: L('Silenciar até eu religar', 'Mute until I turn it back on'), icon: 'bell-off', onClick: () => void setMute(kind, id, 'forever').then(say(L(`${name} em silêncio até você religar.`, `${name} muted until you turn it back on.`))) }
+    { label: L('ui.attention.muteMenu.muteFor1Hour'), icon: 'bell-off', onClick: () => void setMute(kind, id, '1h').then(say(L('ui.attention.muteMenu.nameMutedFor1Hour', { name }))) },
+    { label: L('ui.attention.muteMenu.muteUntilTomorrow'), icon: 'bell-off', onClick: () => void setMute(kind, id, 'tomorrow').then(say(L('ui.attention.muteMenu.nameMutedUntilTomorrow', { name }))) },
+    { label: L('ui.attention.muteMenu.muteUntilITurnItBackOn'), icon: 'bell-off', onClick: () => void setMute(kind, id, 'forever').then(say(L('ui.attention.muteMenu.nameMutedUntilYouTurnItBack', { name }))) }
   ]
 }
 
@@ -24,7 +24,7 @@ export function MutedMark({ kind, id }: { kind: 'agent' | 'conversation'; id: st
   const muted = useMuted(false)
   if (!muted.has(`${kind}:${id}`)) return null
   return (
-    <span className="att-muted" title={L('Avisos silenciados', 'Notices muted')}>
+    <span className="att-muted" title={L('ui.attention.muteMenu.noticesMuted')}>
       <Icon name="bell-off" size={12} />
     </span>
   )
@@ -35,7 +35,7 @@ export function MuteButton({ conversationId, name }: { conversationId: string; n
   const muted = useMuted()
   const [menu, setMenu] = useState<MenuState>(null)
   const on = muted.has(`conversation:${conversationId}`)
-  const label = on ? L('Avisos silenciados. Toque para religar.', 'Notices muted. Tap to turn back on.') : L('Silenciar avisos desta conversa', 'Mute notices from this conversation')
+  const label = on ? L('ui.attention.muteMenu.noticesMutedTapToTurnBack') : L('ui.attention.muteMenu.muteNoticesFromThisConversation')
   return (
     <>
       <button

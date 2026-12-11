@@ -81,5 +81,5 @@ export function briefText(agentName: string, text: string, asked?: string): stri
     body = next
   }
   if (!body && all[0]) body = `${all[0].slice(0, BRIEF_MAX - 1).replace(/\s+\S*$/, '')}…` // one long sentence: cut at a word
-  return withoutLinks((asked ? `${agentName}, ${L('sobre', 'about')} "${asked}". ${body}` : `${agentName}. ${body}`).trim())
+  return withoutLinks((asked ? `${agentName}, ${L('core.watchInbox.about')} "${asked}". ${body}` : `${agentName}. ${body}`).trim())
 }

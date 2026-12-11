@@ -25,22 +25,22 @@ export interface VideoContext {
 
 // The words for a video too big to understand on this computer, shared with the message's card.
 export const needGeminiText = (admin: boolean): string =>
-  admin ? L('Esse vídeo é grande demais para entender aqui. Conecte o Gemini e ele assiste por você.', 'This video is too big to understand here. Connect Gemini and it watches for you.') : L('Peça a um administrador para conectar o Gemini.', 'Ask an admin to connect Gemini.')
+  admin ? L('ui.videoAttach.thisVideoIsTooBigToUnderstand') : L('ui.videoAttach.askAnAdminToConnectGemini')
 
 // Checked before anything is read or sent, so a refused video never shows up as a chip.
 export function videoLimit(file: File, ctx: Pick<VideoContext, 'gemini' | 'admin'>): VideoNote | null {
-  if (file.size === 0) return { text: L(`${file.name} está vazio.`, `${file.name} is empty.`), connect: false }
-  if (file.size > MAX_VIDEO_GEMINI) return { text: L('Vídeos de até 1 GB.', 'Videos up to 1 GB.'), connect: false }
+  if (file.size === 0) return { text: L('ui.videoAttach.nameIsEmpty', { name: file.name }), connect: false }
+  if (file.size > MAX_VIDEO_GEMINI) return { text: L('ui.videoAttach.videosUpTo1Gb'), connect: false }
   if (file.size > MAX_VIDEO_LOCAL && !ctx.gemini) return { text: needGeminiText(ctx.admin), connect: ctx.admin }
   return null
 }
 
-const unreadable = (): VideoNote => ({ text: L('Não deu para ler esse vídeo. Salve o arquivo e anexe de novo.', "I couldn't read that video. Save the file and attach it again."), connect: false })
+const unreadable = (): VideoNote => ({ text: L('ui.videoAttach.iCouldntReadThatVideoSave'), connect: false })
 
 export async function prepareVideo(file: File, ctx: VideoContext): Promise<PreparedVideo> {
   const refused = videoLimit(file, ctx)
   if (refused) return { note: refused }
-  const name = file.name || L('vídeo', 'video')
+  const name = file.name || L('ui.videoAttach.video')
   // On a server the file has to go up first: its bytes are not where the core can read them.
   const upload = window.tucano?.upload
   if (ctx.server && upload) {
@@ -48,7 +48,7 @@ export async function prepareVideo(file: File, ctx: VideoContext): Promise<Prepa
       return { upload: { name, upload: await upload(file, 'message', ctx.onProgress) } }
     } catch (e) {
       // The core's error text is bilingual and technical: the person gets a plain line instead (the size case stays readable).
-      const text = e instanceof Error && e.message.includes('1 GB') ? L('Vídeos de até 1 GB.', 'Videos up to 1 GB.') : L('Não consegui enviar o vídeo. Confira a conexão e anexe de novo.', "I couldn't send the video. Check your connection and attach it again.")
+      const text = e instanceof Error && e.message.includes('1 GB') ? L('ui.videoAttach.videosUpTo1Gb') : L('ui.videoAttach.iCouldntSendTheVideoCheck')
       return { note: { text, connect: false } }
     }
   }

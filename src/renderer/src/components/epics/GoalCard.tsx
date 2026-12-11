@@ -26,9 +26,9 @@ interface Props {
 }
 
 const ALERT: Record<GoalAlert, () => [string, string]> = {
-  'work-ending': () => [L('O trabalho está acabando antes da meta.', 'The work is running out before the target.'), L('Vale pensar em um novo épico.', 'It may be time for a new epic.')],
-  'reached-early': () => [L('A meta chegou antes do trabalho.', 'The target came before the work.'), L('O que sobrou nos épicos pode esperar.', 'What is left in the epics can wait.')],
-  'guard-worse': () => [L('A proteção piorou.', 'The guard got worse.'), L('O número principal só vale se ela voltar.', "The main number only counts if it comes back.")]
+  'work-ending': () => [L('ui.epics.goalCard.workIsRunningOutBeforeThe'), L('ui.epics.goalCard.itMayBeTimeForANewEpic')],
+  'reached-early': () => [L('ui.epics.goalCard.targetCameBeforeTheWork'), L('ui.epics.goalCard.whatIsLeftInTheEpicsCanWait')],
+  'guard-worse': () => [L('ui.epics.goalCard.guardGotWorse'), L('ui.epics.goalCard.mainNumberOnlyCountsIfIt')]
 }
 
 const Dot = (): ReactNode => <span className="dot" />
@@ -54,16 +54,16 @@ function MeasureNow({ goal, last }: { goal: Goal; last: Reading | undefined }): 
     redraw((n) => n + 1)
     runRoutine(routine.id)
   }
-  if (state === 'running') return <span className="ep-measuring" role="status"><i />{L('Medindo agora…', 'Measuring now…')}</span>
+  if (state === 'running') return <span className="ep-measuring" role="status"><i />{L('ui.epics.goalCard.measuringNow')}</span>
   return (
     <>
       {state === 'missed' && (
         <span className="ep-missed" role="status">
-          {L('Rodou, mas não anotou a medição.', 'It ran, but wrote no reading down.')}
-          <button className="ep-edit-btn" onClick={() => navigate({ kind: 'conversation', id: routine.conversationId, message: routine.lastMessageId })}>{L('Ver o que aconteceu', 'See what happened')}</button>
+          {L('ui.epics.goalCard.itRanButWroteNoReadingDown')}
+          <button className="ep-edit-btn" onClick={() => navigate({ kind: 'conversation', id: routine.conversationId, message: routine.lastMessageId })}>{L('ui.epics.goalCard.seeWhatHappened')}</button>
         </span>
       )}
-      <button className="ep-edit-btn" onClick={run}>{state === 'missed' ? L('Medir de novo', 'Measure again') : L('Medir agora', 'Measure now')}</button>
+      <button className="ep-edit-btn" onClick={run}>{state === 'missed' ? L('ui.epics.goalCard.measureAgain') : L('ui.epics.goalCard.measureNow')}</button>
     </>
   )
 }
@@ -72,18 +72,18 @@ function MeasureNow({ goal, last }: { goal: Goal; last: Reading | undefined }): 
 function Source({ goal, last, agents, onUpdate }: { goal: Goal; last: Reading | undefined; agents: Map<string, Agent>; onUpdate: () => void }): ReactNode {
   const agent = goal.measure.agentId ? agents.get(goal.measure.agentId) : undefined
   const when = goal.measure.schedule ? scheduleWords(goal.measure.schedule) : ''
-  const lastWords = last ? L(`Última medição ${ago(last.at)}.`, `Last reading ${ago(last.at)}.`) : L('Ainda sem nenhuma medição.', 'No reading yet.')
+  const lastWords = last ? L('ui.epics.goalCard.lastReadingAgo', { ago: ago(last.at) }) : L('ui.epics.goalCard.noReadingYet')
   if (goal.measure.agentId)
     return (
       <>
         <Face agent={agent} />
-        <span><b>{agent?.name ?? L('Um agente', 'An agent')}</b> {when ? L(`faz a medição (${when}).`, `takes the readings (${when}).`) : L('faz a medição.', 'takes the readings.')} {lastWords}<MeasureNow goal={goal} last={last} /></span>
+        <span><b>{agent?.name ?? L('ui.epics.goalCard.agent')}</b> {when ? L('ui.epics.goalCard.takesTheReadingsWhen', { when }) : L('ui.epics.goalCard.takesTheReadings')} {lastWords}<MeasureNow goal={goal} last={last} /></span>
       </>
     )
   return (
     <>
       <span className="ic"><Person /></span>
-      <span><b>{L('Você', 'You')}</b> {goal.measure.how === 'check' ? L('confere isso.', 'check this.') : L('anota o número.', 'write the number down.')} {lastWords}<button className="ep-edit-btn" onClick={onUpdate}>{L('Atualizar', 'Update')}</button></span>
+      <span><b>{L('ui.epics.goalCard.you')}</b> {goal.measure.how === 'check' ? L('ui.epics.goalCard.checkThis') : L('ui.epics.goalCard.writeTheNumberDown')} {lastWords}<button className="ep-edit-btn" onClick={onUpdate}>{L('ui.epics.goalCard.update')}</button></span>
     </>
   )
 }
@@ -94,7 +94,7 @@ function WorkReading({ epics, tasks }: { epics: Epic[]; tasks: Task[] }): ReactN
   return (
     <>
       <div className="ep-num">
-        {p.total ? <><b>{L(`${p.accepted} de ${p.total}`, `${p.accepted} of ${p.total}`)}</b><small>{L('tarefas aceitas', 'tasks accepted')}</small></> : <><b>{L('Sem tarefas', 'No tasks')}</b><small>{epics.length ? L('Quebre um épico em tarefas para ver o quanto falta.', 'Split an epic into tasks to see how much is left.') : L('Crie um épico, e depois as tarefas dele.', 'Create an epic, then its tasks.')}</small></>}
+        {p.total ? <><b>{L('ui.epics.goalCard.acceptedOfTotal', { accepted: p.accepted, total: p.total })}</b><small>{L('ui.epics.goalCard.tasksAccepted')}</small></> : <><b>{L('ui.epics.goalCard.noTasks')}</b><small>{epics.length ? L('ui.epics.goalCard.splitAnEpicIntoTasksToSee') : L('ui.epics.goalCard.createAnEpicThenItsTasks')}</small></>}
       </div>
       {(p.total > 0 || empty > 0) && (
         <>
@@ -119,19 +119,19 @@ function NumberReading({ goal, readings, agents, onUpdate, feed }: { goal: Goal;
     <>
       <div className="ep-num">
         <b>{last ? fmt(last.value) : '—'}</b>
-        <small>{[label, target !== undefined ? L(`meta ${withUnit(target, unit)}`, `target ${withUnit(target, unit)}`) : ''].filter(Boolean).join(' · ')}</small>
+        <small>{[label, target !== undefined ? L('ui.epics.goalCard.targetWithunit', { withUnit: withUnit(target, unit) }) : ''].filter(Boolean).join(' · ')}</small>
       </div>
-      <div className="ep-track" role="img" aria-label={last ? L(`${Math.round(fraction * 100)}% do caminho até a meta`, `${Math.round(fraction * 100)}% of the way to the target`) : L('Ainda sem medição', 'No reading yet')}><i style={{ width: `${(fraction * 100).toFixed(1)}%` }} /></div>
+      <div className="ep-track" role="img" aria-label={last ? L('ui.epics.goalCard.roundOfTheWayToTheTarget', { round: Math.round(fraction * 100) }) : L('ui.epics.goalCard.noReadingYet2')}><i style={{ width: `${(fraction * 100).toFixed(1)}%` }} /></div>
       <div className="ep-ends">
-        <span>{L('começou em', 'started at')} <b>{start !== undefined ? fmt(start) : readings[0] ? fmt(readings[0].value) : '—'}</b></span>
-        <span>{reached ? L('chegou à meta', 'target reached') : left !== undefined ? L(`faltam ${withUnit(left, unit)}`, `${withUnit(left, unit)} to go`) : L('esperando a primeira medição', 'waiting for the first reading')}</span>
+        <span>{L('ui.epics.goalCard.startedAt')} <b>{start !== undefined ? fmt(start) : readings[0] ? fmt(readings[0].value) : '—'}</b></span>
+        <span>{reached ? L('ui.epics.goalCard.targetReached') : left !== undefined ? L('ui.epics.goalCard.withunitToGo', { withUnit: withUnit(left, unit) }) : L('ui.epics.goalCard.waitingForTheFirstReading')}</span>
       </div>
       <div className="ep-src">
         <Source goal={goal} last={last} agents={agents} onUpdate={onUpdate} />
         {g && (
           <>
             <span className="ic">{broken ? <Warn /> : <Check />}</span>
-            <span><b>{L('Sem deixar piorar:', 'Without letting it get worse:')}</b> {g.label} {g.direction === 'below' ? L('abaixo de', 'below') : L('acima de', 'above')} {fmt(g.limit)}. {guardRead !== undefined ? L(`Hoje, ${fmt(guardRead)}.`, `Today, ${fmt(guardRead)}.`) : L('Ainda sem medição.', 'No reading yet.')}</span>
+            <span><b>{L('ui.epics.goalCard.withoutLettingItGetWorse')}</b> {g.label} {g.direction === 'below' ? L('ui.epics.goalCard.below') : L('ui.epics.goalCard.above')} {fmt(g.limit)}. {guardRead !== undefined ? L('ui.epics.goalCard.todayFmt', { fmt: fmt(guardRead) }) : L('ui.epics.goalCard.noReadingYet3')}</span>
           </>
         )}
       </div>
@@ -148,7 +148,7 @@ function CheckReading({ goal, readings, agents, onUpdate }: { goal: Goal; readin
   return (
     <>
       <div className="ep-num">
-        <b>{!last ? L('Sem conferência', 'Not checked') : holds ? L('Vale', 'It holds') : L('Ainda não vale', 'Not yet')}</b>
+        <b>{!last ? L('ui.epics.goalCard.notChecked') : holds ? L('ui.epics.goalCard.itHolds') : L('ui.epics.goalCard.notYet')}</b>
         <small>{goal.measure.label}</small>
       </div>
       <div className="ep-src">
@@ -156,13 +156,13 @@ function CheckReading({ goal, readings, agents, onUpdate }: { goal: Goal; readin
         {last?.note && (
           <>
             <span className="ic"><Check /></span>
-            <span><b>{L('A prova', 'The proof')}</b> ({dayLabel(last.at)})<p className="proof">{last.note}</p></span>
+            <span><b>{L('ui.epics.goalCard.proof')}</b> ({dayLabel(last.at)})<p className="proof">{last.note}</p></span>
           </>
         )}
         {g && (
           <>
             <span className="ic">{broken ? <Warn /> : <Check />}</span>
-            <span><b>{L('Sem deixar piorar:', 'Without letting it get worse:')}</b> {g.label} {g.direction === 'below' ? L('abaixo de', 'below') : L('acima de', 'above')} {fmt(g.limit)}. {guardRead !== undefined ? L(`Hoje, ${fmt(guardRead)}.`, `Today, ${fmt(guardRead)}.`) : L('Ainda sem medição.', 'No reading yet.')}</span>
+            <span><b>{L('ui.epics.goalCard.withoutLettingItGetWorse')}</b> {g.label} {g.direction === 'below' ? L('ui.epics.goalCard.below') : L('ui.epics.goalCard.above')} {fmt(g.limit)}. {guardRead !== undefined ? L('ui.epics.goalCard.todayFmt', { fmt: fmt(guardRead) }) : L('ui.epics.goalCard.noReadingYet3')}</span>
           </>
         )}
       </div>
@@ -178,11 +178,11 @@ export function GoalCard({ goal, epics, tasks, readings, agents, waiting, menu, 
   // A goal fed by a source has no work-versus-target alert: the number is not ours to hurry.
   const alert = fed ? undefined : goalAlerts(goal, epics, tasks, readings)[0]
   const first = waiting[0]
-  const who = first?.agentId ? (agents.get(first.agentId)?.name ?? L('um agente', 'an agent')) : L('um agente', 'an agent')
+  const who = first?.agentId ? (agents.get(first.agentId)?.name ?? L('ui.epics.goalCard.agent2')) : L('ui.epics.goalCard.agent2')
   return (
     <section className="ep-card w2 has-menu">
       {menu}
-      <div className="ep-eyebrow">{goal.state === 'reached' ? L('Objetivo alcançado', 'Goal reached') : L('Objetivo em foco', 'Goal in focus')}</div>
+      <div className="ep-eyebrow">{goal.state === 'reached' ? L('ui.epics.goalCard.goalReached') : L('ui.epics.goalCard.goalInFocus')}</div>
       <h2>{goal.title}</h2>
       {how === 'work' ? <WorkReading epics={epics} tasks={tasks} /> : fed ? <FeedReading goal={goal} state={feed} /> : how === 'number' ? <NumberReading goal={goal} readings={readings} agents={agents} onUpdate={() => setUpdating(true)} feed={feed} /> : <CheckReading goal={goal} readings={readings} agents={agents} onUpdate={() => setUpdating(true)} />}
       {updating && !fed && !goal.measure.agentId && <ReadingForm goal={goal} last={readings.at(-1)} onClose={() => setUpdating(false)} />}
@@ -190,21 +190,21 @@ export function GoalCard({ goal, epics, tasks, readings, agents, waiting, menu, 
       {first ? (
         <div className="ep-you" role="status">
           <Dot />
-          <span><b>{waiting.length === 1 ? L('1 decisão espera você:', '1 decision waits for you:') : L(`${waiting.length} decisões esperam você:`, `${waiting.length} decisions wait for you:`)}</b> {L(`aprovar “${first.title}”, de ${who}.`, `approve “${first.title}”, from ${who}.`)}</span>
+          <span><b>{waiting.length === 1 ? L('ui.epics.goalCard.n1DecisionWaitsForYou') : L('ui.epics.goalCard.waitingcountDecisionsWait', { waitingCount: waiting.length })}</b> {L('ui.epics.goalCard.approveTitleFromWho', { title: first.title, who })}</span>
           <span className="bd-grow" />
-          <button className="bd-btn ink sm" onClick={() => onDecide(first)}>{L('Ver e decidir', 'See and decide')}</button>
+          <button className="bd-btn ink sm" onClick={() => onDecide(first)}>{L('ui.epics.goalCard.seeAndDecide')}</button>
         </div>
       ) : alert ? (
         <div className="ep-you" role="status">
           <Dot />
           <span><b>{ALERT[alert]()[0]}</b> {ALERT[alert]()[1]}</span>
           <span className="bd-grow" />
-          {alert === 'work-ending' && <button className="bd-btn ink sm" onClick={onNewEpic}>{L('Novo épico', 'New epic')}</button>}
+          {alert === 'work-ending' && <button className="bd-btn ink sm" onClick={onNewEpic}>{L('ui.epics.goalCard.newEpic')}</button>}
         </div>
       ) : goal.state === 'reached' ? (
-        <div className="ep-you clear" role="status"><Dot /><span>{goal.reachedAt ? L(`Objetivo alcançado em ${dayLabel(goal.reachedAt)}.`, `Goal reached on ${dayLabel(goal.reachedAt)}.`) : L('Objetivo alcançado.', 'Goal reached.')}</span></div>
+        <div className="ep-you clear" role="status"><Dot /><span>{goal.reachedAt ? L('ui.epics.goalCard.goalReachedOnDaylabel', { dayLabel: dayLabel(goal.reachedAt) }) : L('ui.epics.goalCard.goalReached2')}</span></div>
       ) : (
-        <div className="ep-you clear" role="status"><Dot /><span>{L('Nada espera você. O time segue sozinho.', 'Nothing waits for you. The team carries on.')}</span></div>
+        <div className="ep-you clear" role="status"><Dot /><span>{L('ui.epics.goalCard.nothingWaitsForYouTheTeam')}</span></div>
       )}
     </section>
   )

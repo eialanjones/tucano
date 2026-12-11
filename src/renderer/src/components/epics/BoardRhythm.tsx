@@ -10,11 +10,11 @@ import { AgentAvatar } from '../ui'
 
 const NO_TASKS: Task[] = []
 const OPEN_KEY = 'tucano.board.queueOpen'
-const ADMIN_ONLY = (): string => L('Só quem administra muda o ritmo', 'Only admins change the rhythm')
+const ADMIN_ONLY = (): string => L('ui.epics.boardRhythm.onlyAdminsChangeTheRhythm')
 const SAY: Record<Rhythm, () => [string, string]> = {
-  stop: () => [L('Parado.', 'Stopped.'), L('Ninguém recebe tarefa nova. Quem já começou termina.', 'No one gets a new task. Whoever started finishes.')],
-  normal: () => [L('Normal.', 'Normal.'), L('Quem termina recebe a próxima tarefa 20 minutos depois.', 'Whoever finishes gets the next task 20 minutes later.')],
-  fast: () => [L('Acelerado.', 'Fast.'), L('Quem termina recebe a próxima tarefa em até 1 minuto.', 'Whoever finishes gets the next task within 1 minute.')]
+  stop: () => [L('ui.epics.boardRhythm.stopped'), L('ui.epics.boardRhythm.noOneGetsANewTaskWhoever')],
+  normal: () => [L('ui.epics.boardRhythm.normal'), L('ui.epics.boardRhythm.whoeverFinishesGetsTheNext')],
+  fast: () => [L('ui.epics.boardRhythm.fast'), L('ui.epics.boardRhythm.whoeverFinishesGetsTheNext2')]
 }
 
 export interface Dispatch {
@@ -71,7 +71,7 @@ export function useQueueOpen(): [boolean, (v: boolean) => void] {
 export function QueuedCount({ dispatch }: { dispatch: Dispatch }): ReactNode {
   const rhythm = useStore((s) => s.settings.rhythm)
   if (!rhythm || !dispatch.state) return null
-  return <span className="free">· {L(`${dispatch.state.queued} na fila`, `${dispatch.state.queued} queued`)}</span>
+  return <span className="free">· {L('ui.epics.boardRhythm.queuedQueued', { queued: dispatch.state.queued })}</span>
 }
 
 // "Ritmo" plus the three paces, and the button that opens the queue.
@@ -82,19 +82,19 @@ export function RhythmControl({ admin, open, onToggle, dispatch }: { admin: bool
     dispatch.setPick(() => next) // optimistic
     void call('updateSettings', { patch: { rhythm: next } }).catch(() => {
       dispatch.setPick((cur) => (cur === next ? null : cur))
-      toast(L('Não consegui mudar o ritmo. Tente de novo.', "I couldn't change the rhythm. Try again."))
+      toast(L('ui.epics.boardRhythm.iCouldntChangeTheRhythmTry'))
     })
   }
-  const paces: [Rhythm, string][] = [['stop', L('Parado', 'Stopped')], ['normal', 'Normal'], ['fast', L('Acelerado', 'Fast')]]
+  const paces: [Rhythm, string][] = [['stop', L('ui.epics.boardRhythm.stopped2')], ['normal', 'Normal'], ['fast', L('ui.epics.boardRhythm.fast2')]]
   return (
     <>
       <span className="bd-rh" title={admin ? undefined : ADMIN_ONLY()}>
-        <span className="bd-rh-lbl">{L('Ritmo', 'Rhythm')}</span>
-        <span className="bd-seg" role="group" aria-label={L('Ritmo do time', "The team's rhythm")}>
+        <span className="bd-rh-lbl">{L('ui.epics.boardRhythm.rhythm')}</span>
+        <span className="bd-seg" role="group" aria-label={L('ui.epics.boardRhythm.teamsRhythm')}>
           {paces.map(([id, label]) => <button key={id} type="button" className={id} aria-pressed={shown === id} disabled={!admin} onClick={() => pick(id)}>{label}</button>)}
         </span>
       </span>
-      <button className="bd-now-toggle" aria-expanded={open} onClick={onToggle}>{open ? L('Esconder a fila', 'Hide the queue') : L('Ver a fila', 'See the queue')} ›</button>
+      <button className="bd-now-toggle" aria-expanded={open} onClick={onToggle}>{open ? L('ui.epics.boardRhythm.hideTheQueue') : L('ui.epics.boardRhythm.seeTheQueue')} ›</button>
     </>
   )
 }
@@ -111,16 +111,16 @@ function StuckActions({ a, task }: { a: DispatchAgent; task: Task | undefined })
     setBusy(true)
     try {
       await call('retryDispatch', { agentId: a.agentId })
-      toast(L('Pedido refeito.', 'Asked again.'))
+      toast(L('ui.epics.boardRhythm.askedAgain'))
     } catch {
-      toast(L('Não consegui pedir de novo. Tente de novo.', "I couldn't ask again. Try again."))
+      toast(L('ui.epics.boardRhythm.iCouldntAskAgainTryAgain'))
     }
     setBusy(false)
   }
   return (
     <div className="bd-q-act">
-      {task && <button className="bd-btn soft sm" onClick={openWork}>{L('Ver a conversa', 'See the conversation')}</button>}
-      <button className="bd-btn ink sm" disabled={busy} onClick={() => void retry()}>{busy ? L('Pedindo...', 'Asking...') : L('Pedir de novo', 'Ask again')}</button>
+      {task && <button className="bd-btn soft sm" onClick={openWork}>{L('ui.epics.boardRhythm.seeTheConversation')}</button>}
+      <button className="bd-btn ink sm" disabled={busy} onClick={() => void retry()}>{busy ? L('ui.epics.boardRhythm.asking') : L('ui.epics.boardRhythm.askAgain')}</button>
     </div>
   )
 }
@@ -133,16 +133,16 @@ function Picker({ team, chosen }: { team: Agent[]; chosen: string[] }): ReactNod
   }
   return (
     <div className="bd-q-pick">
-      <b>{L('Quem recebe tarefas do app?', 'Who gets tasks from the app?')}</b>
+      <b>{L('ui.epics.boardRhythm.whoGetsTasksFromTheApp')}</b>
       <div className="bd-q-chips">
         {team.map((a) => <button key={a.id} type="button" className="bd-q-chip" aria-pressed={chosen.includes(a.id)} onClick={() => toggle(a.id)}><AgentAvatar agent={a} size={20} />{a.name}</button>)}
       </div>
-      <b>{L('Quem confere as entregas?', 'Who checks the deliveries?')}</b>
+      <b>{L('ui.epics.boardRhythm.whoChecksTheDeliveries')}</b>
       <div className="bd-q-chips">
-        <button type="button" className="bd-q-chip" aria-pressed={reviewer === null || !team.some((a) => a.id === reviewer)} onClick={() => updateSettings({ rhythmReviewer: null })}>{L('Eu mesmo', 'I do')}</button>
+        <button type="button" className="bd-q-chip" aria-pressed={reviewer === null || !team.some((a) => a.id === reviewer)} onClick={() => updateSettings({ rhythmReviewer: null })}>{L('ui.epics.boardRhythm.iDo')}</button>
         {team.filter((a) => !chosen.includes(a.id)).map((a) => <button key={a.id} type="button" className="bd-q-chip" aria-pressed={reviewer === a.id} onClick={() => updateSettings({ rhythmReviewer: a.id })}><AgentAvatar agent={a} size={20} />{a.name}</button>)}
       </div>
-      <p className="bd-q-hint">{reviewer !== null && team.some((a) => a.id === reviewer) ? L('Quem confere aceita a entrega sozinho, inclusive as de risco alto. Só chega a você o que ele mandar.', 'The checker accepts the delivery alone, high-risk ones too. Only what it sends up reaches you.') : L('Toda entrega espera o seu ok em "Precisa de você".', 'Every delivery waits for your ok in "Needs you".')}</p>
+      <p className="bd-q-hint">{reviewer !== null && team.some((a) => a.id === reviewer) ? L('ui.epics.boardRhythm.checkerAcceptsTheDelivery') : L('ui.epics.boardRhythm.everyDeliveryWaitsForYour')}</p>
     </div>
   )
 }
@@ -159,18 +159,18 @@ export function RhythmPanel({ dispatch, team, admin, open, onOpenTask }: { dispa
   const visible = state ? state.agents.filter((a) => byId.has(a.agentId)) : []
   const taskLine = (id: string | undefined): ReactNode => {
     const t = task(id)
-    return t ? <button type="button" className="bd-q-task" title={t.title} onClick={() => onOpenTask(t.id)}>{t.title}</button> : id ? <span>{L('Uma tarefa', 'A task')}</span> : null
+    return t ? <button type="button" className="bd-q-task" title={t.title} onClick={() => onOpenTask(t.id)}>{t.title}</button> : id ? <span>{L('ui.epics.boardRhythm.task')}</span> : null
   }
-  const fromTag = (from: string | undefined): ReactNode => (from && byId.get(from) ? <span className="bd-q-from">{L(`da fila de ${byId.get(from)!.name}`, `from ${byId.get(from)!.name}'s queue`)}</span> : null)
-  const word = (a: DispatchAgent): string => (a.state === 'working' ? L('trabalhando', 'working') : a.state === 'waiting' ? L('esperando você', 'waiting for you') : a.state === 'stuck' ? L('travado', 'stuck') : L('livre', 'free'))
+  const fromTag = (from: string | undefined): ReactNode => (from && byId.get(from) ? <span className="bd-q-from">{L('ui.epics.boardRhythm.fromNameSQueue', { name: byId.get(from)!.name })}</span> : null)
+  const word = (a: DispatchAgent): string => (a.state === 'working' ? L('ui.epics.boardRhythm.working') : a.state === 'waiting' ? L('ui.epics.boardRhythm.waitingForYou') : a.state === 'stuck' ? L('ui.epics.boardRhythm.stuck') : L('ui.epics.boardRhythm.free'))
 
   let body: ReactNode
   if (!state && !error) {
-    body = <div aria-busy="true" role="status" aria-label={L('Lendo a fila', 'Reading the queue')}><div className="bd-q-skel" /><div className="bd-q-skel" /><div className="bd-q-skel" /></div>
+    body = <div aria-busy="true" role="status" aria-label={L('ui.epics.boardRhythm.readingTheQueue')}><div className="bd-q-skel" /><div className="bd-q-skel" /><div className="bd-q-skel" /></div>
   } else if (!state) {
-    body = <div className="bd-q-msg" role="alert">{L('Não consegui ler a fila.', "I couldn't read the queue.")}<button className="bd-btn soft sm" onClick={dispatch.reload}>{L('Tentar de novo', 'Try again')}</button></div>
+    body = <div className="bd-q-msg" role="alert">{L('ui.epics.boardRhythm.iCouldntReadTheQueue')}<button className="bd-btn soft sm" onClick={dispatch.reload}>{L('ui.epics.boardRhythm.tryAgain')}</button></div>
   } else if (visible.length === 0) {
-    body = admin ? <Picker team={team} chosen={chosen} /> : <div className="bd-q-msg">{L('Ninguém foi escolhido para receber tarefas ainda.', 'No one was chosen to get tasks yet.')}</div>
+    body = admin ? <Picker team={team} chosen={chosen} /> : <div className="bd-q-msg">{L('ui.epics.boardRhythm.noOneWasChosenToGetTasks')}</div>
   } else {
     body = (
       <>
@@ -181,7 +181,7 @@ export function RhythmPanel({ dispatch, team, admin, open, onOpenTask }: { dispa
             return (
               <div key={a.agentId} className="bd-q-row stuck">
                 <div className="bd-q-who"><AgentAvatar agent={who} size={24} /><div>{who.name}<small>{word(a)}</small></div></div>
-                <div className="bd-q-cell now"><i>{L('O que aconteceu', 'What happened')}</i><span><span className="bd-q-dot warn" />{L(`O app pediu mais de uma vez e ${now ? `"${now.title}"` : 'a tarefa'} não avançou. Parou de pedir até você mandar continuar.`, `The app asked more than once and ${now ? `"${now.title}"` : 'the task'} didn't move. It stopped asking until you say to go on.`)}</span></div>
+                <div className="bd-q-cell now"><i>{L('ui.epics.boardRhythm.whatHappened')}</i><span><span className="bd-q-dot warn" />{L('ui.epics.boardRhythm.appAskedMoreThanOnceAndThe', { hasNow: !!now, title: now ? now.title : undefined })}</span></div>
                 <StuckActions a={a} task={now} />
               </div>
             )
@@ -191,26 +191,26 @@ export function RhythmPanel({ dispatch, team, admin, open, onOpenTask }: { dispa
             <div key={a.agentId} className="bd-q-row">
               <div className="bd-q-who"><AgentAvatar agent={who} size={24} busy={a.state === 'working'} /><div>{who.name}<small>{word(a)}</small></div></div>
               <div className="bd-q-cell now">
-                <i>{L('Fazendo agora', 'Doing now')}</i>
+                <i>{L('ui.epics.boardRhythm.doingNow')}</i>
                 <span>
                   {free ? (
-                    <><span className="bd-q-dot" />{rhythm === 'stop' ? L('Não recebe tarefa nova', 'Gets no new task') : a.nextAt && a.nextAt > Date.now() ? L(`Livre. Recebe a próxima em ${minutes(a.nextAt)}`, `Free. Gets the next in ${minutes(a.nextAt)}`) : L('Livre', 'Free')}</>
+                    <><span className="bd-q-dot" />{rhythm === 'stop' ? L('ui.epics.boardRhythm.getsNoNewTask') : a.nextAt && a.nextAt > Date.now() ? L('ui.epics.boardRhythm.freeGetsTheNextInMinutes', { minutes: minutes(a.nextAt) }) : L('ui.epics.boardRhythm.free2')}</>
                   ) : (
-                    <><span className={`bd-q-dot${a.state === 'working' ? ' live' : ''}`} />{a.nowTaskId ? <>{taskLine(a.nowTaskId)}{fromTag(a.nowFrom)}</> : a.state === 'waiting' ? L('Esperando uma resposta sua', 'Waiting for your answer') : L('Respondendo uma conversa', 'Answering a chat')}</>
+                    <><span className={`bd-q-dot${a.state === 'working' ? ' live' : ''}`} />{a.nowTaskId ? <>{taskLine(a.nowTaskId)}{fromTag(a.nowFrom)}</> : a.state === 'waiting' ? L('ui.epics.boardRhythm.waitingForYourAnswer') : L('ui.epics.boardRhythm.answeringAChat')}</>
                   )}
                 </span>
               </div>
-              <div className="bd-q-cell"><i>{L('Depois', 'Next')}</i><span>{a.nextTaskId ? <>{taskLine(a.nextTaskId)}{fromTag(a.nextFrom)}</> : '–'}</span></div>
+              <div className="bd-q-cell"><i>{L('ui.epics.boardRhythm.next')}</i><span>{a.nextTaskId ? <>{taskLine(a.nextTaskId)}{fromTag(a.nextFrom)}</> : '–'}</span></div>
             </div>
           )
         })}
-        {state.queued === 0 && <div className="bd-q-msg">{L('Fila vazia. Quem terminar fica livre.', 'Queue empty. Whoever finishes is free.')}</div>}
+        {state.queued === 0 && <div className="bd-q-msg">{L('ui.epics.boardRhythm.queueEmptyWhoeverFinishes')}</div>}
         {admin && picking && <Picker team={team} chosen={chosen} />}
         <div className="bd-q-foot">
-          <span><b>{state.queued}</b> {L('na fila', 'queued')}</span>
-          <span><b>{state.clocked}</b> {L('no relógio', 'on the clock')}</span>
-          <span><b>{state.waiting}</b> {L('esperando resposta', 'waiting for an answer')}</span>
-          {admin && <button className="bd-now-toggle" aria-expanded={picking} onClick={() => setPicking(!picking)}>{L('Escolher quem recebe tarefas', 'Choose who gets tasks')}</button>}
+          <span><b>{state.queued}</b> {L('ui.epics.boardRhythm.queued')}</span>
+          <span><b>{state.clocked}</b> {L('ui.epics.boardRhythm.onTheClock')}</span>
+          <span><b>{state.waiting}</b> {L('ui.epics.boardRhythm.waitingForAnAnswer')}</span>
+          {admin && <button className="bd-now-toggle" aria-expanded={picking} onClick={() => setPicking(!picking)}>{L('ui.epics.boardRhythm.chooseWhoGetsTasks')}</button>}
         </div>
       </>
     )
@@ -219,8 +219,8 @@ export function RhythmPanel({ dispatch, team, admin, open, onOpenTask }: { dispa
   const held = rhythm && rhythm !== 'stop' ? state?.held : undefined
   return (
     <>
-      {say ? <p className="bd-rh-say"><b>{say[0]}</b> {say[1]}</p> : <p className="bd-rh-say">{L('O app ainda não passa tarefas. Escolha um ritmo para começar.', "The app isn't handing out tasks yet. Pick a rhythm to start.")}</p>}
-      {held && <p className="bd-rh-say"><b>{held === 'paused' ? L('Tudo pausado.', 'Everything is paused.') : L('Horário de silêncio.', 'Quiet hours.')}</b> {held === 'paused' ? L('Ninguém recebe tarefa enquanto "Pausar tudo" estiver ligado.', 'No one gets a task while "Pause everything" is on.') : L('As tarefas voltam a sair quando o horário de silêncio acabar.', 'Tasks go out again when quiet hours end.')}</p>}
+      {say ? <p className="bd-rh-say"><b>{say[0]}</b> {say[1]}</p> : <p className="bd-rh-say">{L('ui.epics.boardRhythm.appIsntHandingOutTasksYet')}</p>}
+      {held && <p className="bd-rh-say"><b>{held === 'paused' ? L('ui.epics.boardRhythm.everythingIsPaused') : L('ui.epics.boardRhythm.quietHours')}</b> {held === 'paused' ? L('ui.epics.boardRhythm.noOneGetsATaskWhilePause') : L('ui.epics.boardRhythm.tasksGoOutAgainWhenQuiet')}</p>}
       <div className="bd-q">{body}</div>
     </>
   )

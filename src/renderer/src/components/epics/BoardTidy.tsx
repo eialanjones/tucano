@@ -8,18 +8,18 @@ import { navigate } from '../../store'
 import { Icon } from '../ui'
 
 const GROUPS: { action: BoardAction; title: () => string }[] = [
-  { action: 'done', title: () => L('Já feitas', 'Already done') },
-  { action: 'duplicate', title: () => L('Repetidas', 'Repeated') },
-  { action: 'drop', title: () => L('Sem sentido', 'No longer make sense') },
-  { action: 'reassign', title: () => L('Trocar quem faz', 'Change who does it') }
+  { action: 'done', title: () => L('ui.epics.boardTidy.alreadyDone') },
+  { action: 'duplicate', title: () => L('ui.epics.boardTidy.repeated') },
+  { action: 'drop', title: () => L('ui.epics.boardTidy.noLongerMakeSense') },
+  { action: 'reassign', title: () => L('ui.epics.boardTidy.changeWhoDoesIt') }
 ]
 
-const count = (n: number): string => (n === 1 ? L('1 tarefa', '1 task') : L(`${n} tarefas`, `${n} tasks`))
+const count = (n: number): string => (n === 1 ? L('ui.epics.boardTidy.n1Task') : L('ui.epics.boardTidy.nTasks', { n }))
 
 // One line, for the receipt and the "apply all" list.
 export function boardProposalLabel(p: BoardCard, done: boolean): string {
   const n = done ? p.items.length - (p.skipped?.length ?? 0) - (p.missed?.length ?? 0) : p.items.length
-  return done ? L(`Arrumei o Quadro: ${count(n)}`, `I tidied the Board: ${count(n)}`) : L(`Arrumar o Quadro: ${count(n)}`, `Tidy the Board: ${count(n)}`)
+  return done ? L('ui.epics.boardTidy.iTidiedTheBoardCount', { count: count(n) }) : L('ui.epics.boardTidy.tidyTheBoardCount', { count: count(n) })
 }
 
 export const boardProposalHead = (p: BoardCard): ReactNode => (
@@ -28,15 +28,15 @@ export const boardProposalHead = (p: BoardCard): ReactNode => (
       <Icon name="doc" size={18} />
     </span>
     <div className="grow">
-      <strong>{L('Arrumar o Quadro', 'Tidy the Board')}</strong>
-      <span className="muted small">{L(`${count(p.items.length)} para arrumar`, `${count(p.items.length)} to sort out`)}</span>
+      <strong>{L('ui.epics.boardTidy.tidyTheBoard')}</strong>
+      <span className="muted small">{L('ui.epics.boardTidy.countToSortOut', { count: count(p.items.length) })}</span>
     </div>
   </>
 )
 
 export const boardProposalDone = (): ReactNode => (
   <button className="link" onClick={() => navigate({ kind: 'board' })}>
-    {L('Ver no Quadro', 'See on the board')}
+    {L('ui.epics.boardTidy.seeOnTheBoard')}
   </button>
 )
 
@@ -57,13 +57,13 @@ function Row({ it, kept, locked, checked, toggle, agentOf }: { it: BoardItem; ke
         ) : (
           <span className="muted small">{proof}</span>
         ))}
-        {it.action === 'duplicate' && it.keepTitle && <span className="small">{L(`fica: ${it.keepTitle}`, `stays: ${it.keepTitle}`)}</span>}
+        {it.action === 'duplicate' && it.keepTitle && <span className="small">{L('ui.epics.boardTidy.staysKeeptitle', { keepTitle: it.keepTitle })}</span>}
         {it.action === 'reassign' && to && (
           <span className="small">
-            {locked && !kept ? L(`passou de ${who ?? 'ninguém'} para ${to}`, `went from ${who ?? 'no one'} to ${to}`) : L(`de ${who ?? 'ninguém'} para ${to}`, `from ${who ?? 'no one'} to ${to}`)}
+            {locked && !kept ? L('ui.epics.boardTidy.wentFromNoOneToTo', { who, hasWho: who != null, to }) : L('ui.epics.boardTidy.fromNoOneToTo', { who, hasWho: who != null, to })}
           </span>
         )}
-        {kept && <span className="muted small">{it.action === 'reassign' ? L('ficou como estava', 'stayed as it was') : L('ficou no Quadro', 'stayed on the Board')}</span>}
+        {kept && <span className="muted small">{it.action === 'reassign' ? L('ui.epics.boardTidy.stayedAsItWas') : L('ui.epics.boardTidy.stayedOnTheBoard')}</span>}
       </span>
       {who && it.action !== 'reassign' && <span className="bt-tag muted small">{who}</span>}
     </label>
@@ -76,8 +76,8 @@ export function BoardTidyBody({ p, skip, setSkip, agentOf }: { p: BoardCard; ski
   const flip = (id: string): void => setSkip(skip.includes(id) ? skip.filter((x) => x !== id) : [...skip, id])
   return (
     <div className="bt">
-      {!locked && <p className="hint">{skip.length === p.items.length ? L('Marque ao menos uma tarefa para aplicar.', 'Tick at least one task to apply.') : L('Desmarque o que deve ficar como está.', 'Untick what should stay as it is.')}</p>}
-      {p.state === 'applied' && !!p.missed?.length && <p className="hint">{L(`${count(p.missed.length)} mudou no Quadro antes de você aplicar e ficou como estava.`, `${count(p.missed.length)} changed on the Board before you applied and stayed as it was.`)}</p>}
+      {!locked && <p className="hint">{skip.length === p.items.length ? L('ui.epics.boardTidy.tickAtLeastOneTaskToApply') : L('ui.epics.boardTidy.untickWhatShouldStayAsIt')}</p>}
+      {p.state === 'applied' && !!p.missed?.length && <p className="hint">{L('ui.epics.boardTidy.countChangedOnTheBoardBefore', { count: count(p.missed.length) })}</p>}
       {GROUPS.map(({ action, title }) => {
         const items = p.items.filter((i) => i.action === action)
         if (!items.length) return null

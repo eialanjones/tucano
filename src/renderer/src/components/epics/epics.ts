@@ -109,12 +109,12 @@ export const justStarted = (t: Task, now: number, loaded: boolean): boolean => t
 export function standing(goal: Goal, tasks: Task[], readings: Reading[], feed?: GoalFeedState): { fraction: number; words: string } {
   if (goal.measure.how === 'work') {
     const p = progressOf(tasks)
-    return { fraction: p.total ? p.accepted / p.total : 0, words: p.total ? L(`${p.accepted} de ${p.total}`, `${p.accepted} of ${p.total}`) : L('sem tarefas', 'no tasks') }
+    return { fraction: p.total ? p.accepted / p.total : 0, words: p.total ? L('ui.epics.epics.acceptedOfTotal', { accepted: p.accepted, total: p.total }) : L('ui.epics.epics.noTasks') }
   }
   const last = readings.at(-1)
   if (goal.measure.how === 'check') {
     const holds = last?.value === 1
-    return { fraction: holds ? 1 : 0, words: !last ? L('sem conferência', 'not checked') : holds ? L('vale', 'holds') : L('ainda não', 'not yet') }
+    return { fraction: holds ? 1 : 0, words: !last ? L('ui.epics.epics.notChecked') : holds ? L('ui.epics.epics.holds') : L('ui.epics.epics.notYet') }
   }
   const { target, start } = goal.measure
   // Fed by a source: the chip says how many today, not "167 of 0".
@@ -122,12 +122,12 @@ export function standing(goal: Goal, tasks: Task[], readings: Reading[], feed?: 
     const today = feed.feed.today?.value ?? feed.feed.value
     const from = start ?? readings[0]?.value ?? today
     const fraction = target === undefined || target === from ? 0 : Math.max(0, Math.min(1, (today - from) / (target - from)))
-    return { fraction, words: L(`${fmt(today)} hoje`, `${fmt(today)} today`) }
+    return { fraction, words: L('ui.epics.epics.fmtToday', { fmt: fmt(today) }) }
   }
-  if (!last || target === undefined) return { fraction: 0, words: L('sem medição', 'no reading') }
+  if (!last || target === undefined) return { fraction: 0, words: L('ui.epics.epics.noReading') }
   const from = start ?? readings[0]!.value
   const fraction = target === from ? 1 : Math.max(0, Math.min(1, (last.value - from) / (target - from)))
-  return { fraction, words: L(`${fmt(last.value)} de ${fmt(target)}`, `${fmt(last.value)} of ${fmt(target)}`) }
+  return { fraction, words: L('ui.epics.epics.fmtOfFmt2', { fmt: fmt(last.value), fmt2: fmt(target) }) }
 }
 
 // A call that changes goals or deliveries: says why in plain words when it fails, and reads everything again when it works.

@@ -25,8 +25,8 @@ function LinkButton({ link, agentName, agentId, conversationId }: { link: AskLin
     return (
       <button type="button" className={`ctx-link ${opened ? 'is-opened' : ''}`} onClick={() => (openBrowser(agentId, conversationId), setOpened(true))}>
         {opened ? <Icon name="check" size={13} /> : <Icon name="link" size={13} />}
-        <span>{opened ? L(`Aberto · abrir de novo`, 'Opened · open again') : L(`Assumir o navegador de ${agentName}`, `Take over ${agentName}'s browser`)}</span>
-        <small>{L('dentro do Tucano', 'inside Tucano')}</small>
+        <span>{opened ? L('ui.askContext.openedOpenAgain') : L('ui.askContext.takeOverAgentnameSBrowser', { agentName })}</span>
+        <small>{L('ui.askContext.insideTucano')}</small>
       </button>
     )
   }
@@ -38,7 +38,7 @@ function LinkButton({ link, agentName, agentId, conversationId }: { link: AskLin
     <span className="ctx-link-wrap">
       <button type="button" className={`ctx-link ${risk ? 'is-risk' : ''} ${opened ? 'is-opened' : ''}`} title={link.url} onClick={() => (openExternal(link.url), setOpened(true))}>
         {opened ? <Icon name="check" size={13} /> : risk ? <span aria-hidden>⚠</span> : null}
-        <span>{opened ? L('Aberto · abrir de novo', 'Opened · open again') : link.label}</span>
+        <span>{opened ? L('ui.askContext.openedOpenAgain') : link.label}</span>
         <small>{host} ↗</small>
       </button>
       {risk && <span className="ctx-risk">{risk}</span>}
@@ -56,23 +56,23 @@ export function ContextBlock({ context, agentName, agentId, conversationId }: { 
   return (
     <div className={`ctx ${fresh ? 'ctx--fresh' : ''} ${context.pending ? 'ctx--pending' : ''}`} role="note">
       <div className="ctx__label">
-        {context.fallback ? L(`O que ${agentName} disse por último`, `What ${agentName} said last`) : L('O que está acontecendo', "What's going on")}
-        {fresh && <span className="ctx__fresh">{L(`${agentName} explicou agora`, `${agentName} just explained`)}</span>}
+        {context.fallback ? L('ui.askContext.whatAgentnameSaidLast', { agentName }) : L('ui.askContext.whatsGoingOn')}
+        {fresh && <span className="ctx__fresh">{L('ui.askContext.agentnameJustExplained', { agentName })}</span>}
       </div>
-      {fresh && <p className="ctx__asked">{L(`Você pediu: “${context.asked}”`, `You asked: “${context.asked}”`)}</p>}
+      {fresh && <p className="ctx__asked">{L('ui.askContext.youAskedAsked', { asked: context.asked })}</p>}
       {context.text && <p className="ctx__text">{context.text}</p>}
       {context.pending && (
         <p className="ctx__pending" aria-live="polite">
-          <span className="ctx__dot" aria-hidden /> {L(`Pedido enviado. ${agentName} está explicando…`, `Request sent. ${agentName} is explaining…`)}
+          <span className="ctx__dot" aria-hidden /> {L('ui.askContext.requestSentAgentnameIsExplaining', { agentName })}
         </p>
       )}
       {hasLinks && <div className="ctx__links">{links}</div>}
-      {context.unexplained && !context.pending && <p className="ctx__quiet">{L(`${agentName} não conseguiu explicar. Se faltar algo, use “Falta contexto?”`, `${agentName} couldn't explain. If something is missing, use “Missing context?”`)}</p>}
+      {context.unexplained && !context.pending && <p className="ctx__quiet">{L('ui.askContext.agentnameCouldntExplainIf', { agentName })}</p>}
     </div>
   )
 }
 
-const CHIPS = (): string[] => [L('Não sei do que se trata', "I don't know what this is about"), L('Cadê o link?', 'Where is the link?'), L('Por que eu?', 'Why me?'), L('O que acontece se eu não responder?', "What happens if I don't answer?")]
+const CHIPS = (): string[] => [L('ui.askContext.iDontKnowWhatThisIsAbout'), L('ui.askContext.whereIsTheLink'), L('ui.askContext.whyMe'), L('ui.askContext.whatHappensIfIDontAnswer')]
 
 type Panel = 'context' | 'redirect' | null
 
@@ -134,7 +134,7 @@ export function ContextActions({ id, context, agentName }: { id: string; context
     setError('')
     askForContext(id, request).then(
       () => (setBusy(false), setPanel(null), setChosen([]), setText(''), setSent(true)),
-      (e: unknown) => (setError(plain(e) || L('Não consegui pedir agora. Tente de novo.', "I couldn't ask right now. Try again.")), setBusy(false))
+      (e: unknown) => (setError(plain(e) || L('ui.askContext.iCouldntAskRightNowTryAgain')), setBusy(false))
     )
   }
   const pass = (person?: string): void => {
@@ -144,7 +144,7 @@ export function ContextActions({ id, context, agentName }: { id: string; context
     // On success the question leaves this person's list: the card goes away by itself.
     redirectQuestion(id, person).then(
       () => setBusy(false),
-      (e: unknown) => (setError(plain(e) || L('Não consegui passar a pergunta. Tente de novo.', "I couldn't pass the question on. Try again.")), setBusy(false))
+      (e: unknown) => (setError(plain(e) || L('ui.askContext.iCouldntPassTheQuestionOn')), setBusy(false))
     )
   }
   const toggle = (c: string): void => setChosen((all) => (all.includes(c) ? all.filter((x) => x !== c) : [...all, c]))
@@ -155,22 +155,22 @@ export function ContextActions({ id, context, agentName }: { id: string; context
       <div className="ctx-actions__row">
         {!exhausted && (
           <button type="button" className="btn btn--ghost btn--sm" disabled={pending} aria-expanded={panel === 'context'} onClick={() => open('context')}>
-            {L('Falta contexto?', 'Missing context?')}
+            {L('ui.askContext.missingContext')}
           </button>
         )}
         {/* Alone in this Tucano there is no one to pass it to. */}
         {others.length > 0 && (
           <button type="button" className="btn btn--ghost btn--sm" aria-expanded={panel === 'redirect'} onClick={() => open('redirect')}>
-            {L('Não é comigo', "It's not me")}
+            {L('ui.askContext.itsNotMe')}
           </button>
         )}
       </div>
-      {exhausted && <p className="hint">{L(`Já pediu mais contexto ${MAX_CLARIFICATIONS} vezes. Responda em “Outra coisa…”.`, `You already asked for more context ${MAX_CLARIFICATIONS} times. Answer in “Something else…”.`)}</p>}
-      {sent && !panel && !pending && <p className="ctx-actions__sent">{L(`✓ Pedido enviado. ${agentName} explica aqui mesmo.`, `✓ Request sent. ${agentName} explains right here.`)}</p>}
-      {gaveUp && !panel && !pending && <p className="hint">{L(`${agentName} não conseguiu explicar agora. Tente de novo.`, `${agentName} couldn't explain right now. Try again.`)}</p>}
+      {exhausted && <p className="hint">{L('ui.askContext.youAlreadyAskedForMoreContext', { maxClarifications: MAX_CLARIFICATIONS })}</p>}
+      {sent && !panel && !pending && <p className="ctx-actions__sent">{L('ui.askContext.requestSentAgentnameExplains', { agentName })}</p>}
+      {gaveUp && !panel && !pending && <p className="hint">{L('ui.askContext.agentnameCouldntExplainRight', { agentName })}</p>}
       {panel === 'context' && (
         <div className="ctx-panel">
-          <p className="hint">{L(`O que faltou pra você decidir? ${agentName} responde aqui mesmo.`, `What was missing for you to decide? ${agentName} answers right here.`)}</p>
+          <p className="hint">{L('ui.askContext.whatWasMissingForYouToDecide', { agentName })}</p>
           <div className="ctx-chips">
             {CHIPS().map((c) => (
               <button key={c} type="button" className={`ctx-chip ${chosen.includes(c) ? 'is-on' : ''}`} aria-pressed={chosen.includes(c)} onClick={() => toggle(c)}>
@@ -178,21 +178,21 @@ export function ContextActions({ id, context, agentName }: { id: string; context
               </button>
             ))}
           </div>
-          <textarea className="ctx-panel__text" rows={2} value={text} placeholder={L('Ou escreva com suas palavras…', 'Or write it in your own words…')} onChange={(e) => (setText(e.target.value), setError(''))} />
+          <textarea className="ctx-panel__text" rows={2} value={text} placeholder={L('ui.askContext.orWriteItInYourOwnWords')} onChange={(e) => (setText(e.target.value), setError(''))} />
           {error && <p className="note note--error">{error}</p>}
           <div className="ctx-panel__foot">
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => setPanel(null)}>
-              {L('Voltar', 'Back')}
+              {L('ui.askContext.back')}
             </button>
             <button type="button" className="btn btn--primary btn--sm" disabled={!request || busy} onClick={ask}>
-              {busy ? L('Enviando…', 'Sending…') : L('Pedir pra explicar', 'Ask to explain')}
+              {busy ? L('ui.askContext.sending') : L('ui.askContext.askToExplain')}
             </button>
           </div>
         </div>
       )}
       {panel === 'redirect' && (
         <div className="ctx-panel">
-          <p className="hint">{L('Quem pode responder?', 'Who can answer?')}</p>
+          <p className="hint">{L('ui.askContext.whoCanAnswer')}</p>
           <div className="ctx-chips">
             {shown.map((p) => (
               <button key={p.id} type="button" className={`ctx-chip ${to === p.id ? 'is-on' : ''}`} aria-pressed={to === p.id} onClick={() => setTo(to === p.id ? '' : p.id)}>
@@ -200,8 +200,8 @@ export function ContextActions({ id, context, agentName }: { id: string; context
               </button>
             ))}
             {rest.length > 0 && (
-              <select className="ctx-select" value={rest.some((p) => p.id === to) ? to : ''} aria-label={L('Outra pessoa', 'Someone else')} onChange={(e) => setTo(e.target.value)}>
-                <option value="">{L('Outra pessoa…', 'Someone else…')}</option>
+              <select className="ctx-select" value={rest.some((p) => p.id === to) ? to : ''} aria-label={L('ui.askContext.someoneElse')} onChange={(e) => setTo(e.target.value)}>
+                <option value="">{L('ui.askContext.someoneElse2')}</option>
                 {rest.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -210,16 +210,16 @@ export function ContextActions({ id, context, agentName }: { id: string; context
               </select>
             )}
             <button type="button" className="ctx-chip" disabled={busy} onClick={() => pass()}>
-              {L('Não sei quem', "I don't know who")}
+              {L('ui.askContext.iDontKnowWho')}
             </button>
           </div>
           {error && <p className="note note--error">{error}</p>}
           <div className="ctx-panel__foot">
             <button type="button" className="btn btn--ghost btn--sm" onClick={() => setPanel(null)}>
-              {L('Voltar', 'Back')}
+              {L('ui.askContext.back')}
             </button>
             <button type="button" className="btn btn--primary btn--sm" disabled={!target || busy} onClick={() => pass(target?.id)}>
-              {busy ? L('Passando…', 'Passing on…') : target ? L(`Passar pra ${target.name}`, `Pass to ${target.name}`) : L('Passar a pergunta', 'Pass the question on')}
+              {busy ? L('ui.askContext.passingOn') : target ? L('ui.askContext.passToName', { name: target.name }) : L('ui.askContext.passTheQuestionOn')}
             </button>
           </div>
         </div>
@@ -230,9 +230,9 @@ export function ContextActions({ id, context, agentName }: { id: string; context
 
 const ago = (ms: number): string => {
   const hours = Math.max(1, Math.round(ms / 3_600_000))
-  if (hours < 24) return L(`${hours} ${hours === 1 ? 'hora' : 'horas'}`, `${hours} ${hours === 1 ? 'hour' : 'hours'}`)
+  if (hours < 24) return L('ui.askContext.hoursHours', { hours })
   const days = Math.round(hours / 24)
-  return L(`${days} ${days === 1 ? 'dia' : 'dias'}`, `${days} ${days === 1 ? 'day' : 'days'}`)
+  return L('ui.askContext.daysDays', { days })
 }
 
 // Past the deadline an answer may rest on a link that expired or a change since: the agent is asked to check.
@@ -245,19 +245,19 @@ export function StaleBanner({ id, deadlineAt, createdAt, agentName }: { id: stri
     if (busy || asked) return
     setBusy(true)
     setError('')
-    askForContext(id, L('Confira se isso ainda vale e atualize o contexto e os links. Se não precisa mais, encerre a pergunta.', 'Check whether this still holds and update the context and links. If it is no longer needed, close the question.')).then(
+    askForContext(id, L('ui.askContext.checkWhetherThisStillHolds')).then(
       () => (setBusy(false), setAsked(true)),
-      (e: unknown) => (setError(plain(e) || L('Não consegui pedir agora. Tente de novo.', "I couldn't ask right now. Try again.")), setBusy(false))
+      (e: unknown) => (setError(plain(e) || L('ui.askContext.iCouldntAskRightNowTryAgain')), setBusy(false))
     )
   }
   return (
     <div className="ctx-stale" role="status">
-      <span>⏳ {L(`Perguntado há ${ago(Date.now() - createdAt)}. Pode estar desatualizado.`, `Asked ${ago(Date.now() - createdAt)} ago. It may be out of date.`)}</span>
+      <span>⏳ {L('ui.askContext.askedAgoAgoItMayBeOutOfDate', { ago: ago(Date.now() - createdAt) })}</span>
       {asked ? (
-        <span className="ctx-stale__ok">{L(`✓ ${agentName} vai conferir.`, `✓ ${agentName} will check.`)}</span>
+        <span className="ctx-stale__ok">{L('ui.askContext.agentnameWillCheck', { agentName })}</span>
       ) : (
         <button type="button" className="btn btn--sm" disabled={busy} onClick={check}>
-          {busy ? L('Enviando…', 'Sending…') : L(`Pedir pro ${agentName} conferir`, `Ask ${agentName} to check`)}
+          {busy ? L('ui.askContext.sending') : L('ui.askContext.askAgentnameToCheck', { agentName })}
         </button>
       )}
       {error && <span className="note note--error">{error}</span>}

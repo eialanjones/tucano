@@ -62,7 +62,7 @@ const oneLine = (s: string, max: number): string => {
   const t = s.replace(/\s+/g, ' ').trim()
   return t.length > max ? `${t.slice(0, max - 1)}…` : t
 }
-const nameOf = (db: Db, id?: string): string => (id ? db.agent(id)?.name : undefined) ?? L('Um agente', 'An agent')
+const nameOf = (db: Db, id?: string): string => (id ? db.agent(id)?.name : undefined) ?? L('core.attentionItems.agent')
 
 // ---------- what the live state says needs the person ----------
 
@@ -80,19 +80,19 @@ interface Keyed {
   at: number
 }
 
-const windowWords = (minutes: number): string => (minutes >= 10_080 ? L('da semana', 'of the week') : minutes >= 1_440 ? L('do dia', 'of the day') : L(`das ${Math.round(minutes / 60)} horas`, `of ${Math.round(minutes / 60)} hours`))
+const windowWords = (minutes: number): string => (minutes >= 10_080 ? L('core.attentionItems.ofTheWeek') : minutes >= 1_440 ? L('core.attentionItems.ofTheDay') : L('core.attentionItems.ofRoundHours', { round: Math.round(minutes / 60) }))
 
 function deliveries(db: Db, tasks: Task[]): Keyed[] {
   return tasks
     .filter((t) => t.state === 'review' && t.reviewStage === 'person' && !!t.delivery && !t.suggestedBy)
     .map((t) => {
       const d = t.delivery!
-      const checked = t.reviewerAgentId ? L(`${nameOf(db, t.reviewerAgentId)} já conferiu. Falta você.`, `${nameOf(db, t.reviewerAgentId)} already checked it. It's up to you.`) : L('Falta o seu ok.', 'It needs your ok.')
+      const checked = t.reviewerAgentId ? L('core.attentionItems.nameofAlreadyCheckedItIts', { nameOf: nameOf(db, t.reviewerAgentId) }) : L('core.attentionItems.itNeedsYourOk')
       return {
         key: `delivery:${t.id}:${d.at}`,
         type: 'delivery_for_me' as const,
         origin: 'board' as const,
-        title: L(`${nameOf(db, t.agentId)} entregou: ${oneLine(t.title, 80)}`, `${nameOf(db, t.agentId)} handed in: ${oneLine(t.title, 80)}`),
+        title: L('core.attentionItems.nameofHandedInOneline', { nameOf: nameOf(db, t.agentId), oneLine: oneLine(t.title, 80) }),
         body: checked,
         ...(t.agentId ? { agentId: t.agentId } : {}),
         ...(t.conversationId ? { conversationId: t.conversationId } : {}),
@@ -110,8 +110,8 @@ function suggestions(db: Db, tasks: Task[]): Keyed[] {
       key: `suggest:${t.id}`,
       type: 'task_suggested' as const,
       origin: 'board' as const,
-      title: L(`Sugestão de tarefa: ${oneLine(t.title, 80)}`, `Suggested task: ${oneLine(t.title, 80)}`),
-      body: L(`${nameOf(db, t.suggestedBy)} sugere esta tarefa. Aceite ou dispense.`, `${nameOf(db, t.suggestedBy)} suggests this task. Accept it or let it go.`),
+      title: L('core.attentionItems.suggestedTaskOneline', { oneLine: oneLine(t.title, 80) }),
+      body: L('core.attentionItems.nameofSuggestsThisTaskAccept', { nameOf: nameOf(db, t.suggestedBy) }),
       agentId: t.suggestedBy!,
       ...(t.conversationId ? { conversationId: t.conversationId } : {}),
       meta: { taskId: t.id, agentId: t.suggestedBy! },
@@ -148,8 +148,8 @@ function stuck(deps: ItemsDeps, person: Person): Keyed[] {
       key: `stuck:${a.agentId}:${a.nowTaskId ?? ''}`,
       type: 'failed',
       origin: 'board',
-      title: task ? L(`${nameOf(db, a.agentId)} está travado em ${oneLine(task.title, 80)}`, `${nameOf(db, a.agentId)} is stuck on ${oneLine(task.title, 80)}`) : L(`${nameOf(db, a.agentId)} está travado`, `${nameOf(db, a.agentId)} is stuck`),
-      body: L('Perguntei duas vezes e nada mudou. Veja a tarefa e diga se é para seguir.', 'I asked twice and nothing changed. Look at the task and say whether to go on.'),
+      title: task ? L('core.attentionItems.nameofIsStuckOnOneline', { nameOf: nameOf(db, a.agentId), oneLine: oneLine(task.title, 80) }) : L('core.attentionItems.nameofIsStuck', { nameOf: nameOf(db, a.agentId) }),
+      body: L('core.attentionItems.iAskedTwiceAndNothingChanged'),
       agentId: a.agentId,
       ...(task?.conversationId ? { conversationId: task.conversationId } : {}),
       meta: { agentId: a.agentId, ...(task ? { taskId: task.id } : {}) },
@@ -170,14 +170,14 @@ function goalsOf(db: Db, person: Person, tasks: Task[]): Keyed[] {
     for (const alert of goalAlerts(g, epics, tasksOfGoal(tasks, epics, g.id), readings)) {
       const title = ((): string => {
         const t = oneLine(g.title, 80)
-        if (alert === 'guard-worse') return L(`Meta com sinal ruim: ${t}`, `Goal with a bad sign: ${t}`)
-        if (alert === 'work-ending') return L(`Meta com o trabalho acabando: ${t}`, `Goal with the work running out: ${t}`)
-        return L(`Meta já atingida: ${t}`, `Goal already reached: ${t}`)
+        if (alert === 'guard-worse') return L('core.attentionItems.goalWithABadSignT', { t })
+        if (alert === 'work-ending') return L('core.attentionItems.goalWithTheWorkRunningOut', { t })
+        return L('core.attentionItems.goalAlreadyReachedT', { t })
       })()
       const body: Record<GoalAlert, string> = {
-        'guard-worse': L('O que não podia piorar piorou.', 'What was not allowed to get worse did.'),
-        'work-ending': L('Quase não sobrou tarefa e a meta ainda não chegou lá.', 'There is almost no task left and the goal is not there yet.'),
-        'reached-early': L('A meta chegou antes de o trabalho acabar. Vale decidir o que fazer com o resto.', 'The goal got there before the work was done. Worth deciding what to do with the rest.')
+        'guard-worse': L('core.attentionItems.whatWasNotAllowedToGetWorse'),
+        'work-ending': L('core.attentionItems.thereIsAlmostNoTaskLeftAnd'),
+        'reached-early': L('core.attentionItems.goalGotThereBeforeTheWork')
       }
       out.push({ key: `goal:${g.id}:${alert}`, type: 'goal_alert', origin: 'board', title, body: body[alert], ref: g.id, at: g.createdAt })
     }
@@ -198,8 +198,8 @@ function limits(deps: ItemsDeps, person: Person, now: number): Keyed[] {
         key: `limit:${engine}:${p.minutes}`,
         type: 'account_limit',
         origin: 'board',
-        title: L(`Contas do ${ENGINES[engine].label} perto do limite`, `${ENGINES[engine].label} accounts near their limit`),
-        body: L(`Já foi usado ${used}% do limite ${windowWords(p.minutes)} e o ritmo está acima do normal.`, `${used}% of the limit ${windowWords(p.minutes)} is already used, faster than an even pace.`),
+        title: L('core.attentionItems.labelAccountsNearTheirLimit', { label: ENGINES[engine].label }),
+        body: L('core.attentionItems.usedOfTheLimitWindowwords', { used, windowWords: windowWords(p.minutes) }),
         ref: `${engine}:${p.minutes}`,
         at: 0
       })
@@ -218,11 +218,11 @@ function routines(deps: ItemsDeps, person: Person): Keyed[] {
       origin: 'routine' as const,
       title:
         r.why === 'missed'
-          ? L(`A rotina ${r.name} não rodou`, `The routine ${r.name} did not run`)
+          ? L('core.attentionItems.routineNameDidNotRun', { name: r.name })
           : r.why === 'running'
-            ? L(`A rotina ${r.name} está rodando há tempo demais`, `The routine ${r.name} has been running for too long`)
-            : L(`A rotina ${r.name} não conseguiu olhar o conector`, `The routine ${r.name} could not check its connector`),
-      body: r.detail ? oneLine(r.detail, 200) : L('Abra a rotina para ver o que houve.', 'Open the routine to see what happened.'),
+            ? L('core.attentionItems.routineNameHasBeenRunning', { name: r.name })
+            : L('core.attentionItems.routineNameCouldNotCheck', { name: r.name }),
+      body: r.detail ? oneLine(r.detail, 200) : L('core.attentionItems.openTheRoutineToSeeWhatHappened'),
       ref: r.routineId,
       at: 0
     }))
@@ -258,11 +258,11 @@ export function attentionItems(deps: ItemsDeps, personId: string): AttentionItem
     add({ id: `question:${q.id}`, type: 'question', agentId: q.agentId, title: oneLine(first, 120), at: q.createdAt, ref: q.id, ...(q.conversationId ? { conversationId: q.conversationId } : {}) })
   }
   for (const d of inbox.documents ?? []) {
-    add({ id: `doc:${d.doc.id}`, type: 'review_for_me', title: L(`Documento para aprovar: ${oneLine(d.doc.name, 80)}`, `Document to approve: ${oneLine(d.doc.name, 80)}`), at: d.doc.updatedAt, ref: d.doc.id })
+    add({ id: `doc:${d.doc.id}`, type: 'review_for_me', title: L('core.attentionItems.documentToApproveOneline', { oneLine: oneLine(d.doc.name, 80) }), at: d.doc.updatedAt, ref: d.doc.id })
   }
   if (isAdmin(person)) {
     for (const s of db.skills().filter((x) => x.state === 'pending')) {
-      add({ id: `skill:${s.id}`, type: 'review_for_me', ...(s.proposedBy ? { agentId: s.proposedBy } : {}), title: L(`Habilidade para aprovar: ${humanize(s.name)}`, `Skill to approve: ${humanize(s.name)}`), ...(s.reason?.trim() ? { why: oneLine(s.reason, 200) } : {}), at: s.updatedAt, ref: s.id })
+      add({ id: `skill:${s.id}`, type: 'review_for_me', ...(s.proposedBy ? { agentId: s.proposedBy } : {}), title: L('core.attentionItems.skillToApproveHumanize', { humanize: humanize(s.name) }), ...(s.reason?.trim() ? { why: oneLine(s.reason, 200) } : {}), at: s.updatedAt, ref: s.id })
     }
   }
 
@@ -315,7 +315,7 @@ function baseline(deps: ItemsDeps, personId: string, keyed: Map<string, Keyed>, 
   let recorded: string[]
   try {
     recorded = db.tx((): string[] => {
-      const marker = db.logNotice({ id: randomUUID(), personId, at: now, type: 'digest', origin: 'board', title: L('Avisos que já existiam foram anotados', 'Items that already existed were recorded'), body: '', key: BASELINE, level: 'off', reasons: [], inputs: {}, channels: [], batch: false, sentAt: now, escalated: true })
+      const marker = db.logNotice({ id: randomUUID(), personId, at: now, type: 'digest', origin: 'board', title: L('core.attentionItems.itemsThatAlreadyExistedWere'), body: '', key: BASELINE, level: 'off', reasons: [], inputs: {}, channels: [], batch: false, sentAt: now, escalated: true })
       if (!marker) return []
       for (const k of keyed.values()) {
         db.logNotice({ id: randomUUID(), personId, at: now, type: k.type, origin: k.origin, ...(k.agentId ? { agentId: k.agentId } : {}), ...(k.conversationId ? { conversationId: k.conversationId } : {}), title: k.title, body: k.body, key: k.key, level: 'off', reasons: [], inputs: {}, channels: [], ...(k.meta ? { meta: k.meta } : {}), batch: false, sentAt: now, escalated: true })
@@ -436,11 +436,11 @@ export function escalateNeeds(deps: ItemsDeps, now: number): void {
     }
     if (r.at >= now - hours * HOUR) continue
     const base = { type: r.type, origin: r.origin, ...(r.agentId ? { agentId: r.agentId } : {}), ...(r.conversationId ? { conversationId: r.conversationId } : {}), ...(r.threadId ? { threadId: r.threadId } : {}), ...(r.meta ? { meta: r.meta } : {}) }
-    deps.notice({ ...base, title: r.title, body: L(`Ainda esperando você: ${r.body}`, `Still waiting for you: ${r.body}`), key: `${r.key}:again`, to: [person.id] })
+    deps.notice({ ...base, title: r.title, body: L('core.attentionItems.stillWaitingForYouBody', { body: r.body }), key: `${r.key}:again`, to: [person.id] })
     // A cover is escalated only what they can act on; an account limit only when they are an admin (the wiring checks what they may see).
     const cover = person.delegateTo && delegating(person, person.delegateTo, now) ? db.person(person.delegateTo) : undefined
     if (cover && COVER_KINDS.includes(r.type) && (r.type !== 'account_limit' || isAdmin(cover))) {
-      deps.notice({ ...base, title: r.title, body: L(`${person.name} está ausente e isto está esperando: ${r.body}`, `${person.name} is away and this is waiting: ${r.body}`), key: `${r.key}:cover`, to: [cover.id] })
+      deps.notice({ ...base, title: r.title, body: L('core.attentionItems.nameIsAwayAndThisIsWaiting', { name: person.name, body: r.body }), key: `${r.key}:cover`, to: [cover.id] })
     }
     db.markEscalated(r.id)
   }
@@ -449,7 +449,7 @@ export function escalateNeeds(deps: ItemsDeps, now: number): void {
 // ---------- the daily summary ----------
 
 // "3 tarefas" / "1 tarefa": the count with the right form, in the language in use.
-const count = (n: number, pt: [string, string], en: [string, string]): string => L(`${n} ${n === 1 ? pt[0] : pt[1]}`, `${n} ${n === 1 ? en[0] : en[1]}`)
+const count = (n: number, pt: [string, string], en: [string, string]): string => L('core.attentionItems.nEn', { n, pt: n === 1 ? pt[0] : pt[1], en: n === 1 ? en[0] : en[1] })
 
 export function digestText(deps: ItemsDeps, personId: string, since: number): { headline: string; lines: string[] } {
   const { db } = deps
@@ -465,24 +465,24 @@ export function digestText(deps: ItemsDeps, personId: string, since: number): { 
   const routineResults = rows.filter((r) => r.type === 'routine_result').length
 
   const headline = needs.length
-    ? L(`${needs.length === 1 ? '1 coisa espera' : `${needs.length} coisas esperam`} por você.`, `${needs.length === 1 ? '1 thing waits' : `${needs.length} things wait`} for you.`)
-    : L('Nada está esperando você.', 'Nothing is waiting for you.')
+    ? L('core.attentionItems.needscountThingsWaitForYou', { needsCount: needs.length })
+    : L('core.attentionItems.nothingIsWaitingForYou')
   const lines: string[] = []
   // The same title twice (an agent that raised its hand three times) is one line.
   const waiting = [...new Set(needs.map((n) => n.title))]
-  for (const title of waiting.slice(0, 3)) lines.push(L(`Espera você: ${title}`, `Waiting for you: ${title}`))
-  if (waiting.length > 3) lines.push(L(`E mais ${waiting.length - 3}.`, `And ${waiting.length - 3} more.`))
-  if (done) lines.push(L(`${done === 1 ? '1 tarefa terminou' : `${done} tarefas terminaram`}.`, `${count(done, ['task', 'tasks'], ['task', 'tasks'])} finished.`))
-  if (handed) lines.push(L(`${handed === 1 ? '1 entrega foi feita' : `${handed} entregas foram feitas`}.`, `${count(handed, ['delivery', 'deliveries'], ['delivery', 'deliveries'])} handed in.`))
-  if (started) lines.push(L(`${started === 1 ? '1 tarefa começou' : `${started} tarefas começaram`}.`, `${count(started, ['task', 'tasks'], ['task', 'tasks'])} started.`))
+  for (const title of waiting.slice(0, 3)) lines.push(L('core.attentionItems.waitingForYouTitle', { title }))
+  if (waiting.length > 3) lines.push(L('core.attentionItems.andWaitingcountMore', { waitingCount: waiting.length - 3 }))
+  if (done) lines.push(L('core.attentionItems.countFinished', { done, count: count(done, ['task', 'tasks'], ['task', 'tasks']) }))
+  if (handed) lines.push(L('core.attentionItems.countHandedIn', { handed, count: count(handed, ['delivery', 'deliveries'], ['delivery', 'deliveries']) }))
+  if (started) lines.push(L('core.attentionItems.countStarted', { started, count: count(started, ['task', 'tasks'], ['task', 'tasks']) }))
   const ds = isAdmin(person) ? deps.dispatchState() : undefined
   if (ds?.rhythm) {
     const working = ds.agents.filter((a) => a.state === 'working').length
-    if (working) lines.push(L(`Agora ${working === 1 ? '1 agente trabalha' : `${working} agentes trabalham`}.`, `${working === 1 ? '1 agent is' : `${working} agents are`} working now.`))
-    if (ds.queued) lines.push(L(`${count(ds.queued, ['tarefa', 'tarefas'], ['task', 'tasks'])} na fila.`, `${count(ds.queued, ['task', 'tasks'], ['task', 'tasks'])} in the queue.`))
+    if (working) lines.push(L('core.attentionItems.workingAgentsAreWorkingNow', { working }))
+    if (ds.queued) lines.push(L('core.attentionItems.count2InTheQueue', { count: count(ds.queued, ['tarefa', 'tarefas'], ['task', 'tasks']), count2: count(ds.queued, ['task', 'tasks'], ['task', 'tasks']) }))
   }
-  if (rows.length) lines.push(L(`Chegaram ${count(rows.length, ['aviso', 'avisos'], ['notice', 'notices'])}, ${calls} chamaram você.`, `${count(rows.length, ['notice', 'notices'], ['notice', 'notices'])} came in, ${calls} called you.`))
-  if (routineResults) lines.push(L(`${count(routineResults, ['resultado de rotina', 'resultados de rotina'], ['routine result', 'routine results'])}.`, `${count(routineResults, ['routine result', 'routine results'], ['routine result', 'routine results'])}.`))
+  if (rows.length) lines.push(L('core.attentionItems.count2CameInCallsCalledYou', { count: count(rows.length, ['aviso', 'avisos'], ['notice', 'notices']), calls, count2: count(rows.length, ['notice', 'notices'], ['notice', 'notices']) }))
+  if (routineResults) lines.push(L('core.attentionItems.count2', { count: count(routineResults, ['resultado de rotina', 'resultados de rotina'], ['routine result', 'routine results']), count2: count(routineResults, ['routine result', 'routine results'], ['routine result', 'routine results']) }))
   return { headline, lines }
 }
 
@@ -517,7 +517,7 @@ export function runDigests(deps: ItemsDeps, now: number): void {
     if (recent.some((r) => r.key === key)) continue
     const last = recent.filter((r) => r.type === 'digest' && r.key?.startsWith('digest:')).at(-1)
     const { headline, lines } = digestText(deps, person.id, last?.at ?? now - DAY)
-    deps.notice({ type: 'digest', origin: 'board', title: L('Resumo do dia', 'Daily summary'), body: headline, fullText: [headline, ...lines].join('\n'), key, to: [person.id] })
+    deps.notice({ type: 'digest', origin: 'board', title: L('core.attentionItems.dailySummary'), body: headline, fullText: [headline, ...lines].join('\n'), key, to: [person.id] })
   }
   if (sentToday.size > 200) sentToday.clear()
 }

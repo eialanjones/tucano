@@ -86,7 +86,7 @@ export function leveArgs(a: Approval): Record<string, unknown> {
   if (a.connectorId === COFRE_LOGIN) {
     const site = typeof a.args['site'] === 'string' ? a.args['site'].replace(/^https?:\/\//, '').replace(/\/.*$/, '') : ''
     const usuario = typeof a.args['usuario'] === 'string' ? a.args['usuario'] : ''
-    return { [L('Site', 'Site')]: site, [L('Usuário', 'User')]: usuario }
+    return { [L('ui.leve.what.site')]: site, [L('ui.leve.what.user')]: usuario }
   }
   if (!isRunner(a.tool)) return a.args
   const tools = a.args['tools']

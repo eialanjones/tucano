@@ -37,8 +37,8 @@ export interface GoalDeps {
   routines: Pick<Routines, 'save' | 'remove'>
 }
 
-const goalGone = (): UserError => new UserError(L('Esse objetivo não existe mais.', 'That goal no longer exists.'))
-const epicGone = (): UserError => new UserError(L('Esse épico não existe mais.', 'That epic no longer exists.'))
+const goalGone = (): UserError => new UserError(L('core.goals.thatGoalNoLongerExists'))
+const epicGone = (): UserError => new UserError(L('core.goals.thatEpicNoLongerExists'))
 const oneLine = (s: string, max: number): string => {
   const t = s.replace(/\s+/g, ' ').trim()
   return t.length > max ? `${t.slice(0, max - 1)}…` : t
@@ -65,7 +65,7 @@ const mineEpic = (db: Db, id: string, owner: string): Epic => {
 // A team agent that is still around.
 const teamAgent = (db: Db, id: string): Agent => {
   const a = db.agent(id)
-  if (!a || a.archived || !isTeam(a)) throw new UserError(L('Escolha um agente do time.', 'Pick one of the team’s agents.'))
+  if (!a || a.archived || !isTeam(a)) throw new UserError(L('core.goals.pickOneOfTheTeamsAgents'))
   return a
 }
 
@@ -88,13 +88,13 @@ export function dmWith(deps: GoalDeps, agentId: string, personId: string): strin
 
 function cleanMeasure(db: Db, input: Measure, prev: Measure | undefined): Measure {
   const how = input?.how
-  if (how !== 'work' && how !== 'number' && how !== 'check') throw new UserError(L('Escolha como vamos saber que chegamos lá.', 'Pick how we will know we got there.'))
+  if (how !== 'work' && how !== 'number' && how !== 'check') throw new UserError(L('core.goals.pickHowWeWillKnowWeGotThere'))
   if (how === 'work') return { how }
   const label = text(input.label, 200).replace(/\s+/g, ' ')
   const unit = text(input.unit, 40).replace(/\s+/g, ' ')
   if (how === 'number') {
-    if (!finite(input.target)) throw new UserError(L('Diga o número que você quer alcançar.', 'Say the number you want to reach.'))
-    if (input.start !== undefined && !finite(input.start)) throw new UserError(L('O número de partida não é válido.', 'The starting number is not valid.'))
+    if (!finite(input.target)) throw new UserError(L('core.goals.sayTheNumberYouWantToReach'))
+    if (input.start !== undefined && !finite(input.start)) throw new UserError(L('core.goals.startingNumberIsNotValid'))
   }
   if (input.agentId) teamAgent(db, input.agentId)
   if (input.agentId && input.schedule) cleanSchedule(input.schedule)
@@ -114,9 +114,9 @@ function cleanMeasure(db: Db, input: Measure, prev: Measure | undefined): Measur
 function cleanGuard(g: GoalInput['guard']): Guard | undefined {
   if (!g) return undefined
   const label = text(g.label, 200).replace(/\s+/g, ' ')
-  if (!label) throw new UserError(L('Diga o que não pode piorar.', 'Say what must not get worse.'))
-  if (!finite(g.limit)) throw new UserError(L('Diga até onde isso pode ir.', 'Say how far that may go.'))
-  if (g.direction !== 'below' && g.direction !== 'above') throw new UserError(L('Diga se o limite é pra baixo ou pra cima.', 'Say whether the limit is a ceiling or a floor.'))
+  if (!label) throw new UserError(L('core.goals.sayWhatMustNotGetWorse'))
+  if (!finite(g.limit)) throw new UserError(L('core.goals.sayHowFarThatMayGo'))
+  if (g.direction !== 'below' && g.direction !== 'above') throw new UserError(L('core.goals.sayWhetherTheLimitIsACeiling'))
   return { label, limit: g.limit, direction: g.direction }
 }
 
@@ -126,10 +126,7 @@ const measuringPrompt = (goal: Goal): string => {
   const what = m.label || goal.title
   const unit = m.unit ? ` ${m.unit}` : ''
   const guard = goal.guard
-  return L(
-    `Meça o objetivo "${goal.title}". ${m.how === 'number' ? `O que medir: ${what}${unit}. A meta é ${m.target}${unit}. Descubra o número de hoje.` : `Confira se isto vale hoje: ${what}.`} Registre com a ferramenta registrar_medida: valor (${m.how === 'check' ? '1 se vale, 0 se não vale' : 'o número'}), prova (de onde veio o dado)${guard ? ` e protecao (o valor de hoje de "${guard.label}", que precisa ficar ${guard.direction === 'below' ? 'abaixo' : 'acima'} de ${guard.limit})` : ''}. Se não conseguir medir, diga por quê em uma linha e não invente.`,
-    `Measure the goal "${goal.title}". ${m.how === 'number' ? `What to measure: ${what}${unit}. The target is ${m.target}${unit}. Find today's number.` : `Check whether this holds today: ${what}.`} Record it with the registrar_medida tool: valor (${m.how === 'check' ? '1 if it holds, 0 if it does not' : 'the number'}), prova (where the data came from)${guard ? ` and protecao (today's value of "${guard.label}", which has to stay ${guard.direction === 'below' ? 'below' : 'above'} ${guard.limit})` : ''}. If you cannot measure it, say why in one line and do not make it up.`
-  )
+  return L('core.goals.measureTheGoalTitleCheck', { title: goal.title, how: m.how, what, unit, target: (m.how === 'number') ? m.target : undefined, hasGuard: !!guard, label: guard ? guard.label : undefined, direction: guard ? guard.direction : undefined, limit: guard ? guard.limit : undefined })
 }
 
 // The routine that takes the readings follows the goal: made, changed or removed with it.
@@ -144,7 +141,7 @@ function syncRoutine(deps: GoalDeps, goal: Goal, prev: Goal | undefined): string
   }
   try {
     const routine: Routine = deps.routines.save(
-      { id: had, name: L(`Medir: ${goal.title}`, `Measure: ${goal.title}`), agentId: m.agentId!, conversationId: dmWith(deps, m.agentId!, goal.owner), prompt: measuringPrompt(goal), schedule: m.schedule!, enabled: true },
+      { id: had, name: L('core.goals.measureTitle', { title: goal.title }), agentId: m.agentId!, conversationId: dmWith(deps, m.agentId!, goal.owner), prompt: measuringPrompt(goal), schedule: m.schedule!, enabled: true },
       goal.owner
     )
     return routine.id
@@ -157,11 +154,11 @@ export function saveGoal(deps: GoalDeps, input: GoalInput, owner: string): Goal 
   const { db, emit } = deps
   const prev = input.id ? mineGoal(db, input.id, owner) : undefined
   const title = text(input.title, MAX_GOAL_TITLE).replace(/\s+/g, ' ')
-  if (!title) throw new UserError(L('Escreva o que você quer alcançar.', 'Write what you want to reach.'))
+  if (!title) throw new UserError(L('core.goals.writeWhatYouWantToReach'))
   const measure = cleanMeasure(db, input.measure, prev?.measure)
   const guard = input.guard === undefined ? prev?.guard : cleanGuard(input.guard)
   // A work goal's readings come from its tasks, so nothing could ever feed a guard on it.
-  if (guard && measure.how === 'work') throw new UserError(L('Uma meta medida pelas tarefas não aceita guarda: nada alimenta o guarda. Tire o guarda ou meça com número ou condição.', 'A goal measured by its tasks cannot take a guard: nothing can feed it. Remove the guard, or measure with a number or a condition.'))
+  if (guard && measure.how === 'work') throw new UserError(L('core.goals.goalMeasuredByItsTasksCannot'))
   const mine = db.goals(owner)
   // Reached is only ever set by the board itself; a person reopens a goal or archives it.
   const asked = input.state === 'active' || input.state === 'archived' ? input.state : prev?.state
@@ -215,7 +212,7 @@ export function saveEpic(deps: GoalDeps, input: EpicInput, owner: string): Epic 
   const goal = db.goal(input.goalId)
   if (!goal || goal.owner !== owner) throw goalGone()
   const title = text(input.title, MAX_EPIC_TITLE).replace(/\s+/g, ' ')
-  if (!title) throw new UserError(L('Dê um nome ao épico.', 'Give the epic a name.'))
+  if (!title) throw new UserError(L('core.goals.giveTheEpicAName'))
   const pick = (given: string | undefined, before: string | undefined): string | undefined => (given === undefined ? before : text(given, MAX_EPIC_TEXT) || undefined)
   const why = pick(input.why, prev?.why)
   const doneWhen = pick(input.doneWhen, prev?.doneWhen)
@@ -223,9 +220,9 @@ export function saveEpic(deps: GoalDeps, input: EpicInput, owner: string): Epic 
   const agentId = input.agentId === undefined ? prev?.agentId : input.agentId || undefined
   if (agentId && agentId !== prev?.agentId) teamAgent(db, agentId)
   const bet = input.bet === undefined ? prev?.bet : input.bet === null ? undefined : finite(input.bet) ? input.bet : undefined
-  if (input.bet !== undefined && input.bet !== null && !finite(input.bet)) throw new UserError(L('A aposta precisa ser um número.', 'The bet has to be a number.'))
+  if (input.bet !== undefined && input.bet !== null && !finite(input.bet)) throw new UserError(L('core.goals.betHasToBeANumber'))
   const state = input.state ?? prev?.state ?? 'open'
-  if (state !== 'open' && state !== 'done') throw new UserError(L('Estado de épico inválido.', 'Invalid epic state.'))
+  if (state !== 'open' && state !== 'done') throw new UserError(L('core.goals.invalidEpicState'))
   const now = Date.now()
   const mine = db.epics(owner)
   const position = finite(input.position) ? input.position : (prev?.position ?? (mine.length ? Math.max(...mine.map((e) => e.position)) + 1 : 0))
@@ -289,11 +286,11 @@ export function settle(deps: GoalDeps, goalId: string): void {
 export function addReading(deps: GoalDeps, p: { goalId: string; value: number; note?: string; guardValue?: number }, owner: string, by: string): Reading {
   const { db, emit } = deps
   const goal = mineGoal(db, p.goalId, owner)
-  if (goal.state === 'archived') throw new UserError(L('Esse objetivo está arquivado.', 'That goal is archived.'))
-  if (goal.measure.source === 'feed') throw new UserError(L('Este objetivo é medido por uma fonte: o número chega sozinho.', 'This goal is measured by a source: the number arrives by itself.'))
-  if (goal.measure.how === 'work') throw new UserError(L('Esse objetivo conta as tarefas aceitas: não tem número pra registrar.', 'This goal counts accepted tasks: there is no number to record.'))
-  if (!finite(p.value)) throw new UserError(L('O valor precisa ser um número.', 'The value has to be a number.'))
-  if (p.guardValue !== undefined && !finite(p.guardValue)) throw new UserError(L('O valor da proteção precisa ser um número.', 'The guard value has to be a number.'))
+  if (goal.state === 'archived') throw new UserError(L('core.goals.thatGoalIsArchived'))
+  if (goal.measure.source === 'feed') throw new UserError(L('core.goals.thisGoalIsMeasuredByASource'))
+  if (goal.measure.how === 'work') throw new UserError(L('core.goals.thisGoalCountsAcceptedTasks'))
+  if (!finite(p.value)) throw new UserError(L('core.goals.valueHasToBeANumber'))
+  if (p.guardValue !== undefined && !finite(p.guardValue)) throw new UserError(L('core.goals.guardValueHasToBeANumber'))
   const note = text(p.note, 600)
   const reading: Reading = {
     id: randomUUID(),
@@ -327,7 +324,7 @@ export const isBlocked = (db: Db, task: Pick<Task, 'blockedBy'>): boolean => !!b
 // Refuses to move a task that still waits for another: the lock holds in every way of starting or finishing it.
 export function assertFree(db: Db, task: Pick<Task, 'blockedBy'>): void {
   const blocker = blockerOf(db, task)
-  if (blocker) throw new UserError(L(`Essa tarefa espera por "${blocker.title}", que ainda não foi aceita.`, `This task waits for "${blocker.title}", which has not been accepted yet.`))
+  if (blocker) throw new UserError(L('core.goals.thisTaskWaitsForTitleWhich', { title: blocker.title }))
 }
 
 // What `saveTask` takes from outside about epics, links and who looks at the work, checked. Left out keeps
@@ -338,12 +335,12 @@ export function taskLinks(db: Db, owner: string, prev: Task | undefined, input: 
   const blockedBy = input.blockedBy === undefined ? prev?.blockedBy : input.blockedBy || undefined
   if (blockedBy && blockedBy !== prev?.blockedBy) {
     // A task that already left "to do" can't be put on hold: its work has begun or ended.
-    if (prev?.state === 'doing' || prev?.state === 'review' || prev?.state === 'done') throw new UserError(L('Essa tarefa já começou. Só dá para fazer esperar uma tarefa que ainda está em “A fazer”.', 'This task has already started. Only a task still in “To do” can be made to wait.'))
+    if (prev?.state === 'doing' || prev?.state === 'review' || prev?.state === 'done') throw new UserError(L('core.goals.thisTaskHasAlreadyStarted'))
     const b = db.task(blockedBy)
-    if (!b || b.owner !== owner) throw new UserError(L('Essa tarefa não existe mais.', 'That task no longer exists.'))
+    if (!b || b.owner !== owner) throw new UserError(L('core.goals.thatTaskNoLongerExists'))
     // Neither itself nor a loop of tasks waiting on each other.
     for (let at: Task | undefined = b, hops = 0; at && hops < 50; at = at.blockedBy ? db.task(at.blockedBy) : undefined, hops++)
-      if (prev && at.id === prev.id) throw new UserError(L('Uma tarefa não pode esperar por ela mesma, nem por uma que espera por ela.', 'A task cannot wait for itself, or for one that waits for it.'))
+      if (prev && at.id === prev.id) throw new UserError(L('core.goals.taskCannotWaitForItselfOr'))
   }
   const reviewerAgentId = input.reviewerAgentId === undefined ? prev?.reviewerAgentId : input.reviewerAgentId || undefined
   if (reviewerAgentId && reviewerAgentId !== prev?.reviewerAgentId) teamAgent(db, reviewerAgentId)
@@ -372,10 +369,10 @@ export function carriedWork(prev: Task | undefined, state: TaskState | undefined
 // message that opens the work. Returns that id, for `runner.send` to use.
 export function beginEpicWork(db: Db, task: Task): string {
   assertFree(db, task)
-  if (task.state === 'done') throw new UserError(L('Essa tarefa já foi aceita.', 'This task was already accepted.'))
-  if (task.state === 'review') throw new UserError(L('Essa tarefa já foi entregue e está esperando o ok.', 'This task was already handed in and is waiting for the ok.'))
+  if (task.state === 'done') throw new UserError(L('core.goals.thisTaskWasAlreadyAccepted'))
+  if (task.state === 'review') throw new UserError(L('core.goals.thisTaskWasAlreadyHanded'))
   // Started already: a second start would open another conversation for the same work, with the first still going.
-  if (task.state === 'doing' && task.workMessageId) throw new UserError(L('Essa tarefa já começou.', 'This task has already started.'))
+  if (task.state === 'doing' && task.workMessageId) throw new UserError(L('core.goals.thisTaskHasAlreadyStarted2'))
   const id = randomUUID()
   // A to-do on the clock the person starts anyway starts now: its clock goes, or it would wake the agent later.
   db.saveTask({ ...task, state: 'doing', doneAt: undefined, result: undefined, workMessageId: id, startedAt: Date.now(), progress: undefined })
@@ -386,23 +383,23 @@ export function beginEpicWork(db: Db, task: Task): string {
 
 const describeMeasure = (g: Goal): string => {
   const m = g.measure
-  if (m.how === 'work') return L('contando as tarefas aceitas', 'counting the accepted tasks')
+  if (m.how === 'work') return L('core.goals.countingTheAcceptedTasks')
   const what = m.label || g.title
-  if (m.how === 'check') return L(`conferindo se isto vale: ${what}`, `checking whether this holds: ${what}`)
+  if (m.how === 'check') return L('core.goals.checkingWhetherThisHolds', { what })
   const unit = m.unit ? ` ${m.unit}` : ''
-  return L(`${what}${m.start !== undefined ? `, de ${m.start}${unit}` : ''} até ${m.target}${unit}`, `${what}${m.start !== undefined ? `, from ${m.start}${unit}` : ''} to ${m.target}${unit}`)
+  return L('core.goals.whatToTargetUnit', { what, start: m.start !== undefined, start2: (m.start !== undefined) ? m.start : undefined, unit, target: m.target })
 }
 
 const standing = (db: Db, g: Goal): string => {
   if (g.measure.how === 'work') {
     const p = progressOf(tasksOfGoal(db.tasks(g.owner), db.epics(g.owner), g.id))
-    return L(`${p.accepted} de ${p.total} tarefas aceitas`, `${p.accepted} of ${p.total} tasks accepted`)
+    return L('core.goals.acceptedOfTotalTasksAccepted', { accepted: p.accepted, total: p.total })
   }
   const latest = db.readingsOf(g.id).at(-1)
-  if (!latest) return L('ainda sem nenhuma medida', 'no reading yet')
-  if (g.measure.how === 'check') return latest.value === 1 ? L('hoje vale', 'holds today') : L('hoje ainda não vale', 'does not hold yet')
+  if (!latest) return L('core.goals.noReadingYet')
+  if (g.measure.how === 'check') return latest.value === 1 ? L('core.goals.holdsToday') : L('core.goals.doesNotHoldYet')
   const unit = g.measure.unit ? ` ${g.measure.unit}` : ''
-  return L(`hoje em ${latest.value}${unit}, meta ${g.measure.target}${unit}`, `now at ${latest.value}${unit}, target ${g.measure.target}${unit}`)
+  return L('core.goals.nowAtValueUnitTargetTarget', { value: latest.value, unit, target: g.measure.target })
 }
 
 // What an agent reads when it works on a task of an epic: where the work leads, what was already decided and
@@ -419,20 +416,17 @@ export function epicBriefing(db: Db, task: Pick<Task, 'id' | 'epicId'>, reader: 
   const next = all.filter((t) => t.blockedBy === task.id && t.state !== 'done')
   const notes = db.notesOf(epic.id).slice(0, MAX_BRIEF_NOTES).reverse() // newest first in the db; read oldest to newest
   const parts = [
-    L(`## O épico desta tarefa: "${epic.title}"`, `## This task's epic: "${epic.title}"`),
-    goal ? L(`Serve ao objetivo "${goal.title}", que medimos ${describeMeasure(goal)}. Situação: ${standing(db, goal)}.`, `It serves the goal "${goal.title}", which we measure ${describeMeasure(goal)}. Standing: ${standing(db, goal)}.`) : '',
-    epic.why ? L(`Por quê: ${epic.why}`, `Why: ${epic.why}`) : '',
-    epic.doneWhen ? L(`Pronto quando: ${epic.doneWhen}`, `Done when: ${epic.doneWhen}`) : '',
-    epic.outOfScope ? L(`Fora do escopo: ${epic.outOfScope}`, `Out of scope: ${epic.outOfScope}`) : '',
-    before.length ? `${L('Já aceito neste épico', 'Already accepted in this epic')}:\n${before.map((t) => `- ${t.title}${t.result ? `: ${oneLine(firstLine(t.result), 140)}` : ''}`).join('\n')}` : '',
-    next.length ? `${L('O que vem depois (espera esta tarefa)', 'What comes next (waits on this task)')}:\n${next.map((t) => `- ${t.title}`).join('\n')}` : '',
+    L('core.goals.thisTasksEpicTitle', { title: epic.title }),
+    goal ? L('core.goals.itServesTheGoalTitleWhich', { title: goal.title, describeMeasure: describeMeasure(goal), standing: standing(db, goal) }) : '',
+    epic.why ? L('core.goals.whyWhy', { why: epic.why }) : '',
+    epic.doneWhen ? L('core.goals.doneWhenDonewhen', { doneWhen: epic.doneWhen }) : '',
+    epic.outOfScope ? L('core.goals.outOfScopeOutofscope', { outOfScope: epic.outOfScope }) : '',
+    before.length ? `${L('core.goals.alreadyAcceptedInThisEpic')}:\n${before.map((t) => `- ${t.title}${t.result ? `: ${oneLine(firstLine(t.result), 140)}` : ''}`).join('\n')}` : '',
+    next.length ? `${L('core.goals.whatComesNextWaitsOnThis')}:\n${next.map((t) => `- ${t.title}`).join('\n')}` : '',
     reader !== 'author'
       ? ''
-      : L(
-      'Esta tarefa só conta como feita depois que você chamar entregar_tarefa (o resultado, e um arquivo se houver): responder na conversa não entrega. Chame entregar_tarefa antes de encerrar, mesmo numa tarefa curta. O que a equipe decidiu e vale guardar para as próximas tarefas, registre com anotar_no_epico.',
-      'This task only counts as done once you call entregar_tarefa (the result, and a file if there is one): answering in the conversation does not hand it in. Call entregar_tarefa before you finish, even on a short task. What the team decided and is worth keeping for the next tasks, record with anotar_no_epico.'
-    ),
-    notes.length ? `${L('O que a equipe já decidiu neste épico', 'What the team already decided in this epic')}:\n${notes.map((n) => `- ${oneLine(n.text, MAX_EPIC_NOTE)}`).join('\n')}` : ''
+      : L('core.goals.thisTaskOnlyCountsAsDone'),
+    notes.length ? `${L('core.goals.whatTheTeamAlreadyDecided')}:\n${notes.map((n) => `- ${oneLine(n.text, MAX_EPIC_NOTE)}`).join('\n')}` : ''
   ]
   return parts.filter(Boolean).join('\n')
 }

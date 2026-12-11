@@ -14,28 +14,28 @@ import { useVoice } from './VoiceSetup'
 type Line = { text: string; percent?: string; hint?: string; action?: { label: string; run: () => void } }
 
 const WORKING: Record<string, () => string> = {
-  copying: () => L('Preparando o vídeo…', 'Getting the video ready…'),
-  frames: () => L('Olhando as cenas…', 'Looking at the scenes…'),
-  listening: () => L('Ouvindo o áudio…', 'Listening to the audio…'),
-  'gemini-upload': () => L('Enviando ao Gemini…', 'Sending to Gemini…'),
-  'gemini-watching': () => L('O Gemini está assistindo…', 'Gemini is watching…')
+  copying: () => L('ui.videoCard.gettingTheVideoReady'),
+  frames: () => L('ui.videoCard.lookingAtTheScenes'),
+  listening: () => L('ui.videoCard.listeningToTheAudio'),
+  'gemini-upload': () => L('ui.videoCard.sendingToGemini'),
+  'gemini-watching': () => L('ui.videoCard.geminiIsWatching')
 }
 
 // What a failed or unfinished state says, and its one action. Never the core's own error text.
 // A video refused before its file was copied (`kept` false) has nothing to prepare again, so it is never offered "Try again".
 function failedLine(reason: 'format' | 'too-big' | 'no-engine' | 'other', ctx: { admin: boolean; gemini: boolean; id: string; kept: boolean }): Line {
-  const retry = { label: L('Tentar de novo', 'Try again'), run: () => videoRetry(ctx.id) }
-  const connect = { label: L('Conectar o Gemini', 'Connect Gemini'), run: () => openSettingsAt('app-video') }
-  if (reason === 'other') return ctx.kept ? { text: L('Não deu para preparar esse vídeo.', "I couldn't get this video ready."), action: retry } : { text: L('Não deu para receber esse vídeo. Anexe de novo.', "I couldn't take this video in. Attach it again.") }
+  const retry = { label: L('ui.videoCard.tryAgain'), run: () => videoRetry(ctx.id) }
+  const connect = { label: L('ui.videoCard.connectGemini'), run: () => openSettingsAt('app-video') }
+  if (reason === 'other') return ctx.kept ? { text: L('ui.videoCard.iCouldntGetThisVideoReady'), action: retry } : { text: L('ui.videoCard.iCouldntTakeThisVideoInAttach') }
   // Without an admin to connect Gemini, trying again can't change the answer, so there is no button.
-  if (reason === 'format' && !ctx.admin && !ctx.gemini) return { text: L('Não consegui abrir esse formato aqui. Peça a um administrador para conectar o Gemini.', "I can't open this format here. Ask an admin to connect Gemini.") }
+  if (reason === 'format' && !ctx.admin && !ctx.gemini) return { text: L('ui.videoCard.iCantOpenThisFormatHereAsk') }
   if (reason === 'format') {
     const action = ctx.admin && !ctx.gemini ? connect : ctx.kept ? retry : undefined
-    return { text: L('Não consegui abrir esse formato aqui.', "I can't open this format here."), ...(action ? { action } : {}) }
+    return { text: L('ui.videoCard.iCantOpenThisFormatHere'), ...(action ? { action } : {}) }
   }
   // Too big for this computer, or a server that can't open videos itself: Gemini is the way, and once it is connected, trying again is.
-  if (ctx.gemini) return ctx.kept ? { text: L('Agora o Gemini está conectado.', 'Gemini is connected now.'), action: retry } : { text: L('Agora o Gemini está conectado. Anexe o vídeo de novo.', 'Gemini is connected now. Attach the video again.') }
-  const text = reason === 'too-big' ? needGeminiText(ctx.admin) : ctx.admin ? L('Este servidor não consegue abrir vídeos sozinho. Conecte o Gemini para os agentes entenderem vídeos.', "This server can't open videos on its own. Connect Gemini so the agents can understand videos.") : needGeminiText(false)
+  if (ctx.gemini) return ctx.kept ? { text: L('ui.videoCard.geminiIsConnectedNow'), action: retry } : { text: L('ui.videoCard.geminiIsConnectedNowAttach') }
+  const text = reason === 'too-big' ? needGeminiText(ctx.admin) : ctx.admin ? L('ui.videoCard.thisServerCantOpenVideos') : needGeminiText(false)
   return { text, ...(ctx.admin ? { action: connect } : {}) }
 }
 
@@ -45,16 +45,16 @@ function lineOf(status: VideoStatus, ctx: { admin: boolean; gemini: boolean; id:
     const base = (WORKING[status.phase] ?? WORKING.copying!)()
     // A 0% says nothing the phase doesn't, so the number waits until there is progress to show.
     const percent = status.pct !== undefined && status.pct > 0 ? `${Math.round(status.pct)}%` : undefined
-    return { text: base, ...(percent ? { percent } : {}), hint: L('O agente responde assim que o vídeo ficar pronto.', 'The agent answers as soon as the video is ready.') }
+    return { text: base, ...(percent ? { percent } : {}), hint: L('ui.videoCard.agentAnswersAsSoonAsTheVideo') }
   }
   if (status.noVoice) {
-    const text = L('Não consegui ouvir a fala do vídeo.', "I couldn't hear what's said in the video.")
-    if (ctx.voiceReady) return { text, action: { label: L('Transcrever agora', 'Transcribe now'), run: () => videoRetry(ctx.id) } }
-    return { text, ...(ctx.admin ? { action: { label: L('Baixar o modelo de voz', 'Download the voice model'), run: () => openSettingsAt('app-dictation') } } : {}) }
+    const text = L('ui.videoCard.iCouldntHearWhatsSaidInThe')
+    if (ctx.voiceReady) return { text, action: { label: L('ui.videoCard.transcribeNow'), run: () => videoRetry(ctx.id) } }
+    return { text, ...(ctx.admin ? { action: { label: L('ui.videoCard.downloadTheVoiceModel'), run: () => openSettingsAt('app-dictation') } } : {}) }
   }
-  const text = L('Pronto para os agentes', 'Ready for the agents')
-  if (status.fellBack) return { text, hint: L('O Gemini não respondeu; preparei aqui mesmo.', "Gemini didn't answer; I prepared it here.") }
-  return { text, ...(status.engine === 'gemini' ? { hint: L('pelo Gemini', 'by Gemini') } : {}) }
+  const text = L('ui.videoCard.readyForTheAgents')
+  if (status.fellBack) return { text, hint: L('ui.videoCard.geminiDidntAnswerIPrepared') }
+  return { text, ...(status.engine === 'gemini' ? { hint: L('ui.videoCard.byGemini') } : {}) }
 }
 
 export function VideoCard({ a, open, save }: { a: Artifact; open: boolean; save: ReactNode }): ReactNode {
@@ -78,7 +78,7 @@ export function VideoCard({ a, open, save }: { a: Artifact; open: boolean; save:
           <span className="artifact-card__text">
             <strong>{a.title}</strong>
             <span className="muted small">
-              {L('Vídeo', 'Video')}
+              {L('ui.videoCard.video')}
               {kept && ` · ${bytes(a.size)}`}
             </span>
           </span>
@@ -88,7 +88,7 @@ export function VideoCard({ a, open, save }: { a: Artifact; open: boolean; save:
           <div
             className={`video-card__bar ${pct === undefined ? 'is-indeterminate' : ''}`}
             role="progressbar"
-            aria-label={L('Preparando o vídeo', 'Getting the video ready')}
+            aria-label={L('ui.videoCard.gettingTheVideoReady2')}
             aria-valuemin={0}
             aria-valuemax={100}
             {...(pct === undefined ? {} : { 'aria-valuenow': Math.round(pct) })}
@@ -98,7 +98,7 @@ export function VideoCard({ a, open, save }: { a: Artifact; open: boolean; save:
         )}
       </div>
       <button className="artifact-card__open" onClick={show}>
-        {L('Abrir', 'Open')}
+        {L('ui.videoCard.open')}
       </button>
       {save}
     </div>

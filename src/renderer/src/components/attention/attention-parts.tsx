@@ -80,7 +80,7 @@ export function Check({ label, on, onChange }: { label: string; on: boolean; onC
 // Grey bars where the settings will be, so the card has its shape before the numbers arrive.
 export function AttentionSkeleton(): ReactNode {
   return (
-    <div className="att" aria-busy="true" aria-label={L('Carregando seus avisos', 'Loading your notices')}>
+    <div className="att" aria-busy="true" aria-label={L('ui.attention.attentionParts.loadingYourNotices')}>
       <div className="att-skel att-skel--title" />
       <div className="att-presets">
         {[0, 1, 2].map((i) => (
@@ -98,9 +98,9 @@ export function AttentionSkeleton(): ReactNode {
 export function AttentionError({ onRetry }: { onRetry: () => void }): ReactNode {
   return (
     <div className="att att-error" role="alert">
-      <p>{L('Não consegui ler seus avisos.', "I couldn't read your notices.")}</p>
+      <p>{L('ui.attention.attentionParts.iCouldntReadYourNotices')}</p>
       <button className="btn btn--sm" onClick={onRetry}>
-        {L('Tentar de novo', 'Try again')}
+        {L('ui.attention.attentionParts.tryAgain')}
       </button>
     </div>
   )

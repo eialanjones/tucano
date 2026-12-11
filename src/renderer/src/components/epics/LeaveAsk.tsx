@@ -28,9 +28,9 @@ export function useLeaveAsk(dirty: boolean, busy: boolean, onClose: () => void):
 export function LeaveAsk({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }): ReactNode {
   return (
     <>
-      <span className="rv-foot-note" role="alert">{L('Sair sem salvar?', 'Leave without saving?')}</span>
-      <button className="bd-btn quiet" onClick={onLeave}>{L('Sair', 'Leave')}</button>
-      <button className="bd-btn ink" autoFocus onClick={onStay}>{L('Continuar editando', 'Keep editing')}</button>
+      <span className="rv-foot-note" role="alert">{L('ui.epics.leaveAsk.leaveWithoutSaving')}</span>
+      <button className="bd-btn quiet" onClick={onLeave}>{L('ui.epics.leaveAsk.leave')}</button>
+      <button className="bd-btn ink" autoFocus onClick={onStay}>{L('ui.epics.leaveAsk.keepEditing')}</button>
     </>
   )
 }

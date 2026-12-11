@@ -15,19 +15,16 @@ export const DONE_KEEP_MS = 30 * 86_400_000 // a done task stays on the board th
 export const SUGERIR_TAREFA: ToolDef = {
   name: 'sugerir_tarefa',
   get description() {
-    return L(
-      'Sugere uma tarefa pra pessoa com quem você está trabalhando, quando você nota algo que vale fazer e ninguém pediu. A tarefa não vai pra lista dela até ela aceitar, e ela pode descartar: não comece esse trabalho agora.',
-      'Suggests a task to the person you are working with, when you notice something worth doing that nobody asked for. The task does not go on their list until they accept it, and they may dismiss it: do not start that work now.'
-    )
+    return L('core.taskTools.suggestsATaskToThePerson')
   },
   get inputSchema() {
     return {
       type: 'object' as const,
       properties: {
-        titulo: { type: 'string', description: L('O que é pra fazer, numa frase curta.', 'What is to be done, in one short sentence.') },
-        detalhes: { type: 'string', description: L('O que quem for fazer precisa saber (contexto, onde olhar).', 'What whoever does it needs to know (context, where to look).') },
-        para: { type: 'string', description: L('Quem faria: o @handle ou o nome de outro agente do time. Sem isto, é você.', 'Who would do it: the @handle or name of another agent on the team. Left out, it is you.') },
-        epico: { type: 'string', description: L('Opcional: o título de um épico aberto de quem você atende, quando a tarefa faz parte dele. Título que não existe dá erro e lista os abertos.', 'Optional: the title of an open epic of the person you work for, when the task is part of it. A title that does not exist is an error that lists the open ones.') }
+        titulo: { type: 'string', description: L('core.taskTools.whatIsToBeDoneInOneShort') },
+        detalhes: { type: 'string', description: L('core.taskTools.whatWhoeverDoesItNeedsTo') },
+        para: { type: 'string', description: L('core.taskTools.whoWouldDoItTheHandleOrName') },
+        epico: { type: 'string', description: L('core.taskTools.optionalTheTitleOfAnOpen') }
       },
       required: ['titulo']
     }
@@ -37,10 +34,7 @@ export const SUGERIR_TAREFA: ToolDef = {
 export const CRIAR_TAREFA: ToolDef = {
   name: 'criar_tarefa',
   get description() {
-    return L(
-      'Cria uma tarefa direto na lista “A fazer” do quadro da pessoa com quem você está trabalhando, sem esperar ela aceitar. Use pra trabalho combinado ou claramente necessário; pra uma ideia que ela ainda precisa decidir, use sugerir_tarefa. Criar não começa o trabalho: a pessoa começa a tarefa quando quiser.',
-      'Creates a task straight on the “A fazer” (to do) list of the board of the person you are working with, without waiting for them to accept it. Use it for work that is agreed or clearly needed; for an idea they still have to decide on, use sugerir_tarefa. Creating does not start the work: the person starts the task when they like.'
-    )
+    return L('core.taskTools.createsATaskStraightOnThe')
   },
   get inputSchema() {
     const base = SUGERIR_TAREFA.inputSchema
@@ -48,9 +42,9 @@ export const CRIAR_TAREFA: ToolDef = {
       ...base,
       properties: {
         ...base.properties,
-        para: { type: 'string', description: L('Quem faz: o @handle ou o nome de outro agente do time, ou o nome de uma pessoa do time (a tarefa vai direto para ela, avisada). Sem isto, é você.', 'Who does it: the @handle or name of another agent on the team, or the name of a person on the team (the task goes straight to them, told). Left out, it is you.') },
-        comeca_em: { type: 'string', description: L('Opcional: se a tarefa só pode começar depois de uma hora (esperar uma janela de observação, uma data), essa hora em ISO com fuso (ex.: 2026-12-04T15:35:00Z), até 14 dias. Ela fica no relógio em “A fazer” e ninguém a começa antes.', 'Optional: if the task can only start after a time (waiting out an observation window, a date), that time in ISO with its zone (e.g. 2026-12-04T15:35:00Z), up to 14 days. It stays on the clock in “A fazer” and no one starts it before.') },
-        comecar_agora: { type: 'boolean', description: L('Opcional: true só quando a tarefa é sua (sem "para", ou "para" você) e você já está fazendo esse trabalho nesta resposta. Ela nasce em Fazendo, ligada a esta conversa, e você entrega com entregar_tarefa. Sem isso ela fica em A fazer e o app a começa por você quando você estiver livre.', 'Optional: true only when the task is yours (no "para", or "para" you) and you are already doing that work in this reply. It is born in Fazendo (doing), tied to this conversation, and you hand it in with entregar_tarefa. Without it, it stays in To do and the app starts it for you when you are free.') }
+        para: { type: 'string', description: L('core.taskTools.whoDoesItTheHandleOrName') },
+        comeca_em: { type: 'string', description: L('core.taskTools.optionalIfTheTaskCanOnly') },
+        comecar_agora: { type: 'boolean', description: L('core.taskTools.optionalTrueOnlyWhenTheTask') }
       }
     }
   }
@@ -59,15 +53,12 @@ export const CRIAR_TAREFA: ToolDef = {
 export const CONCLUIR_TAREFA: ToolDef = {
   name: 'concluir_tarefa',
   get description() {
-    return L(
-      'Encerra a tarefa do quadro em que esta rotina trabalha, quando ela está de fato feita: a rotina deixa de rodar. Só chame quando terminou; se ainda falta, diga em uma linha em que pé está.',
-      'Ends the board task this routine works on, once it is truly done: the routine stops running. Only call it when finished; if something is left, say in one line where it stands.'
-    )
+    return L('core.taskTools.endsTheBoardTaskThisRoutine')
   },
   get inputSchema() {
     return {
       type: 'object' as const,
-      properties: { resultado: { type: 'string', description: L('O que ficou feito, em poucas linhas: é o que a pessoa lê na tarefa.', 'What got done, in a few lines: it is what the person reads on the task.') } },
+      properties: { resultado: { type: 'string', description: L('core.taskTools.whatGotDoneInAFewLinesIt') } },
       required: ['resultado']
     }
   }
@@ -82,14 +73,11 @@ export const cleanTaskTitle = (s: unknown): string => cleanTaskText(s, MAX_TASK_
 // What the agent is told to do: the title, the notes, the due date. Starting a task posts it, and a task a
 // routine repeats is that routine's request.
 export const taskBody = (t: Pick<Task, 'title' | 'notes' | 'dueAt'>): string =>
-  `${t.title}${t.notes ? `\n\n${t.notes}` : ''}${t.dueAt ? `\n\n${L('Prazo', 'Due')}: ${new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'long' })}` : ''}`
+  `${t.title}${t.notes ? `\n\n${t.notes}` : ''}${t.dueAt ? `\n\n${L('core.taskTools.due')}: ${new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'long' })}` : ''}`
 
 // The line a routine's run reads when the routine works on a board task.
 export const routineTaskLine = (title: string): string =>
-  L(
-    `Esta rotina trabalha na tarefa "${title}" do quadro, até ela terminar. Quando estiver mesmo pronta, chame concluir_tarefa com o resultado; se ainda não, diga em uma linha em que pé ela está.`,
-    `This routine works on the board task "${title}" until it is done. When it is really finished, call concluir_tarefa with the result; if not yet, say in one line where it stands.`
-  )
+  L('core.taskTools.thisRoutineWorksOnTheBoard', { title })
 
 // "Revisar o Contrato" and "revisar o contrato" are the same task.
 const same = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()
@@ -102,9 +90,9 @@ export function taskState(prev: Task | undefined, wanted: unknown, now: number):
   const was: TaskState = prev?.state ?? 'todo'
   // 'review' is set by a delivery, never by hand: it only passes through when the task is already there.
   if (wanted === 'review' && was === 'review') return { state: 'review' }
-  if (wanted !== 'todo' && wanted !== 'doing' && wanted !== 'done') throw new UserError(L('Estado de tarefa inválido.', 'Invalid task state.'))
-  if (prev?.suggestedBy && wanted !== was) throw new UserError(L('Aceite essa sugestão antes de mexer nela.', 'Accept this suggestion before moving it.'))
-  if (prev?.routineId && wanted !== 'done' && wanted !== was) throw new UserError(L('Uma rotina trabalha nessa tarefa. Pare de repetir antes de mudar o estado, ou marque como feita.', 'A routine works on this task. Stop repeating before changing its state, or mark it done.'))
+  if (wanted !== 'todo' && wanted !== 'doing' && wanted !== 'done') throw new UserError(L('core.taskTools.invalidTaskState'))
+  if (prev?.suggestedBy && wanted !== was) throw new UserError(L('core.taskTools.acceptThisSuggestionBefore'))
+  if (prev?.routineId && wanted !== 'done' && wanted !== was) throw new UserError(L('core.taskTools.routineWorksOnThisTaskStop'))
   if (wanted === 'done') return { state: 'done', doneAt: was === 'done' && prev?.doneAt ? prev.doneAt : now, ...(was === 'done' && prev?.result ? { result: prev.result } : {}) }
   return wanted === 'doing' ? { state: 'doing' } : {}
 }
@@ -112,7 +100,7 @@ export function taskState(prev: Task | undefined, wanted: unknown, now: number):
 // A schedule arrives from outside as any object: this keeps what has the right type, and routines.save judges
 // the values (a clear message for each). Not an object at all: refused here.
 export function cleanSchedule(s: unknown): Schedule {
-  if (!s || typeof s !== 'object' || Array.isArray(s)) throw new UserError(L('Escolha quando repetir.', 'Pick when to repeat.'))
+  if (!s || typeof s !== 'object' || Array.isArray(s)) throw new UserError(L('core.taskTools.pickWhenToRepeat'))
   const o = s as Record<string, unknown>
   const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
   return {
@@ -133,18 +121,18 @@ type ToolOutcome = { reply: string; error?: boolean; task?: Task }
 // Returns the outcome to give back instead (an error, or "already there"), or what the task is made of.
 function checkNewTask(db: Db, agent: Agent, owner: Person, args: Record<string, unknown>, pickable: Agent[]): ToolOutcome | { title: string; doer: Agent; mine: Task[]; epicId?: string } {
   const title = cleanTaskTitle(args['titulo'])
-  if (!title) return { reply: L('Falta o título da tarefa (titulo).', 'The task title (titulo) is missing.'), error: true }
+  if (!title) return { reply: L('core.taskTools.taskTitleTituloIsMissing'), error: true }
   const para = typeof args['para'] === 'string' ? args['para'].trim().replace(/^@/, '').toLowerCase() : ''
   const doer = para ? pickable.find((a) => a.handle.toLowerCase() === para || a.name.trim().toLowerCase() === para) : agent
-  if (!doer) return { reply: L(`Não achei "${para}" no time. Quem dá pra escolher: ${pickable.map((a) => `@${a.handle} (${a.name})`).join(', ') || 'ninguém'}.`, `I couldn't find "${para}" on the team. Who can be picked: ${pickable.map((a) => `@${a.handle} (${a.name})`).join(', ') || 'no one'}.`), error: true }
+  if (!doer) return { reply: L('core.taskTools.iCouldntFindParaOnTheTeam', { para, pickable: pickable.map((a) => `@${a.handle} (${a.name})`).join(', '), hasPickable: !!pickable.map((a) => `@${a.handle} (${a.name})`).join(', ') }), error: true }
   // An epic by its title, among the owner's open ones.
   const wanted = typeof args['epico'] === 'string' ? args['epico'].trim() : ''
   const open = db.epics(owner.id).filter((e) => e.state === 'open')
   const epic = wanted ? open.find((e) => same(e.title) === same(wanted)) : undefined
-  if (wanted && !epic) return { reply: L(`Não achei o épico "${wanted}". Os abertos: ${open.map((e) => `"${e.title}"`).join(', ') || 'nenhum'}. Não criei a tarefa.`, `I couldn't find the epic "${wanted}". The open ones: ${open.map((e) => `"${e.title}"`).join(', ') || 'none'}. I did not create the task.`), error: true }
+  if (wanted && !epic) return { reply: L('core.taskTools.iCouldntFindTheEpicWanted', { wanted, open: open.map((e) => `"${e.title}"`).join(', '), hasOpen: !!open.map((e) => `"${e.title}"`).join(', ') }), error: true }
   const mine = db.tasks(owner.id)
   if (mine.some((t) => t.state !== 'done' && same(t.title) === same(title)))
-    return { reply: L(`Essa tarefa já está lá (na lista ou entre as sugestões): "${title}". Não criei outra.`, `That task is already there (on the list or among the suggestions): "${title}". I did not create another.`) }
+    return { reply: L('core.taskTools.thatTaskIsAlreadyThereOn', { title }) }
   return { title, doer, mine, ...(epic ? { epicId: epic.id } : {}) }
 }
 
@@ -154,17 +142,14 @@ export function suggestTask(db: Db, emit: (e: CoreEvent) => void, agent: Agent, 
   if ('reply' in checked) return checked
   const { title, doer, mine, epicId } = checked
   if (mine.filter((t) => t.suggestedBy === agent.id).length >= MAX_AGENT_SUGGESTIONS)
-    return { reply: L(`Você já tem ${MAX_AGENT_SUGGESTIONS} sugestões esperando ${owner.name} decidir. Espere a resposta antes de sugerir mais.`, `You already have ${MAX_AGENT_SUGGESTIONS} suggestions waiting for ${owner.name} to decide. Wait for the answer before suggesting more.`), error: true }
+    return { reply: L('core.taskTools.youAlreadyHaveMaxagentsuggestions', { maxAgentSuggestions: MAX_AGENT_SUGGESTIONS, name: owner.name }), error: true }
   const notes = cleanTaskText(args['detalhes'], MAX_TASK_NOTES)
   const task: Task = { id: randomUUID(), owner: owner.id, title, position: topPosition(mine), createdAt: Date.now(), agentId: doer.id, suggestedBy: agent.id, ...(epicId ? { epicId } : {}), ...(notes ? { notes } : {}), ...(routine ? { fromRoutine: routine.name } : {}) }
   db.saveTask(task)
   emit({ type: 'tasks', for: owner.id })
   return {
     task,
-    reply: L(
-      `Sugeri a tarefa "${title}" (${doer.id === agent.id ? 'pra você' : `pra @${doer.handle}`}). ${owner.name} decide se aceita: não comece esse trabalho agora.`,
-      `I suggested the task "${title}" (${doer.id === agent.id ? 'for you' : `for @${doer.handle}`}). ${owner.name} decides whether to accept it: do not start that work now.`
-    )
+    reply: L('core.taskTools.iSuggestedTheTaskTitleFor', { title, id: doer.id === agent.id, handle: !(doer.id === agent.id) ? doer.handle : undefined, name: owner.name })
   }
 }
 
@@ -176,7 +161,7 @@ export function createTask(db: Db, emit: (e: CoreEvent) => void, agent: Agent, o
   // Only what still waits in To do counts: a task someone is already working on no longer crowds the list.
   const made = mine.filter((t) => t.createdBy === agent.id && !t.state).length
   if (made >= MAX_AGENT_TASKS)
-    return { reply: L(`Você já tem ${made} tarefas criadas por você esperando em A fazer no Quadro de ${owner.name}. Espere alguma começar antes de criar mais.`, `You already have ${made} tasks you created waiting in To do on ${owner.name}'s board. Wait for some to start before creating more.`), error: true }
+    return { reply: L('core.taskTools.youAlreadyHaveMadeTasksYou', { made, name: owner.name }), error: true }
   const notes = cleanTaskText(args['detalhes'], MAX_TASK_NOTES)
   const now = Date.now()
   const clock = parseClock(args['comeca_em'], now)
@@ -186,10 +171,7 @@ export function createTask(db: Db, emit: (e: CoreEvent) => void, agent: Agent, o
   emit({ type: 'tasks', for: owner.id })
   return {
     task,
-    reply: L(
-      `Criei a tarefa "${title}" em “A fazer” (${doer.id === agent.id ? 'pra você' : `pra @${doer.handle}`})${clock.until !== undefined ? `, no relógio até ${clockWords(clock.until)}: ninguém a começa antes` : ''}. ${owner.name} começa quando quiser: não comece esse trabalho agora.`,
-      `I created the task "${title}" in “A fazer” (to do) (${doer.id === agent.id ? 'for you' : `for @${doer.handle}`})${clock.until !== undefined ? `, on the clock until ${clockWords(clock.until)}: no one starts it before` : ''}. ${owner.name} starts when they like: do not start that work now.`
-    )
+    reply: L('core.taskTools.iCreatedTheTaskTitleInAFazer', { title, id: doer.id === agent.id, handle: !(doer.id === agent.id) ? doer.handle : undefined, until: clock.until !== undefined, clockWords: (clock.until !== undefined) ? clockWords(clock.until) : undefined, name: owner.name })
   }
 }
 
@@ -198,9 +180,9 @@ export function createTask(db: Db, emit: (e: CoreEvent) => void, agent: Agent, o
 // An epic's task is accepted at once by the routine's agent, so `onAccept` (the delivery's after-accept) runs for it.
 export function concludeTask(db: Db, emit: (e: CoreEvent) => void, routines: Pick<Routines, 'remove'>, routine: Routine | undefined, args: Record<string, unknown>, now = Date.now(), onAccept?: (task: Task, by: string) => void): ToolOutcome {
   const task = routine?.taskId ? db.task(routine.taskId) : undefined
-  if (!routine || !task || task.routineId !== routine.id) return { reply: L('Esta rotina não trabalha mais numa tarefa do quadro.', 'This routine no longer works on a board task.'), error: true }
+  if (!routine || !task || task.routineId !== routine.id) return { reply: L('core.taskTools.thisRoutineNoLongerWorks'), error: true }
   const result = cleanTaskText(args['resultado'], MAX_TASK_RESULT)
-  if (!result) return { reply: L('Falta o resultado (resultado): diga o que ficou feito.', 'The result (resultado) is missing: say what got done.'), error: true }
+  if (!result) return { reply: L('core.taskTools.resultResultadoIsMissing'), error: true }
   const epic = !!task.epicId
   const saved: Task = { ...task, routineId: undefined, state: 'done', doneAt: now, result, ...(epic ? { acceptedAt: now, acceptedBy: routine.agentId } : {}) }
   db.saveTask(saved) // first: removing the routine puts back any task still pointing at it
@@ -208,5 +190,5 @@ export function concludeTask(db: Db, emit: (e: CoreEvent) => void, routines: Pic
   db.pruneDoneTasks(task.owner, now - DONE_KEEP_MS)
   emit({ type: 'tasks', for: task.owner })
   if (epic) onAccept?.(saved, routine.agentId)
-  return { task: saved, reply: L(`Tarefa "${task.title}" marcada como feita e a rotina foi encerrada. Não precisa fazer mais nada.`, `Task "${task.title}" marked done and the routine was ended. Nothing more to do.`) }
+  return { task: saved, reply: L('core.taskTools.taskTitleMarkedDoneAndThe', { title: task.title }) }
 }

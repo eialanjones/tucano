@@ -47,10 +47,7 @@ export const guideIndex = (pages: GuidePage[] = GUIDE): string =>
 export const LER_GUIA: ToolDef = {
   name: 'ler_guia',
   get description() {
-    return L(
-      'Lê uma página do guia do Tucano (a lista está no seu prompt). Leia antes de explicar como algo funciona, e explique só o que a página diz.',
-      "Reads a page of Tucano's guide (the list is in your prompt, and the pages are written in Portuguese). Read it before explaining how something works, explain only what the page says, and answer in the language the person is using."
-    )
+    return L('core.guide.readsAPageOfTucanosGuide')
   },
   get inputSchema() {
     return { type: 'object' as const, properties: { pagina: { type: 'string', enum: GUIDE.map((p) => p.slug) } }, required: ['pagina'] }
@@ -59,7 +56,7 @@ export const LER_GUIA: ToolDef = {
 
 export function readGuide(slug: unknown, pages: GuidePage[] = GUIDE): { text: string; error?: boolean } {
   const page = pages.find((p) => p.slug === String(slug ?? '').trim().toLowerCase())
-  if (!page) return { text: L(`Não existe essa página. As que existem: ${pages.map((p) => p.slug).join(', ')}.`, `There's no such page. The ones there are: ${pages.map((p) => p.slug).join(', ')}.`), error: true }
+  if (!page) return { text: L('core.guide.theresNoSuchPageTheOnesThere', { pages: pages.map((p) => p.slug).join(', ') }), error: true }
   // The heading is the page's title in the language it is asked for; the body under it is Portuguese.
   return { text: `# ${guideHead(page).title}\n\n${page.body}` }
 }

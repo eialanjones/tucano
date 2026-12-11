@@ -18,21 +18,21 @@ export function WatchCard(): ReactNode {
       .then((r) => {
         if (r.ok) {
           setDigits('')
-          toast(L('Relógio conectado.', 'Watch connected.'))
+          toast(L('ui.watchCard.watchConnected'))
           return
         }
-        setError(r.status === 410 ? L('Esse código não vale mais. Peça outro no relógio.', "That code isn't good anymore. Ask the watch for another.") : r.status === 429 ? L('Muitas tentativas. Espere um pouco.', 'Too many tries. Wait a little.') : L('Não consegui conectar. Tente de novo.', "I couldn't connect. Try again."))
+        setError(r.status === 410 ? L('ui.watchCard.thatCodeIsntGoodAnymoreAsk') : r.status === 429 ? L('ui.watchCard.tooManyTriesWaitALittle') : L('ui.watchCard.iCouldntConnectTryAgain'))
       })
-      .catch(() => setError(L('Não consegui conectar. Tente de novo.', "I couldn't connect. Try again.")))
+      .catch(() => setError(L('ui.watchCard.iCouldntConnectTryAgain')))
       .finally(() => setBusy(false))
   }
   return (
-    <Card title={L('Conectar um relógio', 'Connect a watch')} lead={L('No Apple Watch, abra o Tucano: ele mostra 6 números. Digite aqui pra ele entrar com a sua conta.', 'On the Apple Watch, open Tucano: it shows 6 digits. Type them here to sign it in as you.')}>
-      <Field label={L('Código do relógio', 'Watch code')} error={error || null}>
+    <Card title={L('ui.watchCard.connectAWatch')} lead={L('ui.watchCard.onTheAppleWatchOpenTucano')}>
+      <Field label={L('ui.watchCard.watchCode')} error={error || null}>
         <div className="row">
           <input inputMode="numeric" autoComplete="off" maxLength={6} placeholder="000000" value={digits} onChange={(e) => (setDigits(e.target.value.replace(/\D/g, '').slice(0, 6)), setError(''))} onKeyDown={(e) => e.key === 'Enter' && connect()} />
           <button className="btn btn--primary btn--sm" disabled={!ready || busy} onClick={connect}>
-            {L('Conectar', 'Connect')}
+            {L('ui.watchCard.connect')}
           </button>
         </div>
       </Field>

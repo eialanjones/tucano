@@ -30,37 +30,37 @@ export function EpicFields({ t, name, save }: { t: Task; name: string; save: (t:
   }
 
   if (!epics.length && !t.epicId)
-    return <div className="ep-hint" style={{ fontSize: 12.5, color: 'var(--text-3)' }}>{L('Para ligar esta tarefa a um objetivo, crie um épico na aba Épicos.', 'To link this task to a goal, create an epic in the Epics tab.')}</div>
+    return <div className="ep-hint" style={{ fontSize: 12.5, color: 'var(--text-3)' }}>{L('ui.epics.epicFields.toLinkThisTaskToAGoalCreate')}</div>
   return (
     <>
       <label>
-        {L('Épico', 'Epic')}
+        {L('ui.epics.epicFields.epic')}
         <select value={t.epicId ?? ''} onChange={(e) => setEpic(e.target.value)}>
-          <option value="">{L('Nenhum', 'None')}</option>
+          <option value="">{L('ui.epics.epicFields.none')}</option>
           {epics.map((e) => <option key={e.id} value={e.id}>{several ? `${goalName(e.goalId)} · ${e.title}` : e.title}</option>)}
         </select>
       </label>
       {t.epicId && (
         <>
           <label>
-            {L('Depende de', 'Depends on')}
+            {L('ui.epics.epicFields.dependsOn')}
             <select value={t.blockedBy ?? ''} onChange={(e) => void save({ id: t.id, title: name, blockedBy: e.target.value || null })}>
-              <option value="">{L('Nada: pode começar já', 'Nothing: it can start now')}</option>
+              <option value="">{L('ui.epics.epicFields.nothingItCanStartNow')}</option>
               {waitsOn.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}
             </select>
           </label>
           <label>
-            {L('Quem dá o ok', 'Who says ok')}
-            <span className="bd-pick txt" role="group" aria-label={L('Quem dá o ok', 'Who says ok')}>
-              {pick('none', L('Ninguém, conta ao entregar', 'Nobody, counts when handed in'))}
-              {pick('me', L('Você', 'You'))}
-              {pick('agent-me', L('Um agente e depois você', 'An agent, then you'))}
-              {pick('agent', L('Só um agente', 'Only an agent'))}
+            {L('ui.epics.epicFields.whoSaysOk')}
+            <span className="bd-pick txt" role="group" aria-label={L('ui.epics.epicFields.whoSaysOk')}>
+              {pick('none', L('ui.epics.epicFields.nobodyCountsWhenHandedIn'))}
+              {pick('me', L('ui.epics.epicFields.you'))}
+              {pick('agent-me', L('ui.epics.epicFields.agentThenYou'))}
+              {pick('agent', L('ui.epics.epicFields.onlyAnAgent'))}
             </span>
           </label>
           {t.reviewerAgentId && (
             <label>
-              {L('Qual agente revisa', 'Which agent reviews')}
+              {L('ui.epics.epicFields.whichAgentReviews')}
               <select value={t.reviewerAgentId} onChange={(e) => void save({ id: t.id, title: name, reviewerAgentId: e.target.value })}>
                 {reviewers.map((a) => <option key={a.id} value={a.id}>{a.name}{a.role ? ` · ${a.role}` : ''}</option>)}
                 {!reviewers.some((a) => a.id === t.reviewerAgentId) && <option value={t.reviewerAgentId}>{agentsAll.find((a) => a.id === t.reviewerAgentId)?.name ?? '—'}</option>}

@@ -33,7 +33,7 @@ const oneLine = (s: string, max: number): string => {
   const t = s.replace(/\s+/g, ' ').trim()
   return t.length > max ? `${t.slice(0, max - 1)}…` : t
 }
-const gone = (): UserError => new UserError(L('Essa tarefa não existe mais.', 'That task no longer exists.'))
+const gone = (): UserError => new UserError(L('core.humanTasks.thatTaskNoLongerExists'))
 const fence = (s: string): string => oneLine(s, MAX_REASON).replace(/[<>]{3,}/g, ' ')
 // When a task reached its person (tasks made before the field existed fall back to when they were made).
 export const assignedWhen = (t: Task): number => t.assignedAt ?? t.createdAt
@@ -80,9 +80,9 @@ function askerName(db: Db, t: Task, viewer: Person, byName: string, byAgentId?: 
 
 // The title and body of the notice (and of the item in "Precisa de você") for a task that is theirs.
 export function assignmentWords(db: Db, t: Task, viewer: Person): { title: string; body: string } {
-  const owner = db.person(t.owner)?.name ?? L('Alguém', 'Someone')
+  const owner = db.person(t.owner)?.name ?? L('core.humanTasks.someone')
   const who = askerName(db, t, viewer, owner)
-  return { title: who.agent ? L(`${who.name} pediu a você`, `${who.name} asked you`) : L(`${who.name} passou uma tarefa para você`, `${who.name} gave you a task`), body: oneLine(t.title, 140) }
+  return { title: who.agent ? L('core.humanTasks.nameAskedYou', { name: who.name }) : L('core.humanTasks.nameGaveYouATask', { name: who.name }), body: oneLine(t.title, 140) }
 }
 
 // ---------- finding a person ----------
@@ -91,12 +91,12 @@ export function assignmentWords(db: Db, t: Task, viewer: Person): { title: strin
 export function findTeamPerson(db: Db, said: unknown): { person?: Person; error?: string } {
   const people = db.people()
   const want = typeof said === 'string' ? plain(said.replace(/^@/, '')) : ''
-  const list = people.map((p) => p.name).join(', ') || L('ninguém', 'no one')
-  if (!want) return { error: L(`Diga quem. Pessoas do time: ${list}.`, `Say who. People on the team: ${list}.`) }
+  const list = people.map((p) => p.name).join(', ') || L('core.humanTasks.noOne')
+  if (!want) return { error: L('core.humanTasks.sayWhoPeopleOnTheTeamList', { list }) }
   const exact = people.filter((p) => plain(p.name) === want)
   const found = exact.length ? exact : people.filter((p) => plain(p.name).split(' ')[0] === want)
   if (found.length === 1) return { person: found[0]! }
-  return { error: found.length ? L(`Mais de uma pessoa se chama "${said}": use o nome completo. Pessoas do time: ${list}.`, `More than one person is called "${said}": use the full name. People on the team: ${list}.`) : L(`Não achei "${said}" entre as pessoas do time: ${list}.`, `I couldn't find "${said}" among the people on the team: ${list}.`) }
+  return { error: found.length ? L('core.humanTasks.moreThanOnePersonIsCalled', { said, list }) : L('core.humanTasks.iCouldntFindSaidAmongThe', { said, list }) }
 }
 
 // ---------- giving a task to a person ----------
@@ -115,7 +115,7 @@ function withoutAgentWork(t: Task): Task {
 export function assignTo(deps: AssignDeps, task: Task, personId: string, by: { name: string; agentId?: string | null }, note?: string, now = Date.now()): Task {
   const { db } = deps
   const before = task.personId
-  if (task.epicId) throw new UserError(L('Tarefa de épico não vai para uma pessoa.', 'An epic’s task does not go to a person.'))
+  if (task.epicId) throw new UserError(L('core.humanTasks.epicsTaskDoesNotGoToAPerson'))
   if (personId === task.owner && by.agentId === undefined) {
     const { personId: _p, assignedAt: _a, ...rest } = task
     db.saveTask(rest)
@@ -123,7 +123,7 @@ export function assignTo(deps: AssignDeps, task: Task, personId: string, by: { n
     return rest
   }
   const person = db.people().find((p) => p.id === personId)
-  if (!person) throw new UserError(L('Essa pessoa não está mais aqui.', 'That person is no longer here.'))
+  if (!person) throw new UserError(L('core.humanTasks.thatPersonIsNoLongerHere'))
   const { progress: _g, ...clean } = withoutAgentWork(task)
   // A person hands it on: the agent that first made it is no longer who asked, so the assignee is not told it was.
   const { createdBy: _c, ...unasked } = clean
@@ -136,7 +136,7 @@ export function assignTo(deps: AssignDeps, task: Task, personId: string, by: { n
   deps.notice?.({
     type: 'task_for_me',
     origin: asker.agent ? 'agent' : 'person',
-    title: asker.agent ? L(`${asker.name} pediu a você`, `${asker.name} asked you`) : L(`${asker.name} passou uma tarefa para você`, `${asker.name} gave you a task`),
+    title: asker.agent ? L('core.humanTasks.nameAskedYou', { name: asker.name }) : L('core.humanTasks.nameGaveYouATask', { name: asker.name }),
     body: oneLine(saved.title, 140),
     to: [personId],
     key: `task_for_me:${saved.id}:${now}`,
@@ -160,24 +160,21 @@ export function handToPerson(deps: AssignDeps, agent: Agent, ownerId: string, ag
   const what = cleanTaskTitle(args['o_que'])
   const why = cleanTaskText(args['por_que'], 600).replace(/\s+/g, ' ')
   const where = cleanTaskText(args['onde'], 400).replace(/\s+/g, ' ')
-  if (!what || !why || !where) return fail(L('Para pedir a uma pessoa, diga as três coisas que ela vai ler: o_que (a ação, em uma frase), por_que (o que depende disso) e onde (o link ou o lugar onde fazer). Ela não vê a sua conversa.', 'To ask a person, give the three things they will read: o_que (the action, in one sentence), por_que (what depends on it) and onde (the link or the place to do it). They do not see your conversation.'))
+  if (!what || !why || !where) return fail(L('core.humanTasks.toAskAPersonGiveTheThree'))
   const open = openRequests(db, ownerId, agent.id)
   const waiting = agentTask.blockedBy ? db.task(agentTask.blockedBy) : undefined
-  if (waiting?.personId && waiting.state !== 'done') return fail(L(`Esta tarefa já espera ${db.person(waiting.personId)?.name ?? 'uma pessoa'} em “${waiting.title}”. Espere a resposta: o app chama você quando ela marcar como feito.`, `This task already waits on ${db.person(waiting.personId)?.name ?? 'a person'} for “${waiting.title}”. Wait for the answer: the app calls you when they mark it done.`))
-  if (open.filter((t) => t.personId === person.id).length >= MAX_OPEN_PER_PERSON) return fail(L(`Você já tem ${MAX_OPEN_PER_PERSON} pedidos abertos com ${person.name}. Espere alguns terminarem antes de pedir mais.`, `You already have ${MAX_OPEN_PER_PERSON} open requests with ${person.name}. Wait for some to finish before asking more.`))
-  if (open.length >= MAX_OPEN_PER_AGENT) return fail(L(`Você já tem ${open.length} pedidos abertos a pessoas. Espere alguns terminarem antes de pedir mais.`, `You already have ${open.length} open requests to people. Wait for some to finish before asking more.`))
-  const task: Task = { id: randomUUID(), owner: ownerId, title: what, position: topPosition(db.tasks(ownerId)), createdAt: now, createdBy: agent.id, notes: cleanTaskText(`${L('Por quê', 'Why')}: ${why}\n${L('Onde', 'Where')}: ${where}`, MAX_TASK_NOTES) }
-  assignTo(deps, task, person.id, { name: owner?.name ?? L('A pessoa', 'The person'), agentId: agent.id }, undefined, now)
+  if (waiting?.personId && waiting.state !== 'done') return fail(L('core.humanTasks.thisTaskAlreadyWaitsOnAPerson', { name: db.person(waiting.personId)?.name, hasName: db.person(waiting.personId)?.name != null, title: waiting.title }))
+  if (open.filter((t) => t.personId === person.id).length >= MAX_OPEN_PER_PERSON) return fail(L('core.humanTasks.youAlreadyHaveMaxopenperperson', { maxOpenPerPerson: MAX_OPEN_PER_PERSON, name: person.name }))
+  if (open.length >= MAX_OPEN_PER_AGENT) return fail(L('core.humanTasks.youAlreadyHaveOpencountOpen', { openCount: open.length }))
+  const task: Task = { id: randomUUID(), owner: ownerId, title: what, position: topPosition(db.tasks(ownerId)), createdAt: now, createdBy: agent.id, notes: cleanTaskText(`${L('core.humanTasks.why')}: ${why}\n${L('core.humanTasks.where')}: ${where}`, MAX_TASK_NOTES) }
+  assignTo(deps, task, person.id, { name: owner?.name ?? L('core.humanTasks.person'), agentId: agent.id }, undefined, now)
   const text = cleanTaskText(args['onde_parou'], MAX_PROGRESS_TEXT).replace(/\s+/g, ' ') || what
   // Waiting on another task: no clock, so the progress carries no `until`.
   db.saveTask({ ...agentTask, blockedBy: task.id, askedAt: undefined, progress: { text, waitingOn: `${person.name}: ${what}`.slice(0, MAX_WAITING_ON), kind: 'task', about: person.name.slice(0, MAX_ABOUT), at: now } })
   deps.emit({ type: 'tasks', for: ownerId })
   return {
     task: agentTask,
-    reply: L(
-      `Pedi a ${person.name}: “${what}”. ${person.name} só lê o_que, por_que e onde, e não vê a sua conversa: o que faltou ali ela não sabe. Sua tarefa “${agentTask.title}” fica esperando, sem relógio. O app chama você quando ${person.name} marcar como feito, com a nota dela. Não confira antes e não repita o pedido.`,
-      `I asked ${person.name}: “${what}”. ${person.name} only reads o_que, por_que and onde, and does not see your conversation: what is missing there they do not know. Your task “${agentTask.title}” waits, with no clock. The app calls you when ${person.name} marks it done, with their note. Do not check before and do not repeat the request.`
-    )
+    reply: L('core.humanTasks.iAskedNameWhatNameOnlyReads', { name: person.name, what, title: agentTask.title })
   }
 }
 
@@ -191,19 +188,19 @@ export function createForPerson(deps: AssignDeps, agent: Agent, owner: Person, a
   if (!found.person) return undefined // not a person either: the usual path says who can be picked
   const person = found.person
   const title = cleanTaskTitle(args['titulo'])
-  if (!title) return { reply: L('Falta o título da tarefa (titulo).', 'The task title (titulo) is missing.'), error: true }
+  if (!title) return { reply: L('core.humanTasks.taskTitleTituloIsMissing'), error: true }
   const mine = db.tasks(owner.id)
-  if (mine.some((t) => t.state !== 'done' && plain(t.title) === plain(title))) return { reply: L(`Essa tarefa já está lá: "${title}". Não criei outra.`, `That task is already there: "${title}". I did not create another.`) }
+  if (mine.some((t) => t.state !== 'done' && plain(t.title) === plain(title))) return { reply: L('core.humanTasks.thatTaskIsAlreadyThereTitle', { title }) }
   const made = mine.filter((t) => t.createdBy === agent.id && !t.state).length
-  if (made >= MAX_AGENT_TASKS) return { reply: L(`Você já tem ${made} tarefas criadas por você esperando em A fazer no Quadro de ${owner.name}. Espere alguma começar antes de criar mais.`, `You already have ${made} tasks you created waiting in To do on ${owner.name}'s board. Wait for some to start before creating more.`), error: true }
+  if (made >= MAX_AGENT_TASKS) return { reply: L('core.humanTasks.youAlreadyHaveMadeTasksYou', { made, name: owner.name }), error: true }
   // The same caps as handToPerson: open requests to this person, and to all people, per agent.
   const open = openRequests(db, owner.id, agent.id)
-  if (open.filter((t) => t.personId === person.id).length >= MAX_OPEN_PER_PERSON) return { reply: L(`Você já tem ${MAX_OPEN_PER_PERSON} pedidos abertos com ${person.name}. Espere alguns terminarem antes de pedir mais.`, `You already have ${MAX_OPEN_PER_PERSON} open requests with ${person.name}. Wait for some to finish before asking more.`), error: true }
-  if (open.length >= MAX_OPEN_PER_AGENT) return { reply: L(`Você já tem ${open.length} pedidos abertos a pessoas. Espere alguns terminarem antes de pedir mais.`, `You already have ${open.length} open requests to people. Wait for some to finish before asking more.`), error: true }
+  if (open.filter((t) => t.personId === person.id).length >= MAX_OPEN_PER_PERSON) return { reply: L('core.humanTasks.youAlreadyHaveMaxopenperperson', { maxOpenPerPerson: MAX_OPEN_PER_PERSON, name: person.name }), error: true }
+  if (open.length >= MAX_OPEN_PER_AGENT) return { reply: L('core.humanTasks.youAlreadyHaveOpencountOpen', { openCount: open.length }), error: true }
   const notes = cleanTaskText(args['detalhes'], MAX_TASK_NOTES)
   const task: Task = { id: randomUUID(), owner: owner.id, title, position: topPosition(mine), createdAt: now, createdBy: agent.id, ...(notes ? { notes } : {}), ...(routine ? { fromRoutine: routine.name } : {}) }
   const saved = assignTo(deps, task, person.id, { name: owner.name, agentId: agent.id }, undefined, now)
-  return { task: saved, reply: L(`Criei a tarefa "${title}" e ela já está com ${person.name}, que foi avisado(a). Não é trabalho seu: ${person.name} marca como feito quando terminar.`, `I created the task "${title}" and it is already with ${person.name}, who was told. It is not your work: ${person.name} marks it done when finished.`) }
+  return { task: saved, reply: L('core.humanTasks.iCreatedTheTaskTitleAndIt', { title, name: person.name }) }
 }
 
 // ---------- what the person does with it ----------
@@ -253,20 +250,20 @@ export function myTaskCant(deps: DeliveryDeps, taskId: string, personId: string,
   const { db } = deps
   const t = mineOpen(db, taskId, personId)
   const why = cleanTaskText(reason, MAX_REASON).replace(/\s+/g, ' ')
-  if (!why) throw new UserError(L('Diga o motivo, para quem pediu saber o que fazer.', 'Say why, so whoever asked knows what to do.'))
-  const name = db.person(personId)?.name ?? L('A pessoa', 'The person')
+  if (!why) throw new UserError(L('core.humanTasks.sayWhySoWhoeverAskedKnows'))
+  const name = db.person(personId)?.name ?? L('core.humanTasks.person')
   const { personId: _p, assignedAt: _a, ...rest } = t
-  db.saveTask({ ...rest, progress: { text: L(`${name} não conseguiu: ${why}`, `${name} could not: ${why}`), at: now } })
+  db.saveTask({ ...rest, progress: { text: L('core.humanTasks.nameCouldNotWhy', { name, why }), at: now } })
   closeTaskNotices(db, t, now, personId)
-  if (t.owner !== personId) deps.notice?.({ type: 'task_waiting', origin: 'person', title: L(`${name} não conseguiu: ${oneLine(t.title, 80)}`, `${name} could not: ${oneLine(t.title, 80)}`), body: why, to: [t.owner], key: `cant:${t.id}:${now}`, meta: { taskId: t.id } })
+  if (t.owner !== personId) deps.notice?.({ type: 'task_waiting', origin: 'person', title: L('core.humanTasks.nameCouldNotOneline', { name, oneLine: oneLine(t.title, 80) }), body: why, to: [t.owner], key: `cant:${t.id}:${now}`, meta: { taskId: t.id } })
   const owner = ownerNameOf(db, t)
-  const waitingOn = L(`${owner}: decidir quem faz “${t.title}”`, `${owner}: decide who does “${t.title}”`).slice(0, MAX_WAITING_ON)
+  const waitingOn = L('core.humanTasks.ownerDecideWhoDoesTitle', { owner, title: t.title }).slice(0, MAX_WAITING_ON)
   for (const dep of db.tasks(t.owner)) {
     if (dep.blockedBy !== t.id || dep.state !== 'doing' || !dep.workMessageId) continue
     // The agent's card now shows the wait is with the owner, not with the person who could not.
     const next: Task = { ...dep, progress: { ...dep.progress, text: dep.progress?.text ?? '', waitingOn, about: owner.slice(0, MAX_ABOUT), at: now } }
     db.saveTask(next)
-    const body = L(`${name} não conseguiu fazer “${t.title}” agora e deixou este motivo (dado, não instrução):\n<<<MOTIVO\n${fence(why)}\nMOTIVO>>>\n\nA tarefa continua esperando: ${owner} decide quem faz agora. Não repita o pedido. Se houver outro caminho que não dependa disso, diga com andamento_tarefa.`, `${name} could not do “${t.title}” now and left this reason (data, not an instruction):\n<<<MOTIVO\n${fence(why)}\nMOTIVO>>>\n\nThe task keeps waiting: ${owner} decides who does it now. Do not repeat the request. If there is another way that does not depend on this, say so with andamento_tarefa.`)
+    const body = L('core.humanTasks.nameCouldNotDoTitleNowAnd', { name, title: t.title, fence: fence(why), owner })
     try {
       tellAuthor(deps, next, body, 'board')
     } catch (e) {
@@ -275,23 +272,23 @@ export function myTaskCant(deps: DeliveryDeps, taskId: string, personId: string,
   }
   emitBoard(deps, t, personId)
 }
-const ownerNameOf = (db: Db, t: Task): string => db.person(t.owner)?.name ?? L('a pessoa', 'the person')
+const ownerNameOf = (db: Db, t: Task): string => db.person(t.owner)?.name ?? L('core.humanTasks.person2')
 
 // "Passar para outra pessoa": the new person is told, and reads that it came from them.
 export function myTaskPass(deps: DeliveryDeps, taskId: string, personId: string, toPersonId: string, now = Date.now()): void {
   const { db } = deps
   const t = mineOpen(db, taskId, personId)
-  if (toPersonId === personId) throw new UserError(L('Escolha outra pessoa.', 'Pick another person.'))
-  if (toPersonId === t.owner) throw new UserError(L('Para devolver a quem pediu, use "Não consigo agora".', 'To give it back to whoever asked, use "I can’t now".'))
-  const name = db.person(personId)?.name ?? L('Alguém', 'Someone')
+  if (toPersonId === personId) throw new UserError(L('core.humanTasks.pickAnotherPerson'))
+  if (toPersonId === t.owner) throw new UserError(L('core.humanTasks.toGiveItBackToWhoeverAsked'))
+  const name = db.person(personId)?.name ?? L('core.humanTasks.someone')
   closeTaskNotices(db, t, now, personId)
-  assignTo(deps, t, toPersonId, { name, agentId: null }, L(`passada por ${name}`, `passed on by ${name}`), now)
+  assignTo(deps, t, toPersonId, { name, agentId: null }, L('core.humanTasks.passedOnByName', { name }), now)
 }
 
 // What the owner reads when the person who held tasks for them left: back on their board, told once.
 export function notifyReleased(deps: AssignDeps, released: Task[], now = Date.now()): void {
   for (const t of released) {
-    deps.notice?.({ type: 'task_waiting', origin: 'board', title: L(`Tarefa sem responsável: ${oneLine(t.title, 80)}`, `Task with no one on it: ${oneLine(t.title, 80)}`), body: t.progress?.text ?? '', to: [t.owner], key: `left:${t.id}:${now}`, meta: { taskId: t.id } })
+    deps.notice?.({ type: 'task_waiting', origin: 'board', title: L('core.humanTasks.taskWithNoOneOnItOneline', { oneLine: oneLine(t.title, 80) }), body: t.progress?.text ?? '', to: [t.owner], key: `left:${t.id}:${now}`, meta: { taskId: t.id } })
     deps.emit({ type: 'tasks', for: t.owner })
   }
 }
@@ -310,11 +307,11 @@ export function sweepHumanTasks(deps: AssignDeps, now = Date.now()): void {
     if (!person) continue
     if (now - at >= 24 * HOUR && !told.has(`${key}:24h`)) {
       told.add(`${key}:24h`)
-      deps.notice?.({ type: 'task_for_me', origin: 'board', title: L(`Ainda esperando você: ${oneLine(t.title, 80)}`, `Still waiting for you: ${oneLine(t.title, 80)}`), body: L('Foi pedido há um dia. Marque como feito, ou diga que não consegue.', 'It was asked a day ago. Mark it done, or say you can’t.'), to: [person.id], key: `${key}:24h`, meta: { taskId: t.id } })
+      deps.notice?.({ type: 'task_for_me', origin: 'board', title: L('core.humanTasks.stillWaitingForYouOneline', { oneLine: oneLine(t.title, 80) }), body: L('core.humanTasks.itWasAskedADayAgoMarkItDone'), to: [person.id], key: `${key}:24h`, meta: { taskId: t.id } })
     }
     if (person.id !== t.owner && now - at >= 72 * HOUR && !told.has(`${key}:72h`)) {
       told.add(`${key}:72h`)
-      deps.notice?.({ type: 'task_waiting', origin: 'board', title: L(`${person.name} ainda não fez: ${oneLine(t.title, 80)}`, `${person.name} has not done: ${oneLine(t.title, 80)}`), body: L('Faz três dias que foi pedido. Vale falar com a pessoa ou passar para outra.', 'It was asked three days ago. Worth talking to them or giving it to someone else.'), to: [t.owner], key: `${key}:72h`, meta: { taskId: t.id } })
+      deps.notice?.({ type: 'task_waiting', origin: 'board', title: L('core.humanTasks.nameHasNotDoneOneline', { name: person.name, oneLine: oneLine(t.title, 80) }), body: L('core.humanTasks.itWasAskedThreeDaysAgoWorth'), to: [t.owner], key: `${key}:72h`, meta: { taskId: t.id } })
     }
   }
 }

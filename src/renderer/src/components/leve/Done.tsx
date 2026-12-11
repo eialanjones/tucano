@@ -25,28 +25,28 @@ export function Done({ tab: route, agent }: { tab: 'feito' | 'rotinas'; agent?: 
   const [log, setLog] = useState(false)
   const tab = team && admin && log ? 'quem' : route
   const lead = !team
-    ? L('O trabalho do time: o que já fez e o que vai fazer.', 'The team’s work: what it did and what it will do.')
+    ? L('ui.leve.done.teamsWorkWhatItDidAndWhat')
     : admin
-      ? L('O trabalho do time na empresa: o que já fez, o que faz sozinho e quem mexeu no quê.', 'The team’s work in the company: what it did, what it does on its own and who changed what.')
-      : L('O trabalho do time na empresa: o que já fez e o que faz sozinho.', 'The team’s work in the company: what it did and what it does on its own.')
+      ? L('ui.leve.done.teamsWorkInTheCompanyWhat')
+      : L('ui.leve.done.teamsWorkInTheCompanyWhat2')
   return (
     <div className={`lv-page ${tab === 'rotinas' ? 'lv-wide lv-routines' : ''}`}>
       <PageHead
-        title={L('O que foi feito', 'What was done')}
+        title={L('ui.leve.done.whatWasDone')}
         lead={lead}
         right={
           tab === 'rotinas' ? (
-            <button className="lv-btn lv-btn--go" onClick={() => void startWithTuca(L('Quero uma rotina nova: ', 'I want a new routine: '))}>
-              <Icon name="plus" size={14} /> {L('Nova rotina', 'New routine')}
+            <button className="lv-btn lv-btn--go" onClick={() => void startWithTuca(L('ui.leve.done.iWantANewRoutine'))}>
+              <Icon name="plus" size={14} /> {L('ui.leve.done.newRoutine')}
             </button>
           ) : undefined
         }
       />
       <Tabs<'feito' | 'rotinas' | 'quem'>
         tabs={[
-          { id: 'feito', label: L('O que foi feito', 'What was done') },
-          { id: 'rotinas', label: L('Rotinas', 'Routines') },
-          ...(team && admin ? [{ id: 'quem' as const, label: L('Quem fez o quê', 'Who did what') }] : [])
+          { id: 'feito', label: L('ui.leve.done.whatWasDone') },
+          { id: 'rotinas', label: L('ui.leve.done.routines') },
+          ...(team && admin ? [{ id: 'quem' as const, label: L('ui.leve.done.whoDidWhat') }] : [])
         ]}
         on={tab}
         pick={(t) => {
@@ -122,7 +122,7 @@ function History({ agent }: { agent?: string }): ReactNode {
   const [shownDays, setShownDays] = useState(7)
   // and a busy day its first rows (and whatever failed), the rest on a click.
   const [openDays, setOpenDays] = useState<number[]>([])
-  const line = ok === 0 ? L('Semana começando: nada terminado ainda.', 'The week is starting: nothing finished yet.') : bad === 0 ? L('Semana boa:', 'A good week:') : L('Semana com tropeços:', 'A week with a few stumbles:')
+  const line = ok === 0 ? L('ui.leve.done.weekIsStartingNothingFinished') : bad === 0 ? L('ui.leve.done.goodWeek') : L('ui.leve.done.weekWithAFewStumbles')
   return (
     <>
       <section className="lv-summary">
@@ -131,14 +131,14 @@ function History({ agent }: { agent?: string }): ReactNode {
             {line}{' '}
             {ok > 0 && (
               <>
-                <span className="lv-good">{L(`${ok} ${ok === 1 ? 'coisa feita' : 'coisas feitas'}`, `${ok} ${ok === 1 ? 'thing' : 'things'} done`)}</span>
-                {bad === 0 ? L(', nada deu errado.', ', nothing went wrong.') : L(`, ${bad} não ${bad === 1 ? 'terminou' : 'terminaram'}.`, `, ${bad} did not finish.`)}
+                <span className="lv-good">{L('ui.leve.done.okThingsDone', { ok })}</span>
+                {bad === 0 ? L('ui.leve.done.nothingWentWrong') : L('ui.leve.done.badDidNotFinish', { bad })}
               </>
             )}
           </p>
-          <p className="lv-muted">{needs.length ? L(`${needs.length} ${needs.length === 1 ? 'coisa espera' : 'coisas esperam'} você no Início.`, `${needs.length} waiting for you on Home.`) : L('A semana ainda está rolando.', 'The week is still going.')}</p>
+          <p className="lv-muted">{needs.length ? L('ui.leve.done.needscountWaitingForYouOn', { needsCount: needs.length }) : L('ui.leve.done.weekIsStillGoing')}</p>
         </div>
-        <div className="lv-weeks" role="img" aria-label={L('Coisas feitas nas últimas 5 semanas, por quem fez', 'Things done in the last 5 weeks, by who did them')}>
+        <div className="lv-weeks" role="img" aria-label={L('ui.leve.done.thingsDoneInTheLast5Weeks')}>
           {weeks.map((w, i) => {
             const inWeek = done.filter((d) => !d.failed && d.at >= w && d.at < w + 7 * DAY)
             return (
@@ -154,18 +154,18 @@ function History({ agent }: { agent?: string }): ReactNode {
                     return n ? <span key="others" style={{ height: `${(n / max) * 100}%`, background: 'var(--lv-ink-4)' }} /> : null
                   })()}
                 </span>
-                <span className={`lv-weeks__label ${i === 4 ? 'is-now' : ''}`}>{i === 4 ? L('esta', 'this') : `${new Date(w).getDate()}/${new Date(w).getMonth() + 1}`}</span>
+                <span className={`lv-weeks__label ${i === 4 ? 'is-now' : ''}`}>{i === 4 ? L('ui.leve.done.this') : `${new Date(w).getDate()}/${new Date(w).getMonth() + 1}`}</span>
               </span>
             )
           })}
         </div>
       </section>
       {team ? (
-        <div className="lv-chips" role="group" aria-label={L('Mostrar', 'Show')}>
+        <div className="lv-chips" role="group" aria-label={L('ui.leve.done.show')}>
           {(
             [
-              { id: 'todos', label: L('Todos', 'Everything') },
-              { id: 'meus', label: L('Meus pedidos', 'My requests') },
+              { id: 'todos', label: L('ui.leve.done.everything') },
+              { id: 'meus', label: L('ui.leve.done.myRequests') },
               ...areas.map((a) => ({ id: `area:${a.id}`, label: a.name })),
               // Arriving from a colleague's page, the history is theirs until another pill is picked.
               ...agents.filter((a) => filter === `colega:${a.id}`).map((a) => ({ id: `colega:${a.id}`, label: a.name }))
@@ -177,9 +177,9 @@ function History({ agent }: { agent?: string }): ReactNode {
           ))}
         </div>
       ) : (
-        <div className="lv-chips" role="group" aria-label={L('Quem fez', 'Who did it')}>
+        <div className="lv-chips" role="group" aria-label={L('ui.leve.done.whoDidIt')}>
           <button className={`lv-chip ${who === null ? 'is-on' : ''}`} aria-pressed={who === null} onClick={() => setWho(null)}>
-            {L('Todos', 'Everyone')}
+            {L('ui.leve.done.everyone')}
           </button>
           {agents.map((a) => (
             <button key={a.id} className={`lv-chip ${who === a.id ? 'is-on' : ''}`} aria-pressed={who === a.id} onClick={() => setWho(a.id)}>
@@ -190,7 +190,7 @@ function History({ agent }: { agent?: string }): ReactNode {
       )}
       {days.length === 0 ? (
         <p className="lv-calm">
-          {loading ? L('Lendo o histórico…', 'Reading the history…') : team && filter !== 'todos' && done.length > 0 ? L('Nada por aqui nas últimas semanas.', 'Nothing here in the last few weeks.') : L('Nada feito nas últimas semanas.', 'Nothing done in the last few weeks.')}
+          {loading ? L('ui.leve.done.readingTheHistory') : team && filter !== 'todos' && done.length > 0 ? L('ui.leve.done.nothingHereInTheLastFewWeeks') : L('ui.leve.done.nothingDoneInTheLastFewWeeks')}
         </p>
       ) : (
         days.slice(0, shownDays).map(([day, items]) => {
@@ -210,7 +210,7 @@ function History({ agent }: { agent?: string }): ReactNode {
               </div>
               {items.length > rows.length && (
                 <button type="button" className="lv-more" onClick={() => setOpenDays([...openDays, day])}>
-                  {L(`Ver as outras ${items.length - rows.length} deste dia`, `See the other ${items.length - rows.length} of this day`)}
+                  {L('ui.leve.done.seeTheOtherItemscountOfThis', { itemsCount: items.length - rows.length })}
                 </button>
               )}
             </section>
@@ -219,7 +219,7 @@ function History({ agent }: { agent?: string }): ReactNode {
       )}
       {days.length > shownDays && (
         <button type="button" className="lv-more" onClick={() => setShownDays(shownDays + 7)}>
-          {L('Ver a semana anterior', 'See the week before')}
+          {L('ui.leve.done.seeTheWeekBefore')}
         </button>
       )}
     </>
@@ -240,9 +240,9 @@ function AskedRow({ done: d, asked }: { done: DoneItem; asked?: AskedLine }): Re
         </span>
         {asked && <span className={`lvt-done__for ${asked.person ? 'is-person' : ''}`}>{asked.text}</span>}
       </span>
-      {d.failed && <span className="lv-dot" title={L('Não terminou', 'Did not finish')} />}
+      {d.failed && <span className="lv-dot" title={L('ui.leve.done.didNotFinish')} />}
       <button className="lv-btn lv-btn--small" onClick={() => navigate({ kind: 'conversation', id: d.conversationId, message: d.id })}>
-        {L('Ver', 'See')}
+        {L('ui.leve.done.see')}
       </button>
     </div>
   )

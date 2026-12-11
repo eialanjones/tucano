@@ -25,11 +25,11 @@ export function uploadPaths(arg: string): { paths: string[] } | { error: string 
     .split(',')
     .map((n) => n.trim().replace(/^["']|["']$/g, '').trim())
     .filter(Boolean)
-  if (!names.length) return { error: L('Faltou o arquivo: diga o caminho em /work (vários, separados por vírgula).', 'Missing the file: give its path in /work (several, separated by commas).') }
-  if (names.length > MAX_FILES) return { error: L(`No máximo ${MAX_FILES} arquivos de cada vez.`, `At most ${MAX_FILES} files at a time.`) }
+  if (!names.length) return { error: L('core.browserUpload.missingTheFileGiveItsPath') }
+  if (names.length > MAX_FILES) return { error: L('core.browserUpload.atMostMaxfilesFilesAtATime', { maxFiles: MAX_FILES }) }
   const paths = names.map(containerPath)
   const out = names.find((_, i) => !paths[i]!.startsWith(`${WORK}/`))
-  if (out) return { error: L(`Só dá pra enviar arquivos de dentro de ${WORK}. "${out}" está fora.`, `Only files inside ${WORK} can be uploaded. "${out}" is outside it.`) }
+  if (out) return { error: L('core.browserUpload.onlyFilesInsideWorkCanBe', { work: WORK, out }) }
   return { paths }
 }
 
@@ -62,19 +62,16 @@ export const uploadError = (e: unknown): string | undefined => {
   return at >= 0 ? m.slice(at + UPLOAD_ERROR.length) : undefined
 }
 
-export const noUploadHere = (): string => L('Enviar arquivo só funciona no navegador do próprio Tucano, não no navegador do Mac conectado.', "Uploading a file only works in Tucano's own browser, not in the connected Mac's browser.")
+export const noUploadHere = (): string => L('core.browserUpload.uploadingAFileOnlyWorksIn')
 
 export const enviarTool = (alvo: Record<string, unknown>): ToolDef => ({
   name: ENVIAR,
-  description: L(
-    'Põe arquivos do seu computador (/work) num campo de envio da página, sem abrir a janela de escolher arquivo. Aponte o campo de envio, ou o botão/área que leva a ele. Depois clique no botão de salvar/enviar da página, se houver. Se o site abre a janela de escolher arquivo ao clicar (como o Google Drive), clique antes no botão de envio com navegador_clicar e depois chame esta ferramenta sem alvo.',
-    "Puts files from your computer (/work) into a page's upload field, without opening the choose-file window. Point at the upload field, or at the button/area that leads to it. Then click the page's save/send button, if any."
-  ),
+  description: L('core.browserUpload.putsFilesFromYourComputer'),
   inputSchema: {
     type: 'object',
     properties: {
-      alvo: { ...alvo, description: `${String(alvo['description'])} ${L('Deixe vazio só no caso da janela de arquivos (veja acima).', 'Leave empty only for the file-window case (see above).')}` },
-      arquivo: { type: 'string', description: L('O caminho do arquivo em /work (relativo vale). Vários: separe por vírgula.', 'The path of the file in /work (relative works). Several: separate with commas.') }
+      alvo: { ...alvo, description: `${String(alvo['description'])} ${L('core.browserUpload.leaveEmptyOnlyForTheFile')}` },
+      arquivo: { type: 'string', description: L('core.browserUpload.pathOfTheFileInWorkRelative') }
     },
     required: ['arquivo']
   }
@@ -87,7 +84,7 @@ export async function uploadFiles(
   ref: number | undefined,
   paths: string[]
 ): Promise<{ reply: BrowserReply; names: string; said: string } | { error: string }> {
-  if (!deps.files) return { error: L('Esse agente não tem um computador pra tirar o arquivo.', 'This agent has no computer to take the file from.') }
+  if (!deps.files) return { error: L('core.browserUpload.thisAgentHasNoComputerTo') }
   const dir = newUploadDir(deps.dataDir)
   const copied = await deps.files(agent, paths, dir)
   if ('error' in copied) {
@@ -98,7 +95,7 @@ export async function uploadFiles(
     const reply = await deps.host(agent.id, 'setFiles', { ref, paths: copied.paths })
     dropLater(dir)
     const names = paths.map((p) => p.split('/').pop()).join(', ')
-    return { reply, names, said: L(`Arquivo(s) no campo: ${names}. Falta clicar no botão de salvar/enviar da página, se houver.`, `File(s) in the field: ${names}. Still to click the page's save/send button, if there is one.`) }
+    return { reply, names, said: L('core.browserUpload.fileSInTheFieldNamesStill', { names }) }
   } catch (e) {
     dropNow(dir)
     const plain = uploadError(e)

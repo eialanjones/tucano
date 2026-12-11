@@ -39,7 +39,7 @@ export function setPrefs(deps: RpcDeps, person: Person, patch: Partial<Attention
 
 // Only the person's own key: someone else's hash looks like one that is gone.
 export function setDevice(deps: RpcDeps, person: Person, p: { id: string; override: DeviceAttention | null }): void {
-  if (!deps.db.personKeys(person.id).some((k) => k.hash === p.id)) throw new UserError(L('Esse aparelho não é seu.', 'That device is not yours.'))
+  if (!deps.db.personKeys(person.id).some((k) => k.hash === p.id)) throw new UserError(L('core.attentionRpc.thatDeviceIsNotYours'))
   const o = p.override
   const clean: DeviceAttention = {
     ...(o && typeof o.phone === 'boolean' ? { phone: o.phone } : {}),
@@ -91,24 +91,24 @@ export function mute(deps: RpcDeps, person: Person, p: { kind: 'agent' | 'conver
 // ---------- why, recent, stats ----------
 
 const CHANNEL_WORDS: Record<Channel, () => string> = {
-  desktop: () => L('no computador', 'on the computer'),
-  phone: () => L('no celular', 'on the phone'),
-  watch: () => L('no relógio', 'on the watch'),
-  telegram: () => L('no Telegram', 'on Telegram')
+  desktop: () => L('core.attentionRpc.onTheComputer'),
+  phone: () => L('core.attentionRpc.onThePhone'),
+  watch: () => L('core.attentionRpc.onTheWatch'),
+  telegram: () => L('core.attentionRpc.onTelegram')
 }
-const gone = (): UserError => new UserError(L('Esse aviso não existe mais.', 'That notice no longer exists.'))
+const gone = (): UserError => new UserError(L('core.attentionRpc.thatNoticeNoLongerExists'))
 
 function deliveredWords(r: NoticeRow): string {
-  if (r.level === 'off') return L('Não foi enviado a lugar nenhum: ficou só no registro.', 'It was not sent anywhere: it stayed in the log only.')
-  if (r.sentAt === undefined) return r.batch ? L('Está esperando para chegar junto com outros avisos quietos.', 'It is waiting to arrive together with other quiet notices.') : L('Está esperando um instante antes de ser enviado.', 'It is waiting a moment before it is sent.')
-  if (r.channels.length) return L(`Foi enviado ${r.channels.map((c) => CHANNEL_WORDS[c]()).join(', ')}.`, `It was sent ${r.channels.map((c) => CHANNEL_WORDS[c]()).join(', ')}.`)
-  return r.level === 'quiet' ? L('Não tocou o celular: ficou só na lista do app.', 'It did not buzz your phone: it stayed in the app list only.') : L('Não foi enviado a nenhum aparelho.', 'It was not sent to any device.')
+  if (r.level === 'off') return L('core.attentionRpc.itWasNotSentAnywhereItStayed')
+  if (r.sentAt === undefined) return r.batch ? L('core.attentionRpc.itIsWaitingToArriveTogether') : L('core.attentionRpc.itIsWaitingAMomentBefore')
+  if (r.channels.length) return L('core.attentionRpc.itWasSentChannels', { channels: r.channels.map((c) => CHANNEL_WORDS[c]()).join(', ') })
+  return r.level === 'quiet' ? L('core.attentionRpc.itDidNotBuzzYourPhoneItStayed') : L('core.attentionRpc.itWasNotSentToAnyDevice')
 }
 
 export function why(deps: RpcDeps, person: Person, p: { id: string }): { notice: NoticeRow; words: string[] } {
   const notice = deps.db.notice(p.id)
   if (!notice || notice.personId !== person.id || !deps.people.canSeeFrom(person, notice.conversationId)) throw gone()
-  const words = [L(`Este aviso é do tipo "${typeLabel(notice.type)}".`, `This notice is of the kind "${typeLabel(notice.type)}".`), ...notice.reasons.map(reasonWords), deliveredWords(notice)]
+  const words = [L('core.attentionRpc.thisNoticeIsOfTheKindTypelabel', { typeLabel: typeLabel(notice.type) }), ...notice.reasons.map(reasonWords), deliveredWords(notice)]
   return { notice, words }
 }
 
@@ -188,7 +188,7 @@ export function suggestions(deps: RpcDeps, person: Person): { id: string; kind: 
       id,
       kind: 'agent_quiet',
       targetId: agentId,
-      words: L(`Você abriu na hora ${c.quick} dos ${c.n} avisos do ${name} nesta semana. Deixar o ${name} quieto?`, `You opened ${c.quick} of ${name}'s ${c.n} notices right away this week. Make ${name} quiet?`),
+      words: L('core.attentionRpc.youOpenedQuickOfNameSNNotices', { quick: c.quick, n: c.n, name }),
       n: c.n
     })
   }

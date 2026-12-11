@@ -106,45 +106,39 @@ export const questionEnded = (run: Run | undefined): boolean => !!run && run.sta
 
 const trimmed = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 const tooLong = (question: string): string =>
-  L(
-    `Pergunta longa demais (${question.length} caracteres, o máximo é ${MAX_QUESTION_LENGTH}): ponha o que a pessoa precisa saber em contexto, a análise no texto da sua resposta, e deixe aqui só a decisão.`,
-    `Question too long (${question.length} characters, at most ${MAX_QUESTION_LENGTH}): put what the person needs to know in contexto, the analysis in your reply's text, and leave only the decision here.`
-  )
+  L('shared.questions.questionTooLongQuestioncount2', { questionCount: question.length, maxQuestionLength: MAX_QUESTION_LENGTH })
 
 export function parseQuestions(args: Record<string, unknown>): { questions: Decision[] } | { error: string } {
   if (args['questions'] === undefined && typeof args['question'] === 'string') {
     const question = trimmed(args['question'])
-    if (!question) return { error: L('Faltou a pergunta.', 'Missing the question.') }
+    if (!question) return { error: L('shared.questions.missingTheQuestion') }
     return question.length > MAX_QUESTION_LENGTH ? { error: tooLong(question) } : { questions: [{ question, kind: 'text' }] }
   }
   const list = args['questions']
-  if (!Array.isArray(list) || list.length === 0) return { error: L('Faltou a pergunta: mande ao menos uma decisão em questions.', 'Missing the question: send at least one decision in questions.') }
-  if (list.length > MAX_QUESTIONS) return { error: L(`No máximo ${MAX_QUESTIONS} decisões por pergunta: divida em mais de uma.`, `At most ${MAX_QUESTIONS} decisions per question: split them up.`) }
+  if (!Array.isArray(list) || list.length === 0) return { error: L('shared.questions.missingTheQuestionSendAt') }
+  if (list.length > MAX_QUESTIONS) return { error: L('shared.questions.atMostMaxquestionsDecisions', { maxQuestions: MAX_QUESTIONS }) }
   const questions: Decision[] = []
   for (const item of list as Record<string, unknown>[]) {
     const question = trimmed(item?.['question'])
-    if (!question) return { error: L('Toda decisão precisa de uma pergunta.', 'Every decision needs a question.') }
+    if (!question) return { error: L('shared.questions.everyDecisionNeedsAQuestion') }
     if (question.length > MAX_QUESTION_LENGTH) return { error: tooLong(question) }
     const kind = item['kind'] as DecisionKind
-    if (!KINDS.includes(kind)) return { error: L(`"${question}": kind tem que ser single, multiple ou text.`, `"${question}": kind must be single, multiple or text.`) }
+    if (!KINDS.includes(kind)) return { error: L('shared.questions.questionKindMustBeSingle', { question }) }
     if (kind === 'text') {
       questions.push({ question, kind })
       continue
     }
     // Past the limit, the first ones are kept: "Something else" covers the rest.
     const raw = (Array.isArray(item['options']) ? (item['options'] as Record<string, unknown>[]) : []).slice(0, MAX_OPTIONS)
-    if (raw.length < MIN_OPTIONS) return { error: L(`"${question}": de ${MIN_OPTIONS} a ${MAX_OPTIONS} opções.`, `"${question}": ${MIN_OPTIONS} to ${MAX_OPTIONS} options.`) }
+    if (raw.length < MIN_OPTIONS) return { error: L('shared.questions.questionMinoptionsToMaxoptions', { question, minOptions: MIN_OPTIONS, maxOptions: MAX_OPTIONS }) }
     const options: DecisionOption[] = []
     for (const o of raw) {
       const label = trimmed(o?.['label'])
-      if (!label) return { error: L(`"${question}": toda opção precisa de um label.`, `"${question}": every option needs a label.`) }
+      if (!label) return { error: L('shared.questions.questionEveryOptionNeeds', { question }) }
       const description = trimmed(o['description'])
       if (label.length > MAX_LABEL_LENGTH || description.length > MAX_DESCRIPTION_LENGTH)
         return {
-          error: L(
-            `"${question}": label de até ${MAX_LABEL_LENGTH} caracteres e description de até ${MAX_DESCRIPTION_LENGTH}; o detalhe vai no texto da sua resposta.`,
-            `"${question}": label up to ${MAX_LABEL_LENGTH} characters and description up to ${MAX_DESCRIPTION_LENGTH}; the detail goes in your reply's text.`
-          )
+          error: L('shared.questions.questionLabelUpToMaxlabellength', { question, maxLabelLength: MAX_LABEL_LENGTH, maxDescriptionLength: MAX_DESCRIPTION_LENGTH })
         }
       // One recommended option per decision: the first one marked.
       const recommended = (o['recommended'] === true || o['recomendada'] === true) && !options.some((x) => x.recommended)
@@ -161,29 +155,26 @@ export function parseNextSteps(args: Record<string, unknown>): { decision: Decis
   const question = trimmed(args['question'])
   if (question.length > MAX_QUESTION_LENGTH) return { error: tooLong(question) }
   const list = args['steps']
-  if (!Array.isArray(list) || list.length === 0) return { error: L('Faltaram os próximos passos: mande de 1 a ' + MAX_STEPS + ' em steps.', 'Missing the next steps: send 1 to ' + MAX_STEPS + ' of them in steps.') }
-  if (list.length > MAX_STEPS) return { error: L(`No máximo ${MAX_STEPS} próximos passos: os que não couberem vão no texto da sua resposta.`, `At most ${MAX_STEPS} next steps: the ones that don't fit go in your reply's text.`) }
+  if (!Array.isArray(list) || list.length === 0) return { error: L('shared.questions.missingTheNextStepsSend1', { maxSteps: MAX_STEPS }) }
+  if (list.length > MAX_STEPS) return { error: L('shared.questions.atMostMaxstepsNextStepsThe', { maxSteps: MAX_STEPS }) }
   const options: DecisionOption[] = []
   const seen = new Set<string>()
   for (const item of list as Record<string, unknown>[]) {
     const label = trimmed(typeof item === 'string' ? item : item?.['label'])
     const description = trimmed(typeof item === 'string' ? '' : item?.['description'])
-    if (!label) return { error: L('Todo próximo passo precisa de um label.', 'Every next step needs a label.') }
+    if (!label) return { error: L('shared.questions.everyNextStepNeedsALabel') }
     if (label.length > MAX_LABEL_LENGTH || description.length > MAX_DESCRIPTION_LENGTH)
       return {
-        error: L(
-          `Label de até ${MAX_LABEL_LENGTH} caracteres e description de até ${MAX_DESCRIPTION_LENGTH}; o detalhe vai no texto da sua resposta.`,
-          `Label up to ${MAX_LABEL_LENGTH} characters and description up to ${MAX_DESCRIPTION_LENGTH}; the detail goes in your reply's text.`
-        )
+        error: L('shared.questions.labelUpToMaxlabellengthCharacters', { maxLabelLength: MAX_LABEL_LENGTH, maxDescriptionLength: MAX_DESCRIPTION_LENGTH })
       }
     const key = label.toLowerCase()
-    if (seen.has(key)) return { error: L(`"${label}" está duas vezes na lista: junte os dois num só passo.`, `"${label}" is in the list twice: put both in one step.`) }
+    if (seen.has(key)) return { error: L('shared.questions.labelIsInTheListTwicePut', { label }) }
     seen.add(key)
     options.push(description ? { label, description } : { label })
   }
   return {
     decision: {
-      question: question || L('Por onde eu sigo?', 'What comes next?'),
+      question: question || L('shared.questions.whatComesNext'),
       kind: 'multiple',
       options,
       nextSteps: true
@@ -208,11 +199,11 @@ export function firstUnanswered(questions: Decision[], answers: (Answer | null)[
 }
 
 export function answerLabel(question: Decision, answer: Answer): string {
-  if (answer.skipped) return L('(pulou)', '(skipped)')
+  if (answer.skipped) return L('shared.questions.skipped')
   if (question.kind === 'text') return answer.text ?? ''
   const chosen = [...(answer.chosen ?? [])].sort((a, b) => a - b).map((i) => question.options?.[i]?.label).filter(Boolean)
   // A step written by hand is one more step, not the "Something else" of a menu.
-  if (answer.other) chosen.push(`${isNextSteps(question) ? L('Outro passo', 'Another step') : L('Outra coisa', 'Something else')}: ${answer.other}`)
+  if (answer.other) chosen.push(`${isNextSteps(question) ? L('shared.questions.anotherStep') : L('shared.questions.somethingElse')}: ${answer.other}`)
   return chosen.join(', ')
 }
 
@@ -297,15 +288,15 @@ const ownedBy = (host: string, domains: string[]): boolean => domains.some((d) =
 export function linkRisk(label: string, url: string): string | undefined {
   if (url === INTERNAL_BROWSER_LINK) return undefined
   const host = linkHost(url)
-  if (!host) return L('Esse endereço não é um link da web. Não abra.', "That address isn't a web link. Don't open it.")
+  if (!host) return L('shared.questions.thatAddressIsntAWebLinkDont')
   const lower = label.toLowerCase()
   for (const [brand, domains] of Object.entries(BRANDS)) {
     if (new RegExp(`(^|[^\\p{L}\\d])${brand}($|[^\\p{L}\\d])`, 'iu').test(lower) && !ownedBy(host, domains))
-      return L(`O endereço não é ${domains[0]}. Confira antes de entrar com a sua senha.`, `The address isn't ${domains[0]}. Check it before you sign in.`)
+      return L('shared.questions.addressIsntDomainsCheckIt', { domains: domains[0] })
   }
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return L('O link vai pra um número de IP, não pra um site com nome. Confira antes de abrir.', 'The link goes to an IP number, not a named site. Check it before opening.')
-  if (host.split('.').some((part) => part.startsWith('xn--'))) return L('O endereço usa letras parecidas com as normais. Confira antes de abrir.', 'The address uses look-alike letters. Check it before opening.')
-  if (url.startsWith('http:')) return L('O link não é seguro (sem https). Não digite senha nele.', "The link isn't secure (no https). Don't type a password there.")
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return L('shared.questions.linkGoesToAnIpNumberNotA')
+  if (host.split('.').some((part) => part.startsWith('xn--'))) return L('shared.questions.addressUsesLookAlikeLetters')
+  if (url.startsWith('http:')) return L('shared.questions.linkIsntSecureNoHttpsDont')
   return undefined
 }
 
@@ -350,24 +341,24 @@ export function parseContext(args: Record<string, unknown>, questions: Decision[
   for (const l of rawLinks.slice(0, MAX_LINKS)) {
     const label = trimmed(l?.['label'] ?? l?.['rotulo'])
     const url = trimmed(l?.['url'])
-    if (!label || !url) return { error: L('Todo link precisa de label e url.', 'Every link needs a label and a url.') }
-    if (label.length > MAX_LINK_LABEL_LENGTH) return { error: L(`Label de link com até ${MAX_LINK_LABEL_LENGTH} caracteres.`, `Link labels up to ${MAX_LINK_LABEL_LENGTH} characters.`) }
+    if (!label || !url) return { error: L('shared.questions.everyLinkNeedsALabelAndA') }
+    if (label.length > MAX_LINK_LABEL_LENGTH) return { error: L('shared.questions.linkLabelsUpToMaxlinklabellength', { maxLinkLabelLength: MAX_LINK_LABEL_LENGTH }) }
     if (url === INTERNAL_BROWSER_LINK) {
       if (!seesConversation)
-        return { error: L('Quem vai responder não vê esta conversa e não consegue abrir o painel do navegador dela. Pergunte a quem te fez o pedido.', "Whoever answers doesn't see this conversation and can't open its browser panel. Ask whoever made the request.") }
-    } else if (!linkHost(url)) return { error: L(`"${url}" não é um link http(s).`, `"${url}" isn't an http(s) link.`) }
+        return { error: L('shared.questions.whoeverAnswersDoesntSeeThis') }
+    } else if (!linkHost(url)) return { error: L('shared.questions.urlIsntAnHttpSLink', { url }) }
     links.push({ label, url })
   }
   const all = [text, ...questions.flatMap((q) => [q.question, ...(q.options ?? []).flatMap((o) => [o.label, o.description ?? ''])]), ...links.map((l) => l.label)].join('\n')
   // A link's address goes to other screens too: a token in its query string is a secret all the same.
-  if (looksSecret(all) || links.some((l) => looksSecret(l.url))) return { error: L('Não coloque senha, chave ou token na pergunta nem no contexto: eles vão pra outras telas (e pro celular). Pra pedir uma chave, use pedir_chave.', "Don't put a password, key or token in the question or its context: they go to other screens (and the phone). To ask for a key, use pedir_chave.") }
-  if (text.length > MAX_CONTEXT_LENGTH) return { error: L(`Contexto longo demais (${text.length} caracteres, o máximo é ${MAX_CONTEXT_LENGTH}): diga só o que a pessoa precisa pra decidir.`, `Context too long (${text.length} characters, at most ${MAX_CONTEXT_LENGTH}): say only what the person needs to decide.`) }
+  if (looksSecret(all) || links.some((l) => looksSecret(l.url))) return { error: L('shared.questions.dontPutAPasswordKeyOrToken') }
+  if (text.length > MAX_CONTEXT_LENGTH) return { error: L('shared.questions.contextTooLongTextcountCharacters', { textCount: text.length, maxContextLength: MAX_CONTEXT_LENGTH }) }
   // Only for someone who doesn't see the conversation: whoever does can scroll up.
   const dangling = !seesConversation && danglingReference(all) && !links.length
   if (dangling)
-    return { error: L('A pergunta aponta pra algo da conversa ("acima", "como eu disse") que quem responde pode não ver. Escreva o que importa no contexto e ponha os links em links.', 'The question points at something in the conversation ("above", "as I said") the person answering may not see. Write what matters in the context and put the links in links.') }
+    return { error: L('shared.questions.questionPointsAtSomething') }
   if (!text && !seesConversation)
-    return { error: L('Quem vai responder não vê esta conversa. Escreva em contexto, em até 2 frases simples, o que está acontecendo e por que precisa da resposta agora; ponha os links em links.', "Whoever answers doesn't see this conversation. Write in contexto, in up to 2 plain sentences, what is going on and why you need the answer now; put the links in links.") }
+    return { error: L('shared.questions.whoeverAnswersDoesntSeeThis2') }
   if (!text) return links.length ? { context: { text: '', links } } : {}
   return { context: { text, ...(links.length ? { links } : {}) } }
 }

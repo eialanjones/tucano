@@ -19,14 +19,14 @@ export function AttentionSuggestions({ suggestions, info }: { suggestions: Sugge
   return (
     <div className="att-sug">
       <p>
-        <b>{L('Sugestão.', 'Suggestion.')}</b> {one.words}
+        <b>{L('ui.attention.attentionSuggestions.suggestion')}</b> {one.words}
       </p>
       <div className="att-actions">
         <button className="btn btn--sm btn--primary" disabled={busy} onClick={() => void quiet()}>
-          {L('Deixar quieto', 'Make it quiet')}
+          {L('ui.attention.attentionSuggestions.makeItQuiet')}
         </button>
         <button className="btn btn--sm" disabled={busy} onClick={() => void dismissSuggestion(one.id)}>
-          {L('Agora não', 'Not now')}
+          {L('ui.attention.attentionSuggestions.notNow')}
         </button>
       </div>
     </div>

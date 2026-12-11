@@ -26,15 +26,15 @@ function NoData({ id, engine, state }: { id: string; engine: EngineId; state?: '
     return (
       <p className="usage-account__check muted small">
         <span className="spinner" />
-        {L('Testando a conta…', 'Checking the account…')}
+        {L('ui.usageAccounts.checkingTheAccount')}
       </p>
     )
   return (
     <p className="usage-account__check muted small">
-      {state === 'failed' ? L('Não deu pra ler o uso desta conta.', "Couldn't read this account's usage.") : L('Ainda sem dados.', 'No data yet.')}
+      {state === 'failed' ? L('ui.usageAccounts.couldntReadThisAccountsUsage') : L('ui.usageAccounts.noDataYet')}
       {admin && (
         <button className="btn btn--ghost btn--sm" disabled={busy} onClick={run}>
-          {state === 'failed' ? L('Testar de novo', 'Check again') : L('Testar agora', 'Check now')}
+          {state === 'failed' ? L('ui.usageAccounts.checkAgain') : L('ui.usageAccounts.checkNow')}
         </button>
       )}
     </p>
@@ -53,7 +53,7 @@ function RefreshAll({ engine, logins }: { engine: EngineId; logins: Login[] }): 
     setSending(true)
     Promise.all(logins.map((l) => checkAccount(l.id, engine as AccountEngine).catch(() => {}))).finally(() => setSending(false))
   }
-  const label = busy ? L('Atualizando o uso das contas…', 'Refreshing the accounts…') : L('Atualizar o uso das contas agora', 'Refresh the accounts now')
+  const label = busy ? L('ui.usageAccounts.refreshingTheAccounts') : L('ui.usageAccounts.refreshTheAccountsNow')
   return (
     <button type="button" className="usage-refresh" title={label} aria-label={label} disabled={busy} onClick={run}>
       {busy ? <span className="spinner" /> : <Icon name="refresh" size={14} />}
@@ -62,11 +62,11 @@ function RefreshAll({ engine, logins }: { engine: EngineId; logins: Login[] }): 
 }
 
 const shortWindow = (minutes: number): string => {
-  if (minutes === 10080) return L('Semana', 'Week')
-  if (minutes === 1440) return L('Dia', 'Day')
-  if (minutes % 1440 === 0) return L(`${minutes / 1440} dias`, `${minutes / 1440} days`)
-  if (minutes % 60 === 0) return L(`${minutes / 60} horas`, `${minutes / 60} hours`)
-  return L(`${minutes} min`, `${minutes} min`)
+  if (minutes === 10080) return L('ui.usageAccounts.week')
+  if (minutes === 1440) return L('ui.usageAccounts.day')
+  if (minutes % 1440 === 0) return L('ui.usageAccounts.minutesDays', { minutes: minutes / 1440 })
+  if (minutes % 60 === 0) return L('ui.usageAccounts.minutesHours', { minutes: minutes / 60 })
+  return L('ui.usageAccounts.minutesMin', { minutes })
 }
 
 // The accounts added up, next to the heading: one thin bar per window, with a tick where an even pace would be.
@@ -77,16 +77,16 @@ function Pace({ logins, now, total }: { logins: Login[]; now: number; total: num
     const usedPct = Math.round(p.used * 100)
     const diff = Math.round(p.pace * 100) - usedPct
     const over = usedPct >= PACE_MIN_USED && -diff > PACE_OVER
-    const note = diff > 0 ? L(`${diff}% de folga`, `${diff}% to spare`) : over ? L(`${-diff}% acima do ritmo`, `${-diff}% over the pace`) : L('no ritmo', 'on pace')
+    const note = diff > 0 ? L('ui.usageAccounts.diffToSpare', { diff }) : over ? L('ui.usageAccounts.diffOverThePace', { diff: -diff }) : L('ui.usageAccounts.onPace')
     const tip =
       p.counted === total
-        ? L(`Soma das ${total} contas.`, `Sum of the ${total} accounts.`)
-        : L(`Soma de ${p.counted} de ${total} contas.`, `Sum of ${p.counted} of ${total} accounts.`)
+        ? L('ui.usageAccounts.sumOfTheTotalAccounts', { total })
+        : L('ui.usageAccounts.sumOfCountedOfTotalAccounts', { counted: p.counted, total })
     return { p, usedPct, note, tip, over, label: shortWindow(p.minutes) }
   })
   const warn = meters.some((m) => m.over)
-  const verdict = warn ? L('Acima do ritmo', 'Over the pace') : L('Dá até zerar', 'Lasts until reset')
-  const aria = `${verdict}. ${meters.map((m) => `${m.label}: ${L(`${m.usedPct}% usado`, `${m.usedPct}% used`)}, ${m.note}.`).join(' ')}`
+  const verdict = warn ? L('ui.usageAccounts.overThePace') : L('ui.usageAccounts.lastsUntilReset')
+  const aria = `${verdict}. ${meters.map((m) => `${m.label}: ${L('ui.usageAccounts.usedpctUsed', { usedPct: m.usedPct })}, ${m.note}.`).join(' ')}`
   return (
     <span className="usage-pace" role="img" aria-label={aria}>
       <span className={`usage-pace__verdict${warn ? ' is-warn' : ''}`}>{verdict}</span>
@@ -94,11 +94,11 @@ function Pace({ logins, now, total }: { logins: Login[]; now: number; total: num
         <span
           key={m.p.minutes}
           className="usage-pace__meter"
-          title={`${m.tip} ${L('A linha verde é o ritmo: onde o uso estaria se fosse gasto por igual até zerar.', 'The green line is the pace: where usage would be if it were spent evenly until the reset.')}`}
+          title={`${m.tip} ${L('ui.usageAccounts.greenLineIsThePaceWhereUsage')}`}
         >
           <span className="usage-pace__row">
             <span>
-              <b>{m.label}</b> {L(`${m.usedPct}% usado`, `${m.usedPct}% used`)}
+              <b>{m.label}</b> {L('ui.usageAccounts.usedpctUsed', { usedPct: m.usedPct })}
             </span>
             <span className="usage-pace__note">{m.note}</span>
           </span>
@@ -124,9 +124,9 @@ export function AccountsQuota({ engine }: { engine: EngineId }): ReactNode {
   return (
     <section className="read-group">
       <h2 className="usage-accounts-head">
-        {claude ? L('Contas do Claude', 'Claude accounts') : L('Contas do Codex', 'Codex accounts')}
+        {claude ? L('ui.usageAccounts.claudeAccounts') : L('ui.usageAccounts.codexAccounts')}
         <RefreshAll engine={engine} logins={logins} />
-        <span>{balancing ? L('equilibrando entre as contas', 'balancing between the accounts') : L('cada agente na conta dele', 'each agent on its own account')}</span>
+        <span>{balancing ? L('ui.usageAccounts.balancingBetweenTheAccounts') : L('ui.usageAccounts.eachAgentOnItsOwnAccount')}</span>
         {balancing && <Pace logins={logins} now={now} total={logins.length} />}
       </h2>
       <div className="usage-accounts">
@@ -140,15 +140,15 @@ export function AccountsQuota({ engine }: { engine: EngineId }): ReactNode {
           return (
             <div key={l.id} className="usage-account" data-login={l.id || 'usual'}>
               <div className="usage-account__head">
-                <strong className="usage-account__name">{l.account?.name ?? L('A de sempre', 'The usual one')}</strong>
+                <strong className="usage-account__name">{l.account?.name ?? L('ui.usageAccounts.usualOne')}</strong>
                 {out ? (
-                  <span className="usage-account__chip is-out">{L('Acabou por agora', 'Used up for now')}</span>
+                  <span className="usage-account__chip is-out">{L('ui.usageAccounts.usedUpForNow')}</span>
                 ) : (
-                  next === l.id && <span className="usage-account__chip is-next" title={L('É a que mais tem pra gastar antes do limite renovar.', 'The one with the most to spend before its limit renews.')}>{L('Próxima a ser usada', 'Next in line')}</span>
+                  next === l.id && <span className="usage-account__chip is-next" title={L('ui.usageAccounts.oneWithTheMostToSpendBefore')}>{L('ui.usageAccounts.nextInLine')}</span>
                 )}
-                {balancing && !l.windows?.length && !check && <span className="usage-account__chip">{L('Aguardando o teste', 'Waiting for its check')}</span>}
-                {stale && <span className="usage-account__chip">{L('Não deu pra atualizar', "Couldn't refresh")}</span>}
-                {at && <span className="muted small">{L(`às ${at}`, `at ${at}`)}</span>}
+                {balancing && !l.windows?.length && !check && <span className="usage-account__chip">{L('ui.usageAccounts.waitingForItsCheck')}</span>}
+                {stale && <span className="usage-account__chip">{L('ui.usageAccounts.couldntRefresh')}</span>}
+                {at && <span className="muted small">{L('ui.usageAccounts.atAt', { at })}</span>}
               </div>
               {l.windows?.length ? (
                 <div className="usage-account__rings">

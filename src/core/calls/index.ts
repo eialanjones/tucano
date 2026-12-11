@@ -94,7 +94,7 @@ export class Calls {
     try {
       for (const c of deps.store.liveCalls()) {
         if (c.conversationId) this.watcher.add(c.id)
-        else deps.store.updateCall(c.id, { state: 'failed', note: L('A ligação não pôde ser acompanhada.', 'The call could not be followed.') })
+        else deps.store.updateCall(c.id, { state: 'failed', note: L('core.calls.index.callCouldNotBeFollowed') })
       }
     } catch (e) {
       this.log(e)
@@ -130,14 +130,14 @@ export class Calls {
   private service(): VoiceProvider {
     return (this.voiceService ??= new ElevenLabs((name, args) => {
       const c = this.deps.connector('elevenlabs')
-      if (!c?.connected) return Promise.reject(new UserError(L('O ElevenLabs não está conectado. Conecte-o na loja de conectores.', 'ElevenLabs is not connected. Connect it in the connector store.')))
+      if (!c?.connected) return Promise.reject(new UserError(L('core.calls.index.elevenlabsIsNotConnected')))
       return this.deps.tool(c.id, name, args)
     }))
   }
 
   private need(id: string): NumberView {
     const n = this.deps.number(id)
-    if (!n) throw new UserError(L('Esse número de WhatsApp não existe mais.', 'That WhatsApp number no longer exists.'))
+    if (!n) throw new UserError(L('core.calls.index.thatWhatsappNumberNoLonger'))
     return n
   }
 
@@ -147,9 +147,9 @@ export class Calls {
 
   // What is missing for this number to take calls at all, in words.
   private why(n: NumberView): string | undefined {
-    if (n.kind !== 'cloud') return L('Ligações só funcionam em números da API oficial da Meta. Um número ligado por QR code não recebe ligações pelo Tucano.', 'Calls only work on numbers of Meta\'s official API. A number linked by QR code can\'t take calls through Tucano.')
-    if (!this.deps.publicUrl?.startsWith('https://')) return L('Ligações precisam de um servidor com endereço https, para a Meta e o ElevenLabs conseguirem falar com o Tucano.', 'Calls need a server with an https address, so Meta and ElevenLabs can reach Tucano.')
-    if (!digits(n.phone)) return L('A Meta ainda não confirmou o telefone deste número. Salve os dados do número de novo.', "Meta hasn't confirmed this number's phone yet. Save the number's details again.")
+    if (n.kind !== 'cloud') return L('core.calls.index.callsOnlyWorkOnNumbersOf')
+    if (!this.deps.publicUrl?.startsWith('https://')) return L('core.calls.index.callsNeedAServerWithAnHttps')
+    if (!digits(n.phone)) return L('core.calls.index.metaHasntConfirmedThisNumbers')
     return undefined
   }
 
@@ -282,11 +282,11 @@ export class Calls {
     if (why) throw new UserError(why)
     const settings = this.settingsOf(n)
     const keys = this.deps.cloud(numberId)
-    if (!keys) throw new UserError(L('Não achei a chave da API oficial deste número. Confira os dados do número.', "I can't find this number's official API key. Check the number's details."))
-    if (!this.deps.connector(settings.provider)?.connected) throw new UserError(L('Conecte o ElevenLabs na loja de conectores antes de ligar as ligações.', 'Connect ElevenLabs in the connector store before turning calls on.'))
+    if (!keys) throw new UserError(L('core.calls.index.iCantFindThisNumbersOfficial'))
+    if (!this.deps.connector(settings.provider)?.connected) throw new UserError(L('core.calls.index.connectElevenlabsInTheConnector'))
     const agent = this.answering(numberId, settings.agentId)
-    if (!agent) throw new UserError(L('Nenhum agente pode responder neste número ainda. Dê a um agente o acesso de responder e tente de novo.', 'No agent may answer on this number yet. Give an agent reply access and try again.'))
-    if (this.busy.has(numberId)) throw new UserError(L('Já estou ligando as ligações deste número. Espere um instante.', "I'm already turning calls on for this number. Wait a moment."))
+    if (!agent) throw new UserError(L('core.calls.index.noAgentMayAnswerOnThisNumber'))
+    if (this.busy.has(numberId)) throw new UserError(L('core.calls.index.imAlreadyTurningCallsOnFor'))
     this.busy.add(numberId)
     this.problems.delete(numberId)
     const step = (s: CallSetupStep): void => {
@@ -304,7 +304,7 @@ export class Calls {
     try {
       step('connector')
       const doors = await this.doors(true)
-      if (!doors) throw new UserError(L('Não consegui guardar os códigos de segurança das ligações.', "I couldn't keep the calls' security codes."))
+      if (!doors) throw new UserError(L('core.calls.index.iCouldntKeepTheCallsSecurity'))
       const base = this.deps.publicUrl!.replace(/\/+$/, '')
       await cloud.callingOn(keys, { ...provider.sip, ...(settings.hours.on ? { hours: settings.hours } : {}) })
       metaOn = true
@@ -350,7 +350,7 @@ export class Calls {
   // a call that still reaches the voice service is refused at the door.
   async disable(numberId: string): Promise<CallsState> {
     const n = this.need(numberId)
-    if (this.busy.has(numberId)) throw new UserError(L('Este número está sendo mexido agora. Espere um instante.', 'This number is being changed right now. Wait a moment.'))
+    if (this.busy.has(numberId)) throw new UserError(L('core.calls.index.thisNumberIsBeingChanged'))
     this.busy.add(numberId)
     try {
       const settings = this.settingsOf(n)
@@ -369,7 +369,7 @@ export class Calls {
           })
       if (removed) await this.deps.store.authSet(numberId, [[STATE_KEY, undefined]]) // kept when it couldn't be removed, so a second try can finish
       this.deps.saveCallSettings(numberId, { ...settings, enabled: false })
-      if (trouble.length) this.problems.set(numberId, L(`Desliguei as ligações aqui, mas faltou limpar do outro lado: ${trouble[0]}`, `Calls are off here, but cleaning up the other side didn't finish: ${trouble[0]}`))
+      if (trouble.length) this.problems.set(numberId, L('core.calls.index.callsAreOffHereButCleaning', { trouble: trouble[0] }))
       else this.problems.delete(numberId)
     } catch (e) {
       this.problems.set(numberId, errorFor(e, true))
@@ -389,8 +389,8 @@ export class Calls {
     const given = Object.fromEntries(Object.entries(patch ?? {}).filter(([, v]) => v !== undefined)) as Partial<CallSettings>
     const next = clampCallSettings({ ...cur, ...given, hours: given.hours ? { ...cur.hours, ...given.hours } : cur.hours, enabled: cur.enabled, provider: cur.provider })
     if (given.agentId && given.agentId !== cur.agentId) {
-      if (!this.deps.agent(given.agentId) || this.deps.agent(given.agentId)?.archived) throw new UserError(L('Esse agente não existe mais.', 'That agent no longer exists.'))
-      if (!this.deps.store.access(numberId).some((r) => r.agentId === given.agentId && r.level === 'reply')) throw new UserError(L('Esse agente ainda não pode responder neste número. Dê a ele o acesso de responder primeiro.', "That agent can't answer on this number yet. Give it reply access first."))
+      if (!this.deps.agent(given.agentId) || this.deps.agent(given.agentId)?.archived) throw new UserError(L('core.calls.index.thatAgentNoLongerExists'))
+      if (!this.deps.store.access(numberId).some((r) => r.agentId === given.agentId && r.level === 'reply')) throw new UserError(L('core.calls.index.thatAgentCantAnswerOnThis'))
     }
     this.deps.saveCallSettings(numberId, next)
     if (cur.enabled) {
@@ -399,7 +399,7 @@ export class Calls {
       if (keys && JSON.stringify(cur.hours) !== JSON.stringify(next.hours)) await cloud.callingOn(keys, { ...this.service().sip, ...(next.hours.on ? { hours: next.hours } : {}) }).catch((e: unknown) => trouble.push(errorFor(e, true)))
       const made = cur.minutesPerCall !== next.minutesPerCall ? await this.providerState(numberId) : undefined
       if (made) await this.service().update(made, { maxSeconds: next.minutesPerCall * 60 }).catch((e: unknown) => trouble.push(errorFor(e, true)))
-      if (trouble.length) this.problems.set(numberId, L(`Salvei, mas não consegui avisar o outro lado: ${trouble[0]}`, `Saved, but I couldn't tell the other side: ${trouble[0]}`))
+      if (trouble.length) this.problems.set(numberId, L('core.calls.index.savedButICouldntTellTheOther', { trouble: trouble[0] }))
     }
     this.deps.changed()
     return this.state(numberId)
@@ -420,7 +420,7 @@ export class Calls {
   setVoice(agentId: string, v: VoiceChoice | null): void {
     if (v !== null) {
       const ok = v && typeof v === 'object' && v.provider in VOICE_PROVIDERS && typeof v.voiceId === 'string' && /^[\w-]{1,100}$/.test(v.voiceId) && typeof v.name === 'string' && v.name.trim() && v.name.length <= 120
-      if (!ok) throw new UserError(L('Essa voz não é válida. Escolha uma da lista.', "That voice isn't valid. Pick one from the list."))
+      if (!ok) throw new UserError(L('core.calls.index.thatVoiceIsntValidPickOne'))
     }
     this.deps.store.setVoice(agentId, v)
     this.deps.changed()
@@ -461,7 +461,7 @@ export class Calls {
     if (!agent || agent.archived) return refuse
     // The agent chosen to answer must still be allowed to: a reply access taken away on this number ends its answering here.
     if (!this.deps.store.access(n.id).some((r) => r.agentId === agent.id && r.level === 'reply')) {
-      this.problems.set(n.id, L('O agente escolhido para atender não tem mais "Ler e responder" neste número. Dê a ele esse acesso ou escolha outro agente.', 'The agent chosen to answer no longer has "Read and answer" on this number. Give it that access or pick another agent.'))
+      this.problems.set(n.id, L('core.calls.index.agentChosenToAnswerNoLonger'))
       this.deps.changed()
       return refuse
     }
@@ -499,39 +499,39 @@ export class Calls {
       try {
         json = JSON.parse(body)
       } catch {
-        return say(L('Não entendi o pedido.', "I didn't understand the request."))
+        return say(L('core.calls.index.iDidntUnderstandTheRequest'))
       }
       const req = this.service().readTool(json)
-      if (!req) return say(L('Não entendi o pedido.', "I didn't understand the request."))
+      if (!req) return say(L('core.calls.index.iDidntUnderstandTheRequest'))
       const call = this.deps.store.callByConversation(req.conversationId)
-      if (!call || call.state !== 'live') return say(L('Não encontrei essa ligação.', "I couldn't find that call."))
+      if (!call || call.state !== 'live') return say(L('core.calls.index.iCouldntFindThatCall'))
       switch (name) {
         case 'consultar_wiki': {
           const q = text(req.args['busca']).slice(0, 300)
-          if (!q) return say(L('Diga o que quer procurar.', 'Say what to look for.'))
+          if (!q) return say(L('core.calls.index.sayWhatToLookFor'))
           const found = this.deps.wiki(call.agentId, q).trim()
-          return say(found ? found.slice(0, WIKI_MAX) : L('Não achei nada sobre isso.', 'I found nothing about that.'))
+          return say(found ? found.slice(0, WIKI_MAX) : L('core.calls.index.iFoundNothingAboutThat'))
         }
         case 'ver_conversa': {
-          if (!this.deps.access(call.numberId, call.agentId, call.chat)) return say(L('Não posso ver as mensagens dessa pessoa.', "I can't see this person's messages."))
-          const lines = this.deps.messages(call.numberId, call.chat, CHAT_MESSAGES).filter((m) => m.text.trim()).map((m) => `${m.fromMe ? L('Nós', 'Us') : L('Pessoa', 'Person')}: ${m.text.trim().replace(/\s+/g, ' ').slice(0, 400)}`)
-          return say(lines.length ? lines.join('\n').slice(0, WIKI_MAX) : L('Não há mensagens recentes dessa pessoa.', 'There are no recent messages from this person.'))
+          if (!this.deps.access(call.numberId, call.agentId, call.chat)) return say(L('core.calls.index.iCantSeeThisPersonsMessages'))
+          const lines = this.deps.messages(call.numberId, call.chat, CHAT_MESSAGES).filter((m) => m.text.trim()).map((m) => `${m.fromMe ? L('core.calls.index.us') : L('core.calls.index.person')}: ${m.text.trim().replace(/\s+/g, ' ').slice(0, 400)}`)
+          return say(lines.length ? lines.join('\n').slice(0, WIKI_MAX) : L('core.calls.index.thereAreNoRecentMessages'))
         }
         case 'anotar_recado': {
           const note = text(req.args['texto']).slice(0, AGREED_TEXT_MAX)
-          if (!note) return say(L('Diga o que anotar.', 'Say what to write down.'))
-          if (call.agreed.length >= AGREED_MAX) return say(L('Já anotei o máximo de combinados nesta ligação.', 'I have already written down the most agreements this call allows.'))
+          if (!note) return say(L('core.calls.index.sayWhatToWriteDown'))
+          if (call.agreed.length >= AGREED_MAX) return say(L('core.calls.index.iHaveAlreadyWrittenDownThe'))
           const row = this.deps.store.updateCall(call.id, { agreed: [...call.agreed, note] })
           if (row) this.post(row)
           this.deps.changed()
-          return say(L('Anotado.', 'Noted.'))
+          return say(L('core.calls.index.noted'))
         }
         default:
-          return say(L('Isso eu não sei fazer.', "I can't do that."))
+          return say(L('core.calls.index.iCantDoThat'))
       }
     } catch (e) {
       this.log(e)
-      return say(L('Não consegui fazer isso agora.', "I couldn't do that right now."))
+      return say(L('core.calls.index.iCouldntDoThatRightNow'))
     }
   }
 
@@ -582,7 +582,7 @@ export class Calls {
       seconds,
       turns,
       ...(result?.summary ? { summary: result.summary.slice(0, SUMMARY_MAX) } : {}),
-      ...(!result ? { note: L('Não consegui ler os detalhes desta ligação no ElevenLabs.', "I couldn't read this call's details from ElevenLabs.") } : pickedUp && !spoke ? { note: L('Ninguém falou nesta ligação.', 'Nobody spoke on this call.') } : {})
+      ...(!result ? { note: L('core.calls.index.iCouldntReadThisCallsDetails') } : pickedUp && !spoke ? { note: L('core.calls.index.nobodySpokeOnThisCall') } : {})
     })
     if (done) {
       this.post(done)

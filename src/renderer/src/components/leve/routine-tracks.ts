@@ -151,12 +151,12 @@ export function cellFace(runs: Run[]): CellFace {
 // "de segunda a sexta", "todo dia", "segunda, quarta e sexta": the days (0 Monday … 6 Sunday) in words.
 export function daysWords(days: number[], weekday: (i: number) => string): string {
   const d = [...new Set(days)].sort((a, b) => a - b)
-  if (d.length === 7) return L('todo dia', 'every day')
+  if (d.length === 7) return L('ui.leve.routineTracks.everyDay')
   if (!d.length) return ''
   const run = d.every((x, i) => i === 0 || x === d[i - 1]! + 1)
-  if (run && d.length > 2) return L(`de ${weekday(d[0]!)} a ${weekday(d.at(-1)!)}`, `${weekday(d[0]!)} to ${weekday(d.at(-1)!)}`)
+  if (run && d.length > 2) return L('ui.leve.routineTracks.weekdayToWeekday2', { weekday: weekday(d[0]!), weekday2: weekday(d.at(-1)!) })
   const names = d.map(weekday)
-  return names.length === 1 ? L(`toda ${names[0]}`, `every ${names[0]}`) : `${names.slice(0, -1).join(', ')} ${L('e', 'and')} ${names.at(-1)}`
+  return names.length === 1 ? L('ui.leve.routineTracks.everyNames', { names: names[0] }) : `${names.slice(0, -1).join(', ')} ${L('ui.leve.routineTracks.and')} ${names.at(-1)}`
 }
 
 // When a family runs, from its schedules: "seg a sex, 12:00" for one routine (the app's own words), else
@@ -167,10 +167,10 @@ export function cadence(f: Family, weekday: (i: number) => string): string {
   const live = f.routines.filter((r) => r.enabled)
   const list = live.length ? live : f.routines
   const first = list[0]!
-  if (first.trigger) return L('quando algo chega', 'when something arrives')
+  if (first.trigger) return L('ui.leve.routineTracks.whenSomethingArrives2')
   if (list.length === 1 || !live.length || list.some((r) => r.schedule.once || r.schedule.date !== undefined || r.schedule.monthDay !== undefined)) return scheduleWords(first.schedule)
   const times = [...new Set(list.flatMap((r) => timesOf(r.schedule)))].sort()
   const days = daysWords(list.flatMap((r) => r.schedule.days.map((d) => (d + 6) % 7)), weekday)
-  const when = times.length > 1 ? L(`${times.length} vezes por dia, das ${times[0]} às ${times.at(-1)}`, `${times.length} times a day, ${times[0]} to ${times.at(-1)}`) : L(`às ${times[0]}`, `at ${times[0]}`)
+  const when = times.length > 1 ? L('ui.leve.routineTracks.timescountTimesADayTimes', { timesCount: times.length, times: times[0], at: times.at(-1) }) : L('ui.leve.routineTracks.atTimes', { times: times[0] })
   return days ? `${when}, ${days}` : when
 }

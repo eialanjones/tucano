@@ -27,7 +27,7 @@ interface Pick {
   family?: string
 }
 
-const failedWords = (n: number): string => L(`${n} ${n === 1 ? 'falhou' : 'falharam'}`, `${n} failed`)
+const failedWords = (n: number): string => L('ui.leve.routineTracks.nFailed', { n })
 
 // A day's cell: how many times, or the one time. Full when the day is done, an outline when it is still
 // to come, filled as far as it got while under way, red when something failed, a dot when nothing runs.
@@ -47,17 +47,17 @@ const weekday = (i: number): string => new Date(2024, 0, 1 + i).toLocaleDateStri
 // "2 rotinas · 5 rodadas na semana"; without runs this week, only the routines.
 const colleagueWords = (n: number, m: number): string =>
   m
-    ? L(`${n} ${n === 1 ? 'rotina' : 'rotinas'} · ${m} ${m === 1 ? 'rodada' : 'rodadas'} na semana`, `${n} ${n === 1 ? 'routine' : 'routines'} · ${m} ${m === 1 ? 'run' : 'runs'} this week`)
-    : L(`${n} ${n === 1 ? 'rotina' : 'rotinas'}`, `${n} ${n === 1 ? 'routine' : 'routines'}`)
+    ? L('ui.leve.routineTracks.nRoutinesMRunsThisWeek', { n, m })
+    : L('ui.leve.routineTracks.nRoutines', { n })
 
 // "Clara, sexta-feira 27: 18 rodadas, 17 feitas, 1 falhou"
 function cellLabel(who: string, day: number, runs: Run[]): string {
   const date = new Date(day).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric' })
-  if (!runs.length) return `${who}, ${date}: ${L('nenhuma rodada', 'no runs')}`
+  if (!runs.length) return `${who}, ${date}: ${L('ui.leve.routineTracks.noRuns')}`
   const t = tally(runs)
-  const parts = [L(`${t.n} ${t.n === 1 ? 'rodada' : 'rodadas'}`, `${t.n} ${t.n === 1 ? 'run' : 'runs'}`)]
-  if (t.done) parts.push(L(`${t.done} ${t.done === 1 ? 'feita' : 'feitas'}`, `${t.done} done`))
-  if (t.later) parts.push(L(`${t.later} ${t.later === 1 ? 'ainda vem' : 'ainda vêm'}`, `${t.later} to come`))
+  const parts = [L('ui.leve.routineTracks.nRuns', { n: t.n })]
+  if (t.done) parts.push(L('ui.leve.routineTracks.doneDone', { done: t.done }))
+  if (t.later) parts.push(L('ui.leve.routineTracks.laterToCome', { later: t.later }))
   if (t.failed) parts.push(failedWords(t.failed))
   return `${who}, ${date}: ${parts.join(', ')}`
 }
@@ -75,13 +75,13 @@ function FamilyActions({ family, now }: { family: Family; now: number }): ReactN
       const ok = res.filter((x) => x.status === 'fulfilled').length
       const n = affected.length
       const one = affected[0]?.name ?? ''
-      if (ok < n) toast(n === 1 ? L('Não consegui. Tente de novo.', "I couldn't. Try again.") : L(`Só consegui ${ok} de ${n}. Tente de novo.`, `Only ${ok} of ${n} went through. Try again.`))
-      else if (n === 1) toast(anyOn ? L(`Pausei: ${one}`, `Paused: ${one}`) : L(`Voltou a fazer: ${one}`, `Resumed: ${one}`))
-      else toast(anyOn ? L(`Pausei as ${n} rotinas de ${family.name}`, `Paused the ${n} routines of ${family.name}`) : L(`Voltaram a fazer as ${n} rotinas de ${family.name}`, `Resumed the ${n} routines of ${family.name}`))
+      if (ok < n) toast(n === 1 ? L('ui.leve.routineTracks.iCouldntTryAgain') : L('ui.leve.routineTracks.onlyOkOfNWentThroughTryAgain', { ok, n }))
+      else if (n === 1) toast(anyOn ? L('ui.leve.routineTracks.pausedOne', { one }) : L('ui.leve.routineTracks.resumedOne', { one }))
+      else toast(anyOn ? L('ui.leve.routineTracks.pausedTheNRoutinesOfName', { n, name: family.name }) : L('ui.leve.routineTracks.resumedTheNRoutinesOfName', { n, name: family.name }))
     })
   }
-  const leadTitle = many ? L(`Age na que vem primeiro: ${lead.name}`, `Acts on the one that comes first: ${lead.name}`) : undefined
-  const turnTitle = !many ? undefined : anyOn ? L(`Pausa as ${affected.length} rotinas deste grupo`, `Pauses the ${affected.length} routines of this group`) : L(`Volta a fazer as ${affected.length} rotinas deste grupo`, `Resumes the ${affected.length} routines of this group`)
+  const leadTitle = many ? L('ui.leve.routineTracks.actsOnTheOneThatComesFirst', { name: lead.name }) : undefined
+  const turnTitle = !many ? undefined : anyOn ? L('ui.leve.routineTracks.pausesTheAffectedcountRoutines', { affectedCount: affected.length }) : L('ui.leve.routineTracks.resumesTheAffectedcountRoutines', { affectedCount: affected.length })
   return (
     <span className="lv-trk__acts">
       <button
@@ -89,16 +89,16 @@ function FamilyActions({ family, now }: { family: Family; now: number }): ReactN
         title={leadTitle}
         onClick={() => {
           runRoutine(lead.id)
-          toast(L(`Pedi pra fazer agora: ${lead.name}`, `Asked to do it now: ${lead.name}`))
+          toast(L('ui.leve.routineTracks.askedToDoItNowName', { name: lead.name }))
         }}
       >
-        {many ? L('Fazer a próxima agora', 'Do the next one now') : L('Fazer agora', 'Do it now')}
+        {many ? L('ui.leve.routineTracks.doTheNextOneNow') : L('ui.leve.routineTracks.doItNow')}
       </button>
       <button className="lv-btn lv-btn--small" title={turnTitle} onClick={turn}>
-        {anyOn ? (many ? L('Pausar todas', 'Pause all') : L('Pausar', 'Pause')) : many ? L('Voltar a fazer todas', 'Resume all') : L('Voltar a fazer', 'Resume')}
+        {anyOn ? (many ? L('ui.leve.routineTracks.pauseAll') : L('ui.leve.routineTracks.pause')) : many ? L('ui.leve.routineTracks.resumeAll') : L('ui.leve.routineTracks.resume')}
       </button>
       <button className="lv-link" title={leadTitle} onClick={() => navigate({ kind: 'rotina', id: lead.id })}>
-        {L('Ver mais', 'See more')}
+        {L('ui.leve.routineTracks.seeMore')}
       </button>
     </span>
   )
@@ -121,11 +121,11 @@ function DayPanel({ row, pick, day, now, close }: { row: Row; pick: Pick; day: n
         <strong className="grow">
           {row.agent.name} · {date}
         </strong>
-        <button className="lv-round" aria-label={L('Fechar', 'Close')} onClick={close}>
+        <button className="lv-round" aria-label={L('ui.leve.routineTracks.close')} onClick={close}>
           <Icon name="x" size={12} />
         </button>
       </header>
-      {families.length === 0 && <p className="lv-calm">{L('Nada mais neste dia.', 'Nothing else on this day.')}</p>}
+      {families.length === 0 && <p className="lv-calm">{L('ui.leve.routineTracks.nothingElseOnThisDay')}</p>}
       {families.map((f) => {
         const mine = f.runs.filter((r) => r.day === pick.day).sort((a, b) => a.at - b.at)
         const t = tally(mine)
@@ -137,13 +137,13 @@ function DayPanel({ row, pick, day, now, close }: { row: Row; pick: Pick; day: n
               <span className="lv-muted">{cadence(f, weekday).replace(/^./, (c) => c.toUpperCase())}</span>
               {only && <RoutinePrompt text={only.prompt} className="lv-quote" buttonClass="lv-link" quote lines={5} perLine={40} />}
               <span className="lv-muted">
-                {t.done} {L('de', 'of')} {t.n} {t.n === 1 ? L('feita', 'done') : L('feitas', 'done')}
+                {t.done} {L('ui.leve.routineTracks.of')} {t.n} {t.n === 1 ? L('ui.leve.routineTracks.done') : L('ui.leve.routineTracks.done2')}
                 {t.failed > 0 && <span className="lv-trk__bad"> · {failedWords(t.failed)}</span>}
               </span>
             </span>
             <span className="lv-trk__chips">
               {mine.map((r, i) => (
-                <button key={`${r.routine.id}-${r.at}-${i}`} className={`lv-trk__chip ${r.failed ? 'is-failed' : r.past ? 'is-done' : ''}`} aria-label={`${clock(r.at)}, ${r.routine.name}: ${r.failed ? L('falhou', 'failed') : r.past ? L('feita', 'done') : L('ainda vem', 'still to come')}`} onClick={() => navigate({ kind: 'rotina', id: r.routine.id })}>
+                <button key={`${r.routine.id}-${r.at}-${i}`} className={`lv-trk__chip ${r.failed ? 'is-failed' : r.past ? 'is-done' : ''}`} aria-label={`${clock(r.at)}, ${r.routine.name}: ${r.failed ? L('ui.leve.routineTracks.failed') : r.past ? L('ui.leve.routineTracks.done') : L('ui.leve.routineTracks.stillToCome')}`} onClick={() => navigate({ kind: 'rotina', id: r.routine.id })}>
                   {clock(r.at)}
                   {r.failed ? <span aria-hidden> ✕</span> : r.past && <span aria-hidden> ✓</span>}
                 </button>
@@ -229,7 +229,7 @@ export function RoutineTracks(): ReactNode {
   // The month of the first day shows only when the week crosses into another month.
   const lastDay = addDays(monday, 6)
   const sameMonth = new Date(monday).getMonth() === new Date(lastDay).getMonth()
-  const range = `${new Date(monday).toLocaleDateString(locale(), sameMonth ? { day: 'numeric' } : { day: 'numeric', month: 'long' })} ${L('a', 'to')} ${new Date(lastDay).toLocaleDateString(locale(), { day: 'numeric', month: 'long' })}`
+  const range = `${new Date(monday).toLocaleDateString(locale(), sameMonth ? { day: 'numeric' } : { day: 'numeric', month: 'long' })} ${L('ui.leve.routineTracks.to')} ${new Date(lastDay).toLocaleDateString(locale(), { day: 'numeric', month: 'long' })}`
   const triggered = routines.filter((r) => r.trigger && r.enabled)
   const onlyTriggered = routines.every((r) => r.trigger)
   const toggle = (id: string): void => setOpen(open.includes(id) ? open.filter((o) => o !== id) : [...open, id])
@@ -260,15 +260,15 @@ export function RoutineTracks(): ReactNode {
       />
       <div className="lv-weekbar">
         <span className="lv-weekbar__range">
-          {L('A semana', 'The week')} <small>{range}</small>
+          {L('ui.leve.routineTracks.week')} <small>{range}</small>
         </span>
-        <button className="lv-round" aria-label={L('Semana anterior', 'Previous week')} onClick={() => go(shift - 1)}>
+        <button className="lv-round" aria-label={L('ui.leve.routineTracks.previousWeek')} onClick={() => go(shift - 1)}>
           <Icon name="chevronBack" size={14} />
         </button>
         <button className="lv-btn lv-btn--small" onClick={() => go(0)}>
-          {L('Hoje', 'Today')}
+          {L('ui.leve.routineTracks.today')}
         </button>
-        <button className="lv-round" aria-label={L('Próxima semana', 'Next week')} onClick={() => go(shift + 1)}>
+        <button className="lv-round" aria-label={L('ui.leve.routineTracks.nextWeek')} onClick={() => go(shift + 1)}>
           <Icon name="chevron" size={14} />
         </button>
         <span className="grow" />
@@ -277,14 +277,14 @@ export function RoutineTracks(): ReactNode {
           return (
             <button key={r.id} className="lv-pill" onClick={() => navigate({ kind: 'conversation', id: r.conversationId })}>
               {owner && <AgentAvatar agent={owner} size={16} still />}
-              <span className="lv-muted">{L('Quando algo chega:', 'When something arrives:')}</span> {r.name}
+              <span className="lv-muted">{L('ui.leve.routineTracks.whenSomethingArrives')}</span> {r.name}
             </button>
           )
         })}
       </div>
-      <section className="lv-card lv-trk" aria-label={L('A semana das rotinas, por colega', 'The routines’ week, by colleague')}>
+      <section className="lv-card lv-trk" aria-label={L('ui.leve.routineTracks.routinesWeekByColleague')}>
         {rows.length === 0 && routines.length > 0 ? (
-          <p className="lv-calm lv-trk__empty">{onlyTriggered ? L('Nesta semana, só rotinas que rodam quando algo chega.', 'This week, only routines that run when something arrives.') : L('Nenhuma rotina roda nesta semana. Use as setas pra ver outra.', 'No routine runs this week. Use the arrows to see another.')}</p>
+          <p className="lv-calm lv-trk__empty">{onlyTriggered ? L('ui.leve.routineTracks.thisWeekOnlyRoutinesThat') : L('ui.leve.routineTracks.noRoutineRunsThisWeekUse')}</p>
         ) : (
           <>
             <div className="lv-trk__row lv-trk__head">
@@ -305,7 +305,7 @@ export function RoutineTracks(): ReactNode {
                       <span className="lv-trk__name">
                         <strong>{row.agent.name}</strong>
                         <span className="lv-muted">
-                          {row.idle ? L('todas pausadas', 'all paused') : colleagueWords(row.families.length, row.runs.length)}
+                          {row.idle ? L('ui.leve.routineTracks.allPaused') : colleagueWords(row.families.length, row.runs.length)}
                           {row.failed > 0 && <span className="lv-trk__bad"> · {failedWords(row.failed)}</span>}
                         </span>
                       </span>
@@ -321,7 +321,7 @@ export function RoutineTracks(): ReactNode {
                           <button className="lv-trk__fam" onClick={() => navigate({ kind: 'rotina', id: leadOf(f, now).id })}>
                             <span className="lv-trk__famname">
                               <strong>{f.name}</strong>
-                              {off && <span className="lv-tag">{L('pausada', 'paused')}</span>}
+                              {off && <span className="lv-tag">{L('ui.leve.routineTracks.paused')}</span>}
                             </span>
                             <span className="lv-muted">{cadence(f, weekday)}</span>
                           </button>
@@ -336,19 +336,19 @@ export function RoutineTracks(): ReactNode {
               <span className="lv-trk__count is-done lv-trk__count--key" style={{ '--done': 1 } as CSSProperties}>
                 4
               </span>{' '}
-              {L('rodou', 'ran')}
-              <span className="lv-trk__count is-later lv-trk__count--key">4</span> {L('ainda vem', 'to come')}
+              {L('ui.leve.routineTracks.ran')}
+              <span className="lv-trk__count is-later lv-trk__count--key">4</span> {L('ui.leve.routineTracks.toCome')}
               <span className="lv-trk__count is-partial is-failed lv-trk__count--key" style={{ '--done': 0.75 } as CSSProperties}>
                 3/4<b aria-hidden>!</b>
               </span>{' '}
-              {L('algo falhou', 'something failed')}
-              <span className="lv-muted">{L('O número é quantas vezes no dia. Clique num colega pra ver as rotinas dele, ou num dia pra ver os horários.', 'The number is how many times that day. Click a colleague to see their routines, or a day to see the times.')}</span>
+              {L('ui.leve.routineTracks.somethingFailed')}
+              <span className="lv-muted">{L('ui.leve.routineTracks.numberIsHowManyTimesThat')}</span>
             </p>
           </>
         )}
       </section>
       {pick && picked && <DayPanel row={picked} pick={pick} day={days[pick.day]!} now={now} close={() => setPick(null)} />}
-      {routines.length === 0 && <p className="lv-calm">{L('Nenhuma rotina ainda. Peça ao Tuca: “toda segunda, confere as contas pra mim”.', 'No routines yet. Ask Tuca: “every Monday, check the bills for me”.')}</p>}
+      {routines.length === 0 && <p className="lv-calm">{L('ui.leve.routineTracks.noRoutinesYetAskTucaEvery')}</p>}
     </>
   )
 }

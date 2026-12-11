@@ -46,13 +46,13 @@ export function approvalKind(a: Pick<Approval, 'connectorId' | 'tool' | 'highRis
 export function approvalTitle(a: Pick<Approval, 'connectorId' | 'connectorName' | 'tool' | 'args'>): string {
   if (a.connectorId === COFRE) {
     const nome = typeof a.args['nome'] === 'string' ? a.args['nome'] : ''
-    return nome ? L(`Pede a chave ${nome}`, `Asks for the ${nome} key`) : L('Pede um login', 'Asks for a login')
+    return nome ? L('core.watch.asksForTheNomeKey', { nome }) : L('core.watch.asksForALogin')
   }
-  if (a.connectorId === COFRE_LOGIN) return L('Quer guardar um login no Cofre', 'Wants to keep a login in the Vault')
-  if (a.tool === LIGAR_CONTA) return L(`Pede pra ligar a conta do ${a.connectorName}`, `Asks you to connect your ${a.connectorName} account`)
-  if (a.tool === ACCESS_REQUEST) return L(`Pede acesso a ${a.connectorName}`, `Asks for access to ${a.connectorName}`)
-  if (BASH_TOOLS.has(a.tool)) return L('Rodar um comando no computador', 'Run a command on the computer')
-  if (a.tool === 'navegador_clicar') return L('Clicar no navegador', 'Click in the browser')
+  if (a.connectorId === COFRE_LOGIN) return L('core.watch.wantsToKeepALoginInTheVault')
+  if (a.tool === LIGAR_CONTA) return L('core.watch.asksYouToConnectYourConnectorname', { connectorName: a.connectorName })
+  if (a.tool === ACCESS_REQUEST) return L('core.watch.asksForAccessToConnectorname', { connectorName: a.connectorName })
+  if (BASH_TOOLS.has(a.tool)) return L('core.watch.runACommandOnTheComputer')
+  if (a.tool === 'navegador_clicar') return L('core.watch.clickInTheBrowser')
   return `${a.connectorName} · ${toolLabel(a.tool)}`
 }
 

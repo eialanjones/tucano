@@ -23,18 +23,12 @@ export async function decideFollow(opts: {
     {
       name: 'follow',
       type: 'choice',
-      instructions: L(
-        `A última mensagem da conversa continua o papo com ${name} (o agente que respondeu antes), ou é de outro assunto ou pra outras pessoas?`,
-        `Does the last message of the conversation go on with ${name} (the agent that answered before), or is it about something else or for other people?`
-      ),
+      instructions: L('core.continuation.doesTheLastMessageOfTheConversation', { name }),
       criteria: {
-        continua: L(
-          `A última mensagem continua a conversa com ${name}: pede algo a ele, corrige, responde ou acrescenta ao que ele fez.`,
-          `The last message goes on with ${name}: it asks them something, corrects, answers or adds to what they did.`
-        ),
-        pessoas: L('A última mensagem fala com ou sobre outras pessoas do grupo.', 'The last message talks to or about other people in the group.'),
-        encerra: L('A última mensagem agradece, diz ok ou fecha o assunto, sem pedir nada.', 'The last message thanks, says ok or closes the subject, asking nothing.'),
-        novo: L(`A última mensagem é de um assunto novo, que não é pra ${name}.`, `The last message is a new subject that is not for ${name}.`)
+        continua: L('core.continuation.lastMessageGoesOnWithName', { name }),
+        pessoas: L('core.continuation.lastMessageTalksToOrAbout'),
+        encerra: L('core.continuation.lastMessageThanksSaysOkOr'),
+        novo: L('core.continuation.lastMessageIsANewSubject', { name })
       }
     }
   ]

@@ -59,16 +59,16 @@ const repeatTask = async (id: string, schedule: Schedule | null): Promise<void> 
 
 function Suggestion({ t, agent }: { t: Task; agent: Agent | undefined }): ReactNode {
   const [busy, go] = usePending()
-  const name = agent?.name ?? L('um agente', 'an agent')
+  const name = agent?.name ?? L('ui.boardTasks.agent')
   return (
     <div className="bd-sug">
       <div className="t">
-        <span className="tag">{L(`Sugerida por ${name}`, `Suggested by ${name}`)}</span>
+        <span className="tag">{L('ui.boardTasks.suggestedByName', { name })}</span>
         <div className="ti">{t.title}</div>
-        {t.fromRoutine && <small>{L(`veio da rotina “${t.fromRoutine}”`, `came from the routine “${t.fromRoutine}”`)}</small>}
+        {t.fromRoutine && <small>{L('ui.boardTasks.cameFromTheRoutineFromroutine', { fromRoutine: t.fromRoutine })}</small>}
       </div>
-      <button className="bd-btn ink sm" disabled={busy} aria-label={L(`Aceitar “${t.title}”`, `Accept “${t.title}”`)} onClick={() => void go(async () => { await call('acceptTask', { id: t.id }); toast(L('Entrou em “A fazer”.', 'Added to “To do”.')) }, L('Não consegui aceitar a sugestão.', "I couldn't accept the suggestion."))}>{L('Aceitar', 'Accept')}</button>
-      <button className="bd-btn quiet sm" disabled={busy} aria-label={L(`Dispensar “${t.title}”`, `Dismiss “${t.title}”`)} onClick={() => void go(() => call('removeTask', { id: t.id }), L('Não consegui dispensar a sugestão.', "I couldn't dismiss the suggestion."))}>{L('Dispensar', 'Dismiss')}</button>
+      <button className="bd-btn ink sm" disabled={busy} aria-label={L('ui.boardTasks.acceptTitle', { title: t.title })} onClick={() => void go(async () => { await call('acceptTask', { id: t.id }); toast(L('ui.boardTasks.addedToToDo')) }, L('ui.boardTasks.iCouldntAcceptTheSuggestion'))}>{L('ui.boardTasks.accept')}</button>
+      <button className="bd-btn quiet sm" disabled={busy} aria-label={L('ui.boardTasks.dismissTitle', { title: t.title })} onClick={() => void go(() => call('removeTask', { id: t.id }), L('ui.boardTasks.iCouldntDismissTheSuggestion'))}>{L('ui.boardTasks.dismiss')}</button>
     </div>
   )
 }
@@ -78,9 +78,9 @@ export function Suggestions({ list, agents }: { list: Task[]; agents: Map<string
   if (!list.length) return null
   const rest = list.length - 3
   return (
-    <section className="bd-sugs" aria-label={L('Sugestões dos seus agentes', 'Suggestions from your agents')}>
+    <section className="bd-sugs" aria-label={L('ui.boardTasks.suggestionsFromYourAgents')}>
       {(all ? list : list.slice(0, 3)).map((t) => <Suggestion key={t.id} t={t} agent={t.suggestedBy ? agents.get(t.suggestedBy) : undefined} />)}
-      {rest > 0 && <button className="bd-btn quiet sm bd-sugs-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? L('Mostrar menos', 'Show fewer') : L(`+${rest} ${rest === 1 ? 'sugestão' : 'sugestões'}`, `+${rest} more`)}</button>}
+      {rest > 0 && <button className="bd-btn quiet sm bd-sugs-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? L('ui.boardTasks.showFewer') : L('ui.boardTasks.restMore', { rest })}</button>}
     </section>
   )
 }
@@ -97,12 +97,12 @@ interface CardProps {
 export function OwnCard({ t, focus, onOpen, onDown, save }: CardProps & { onDown: (e: ReactPointerEvent) => void; save: Save }): ReactNode {
   const [busy, go] = usePending()
   return (
-    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${focus ? 'focus' : ''}`} onPointerDown={onDown} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L(`${t.title}, você está fazendo`, `${t.title}, you're doing it`)}>
-      <div className="bd-c-top"><MeFace /><span className="nm">{L('Você', 'You')}</span><span className="time">{ago(t.createdAt)}</span></div>
+    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${focus ? 'focus' : ''}`} onPointerDown={onDown} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L('ui.boardTasks.titleYoureDoingIt', { title: t.title })}>
+      <div className="bd-c-top"><MeFace /><span className="nm">{L('ui.boardTasks.you')}</span><span className="time">{ago(t.createdAt)}</span></div>
       <div className="bd-c-title">{t.title}</div>
-      {t.dueAt && <div className="bd-c-foot"><span>{L('até', 'by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span></div>}
+      {t.dueAt && <div className="bd-c-foot"><span>{L('ui.boardTasks.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span></div>}
       <div className="bd-acts" onClick={stop}>
-        <button className="bd-btn soft sm" disabled={busy} aria-label={L(`Concluir “${t.title}”`, `Mark “${t.title}” done`)} onClick={() => void go(async () => void (await save({ id: t.id, title: t.title, state: 'done' })), L('Não consegui concluir.', "I couldn't finish it."))}>{L('Concluir', 'Mark done')}</button>
+        <button className="bd-btn soft sm" disabled={busy} aria-label={L('ui.boardTasks.markTitleDone', { title: t.title })} onClick={() => void go(async () => void (await save({ id: t.id, title: t.title, state: 'done' })), L('ui.boardTasks.iCouldntFinishIt'))}>{L('ui.boardTasks.markDone')}</button>
       </div>
     </div>
   )
@@ -111,13 +111,13 @@ export function OwnCard({ t, focus, onOpen, onDown, save }: CardProps & { onDown
 // What a routine said last time it worked on a task, in a few words.
 function lastRun(run: BoardTask | undefined, routine: Routine | undefined): { text: string; tone: '' | 'bad' | 'live' | 'wait' } {
   // The routine is not in the store (hidden or gone): its runs can't be told apart from another routine's.
-  if (!routine) return { text: L('Rotina indisponível', 'Routine unavailable'), tone: '' }
-  if (!run) return { text: routine.lastAt ? L(`Rodou ${ago(routine.lastAt)}`, `Ran ${ago(routine.lastAt)}`) : L('Ainda não rodou', "It hasn't run yet"), tone: '' }
-  if (run.column === 'doing') return { text: liveStep(run) ?? L('Trabalhando', 'Working'), tone: 'live' }
-  if (run.column === 'you') return { text: L('Esperando você', 'Waiting for you'), tone: 'wait' }
-  if (run.column === 'stuck') return { text: L('A última vez falhou', 'The last time it failed'), tone: 'bad' }
+  if (!routine) return { text: L('ui.boardTasks.routineUnavailable'), tone: '' }
+  if (!run) return { text: routine.lastAt ? L('ui.boardTasks.ranAgo', { ago: ago(routine.lastAt) }) : L('ui.boardTasks.itHasntRunYet'), tone: '' }
+  if (run.column === 'doing') return { text: liveStep(run) ?? L('ui.boardTasks.working'), tone: 'live' }
+  if (run.column === 'you') return { text: L('ui.boardTasks.waitingForYou'), tone: 'wait' }
+  if (run.column === 'stuck') return { text: L('ui.boardTasks.lastTimeItFailed'), tone: 'bad' }
   // A finished run says how long ago it was, then what it said.
-  const ran = run.endedAt ? L(`Rodou ${ago(run.endedAt)}`, `Ran ${ago(run.endedAt)}`) : L('Rodou e terminou', 'Ran and finished')
+  const ran = run.endedAt ? L('ui.boardTasks.ranAgo', { ago: ago(run.endedAt) }) : L('ui.boardTasks.ranAndFinished')
   const said = firstLine(run.last?.text ?? '')
   return { text: said ? `${ran} · ${said}` : ran, tone: '' }
 }
@@ -130,13 +130,13 @@ const RunLine = ({ run, routine }: { run: BoardTask | undefined; routine: Routin
 export function StandingCard({ t, routine, run, agent, now, focus, onOpen }: CardProps & { routine: Routine | undefined; run: BoardTask | undefined; agent: Agent | undefined; now: number }): ReactNode {
   const live = run?.column === 'doing'
   const next = routine ? nextOf(routine, now) : undefined
-  const when = routine ? routineWords(routine) : L('rotina indisponível', 'routine unavailable')
+  const when = routine ? routineWords(routine) : L('ui.boardTasks.routineUnavailable2')
   return (
-    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card standing ${live ? 'live' : ''} ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L(`${t.title}, ${agent?.name ?? 'agente'}, ${when}`, `${t.title}, ${agent?.name ?? 'agent'}, ${when}`)}>
-      <div className="bd-c-top"><Face agent={agent} busy={live} /><span className="nm">{agent?.name ?? L('Agente', 'Agent')}</span></div>
+    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card standing ${live ? 'live' : ''} ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L('ui.boardTasks.titleAgentWhen', { title: t.title, name: agent?.name, hasName: agent?.name != null, when })}>
+      <div className="bd-c-top"><Face agent={agent} busy={live} /><span className="nm">{agent?.name ?? L('ui.boardTasks.agent2')}</span></div>
       <div className="bd-c-title">{t.title}</div>
       <RunLine run={run} routine={routine} />
-      {routine && <div className="bd-rt"><Repeat /><span className="when">{when}</span><span className="next">{next ? nextWords(next, now) : L('rotina pausada', 'routine paused')}</span></div>}
+      {routine && <div className="bd-rt"><Repeat /><span className="when">{when}</span><span className="next">{next ? nextWords(next, now) : L('ui.boardTasks.routinePaused')}</span></div>}
     </div>
   )
 }
@@ -144,7 +144,7 @@ export function StandingCard({ t, routine, run, agent, now, focus, onOpen }: Car
 // Done today: small, with what the agent said when it finished, if it said anything.
 export function DoneTaskCard({ t, focus, onOpen }: CardProps): ReactNode {
   return (
-    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card done ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L(`${t.title}, feita`, `${t.title}, done`)}>
+    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card done ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L('ui.boardTasks.titleDone', { title: t.title })}>
       <div className="bd-done-row"><Check /><div className="bd-c-title">{t.title}</div>{!!t.doneAt && <span className="time">{clock(t.doneAt)}</span>}</div>
       {t.result && <div className="bd-res"><span>{t.result}</span></div>}
     </div>
@@ -168,17 +168,17 @@ function WhenBox({ from, action, busy, onSubmit }: { from?: Schedule; action: st
     return (
       <>
         <span>{routineWords({ schedule: from })}</span>
-        <small className="bd-rep-hint">{L('Esse horário foi feito em Rotinas. Mude por lá.', 'This schedule was made in Routines. Change it there.')}</small>
+        <small className="bd-rep-hint">{L('ui.boardTasks.thisScheduleWasMadeInRoutines')}</small>
       </>
     )
   }
   return (
     <div className="bd-rep">
-      <span className="bd-pick" role="group" aria-label={L('Em quais dias', 'On which days')}>
-        <button type="button" aria-pressed={sameDays(days, EVERY_DAY)} onClick={() => setDays(EVERY_DAY)}>{L('Todo dia', 'Every day')}</button>
-        <button type="button" aria-pressed={sameDays(days, WEEKDAYS)} onClick={() => setDays(WEEKDAYS)}>{L('Seg a sex', 'Mon to Fri')}</button>
+      <span className="bd-pick" role="group" aria-label={L('ui.boardTasks.onWhichDays')}>
+        <button type="button" aria-pressed={sameDays(days, EVERY_DAY)} onClick={() => setDays(EVERY_DAY)}>{L('ui.boardTasks.everyDay')}</button>
+        <button type="button" aria-pressed={sameDays(days, WEEKDAYS)} onClick={() => setDays(WEEKDAYS)}>{L('ui.boardTasks.monToFri')}</button>
       </span>
-      <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label={L('Horário', 'Time')} />
+      <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label={L('ui.boardTasks.time')} />
       <button type="button" className="bd-btn soft sm" disabled={busy || !time} onClick={() => onSubmit({ days, time })}>{action}</button>
     </div>
   )
@@ -187,13 +187,13 @@ function WhenBox({ from, action, busy, onSubmit }: { from?: Schedule; action: st
 // ---------- a task, open at the side ----------
 
 const PILL: Record<TaskKind, () => [string, string]> = {
-  suggestion: () => ['todo', L('Sugerida', 'Suggested')],
-  todo: () => ['todo', L('A fazer', 'To do')],
-  own: () => ['doing', L('Fazendo', 'Doing')],
-  repeated: () => ['doing', L('Fazendo', 'Doing')],
-  done: () => ['done', L('Feito', 'Done')],
-  working: () => ['doing', L('Fazendo', 'Doing')],
-  review: () => ['doing', L('Em revisão', 'In review')]
+  suggestion: () => ['todo', L('ui.boardTasks.suggested')],
+  todo: () => ['todo', L('ui.boardTasks.toDo')],
+  own: () => ['doing', L('ui.boardTasks.doing')],
+  repeated: () => ['doing', L('ui.boardTasks.doing')],
+  done: () => ['done', L('ui.boardTasks.done')],
+  working: () => ['doing', L('ui.boardTasks.doing')],
+  review: () => ['doing', L('ui.boardTasks.inReview')]
 }
 
 interface PanelProps {
@@ -223,11 +223,11 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
   let askText: string
   if (waiting.length === 1) {
     const waiter = waiting[0]!.title
-    if (blocker) askText = L(`“${waiter}” espera por esta tarefa. Se apagar, ela passa a esperar “${blocker.title}”.`, `“${waiter}” waits for this task. If you delete it, that one will wait for “${blocker.title}” instead.`)
-    else askText = L(`“${waiter}” espera por esta tarefa. Se apagar, ela fica liberada.`, `“${waiter}” waits for this task. If you delete it, that one is free to start.`)
+    if (blocker) askText = L('ui.boardTasks.waiterWaitsForThisTaskIf', { waiter, title: blocker.title })
+    else askText = L('ui.boardTasks.waiterWaitsForThisTaskIf2', { waiter })
   } else {
-    if (blocker) askText = L(`${waiting.length} tarefas esperam por esta. Se apagar, elas passam a esperar “${blocker.title}”.`, `${waiting.length} tasks wait for this one. If you delete it, they will wait for “${blocker.title}” instead.`)
-    else askText = L(`${waiting.length} tarefas esperam por esta. Se apagar, elas ficam liberadas.`, `${waiting.length} tasks wait for this one. If you delete it, they are free to start.`)
+    if (blocker) askText = L('ui.boardTasks.waitingcountTasksWaitFor', { waitingCount: waiting.length, title: blocker.title })
+    else askText = L('ui.boardTasks.waitingcountTasksWaitFor2', { waitingCount: waiting.length })
   }
   useEffect(() => {
     if (!asking) return
@@ -241,15 +241,15 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
   }, [asking])
   const kind = taskKind(t)
   const clocked = onClock(t, now)
-  const [pill, pillText] = clocked ? (['todo', L('No relógio', 'On the clock')] as [string, string]) : PILL[kind]()
+  const [pill, pillText] = clocked ? (['todo', L('ui.boardTasks.onTheClock')] as [string, string]) : PILL[kind]()
   const a = t.agentId ? team.find((x) => x.id === t.agentId) : undefined
   const mine = kind === 'own' || kind === 'done' || (kind === 'todo' && !a)
   // An epic's task that an agent works on or reviews says where it stands, in plain words, under the title.
   const reviewer = t.reviewerAgentId ? team.find((x) => x.id === t.reviewerAgentId) : undefined
   const agentsById = new Map(team.map((x) => [x.id, x]))
-  const epicLine = kind === 'working' ? L(`Em andamento com ${a?.name ?? 'o agente'}`, `In progress with ${a?.name ?? 'the agent'}`)
+  const epicLine = kind === 'working' ? L('ui.boardTasks.inProgressWithTheAgent', { name: a?.name, hasName: a?.name != null })
     : !t.epicId ? undefined
-    : kind === 'review' ? (t.reviewStage === 'person' ? L('Esperando o seu ok', 'Waiting for your ok') : L(`${reviewer?.name ?? 'O revisor'} está revisando a entrega`, `${reviewer?.name ?? 'The reviewer'} is reviewing the delivery`))
+    : kind === 'review' ? (t.reviewStage === 'person' ? L('ui.boardTasks.waitingForYourOk') : L('ui.boardTasks.reviewerIsReviewingTheDelivery', { name: reviewer?.name, hasName: reviewer?.name != null }))
     : undefined
   const places = conversations.filter((c) => c.kind === 'channel' && (!t.agentId || c.members.includes(t.agentId)))
   const due = t.dueAt ? new Date(t.dueAt) : undefined
@@ -263,16 +263,16 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
   }
   // Pending edits go with the action, so nothing typed is lost when the panel changes with it.
   const withEdits = (job: () => Promise<unknown>, failed: string): void => void go(async () => (await words()) && (await job()), failed)
-  const turnOn = (s: Schedule): void => withEdits(async () => { await repeatTask(t.id, s); toast(L('Rotina ligada. O agente trabalha nisso até ficar pronto.', 'Routine on. The agent works on it until it’s done.')) }, L('Não consegui ligar a rotina.', "I couldn't turn the routine on."))
-  const resave = (s: Schedule): void => void go(async () => { await repeatTask(t.id, s); toast(L('Horário salvo.', 'Time saved.')) }, L('Não consegui salvar o horário.', "I couldn't save the time."))
-  const stopRepeat = (): void => void go(async () => { await repeatTask(t.id, null); toast(L('Parou de repetir. A tarefa voltou pra “A fazer”.', 'Stopped repeating. The task is back in “To do”.')) }, L('Não consegui parar de repetir.', "I couldn't stop repeating."))
+  const turnOn = (s: Schedule): void => withEdits(async () => { await repeatTask(t.id, s); toast(L('ui.boardTasks.routineOnTheAgentWorksOn')) }, L('ui.boardTasks.iCouldntTurnTheRoutineOn'))
+  const resave = (s: Schedule): void => void go(async () => { await repeatTask(t.id, s); toast(L('ui.boardTasks.timeSaved')) }, L('ui.boardTasks.iCouldntSaveTheTime'))
+  const stopRepeat = (): void => void go(async () => { await repeatTask(t.id, null); toast(L('ui.boardTasks.stoppedRepeatingTheTaskIs')) }, L('ui.boardTasks.iCouldntStopRepeating'))
   const finish = (): void => void go(async () => {
     if (!(await save({ id: t.id, title: name, notes, state: 'done' }))) return
     // Finishing a repeated task ends its routine (the server does it), so say so.
-    if (kind === 'repeated') toast(L('Tarefa concluída. A rotina dela foi encerrada.', 'Task done. Its routine was ended.'))
+    if (kind === 'repeated') toast(L('ui.boardTasks.taskDoneItsRoutineWasEnded'))
     onClose()
-  }, L('Não consegui concluir.', "I couldn't finish it."))
-  const reopen = (): void => void go(async () => void (await save({ id: t.id, title: name, notes, state: 'todo' })), L('Não consegui reabrir.', "I couldn't reopen it."))
+  }, L('ui.boardTasks.iCouldntFinishIt'))
+  const reopen = (): void => void go(async () => void (await save({ id: t.id, title: name, notes, state: 'todo' })), L('ui.boardTasks.iCouldntReopenIt'))
   const talk = (): void => {
     if (!routine) return
     navigate({ kind: 'conversation', id: routine.conversationId, message: run?.threadId ?? run?.requestId ?? run?.last?.id })
@@ -283,13 +283,13 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
       <div className="bd-side-body">
         <div className="bd-side-top">
           {kind === 'own' || (kind === 'done' && !a) ? <MeFace size={44} /> : <Face agent={a} size={44} />}
-          <div><b>{kind === 'own' || (kind === 'done' && !a) ? L('Você', 'You') : (a?.name ?? L('Sem agente', 'No agent'))}</b><small>{kind === 'own' ? L('você está fazendo', "you're doing it") : (a?.role ?? (kind === 'todo' ? L('escolha quem faz', 'pick who does it') : ''))}</small></div>
+          <div><b>{kind === 'own' || (kind === 'done' && !a) ? L('ui.boardTasks.you') : (a?.name ?? L('ui.boardTasks.noAgent'))}</b><small>{kind === 'own' ? L('ui.boardTasks.youreDoingIt') : (a?.role ?? (kind === 'todo' ? L('ui.boardTasks.pickWhoDoesIt') : ''))}</small></div>
           <span className="bd-grow" />
           <span className={`bd-pill ${pill}`}>{pillText}</span>
-          <button className="bd-icon-btn" onClick={() => void words().then(onClose)} aria-label={L('Fechar', 'Close')}>✕</button>
+          <button className="bd-icon-btn" onClick={() => void words().then(onClose)} aria-label={L('ui.boardTasks.close')}>✕</button>
         </div>
         <div className="bd-form">
-          <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('Título', 'Title')} />
+          <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('ui.boardTasks.title')} />
           {epicLine && <div className="ep-status">{epicLine}</div>}
           {kind === 'working' && (t.startedBy || stuckWait(t)) && (
             <>
@@ -299,15 +299,15 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
           )}
           {kind === 'todo' && clocked && <ClockLine t={t} now={now} todo />}
           {kind === 'repeated' && <RunLine run={run} routine={routine} />}
-          {(t.createdBy || t.acceptedFrom) && <div className="bd-made">{t.createdBy ? L(`Criada por ${team.find((x) => x.id === t.createdBy)?.name ?? 'um agente'}`, `Created by ${team.find((x) => x.id === t.createdBy)?.name ?? 'an agent'}`) : L(`Sugerida por ${team.find((x) => x.id === t.acceptedFrom)?.name ?? 'um agente'}`, `Suggested by ${team.find((x) => x.id === t.acceptedFrom)?.name ?? 'an agent'}`)}{t.fromRoutine ? L(` · rotina “${t.fromRoutine}”`, ` · routine “${t.fromRoutine}”`) : ''}</div>}
+          {(t.createdBy || t.acceptedFrom) && <div className="bd-made">{t.createdBy ? L('ui.boardTasks.createdByAnAgent', { name: team.find((x) => x.id === t.createdBy)?.name, hasName: team.find((x) => x.id === t.createdBy)?.name != null }) : L('ui.boardTasks.suggestedByAnAgent', { name: team.find((x) => x.id === t.acceptedFrom)?.name, hasName: team.find((x) => x.id === t.acceptedFrom)?.name != null })}{t.fromRoutine ? L('ui.boardTasks.routineFromroutine', { fromRoutine: t.fromRoutine }) : ''}</div>}
           <label>
-            {mine ? L('Anotações', 'Notes') : L('Detalhes pro agente', 'Details for the agent')}
-            <textarea value={notes} maxLength={MAX_TASK_NOTES} onChange={(e) => setNotes(e.target.value)} onBlur={() => void words()} placeholder={mine ? L('O que você quer lembrar sobre isso.', 'What you want to remember about it.') : L('O que ele precisa saber: contexto, o que conta como pronto, onde estão as coisas.', 'What it needs to know: context, what counts as done, where things are.')} />
+            {mine ? L('ui.boardTasks.notes') : L('ui.boardTasks.detailsForTheAgent')}
+            <textarea value={notes} maxLength={MAX_TASK_NOTES} onChange={(e) => setNotes(e.target.value)} onBlur={() => void words()} placeholder={mine ? L('ui.boardTasks.whatYouWantToRememberAbout') : L('ui.boardTasks.whatItNeedsToKnowContext')} />
           </label>
           {(kind === 'todo' || kind === 'own') && (
             <>
               <label>
-                {L('Quem faz', 'Who does it')}
+                {L('ui.boardTasks.whoDoesIt')}
                 <span className="bd-pick">
                   {/* an agent for a task of my own hands it back to the list, ready to start */}
                   {team.map((x) => (
@@ -319,14 +319,14 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
               </label>
               <div className="bd-row2">
                 <label>
-                  {L('Onde', 'Where')}
+                  {L('ui.boardTasks.where')}
                   <select value={t.conversationId ?? ''} onChange={(e) => void save({ id: t.id, title: name, conversationId: e.target.value })}>
-                    <option value="">{a ? L(`DM com ${a.name}`, `DM with ${a.name}`) : 'DM'}</option>
+                    <option value="">{a ? L('ui.boardTasks.dmWithName', { name: a.name }) : 'DM'}</option>
                     {places.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
                   </select>
                 </label>
                 <label>
-                  {L('Prazo', 'Due')}
+                  {L('ui.boardTasks.due')}
                   <input type="date" value={dueValue} onChange={(e) => {
                     const [y, m, d] = e.target.value.split('-').map(Number)
                     void save({ id: t.id, title: name, dueAt: y && m && d ? new Date(y, m - 1, d, 12).getTime() : 0 })
@@ -340,28 +340,28 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
           {kind === 'own' && blocker && (
             <div className="ep-lock">
               <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.8" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
-              <span>{L(`Espera “${blocker.title}” ser aceita.`, `Waits for “${blocker.title}” to be accepted.`)}</span>
-              <button className="bd-btn quiet sm" disabled={busy} onClick={() => void go(async () => void (await save({ id: t.id, title: name, blockedBy: null })), L('Não consegui liberar.', "I couldn't free it."))}>{L('Não esperar mais', 'Stop waiting')}</button>
+              <span>{L('ui.boardTasks.waitsForTitleToBeAccepted', { title: blocker.title })}</span>
+              <button className="bd-btn quiet sm" disabled={busy} onClick={() => void go(async () => void (await save({ id: t.id, title: name, blockedBy: null })), L('ui.boardTasks.iCouldntFreeIt'))}>{L('ui.boardTasks.stopWaiting')}</button>
             </div>
           )}
           {kind === 'todo' && a && (
             <div className="bd-rep-box">
-              <span className="bd-rep-h">{L('Repetir até ficar pronto', "Repeat until it's done")}</span>
-              <WhenBox action={L('Ligar rotina', 'Turn on routine')} busy={busy} onSubmit={turnOn} />
-              <small className="bd-rep-hint">{L(`${a.name} trabalha nisso nesse horário até a tarefa ficar pronta.`, `${a.name} works on it at that time until the task is done.`)}</small>
+              <span className="bd-rep-h">{L('ui.boardTasks.repeatUntilItsDone')}</span>
+              <WhenBox action={L('ui.boardTasks.turnOnRoutine')} busy={busy} onSubmit={turnOn} />
+              <small className="bd-rep-hint">{L('ui.boardTasks.nameWorksOnItAtThatTimeUntil', { name: a.name })}</small>
             </div>
           )}
           {kind === 'repeated' && routine && (
             <div className="bd-rep-box">
-              <span className="bd-rep-h">{L('Repetir até ficar pronto', "Repeat until it's done")}</span>
-              <WhenBox from={routine.schedule} action={L('Salvar horário', 'Save time')} busy={busy} onSubmit={resave} />
-              <small className="bd-rep-hint">{L('Falhas e cada vez que rodou aparecem em Rotinas.', 'Failures and every time it ran show in Routines.')}</small>
+              <span className="bd-rep-h">{L('ui.boardTasks.repeatUntilItsDone')}</span>
+              <WhenBox from={routine.schedule} action={L('ui.boardTasks.saveTime')} busy={busy} onSubmit={resave} />
+              <small className="bd-rep-hint">{L('ui.boardTasks.failuresAndEveryTimeItRan')}</small>
             </div>
           )}
         </div>
         {kind === 'done' && t.result && (
           <>
-            <div className="bd-sec">{L('Resultado', 'Result')}</div>
+            <div className="bd-sec">{L('ui.boardTasks.result')}</div>
             <div className="bd-reply"><p>{t.result}</p></div>
           </>
         )}
@@ -370,19 +370,19 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
         {asking && askFirst ? (
           <>
             <span className="rv-foot-note" role="alert">{askText}</span>
-            <button className="bd-btn ink" autoFocus disabled={busy} onClick={() => setAsking(false)}>{L('Manter', 'Keep')}</button>
-            <button className="bd-btn quiet danger" disabled={busy} onClick={() => onRemove(t)}>{L('Apagar mesmo assim', 'Delete anyway')}</button>
+            <button className="bd-btn ink" autoFocus disabled={busy} onClick={() => setAsking(false)}>{L('ui.boardTasks.keep')}</button>
+            <button className="bd-btn quiet danger" disabled={busy} onClick={() => onRemove(t)}>{L('ui.boardTasks.deleteAnyway')}</button>
           </>
         ) : (
           <>
-            <span className="cost">{kind === 'done' && t.doneAt ? L(`Feita ${ago(t.doneAt)}`, `Done ${ago(t.doneAt)}`) : L(`Criada ${ago(t.createdAt)}`, `Created ${ago(t.createdAt)}`)}</span>
-            <button className="bd-btn quiet danger" disabled={busy} onClick={() => (askFirst ? setAsking(true) : onRemove(t))}>{L('Apagar', 'Delete')}</button>
-            {kind === 'review' && t.reviewStage === 'agent' && onDecide && <button className="bd-btn quiet" onClick={onDecide}>{L('Decidir eu mesmo', 'Decide it myself')}</button>}
-            {kind === 'repeated' && <button className="bd-btn quiet" disabled={busy} onClick={stopRepeat}>{L('Parar de repetir', 'Stop repeating')}</button>}
-            {kind === 'repeated' && routine && <button className="bd-btn soft" onClick={talk}>{L('Abrir a conversa', 'Open the conversation')}</button>}
-            {(kind === 'own' || kind === 'repeated') && <button className="bd-btn ink" disabled={busy} onClick={finish}>{L('Concluir', 'Mark done')}</button>}
-            {kind === 'done' && <button className="bd-btn ink" disabled={busy} onClick={reopen}>{L('Reabrir', 'Reopen')}</button>}
-            {kind === 'todo' && <button className="bd-btn ink" disabled={busy} onClick={() => void go(async () => { const x = await words(); if (x) await onStart(x) }, L('Não consegui começar.', "I couldn't start it."))}>{L('Começar', 'Start')}</button>}
+            <span className="cost">{kind === 'done' && t.doneAt ? L('ui.boardTasks.doneAgo', { ago: ago(t.doneAt) }) : L('ui.boardTasks.createdAgo', { ago: ago(t.createdAt) })}</span>
+            <button className="bd-btn quiet danger" disabled={busy} onClick={() => (askFirst ? setAsking(true) : onRemove(t))}>{L('ui.boardTasks.delete')}</button>
+            {kind === 'review' && t.reviewStage === 'agent' && onDecide && <button className="bd-btn quiet" onClick={onDecide}>{L('ui.boardTasks.decideItMyself')}</button>}
+            {kind === 'repeated' && <button className="bd-btn quiet" disabled={busy} onClick={stopRepeat}>{L('ui.boardTasks.stopRepeating')}</button>}
+            {kind === 'repeated' && routine && <button className="bd-btn soft" onClick={talk}>{L('ui.boardTasks.openTheConversation')}</button>}
+            {(kind === 'own' || kind === 'repeated') && <button className="bd-btn ink" disabled={busy} onClick={finish}>{L('ui.boardTasks.markDone')}</button>}
+            {kind === 'done' && <button className="bd-btn ink" disabled={busy} onClick={reopen}>{L('ui.boardTasks.reopen')}</button>}
+            {kind === 'todo' && <button className="bd-btn ink" disabled={busy} onClick={() => void go(async () => { const x = await words(); if (x) await onStart(x) }, L('ui.boardTasks.iCouldntStartIt'))}>{L('ui.boardTasks.start')}</button>}
           </>
         )}
       </div>

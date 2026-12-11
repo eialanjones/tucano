@@ -17,18 +17,18 @@ const oneLine = (text: string): string => text.split('\n').map((l) => l.replace(
 // What the wait depends on, in one short line (the agent's kind/about/waitingOn). `ext`: it depends on someone outside.
 // Old data without a kind keeps the plain "Esperando: …".
 export function waitWords(p: WorkProgress | undefined): { text: string; ext: boolean; person?: boolean } | undefined {
-  if (!p?.waitingOn) return p?.kind === 'decision' && p.about ? { text: L(`Data decidida por ${p.about}`, `Date decided by ${p.about}`), ext: false } : undefined
+  if (!p?.waitingOn) return p?.kind === 'decision' && p.about ? { text: L('ui.epics.workStatus.dateDecidedByAbout', { about: p.about }), ext: false } : undefined
   const on = p.waitingOn
   switch (p.kind) {
-    case 'event': return { text: L(`Espera ${on}`, `Waits for ${on}`), ext: false }
-    case 'teammate': return { text: p.about ? L(`Espera ${p.about}: ${on}`, `Waits for ${p.about}: ${on}`) : L(`Espera ${on}`, `Waits for ${on}`), ext: false }
-    case 'outside': return { text: p.about ? L(`Depende de fora: ${p.about} · ${on}`, `Depends on someone outside: ${p.about} · ${on}`) : L(`Depende de fora: ${on}`, `Depends on someone outside: ${on}`), ext: true }
-    case 'decision': return { text: p.about ? L(`Data decidida por ${p.about}`, `Date decided by ${p.about}`) : L(`Esperando: ${on}`, `Waiting: ${on}`), ext: false }
+    case 'event': return { text: L('ui.epics.workStatus.waitsForOn', { on }), ext: false }
+    case 'teammate': return { text: p.about ? L('ui.epics.workStatus.waitsForAboutOn', { about: p.about, on }) : L('ui.epics.workStatus.waitsForOn', { on }), ext: false }
+    case 'outside': return { text: p.about ? L('ui.epics.workStatus.dependsOnSomeoneOutsideAbout', { about: p.about, on }) : L('ui.epics.workStatus.dependsOnSomeoneOutsideOn', { on }), ext: true }
+    case 'decision': return { text: p.about ? L('ui.epics.workStatus.dateDecidedByAbout', { about: p.about }) : L('ui.epics.workStatus.waitingOn', { on }), ext: false }
     // A wait on a person ("Alan: responder X", written by the core): their name, in the person's violet.
     case 'task':
-      if (p.about && on.startsWith(`${p.about}:`)) return { text: L(`Espera ${on}`, `Waits on ${on}`), ext: false, person: true }
-      return { text: p.about ? L(`Espera “${p.about}” ser aceita`, `Waits for “${p.about}” to be accepted`) : L(`Esperando: ${on}`, `Waiting: ${on}`), ext: false }
-    default: return { text: L(`Esperando: ${on}`, `Waiting: ${on}`), ext: false }
+      if (p.about && on.startsWith(`${p.about}:`)) return { text: L('ui.epics.workStatus.waitsOnOn', { on }), ext: false, person: true }
+      return { text: p.about ? L('ui.epics.workStatus.waitsForAboutToBeAccepted', { about: p.about }) : L('ui.epics.workStatus.waitingOn', { on }), ext: false }
+    default: return { text: L('ui.epics.workStatus.waitingOn', { on }), ext: false }
   }
 }
 
@@ -45,23 +45,23 @@ export function WaitChip({ p, after = false }: { p: WorkProgress | undefined; af
 function clockWhen(at: number, now: number): string {
   const hm = new Date(at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
   const day = (d: number): string => new Date(d).toDateString()
-  if (day(at) === day(now)) return L(`às ${hm}`, `at ${hm}`)
-  if (day(at) === day(now + 86_400_000)) return L(`amanhã às ${hm}`, `tomorrow at ${hm}`)
-  return L(`${new Date(at).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })} às ${hm}`, `${new Date(at).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })} at ${hm}`)
+  if (day(at) === day(now)) return L('ui.epics.workStatus.atHm', { hm })
+  if (day(at) === day(now + 86_400_000)) return L('ui.epics.workStatus.tomorrowAtHm', { hm })
+  return L('ui.epics.workStatus.tolocaledatestringAtHm', { toLocaleDateString: new Date(at).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' }), hm })
 }
 
 // How long is left: "faltam 15 h 25 min", "faltam 3 dias", "falta 1 min".
 function clockLeft(ms: number): string {
   const min = Math.max(1, Math.ceil(ms / 60_000))
-  if (min >= 48 * 60) return L(`faltam ${Math.round(min / 1440)} dias`, `${Math.round(min / 1440)} days left`)
+  if (min >= 48 * 60) return L('ui.epics.workStatus.roundDaysLeft', { round: Math.round(min / 1440) })
   const h = Math.floor(min / 60)
   const m = min % 60
   const words = h ? `${h} h${m ? ` ${m} min` : ''}` : `${m} min`
-  return min === 1 ? L('falta 1 min', '1 min left') : L(`faltam ${words}`, `${words} left`)
+  return min === 1 ? L('ui.epics.workStatus.n1MinLeft') : L('ui.epics.workStatus.wordsLeft', { words })
 }
 
 // When a task on the clock comes back, for a card's label: "volta às 16:35".
-export const clockLabel = (t: Task, now: number): string => L(`volta ${clockWhen(t.progress?.until ?? now, now)}`, `comes back ${clockWhen(t.progress?.until ?? now, now)}`)
+export const clockLabel = (t: Task, now: number): string => L('ui.epics.workStatus.comesBackClockwhen', { clockWhen: clockWhen(t.progress?.until ?? now, now) })
 
 // The ring and when the task comes back. `todo`: it hasn't started yet, so the time is when it may start.
 export function ClockLine({ t, now, todo = false }: { t: Task; now: number; todo?: boolean }): ReactNode {
@@ -78,7 +78,7 @@ export function ClockLine({ t, now, todo = false }: { t: Task; now: number; todo
         <circle cx="14" cy="14" r={r} fill="none" strokeWidth="3" className="arc" strokeDasharray={`${(done * len).toFixed(1)} ${len.toFixed(1)}`} transform="rotate(-90 14 14)" strokeLinecap="round" />
       </svg>
       <span>
-        <b>{todo ? L(`Pode começar ${clockWhen(until, now)}`, `Can start ${clockWhen(until, now)}`) : L(`Volta sozinha ${clockWhen(until, now)}`, `Comes back on its own ${clockWhen(until, now)}`)}</b>
+        <b>{todo ? L('ui.epics.workStatus.canStartClockwhen', { clockWhen: clockWhen(until, now) }) : L('ui.epics.workStatus.comesBackOnItsOwnClockwhen', { clockWhen: clockWhen(until, now) })}</b>
         <small>{clockLeft(until - now)}</small>
       </span>
     </div>
@@ -108,21 +108,21 @@ function StuckWait({ t }: { t: Task }): ReactNode {
       <div className="wk-clock">
         <span className="wk-ring-stop" aria-hidden="true" />
         <span>
-          <b>{L('Parou de conferir', 'Stopped checking')}</b>
-          {(rounds || on) && <small>{[rounds ? L(`${rounds}ª volta esperando`, `Round ${rounds} waiting`) : '', on ?? ''].filter(Boolean).join(': ')}</small>}
+          <b>{L('ui.epics.workStatus.stoppedChecking')}</b>
+          {(rounds || on) && <small>{[rounds ? L('ui.epics.workStatus.roundRoundsWaiting', { rounds }) : '', on ?? ''].filter(Boolean).join(': ')}</small>}
         </span>
       </div>
-      <span className="wk-chip warn after">{L('Precisa de alguém destravar', 'Needs someone to unblock it')}</span>
+      <span className="wk-chip warn after">{L('ui.epics.workStatus.needsSomeoneToUnblockIt')}</span>
       <div className="wk-acts tight" onClick={(e) => e.stopPropagation()}>
-        <button className="bd-btn ink sm" disabled={busy} onClick={openWork}>{L('Ver o que falta', 'See what is missing')}</button>
-        <button className="bd-btn soft sm" disabled={busy} onClick={() => void run('extend', () => call('extendWait', { taskId: t.id }), L('Combinado. Espera mais 1 dia.', 'Done. It waits 1 more day.'), L('Não consegui dar mais 1 dia. Tente de novo.', "I couldn't give it 1 more day. Try again."))}>{pending === 'extend' ? L('Um instante…', 'One moment…') : L('Esperar mais 1 dia', 'Wait 1 more day')}</button>
+        <button className="bd-btn ink sm" disabled={busy} onClick={openWork}>{L('ui.epics.workStatus.seeWhatIsMissing')}</button>
+        <button className="bd-btn soft sm" disabled={busy} onClick={() => void run('extend', () => call('extendWait', { taskId: t.id }), L('ui.epics.workStatus.doneItWaits1MoreDay'), L('ui.epics.workStatus.iCouldntGiveIt1MoreDayTry'))}>{pending === 'extend' ? L('ui.epics.workStatus.oneMoment') : L('ui.epics.workStatus.wait1MoreDay')}</button>
         {!t.epicId && (sure ? (
           <span className="wk-sure">
-            <span>{L('Devolver para “A fazer”?', 'Send it back to “To do”?')}</span>
-            <button className="bd-btn quiet sm" disabled={busy} onClick={() => setSure(false)}>{L('Cancelar', 'Cancel')}</button>
-            <button className="bd-btn ink sm" disabled={busy} onClick={() => void run('return', () => call('returnTask', { taskId: t.id }), L('Voltou para “A fazer”.', 'Back in “To do”.'), L('Não consegui devolver a tarefa. Tente de novo.', "I couldn't send the task back. Try again."))}>{pending === 'return' ? L('Um instante…', 'One moment…') : L('Sim, devolver', 'Yes, send it back')}</button>
+            <span>{L('ui.epics.workStatus.sendItBackToToDo')}</span>
+            <button className="bd-btn quiet sm" disabled={busy} onClick={() => setSure(false)}>{L('ui.epics.workStatus.cancel')}</button>
+            <button className="bd-btn ink sm" disabled={busy} onClick={() => void run('return', () => call('returnTask', { taskId: t.id }), L('ui.epics.workStatus.backInToDo'), L('ui.epics.workStatus.iCouldntSendTheTaskBackTry'))}>{pending === 'return' ? L('ui.epics.workStatus.oneMoment') : L('ui.epics.workStatus.yesSendItBack')}</button>
           </span>
-        ) : <button className="bd-btn quiet sm" disabled={busy} onClick={() => setSure(true)}>{L('Devolver para A fazer', 'Send back to To do')}</button>)}
+        ) : <button className="bd-btn quiet sm" disabled={busy} onClick={() => setSure(true)}>{L('ui.epics.workStatus.sendBackToToDo')}</button>)}
       </div>
     </div>
   )
@@ -135,22 +135,22 @@ export function WorkStatus({ t, agents, now, withAgent = true, onCard = false, s
   const quiet = quietFor(t, now)
   const word = t.progress?.text ? oneLine(t.progress.text) : ''
   const days = quiet ? Math.max(1, Math.floor(quiet / 86_400_000)) : 0
-  const quietNote = showQuiet && quiet !== undefined ? <div className="wk-quiet">{days === 1 ? L('Sem notícia há 1 dia', 'No news for 1 day') : L(`Sem notícia há ${days} dias`, `No news for ${days} days`)}</div> : null
+  const quietNote = showQuiet && quiet !== undefined ? <div className="wk-quiet">{days === 1 ? L('ui.epics.workStatus.noNewsFor1Day') : L('ui.epics.workStatus.noNewsForDaysDays', { days })}</div> : null
   const clocked = onClock(t, now)
   if (stuckWait(t)) return <StuckWait t={t} />
   if (onCard && clocked) return <div className="wk"><ClockLine t={t} now={now} /><WaitChip p={t.progress} after /></div>
   if (clocked)
     return (
       <div className="wk">
-        {withAgent && <div className="wk-top"><Face agent={a} size={18} /><b>{a?.name ?? L('O agente', 'The agent')}</b><span className="wk-tag">{L('no relógio', 'on the clock')}</span></div>}
+        {withAgent && <div className="wk-top"><Face agent={a} size={18} /><b>{a?.name ?? L('ui.epics.workStatus.agent')}</b><span className="wk-tag">{L('ui.epics.workStatus.onTheClock')}</span></div>}
         <ClockLine t={t} now={now} />
         <WaitChip p={t.progress} after />
-        {t.progress?.text && <div className="wk-check"><span>{L(`O que ${a?.name ?? 'o agente'} vai conferir`, `What ${a?.name ?? 'the agent'} will check`)}</span>{t.progress.text}</div>}
+        {t.progress?.text && <div className="wk-check"><span>{L('ui.epics.workStatus.whatTheAgentWillCheck', { name: a?.name, hasName: a?.name != null })}</span>{t.progress.text}</div>}
       </div>
     )
   if (onCard) {
     const when = t.startedAt !== undefined ? ago(t.startedAt, now) : undefined
-    const started = t.startedBy ? L(`começou sozinho${when ? ` ${when}` : ''}`, `started on its own${when ? ` ${when}` : ''}`) : when ? L(`começou ${when}`, `started ${when}`) : undefined
+    const started = t.startedBy ? L('ui.epics.workStatus.startedOnItsOwn', { hasWhen: !!when, when }) : when ? L('ui.epics.workStatus.startedWhen', { when }) : undefined
     return (
       <div className="wk">
         {started && <div className="wk-top wk-muted">{started}</div>}
@@ -162,9 +162,9 @@ export function WorkStatus({ t, agents, now, withAgent = true, onCard = false, s
   return (
     <div className="wk">
       <div className="wk-top">
-        {withAgent && <><Face agent={a} size={18} /><b>{a?.name ?? L('O agente', 'The agent')}</b></>}
-        {t.startedAt !== undefined && <span>{L(`começou ${ago(t.startedAt, now)}`, `started ${ago(t.startedAt, now)}`)}</span>}
-        {t.startedBy && <span className="wk-tag">{L('começou sozinho', 'started on its own')}</span>}
+        {withAgent && <><Face agent={a} size={18} /><b>{a?.name ?? L('ui.epics.workStatus.agent')}</b></>}
+        {t.startedAt !== undefined && <span>{L('ui.epics.workStatus.startedAgo', { ago: ago(t.startedAt, now) })}</span>}
+        {t.startedBy && <span className="wk-tag">{L('ui.epics.workStatus.startedOnItsOwn2')}</span>}
       </div>
       {word && <div className="wk-word" title={t.progress?.text}>{word}</div>}
       <WaitChip p={t.progress} />
@@ -179,7 +179,7 @@ export function useOpenWork(t: Task): () => void {
   return () => {
     const m = t.workMessageId ? Object.values(messages).flat().find((x) => x.id === t.workMessageId) : undefined
     const conversationId = m?.conversationId ?? t.conversationId
-    if (!conversationId) return void toast(L('Não achei a conversa dessa tarefa.', "I couldn't find this task's conversation."))
+    if (!conversationId) return void toast(L('ui.epics.workStatus.iCouldntFindThisTasksConversation'))
     navigate({ kind: 'conversation', id: conversationId, message: m?.threadId ?? t.workMessageId })
     if (m?.threadId) openThread(m.threadId)
   }
@@ -191,7 +191,7 @@ export function WorkActions({ t, agents, epic }: { t: Task; agents: Map<string, 
   const [sure, setSure] = useState(false)
   const openWork = useOpenWork(t)
   const messages = useStore((s) => s.messages)
-  const name = (t.agentId ? agents.get(t.agentId)?.name : undefined) ?? L('O agente', 'The agent')
+  const name = (t.agentId ? agents.get(t.agentId)?.name : undefined) ?? L('ui.epics.workStatus.agent')
   // The ask already sent and not answered yet: the line says so, and there's nothing to click twice.
   const now = Date.now()
   const answeredAt = t.askedAt !== undefined && t.workMessageId ? Object.values(messages).flat().filter((m) => m.author.kind === 'agent' && m.author.id === t.agentId && m.at > t.askedAt! && m.run?.status !== 'working' && (m.run?.replyTo === t.workMessageId || m.threadId === t.workMessageId)).at(-1)?.at : undefined
@@ -208,23 +208,23 @@ export function WorkActions({ t, agents, epic }: { t: Task; agents: Map<string, 
     <div className="wk-acts">
       {clocked ? (
         <>
-          <button className="bd-btn ink" disabled={busy} title={L('Não espera o resto do tempo: o agente confere o que der agora e entrega', "Doesn't wait out the rest: the agent checks what it can now and hands it in")} onClick={() => void run(() => call('wakeTask', { taskId: t.id, close: true }), L(`Avisado. ${name} vai conferir e entregar.`, `Told. ${name} will check and hand it in.`), L('Não consegui avisar. Tente de novo.', "I couldn't tell them. Try again."))}>{L('Pode entregar já', 'Hand it in now')}</button>
-          <button className="bd-btn soft" disabled={busy} title={L('O agente confere agora, antes da hora marcada', 'The agent checks now, before the set time')} onClick={() => void run(() => call('wakeTask', { taskId: t.id }), L(`${name} vai conferir agora.`, `${name} will check now.`), L('Não consegui acordar a tarefa. Tente de novo.', "I couldn't wake the task. Try again."))}>{L('Conferir agora', 'Check it now')}</button>
+          <button className="bd-btn ink" disabled={busy} title={L('ui.epics.workStatus.doesntWaitOutTheRestTheAgent')} onClick={() => void run(() => call('wakeTask', { taskId: t.id, close: true }), L('ui.epics.workStatus.toldNameWillCheckAndHand', { name }), L('ui.epics.workStatus.iCouldntTellThemTryAgain'))}>{L('ui.epics.workStatus.handItInNow')}</button>
+          <button className="bd-btn soft" disabled={busy} title={L('ui.epics.workStatus.agentChecksNowBeforeTheSet')} onClick={() => void run(() => call('wakeTask', { taskId: t.id }), L('ui.epics.workStatus.nameWillCheckNow', { name }), L('ui.epics.workStatus.iCouldntWakeTheTaskTryAgain'))}>{L('ui.epics.workStatus.checkItNow')}</button>
         </>
       ) : asking ? (
-        <span className="wk-asked" role="status"><span className="bd-typing" aria-hidden="true"><i /><i /><i /></span>{L(`Você pediu a entrega ${ago(t.askedAt!, now)}. ${name} está entregando.`, `You asked for the delivery ${ago(t.askedAt!, now)}. ${name} is handing it in.`)}</span>
+        <span className="wk-asked" role="status"><span className="bd-typing" aria-hidden="true"><i /><i /><i /></span>{L('ui.epics.workStatus.youAskedForTheDeliveryAgo', { ago: ago(t.askedAt!, now), name })}</span>
       ) : (
-        <button className="bd-btn ink" disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L(`Pedido enviado. ${name} vai entregar.`, `Asked. ${name} will hand it in.`), L('Não consegui pedir a entrega. Tente de novo.', "I couldn't ask for the delivery. Try again."))}>{answeredAt !== undefined ? L('Pedir de novo', 'Ask again') : L('Pedir a entrega', 'Ask for the delivery')}</button>
+        <button className="bd-btn ink" disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L('ui.epics.workStatus.askedNameWillHandItIn', { name }), L('ui.epics.workStatus.iCouldntAskForTheDelivery'))}>{answeredAt !== undefined ? L('ui.epics.workStatus.askAgain') : L('ui.epics.workStatus.askForTheDelivery')}</button>
       )}
-      <button className="bd-btn soft" disabled={busy} onClick={openWork}>{L('Ver a conversa', 'See the conversation')}</button>
-      {!clocked && <button className="bd-btn soft" disabled={busy} title={L('Usa a última resposta do agente como a entrega', "Uses the agent's last reply as the delivery")} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('Entrega registrada. Agora é com você decidir.', 'Delivery recorded. It is up to you now.'), L('Não consegui registrar a entrega. Tente de novo.', "I couldn't record the delivery. Try again."))}>{L('Contar como entregue', 'Count as handed in')}</button>}
+      <button className="bd-btn soft" disabled={busy} onClick={openWork}>{L('ui.epics.workStatus.seeTheConversation')}</button>
+      {!clocked && <button className="bd-btn soft" disabled={busy} title={L('ui.epics.workStatus.usesTheAgentsLastReplyAs')} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('ui.epics.workStatus.deliveryRecordedItIsUpTo'), L('ui.epics.workStatus.iCouldntRecordTheDelivery'))}>{L('ui.epics.workStatus.countAsHandedIn')}</button>}
       {!epic && (sure ? (
         <span className="wk-sure">
-          <span>{L('Devolver para “A fazer”?', 'Send it back to “To do”?')}</span>
-          <button className="bd-btn quiet" disabled={busy} onClick={() => setSure(false)}>{L('Cancelar', 'Cancel')}</button>
-          <button className="bd-btn ink" disabled={busy} onClick={() => void run(() => call('returnTask', { taskId: t.id }), L('Voltou para “A fazer”.', 'Back in “To do”.'), L('Não consegui devolver a tarefa. Tente de novo.', "I couldn't send the task back. Try again."))}>{L('Sim, devolver', 'Yes, send it back')}</button>
+          <span>{L('ui.epics.workStatus.sendItBackToToDo')}</span>
+          <button className="bd-btn quiet" disabled={busy} onClick={() => setSure(false)}>{L('ui.epics.workStatus.cancel')}</button>
+          <button className="bd-btn ink" disabled={busy} onClick={() => void run(() => call('returnTask', { taskId: t.id }), L('ui.epics.workStatus.backInToDo'), L('ui.epics.workStatus.iCouldntSendTheTaskBackTry'))}>{L('ui.epics.workStatus.yesSendItBack')}</button>
         </span>
-      ) : <button className="bd-btn quiet" disabled={busy} onClick={() => setSure(true)}>{L('Devolver para A fazer', 'Send back to To do')}</button>)}
+      ) : <button className="bd-btn quiet" disabled={busy} onClick={() => setSure(true)}>{L('ui.epics.workStatus.sendBackToToDo')}</button>)}
     </div>
   )
 }

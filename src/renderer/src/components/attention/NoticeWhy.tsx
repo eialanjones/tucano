@@ -35,24 +35,24 @@ export function NoticeWhy({ id, onClose }: { id: string; onClose: () => void }):
     const before = info.prefs.types?.[t]
     const level: Level = quietOnly ? 'quiet' : 'off'
     if (!(await setTypeLevel(t, level))) return
-    toast(quietOnly ? L(`${typeLabel(t)} agora chega quieto.`, `${typeLabel(t)} now arrives quietly.`) : L('Avisos deste tipo desligados.', 'Notices of this kind are off.'), {
-      label: L('Desfazer', 'Undo'),
+    toast(quietOnly ? L('ui.attention.noticeWhy.typelabelNowArrivesQuietly', { typeLabel: typeLabel(t) }) : L('ui.attention.noticeWhy.noticesOfThisKindAreOff'), {
+      label: L('ui.attention.noticeWhy.undo'),
       run: () => void setTypeLevel(t, before)
     })
     onClose()
   }
   const mute = async (): Promise<void> => {
     if (!why?.notice.agentId) return
-    if (await setMute('agent', why.notice.agentId, '1h')) toast(L(`${agent?.name ?? 'O agente'} fica em silêncio por 1 hora.`, `${agent?.name ?? 'The agent'} is muted for 1 hour.`))
+    if (await setMute('agent', why.notice.agentId, '1h')) toast(L('ui.attention.noticeWhy.agentIsMutedFor1Hour', { name: agent?.name, hasName: agent?.name != null }))
     onClose()
   }
   return (
-    <Modal title={L('Por que recebi isto?', 'Why did I get this?')} onClose={onClose}>
+    <Modal title={L('ui.attention.noticeWhy.whyDidIGetThis')} onClose={onClose}>
       {failed ? (
         <div className="att-error">
-          <p>{L('Não consegui ler isto.', "I couldn't read this.")}</p>
+          <p>{L('ui.attention.noticeWhy.iCouldntReadThis')}</p>
           <button className="btn btn--sm" onClick={load}>
-            {L('Tentar de novo', 'Try again')}
+            {L('ui.attention.noticeWhy.tryAgain')}
           </button>
         </div>
       ) : !why ? (
@@ -71,19 +71,19 @@ export function NoticeWhy({ id, onClose }: { id: string; onClose: () => void }):
           <div className="att-actions">
             {!info && infoFailed ? (
               <div className="att-error">
-                <p>{L('Não consegui carregar.', "Couldn't load.")}</p>
+                <p>{L('ui.attention.noticeWhy.couldntLoad')}</p>
                 <button className="btn btn--sm" onClick={loadInfo}>
-                  {L('Tentar de novo', 'Try again')}
+                  {L('ui.attention.noticeWhy.tryAgain')}
                 </button>
               </div>
             ) : (
               <button className="btn btn--sm" disabled={!info} onClick={() => void lessOfThis()}>
-                {quietOnly ? L('Receber isto sem som', 'Get this quietly') : L('Não avisar mais deste tipo', 'Stop notifying this kind')}
+                {quietOnly ? L('ui.attention.noticeWhy.getThisQuietly') : L('ui.attention.noticeWhy.stopNotifyingThisKind')}
               </button>
             )}
             {why.notice.agentId && (
               <button className="btn btn--sm" onClick={() => void mute()}>
-                {L(`Silenciar ${agent?.name ?? 'o agente'} por 1 hora`, `Mute ${agent?.name ?? 'the agent'} for 1 hour`)}
+                {L('ui.attention.noticeWhy.muteTheAgentFor1Hour', { name: agent?.name, hasName: agent?.name != null })}
               </button>
             )}
           </div>

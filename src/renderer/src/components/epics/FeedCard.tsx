@@ -32,26 +32,26 @@ const ymd = (at: number): string => {
 }
 // The unit for a count: "1 pessoa", "3 pessoas".
 const unitFor = (unit: string | undefined, n: number): string => (!unit ? '' : n === 1 && unit.endsWith('s') ? unit.slice(0, -1) : unit)
-const times = (n: number): string => (n === 1 ? L('1 vez', '1 time') : L(`${fmt(n)} vezes`, `${fmt(n)} times`))
+const times = (n: number): string => (n === 1 ? L('ui.epics.feedCard.n1Time') : L('ui.epics.feedCard.fmtTimes', { fmt: fmt(n) }))
 
 const Waiting = (): ReactNode => (
   <p className="fd-wait" role="status">
     <i />
-    {L('Esperando o primeiro envio da fonte.', 'Waiting for the source to send its first numbers.')}
+    {L('ui.epics.feedCard.waitingForTheSourceToSend')}
   </p>
 )
 
 const SIGNAL_WORD: Record<FeedSignal['state'], (s: FeedSignal) => string> = {
-  ok: () => L('mandando', 'sending'),
-  quiet: (s) => (s.last ? L(`quieto desde ${dayAt(s.last)}`, `quiet since ${dayAt(s.last)}`) : L('quieto', 'quiet')),
-  silent: (s) => (s.last ? L(`sem sinal desde ${dayAt(s.last)}`, `no signal since ${dayAt(s.last)}`) : L('sem sinal', 'no signal')),
-  never: () => L('nunca mandou', 'never sent anything')
+  ok: () => L('ui.epics.feedCard.sending'),
+  quiet: (s) => (s.last ? L('ui.epics.feedCard.quietSinceDayat', { dayAt: dayAt(s.last) }) : L('ui.epics.feedCard.quiet')),
+  silent: (s) => (s.last ? L('ui.epics.feedCard.noSignalSinceDayat', { dayAt: dayAt(s.last) }) : L('ui.epics.feedCard.noSignal')),
+  never: () => L('ui.epics.feedCard.neverSentAnything')
 }
 const SIGNAL_TIP: Record<FeedSignal['state'], () => string> = {
-  ok: () => L('Esta parte da fonte está mandando dados como de costume.', 'This part of the source is sending data as usual.'),
-  quiet: () => L('Esta parte está mandando pouco. Pode ser só um dia calmo.', 'This part is sending little. It may just be a calm day.'),
-  silent: () => L('Esta parte mandava dados e parou. Vale olhar.', 'This part used to send data and stopped. Worth a look.'),
-  never: () => L('Esta parte ainda não mandou nada.', 'This part has never sent anything.')
+  ok: () => L('ui.epics.feedCard.thisPartOfTheSourceIsSending'),
+  quiet: () => L('ui.epics.feedCard.thisPartIsSendingLittleIt'),
+  silent: () => L('ui.epics.feedCard.thisPartUsedToSendDataAnd'),
+  never: () => L('ui.epics.feedCard.thisPartHasNeverSentAnything')
 }
 
 // The left card's body.
@@ -66,12 +66,12 @@ export function FeedReading({ goal, state }: { goal: Goal; state: GoalFeedState 
   const finished = feed.days.length > 1 ? feed.days.slice(0, -1) : feed.days
   const worst = finished.reduce<FeedDay | undefined>((a, b) => (!a || b.value > a.value ? b : a), undefined)
   const yesterday = feed.day === ymd(now - DAY)
-  const aim = target === undefined ? '' : target === 0 ? L('Meta: zero.', 'Target: zero.') : L(`Meta: ${fmt(target)} ${unitFor(unit ?? feed.unit, target)}.`.trim(), `Target: ${fmt(target)} ${unitFor(unit ?? feed.unit, target)}.`.trim())
+  const aim = target === undefined ? '' : target === 0 ? L('ui.epics.feedCard.targetZero') : L(`Meta: ${fmt(target)} ${unitFor(unit ?? feed.unit, target)}.`.trim(), `Target: ${fmt(target)} ${unitFor(unit ?? feed.unit, target)}.`.trim())
   // The number with its noun: "4 pessoas", or the bare number when the goal has no unit.
   const withNoun = (v: number): string => [fmt(v), unitFor(unit ?? feed.unit, v)].filter(Boolean).join(' ')
   const second = [
-    yesterday ? L(`Ontem foram ${withNoun(feed.value)}.`, `Yesterday it was ${withNoun(feed.value)}.`) : L(`Em ${dayOf(feed.day)} foram ${withNoun(feed.value)}.`, `On ${dayOf(feed.day)} it was ${withNoun(feed.value)}.`),
-    worst && finished.length > 1 ? L(`O pior dia das últimas duas semanas teve ${withNoun(worst.value)} (${dayOf(worst.d)}).`, `The worst day of the last two weeks had ${withNoun(worst.value)} (${dayOf(worst.d)}).`) : '',
+    yesterday ? L('ui.epics.feedCard.yesterdayItWasWithnoun', { withNoun: withNoun(feed.value) }) : L('ui.epics.feedCard.onDayofItWasWithnoun', { dayOf: dayOf(feed.day), withNoun: withNoun(feed.value) }),
+    worst && finished.length > 1 ? L('ui.epics.feedCard.worstDayOfTheLastTwoWeeks', { withNoun: withNoun(worst.value), dayOf: dayOf(worst.d) }) : '',
     aim
   ].filter(Boolean)
   const link = feed.link && /^https?:\/\//.test(feed.link) ? feed.link : undefined
@@ -79,18 +79,18 @@ export function FeedReading({ goal, state }: { goal: Goal; state: GoalFeedState 
     <>
       <div className="fd-say">
         <b>{fmt(n)}</b>
-        {say ? `${say} ${L('hoje.', 'today.')}` : ''}
+        {say ? `${say} ${L('ui.epics.feedCard.today')}` : ''}
         <span>{second.join(' ')}</span>
       </div>
       <div className={`fd-src ${late ? 'late' : ''}`} role={late ? 'status' : undefined}>
         <i className="fd-dot" />
         <span>
-          {late ? L(`A fonte não manda dados desde ${dayTimeAt(receivedAt)}. O número pode estar velho.`, `The source has not sent data since ${dayTimeAt(receivedAt)}. The number may be old.`) : L(`Calculado pela fonte, sempre com a mesma regra · atualizado ${ago(Date.parse(feed.at), now)}`, `Computed by the source, always by the same rule · updated ${ago(Date.parse(feed.at), now)}`)}
-          {link && <button className="fd-link" onClick={() => openExternal(link)}>{L('Abrir a fonte', 'Open the source')}</button>}
+          {late ? L('ui.epics.feedCard.sourceHasNotSentDataSince', { dayTimeAt: dayTimeAt(receivedAt) }) : L('ui.epics.feedCard.computedByTheSourceAlways', { ago: ago(Date.parse(feed.at), now) })}
+          {link && <button className="fd-link" onClick={() => openExternal(link)}>{L('ui.epics.feedCard.openTheSource')}</button>}
         </span>
       </div>
       {feed.signals && feed.signals.length > 0 && (
-        <div className="fd-sig" role="list" aria-label={L('De onde vêm os dados', 'Where the data comes from')}>
+        <div className="fd-sig" role="list" aria-label={L('ui.epics.feedCard.whereTheDataComesFrom')}>
           {feed.signals.map((s) => (
             <span key={s.name} role="listitem" className={`fd-pill ${s.state}`} title={SIGNAL_TIP[s.state]()}>
               <i />
@@ -107,14 +107,14 @@ export function FeedReading({ goal, state }: { goal: Goal; state: GoalFeedState 
 function dayTip(d: FeedDay, unit: string | undefined, peak?: string): string {
   const parts = [`${fmt(d.value)} ${unitFor(unit, d.value)}`.trim()]
   if (d.events !== undefined) parts.push(times(d.events))
-  if (d.noise) parts.push(L(`${fmt(d.noise)} fora da conta`, `${fmt(d.noise)} left out`))
-  const release = d.marks?.some((m) => m.kind === 'release') ? ` · ${L('versão nova no ar', 'new version live')}` : ''
+  if (d.noise) parts.push(L('ui.epics.feedCard.fmtLeftOut', { fmt: fmt(d.noise) }))
+  const release = d.marks?.some((m) => m.kind === 'release') ? ` · ${L('ui.epics.feedCard.newVersionLive')}` : ''
   return `${dayOf(d.d)}: ${parts.join(', ')}${release}${peak ? ` · ${peak}` : ''}`
 }
 
 // The right card: the bars per day, and what was left out of the count.
 export function FeedDays({ goal, state }: { goal: Goal; state: GoalFeedState | undefined }): ReactNode {
-  const eyebrow = goal.measure.label || L('Por dia', 'Per day')
+  const eyebrow = goal.measure.label || L('ui.epics.feedCard.perDay')
   if (!state)
     return (
       <section className="ep-card w2" aria-label={eyebrow}>
@@ -157,18 +157,18 @@ export function FeedDays({ goal, state }: { goal: Goal; state: GoalFeedState | u
           return (
             <span key={d.d}>
               {(days.length - 1 - i) % every === 0 ? dayOf(d.d) : ' '}
-              {release.length > 0 && <u title={`${L('Versão nova no ar', 'New version live')}: ${release.map((m) => m.label).join('; ')}`} />}
+              {release.length > 0 && <u title={`${L('ui.epics.feedCard.newVersionLive2')}: ${release.map((m) => m.label).join('; ')}`} />}
             </span>
           )
         })}
       </div>
       <div className="fd-leg">
-        {anyRelease && <span><u />{L('versão nova no ar', 'new version live')}</span>}
-        <span><i />{L('hoje, ainda em andamento', 'today, still going')}</span>
+        {anyRelease && <span><u />{L('ui.epics.feedCard.newVersionLive')}</span>}
+        <span><i />{L('ui.epics.feedCard.todayStillGoing')}</span>
       </div>
       {noise.length > 0 && (
         <div className="fd-noise">
-          <b>{L(`Fora da conta nos últimos 7 dias: ${times(total)}`, `Left out of the count in the last 7 days: ${times(total)}`)}</b>
+          <b>{L('ui.epics.feedCard.leftOutOfTheCountInTheLast', { times: times(total) })}</b>
           {noise.map((x) => (
             <span key={x.label}>{fmt(x.events)} · {x.label}</span>
           ))}
@@ -179,23 +179,23 @@ export function FeedDays({ goal, state }: { goal: Goal; state: GoalFeedState | u
 }
 
 const STATE_WORD: Record<FeedItem['state'], () => string> = {
-  returned: () => L('Voltou', 'Came back'),
-  new: () => L('Erro novo', 'New error'),
-  active: () => L('Acontecendo', 'Happening'),
-  observing: () => L('Em observação', 'Watching'),
-  proven: () => L('Comprovado', 'Proven')
+  returned: () => L('ui.epics.feedCard.cameBack'),
+  new: () => L('ui.epics.feedCard.newError'),
+  active: () => L('ui.epics.feedCard.happening'),
+  observing: () => L('ui.epics.feedCard.watching'),
+  proven: () => L('ui.epics.feedCard.proven')
 }
 const TASK_WORD: Record<TaskState, () => string> = {
-  todo: () => L('A fazer', 'To do'),
-  doing: () => L('Fazendo', 'Doing'),
-  review: () => L('Em revisão', 'In review'),
-  done: () => L('Feita', 'Done')
+  todo: () => L('ui.epics.feedCard.toDo'),
+  doing: () => L('ui.epics.feedCard.doing'),
+  review: () => L('ui.epics.feedCard.inReview'),
+  done: () => L('ui.epics.feedCard.done')
 }
 
 function ItemRow({ item, unit, task, agentName, now, onOpenTask }: { item: FeedItem; unit: string | undefined; task: Task | undefined; agentName: string; now: number; onOpenTask: (taskId: string) => void }): ReactNode {
-  const when = item.state === 'returned' ? L(`voltou em ${dayAt(item.since)}`, `came back on ${dayAt(item.since)}`) : item.state === 'new' ? L(`apareceu em ${dayAt(item.since)}`, `showed up on ${dayAt(item.since)}`) : L(`último em ${dayAt(item.last)}`, `last on ${dayAt(item.last)}`)
+  const when = item.state === 'returned' ? L('ui.epics.feedCard.cameBackOnDayat', { dayAt: dayAt(item.since) }) : item.state === 'new' ? L('ui.epics.feedCard.showedUpOnDayat', { dayAt: dayAt(item.since) }) : L('ui.epics.feedCard.lastOnDayat', { dayAt: dayAt(item.last) })
   const quiet = Math.max(1, Math.floor((now - Date.parse(item.last)) / DAY))
-  const days = quiet === 1 ? L('1 dia', '1 day') : L(`${quiet} dias`, `${quiet} days`)
+  const days = quiet === 1 ? L('ui.epics.feedCard.n1Day') : L('ui.epics.feedCard.quietDays', { quiet })
   return (
     <div className="fd-row">
       <span className={`fd-st ${item.state}`}>{STATE_WORD[item.state]()}</span>
@@ -211,7 +211,7 @@ function ItemRow({ item, unit, task, agentName, now, onOpenTask }: { item: FeedI
             <b>{agentName}</b>
             <span>{TASK_WORD[task.state ?? 'todo']()}</span>
           </button>
-        ) : item.state === 'observing' ? L(`sem erro há ${days}`, `no error for ${days}`) : item.state === 'proven' ? L(`sumiu há ${days}`, `gone for ${days}`) : L('sem tarefa ligada', 'no task linked')}
+        ) : item.state === 'observing' ? L('ui.epics.feedCard.noErrorForDays', { days }) : item.state === 'proven' ? L('ui.epics.feedCard.goneForDays', { days }) : L('ui.epics.feedCard.noTaskLinked')}
       </div>
     </div>
   )
@@ -230,23 +230,23 @@ export function FeedItems({ goal, state, onOpenTask }: { goal: Goal; state: Goal
   const items = state.feed.items ?? []
   const shown = all ? items : items.slice(0, SHOWN)
   return (
-    <section className="fd-items" aria-label={L('Causas', 'Causes')}>
+    <section className="fd-items" aria-label={L('ui.epics.feedCard.causes')}>
       <div className="fd-h">
-        {L('Causas', 'Causes')}
-        <small>{unit ? L(`em ordem de ${unit} nos últimos 7 dias`, `in order of ${unit} over the last 7 days`) : L('em ordem, nos últimos 7 dias', 'in order, over the last 7 days')}</small>
+        {L('ui.epics.feedCard.causes')}
+        <small>{unit ? L('ui.epics.feedCard.inOrderOfUnitOverTheLast', { unit }) : L('ui.epics.feedCard.inOrderOverTheLast7Days')}</small>
       </div>
       {items.length === 0 ? (
-        <div className="fd-none">{L('Nenhuma causa nas últimas duas semanas.', 'No causes in the last two weeks.')}</div>
+        <div className="fd-none">{L('ui.epics.feedCard.noCausesInTheLastTwoWeeks')}</div>
       ) : (
         <>
           {shown.map((item) => {
             const taskId = state.tasks[item.ref]
             const task = taskId ? byTask.get(taskId) : undefined
-            return <ItemRow key={item.ref} item={item} unit={unit} task={task} agentName={task?.agentId ? (byAgent.get(task.agentId) ?? L('Um agente', 'An agent')) : L('Você', 'You')} now={now} onOpenTask={onOpenTask} />
+            return <ItemRow key={item.ref} item={item} unit={unit} task={task} agentName={task?.agentId ? (byAgent.get(task.agentId) ?? L('ui.epics.feedCard.agent')) : L('ui.epics.feedCard.you')} now={now} onOpenTask={onOpenTask} />
           })}
           {items.length > SHOWN && (
             <button className="fd-more" aria-expanded={all} onClick={() => setAll((v) => !v)}>
-              {all ? L('Mostrar menos', 'Show fewer') : L(`Ver as ${items.length} causas`, `See all ${items.length} causes`)} <span aria-hidden="true">{all ? '‹' : '›'}</span>
+              {all ? L('ui.epics.feedCard.showFewer') : L('ui.epics.feedCard.seeAllItemscountCauses', { itemsCount: items.length })} <span aria-hidden="true">{all ? '‹' : '›'}</span>
             </button>
           )}
         </>

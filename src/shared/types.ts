@@ -1161,7 +1161,7 @@ export const modelInfo = (id: string): Model | undefined => {
   const engine = ENGINE_IDS.find((e) => id.startsWith(`${e}:`))
   if (!engine) return undefined
   const name = id.slice(engine.length + 1).trim()
-  return { id: name, engine, label: name, hint: L('Nome próprio', 'Custom name') }
+  return { id: name, engine, label: name, hint: L('shared.types.customName') }
 }
 
 export interface ConnectorTool {
@@ -1573,16 +1573,16 @@ const ordinal = (n: number): string => `${n}${n % 10 === 1 && n !== 11 ? 'st' : 
 
 export function describeSchedule(s: Schedule): string {
   const days = [...new Set(s.days)].sort()
-  const and = L(' e ', ' and ')
+  const and = L('shared.types.and')
   const one = (t: string): string => L(t.replace(/^0(\d)/, '$1').replace(':00', 'h'), t.replace(/^0(\d)/, '$1'))
   const hour = (s.date === undefined && !s.once ? timesOf(s) : [s.time]).map(one).join(', ').replace(/, ([^,]+)$/, `${and}$1`)
   const when =
     days.length === 7
-      ? L('Todo dia', 'Every day')
+      ? L('shared.types.everyDay')
       : days.join() === '1,2,3,4,5'
-        ? L('Seg a sex', 'Weekdays')
+        ? L('shared.types.weekdays')
         : days.join() === '0,6'
-          ? L('Fim de semana', 'Weekends')
+          ? L('shared.types.weekends')
           : days.length === 1
             ? EVERY_DAY()[days[0]!]
             : days
@@ -1592,11 +1592,11 @@ export function describeSchedule(s: Schedule): string {
                 .replace(/^./, (c) => c.toUpperCase())
   if (s.date !== undefined && validDate(s.date)) {
     const day = new Date(dateAt(s.date, '12:00')).toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short', ...(Number(s.date.slice(0, 4)) !== new Date().getFullYear() ? { year: 'numeric' } : {}) }).replace(/\./g, '')
-    return L(`Uma vez, ${day} às ${hour}`, `Once, ${day} at ${hour}`)
+    return L('shared.types.onceDayAtHour', { day, hour })
   }
-  if (s.monthDay !== undefined) return L(`Todo dia ${s.monthDay} do mês às ${hour}`, `Every month on the ${ordinal(s.monthDay)} at ${hour}`)
-  if (s.once) return days.length === 7 ? L(`Uma vez, às ${hour}`, `Once, at ${hour}`) : L(`Uma vez, ${days.map((d) => DAY_LONG()[d]).join(' ou ')} às ${hour}`, `Once, ${days.map((d) => DAY_LONG()[d]).join(' or ')} at ${hour}`)
-  return L(`${when} às ${hour}`, `${when} at ${hour}`)
+  if (s.monthDay !== undefined) return L('shared.types.everyMonthOnTheOrdinalAt', { monthDay: s.monthDay, hour, ordinal: ordinal(s.monthDay) })
+  if (s.once) return days.length === 7 ? L('shared.types.onceAtHour', { hour }) : L('shared.types.onceDays2AtHour', { days: days.map((d) => DAY_LONG()[d]).join(' ou '), hour, days2: days.map((d) => DAY_LONG()[d]).join(' or ') })
+  return L('shared.types.whenAtHour', { when, hour })
 }
 
 // ---------- skills (spec §18) ----------
@@ -1671,7 +1671,7 @@ export interface SkillAssignment {
 // agent page doesn't let it be unticked (the last one keeps it in the library); archiving it is the way out.
 export const lastFollower = (k: { agents: string[] }, agentId: string): boolean => k.agents.length === 1 && k.agents[0] === agentId
 export const lastFollowerError = (agent: string, skill: string): string =>
-  L(`Só ${agent} segue a skill “${skill}”. Tirar ${agent} dela faria todo o time seguir: pra parar de usar, arquive a skill em Skills.`, `Only ${agent} follows the skill “${skill}”. Taking ${agent} off would make the whole team follow it: to stop using it, archive the skill in Skills.`)
+  L('shared.types.onlyAgentFollowsTheSkill', { agent, skill })
 
 // The `agents` list a skill gets once this agent follows it (on) or no longer follows it (off),
 // exactly as the agent page computes it (src/renderer/src/components/Pages.tsx, AgentSkills.toggle).

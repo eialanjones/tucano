@@ -22,19 +22,19 @@ export interface PendingChooser {
   mode: string // 'selectSingle' | 'selectMultiple'
 }
 
-const notFound = (): Error => fail(L('Não achei um campo de envio de arquivo nesse ponto da página.', "I couldn't find a file upload field at that spot on the page."))
+const notFound = (): Error => fail(L('shared.upload.iCouldntFindAFileUploadField'))
 
 // Sets the files; says which way they went, so the caller can drop a chooser that was used.
 export async function setFileInput(io: PageIo, ref: number | undefined, paths: string[], chooser?: PendingChooser): Promise<'input' | 'chooser'> {
   const token = `t${Math.random().toString(36).slice(2, 10)}`
   const found = ref === undefined ? 'none' : await io.run<string>(FILE_INPUT(ref, token, paths.length))
-  if (found === 'gone') throw fail(L('Esse elemento não está mais na página. Leia a página de novo.', 'That element is no longer on the page. Read the page again.'))
-  if (found === 'single') throw fail(L('Esse campo aceita só um arquivo.', 'That field takes only one file.'))
-  if (found === 'disabled') throw fail(L('Esse campo de envio está desativado na página.', 'That upload field is disabled on the page.'))
+  if (found === 'gone') throw fail(L('shared.upload.thatElementIsNoLongerOnThe'))
+  if (found === 'single') throw fail(L('shared.upload.thatFieldTakesOnlyOneFile'))
+  if (found === 'disabled') throw fail(L('shared.upload.thatUploadFieldIsDisabled'))
   if (found !== token) {
     // The pending chooser stands in only when no field was named; with a field, not finding its input is the error.
     if (ref !== undefined || !chooser) throw notFound()
-    if (chooser.mode === 'selectSingle' && paths.length > 1) throw fail(L('Esse campo aceita só um arquivo.', 'That field takes only one file.'))
+    if (chooser.mode === 'selectSingle' && paths.length > 1) throw fail(L('shared.upload.thatFieldTakesOnlyOneFile'))
     await io.cmd('DOM.setFileInputFiles', { files: paths, backendNodeId: chooser.backendNodeId })
     return 'chooser'
   }

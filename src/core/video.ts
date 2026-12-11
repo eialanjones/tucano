@@ -175,7 +175,7 @@ export class VideoService {
     const out = join(this.dir(id), `zoom-${randomBytes(6).toString('hex')}`)
     try {
       const page = await this.deps.local.zoom(this.file(id, a), out, start, end, 3)
-      if (page.error) throw new Error(L('Não consegui abrir esse trecho do vídeo.', "I couldn't open that stretch of the video."))
+      if (page.error) throw new Error(L('core.video.iCouldntOpenThatStretchOf'))
       return page.frames.slice(0, 3).map((f) => ({ at: f.at, data: readFileSync(join(out, f.file)).toString('base64') }))
     } finally {
       rmSync(out, { recursive: true, force: true })
@@ -186,7 +186,7 @@ export class VideoService {
   async ask(id: string, question: string, from?: number, to?: number): Promise<string> {
     const a = this.attached(id)
     const key = await this.deps.secrets.get(VIDEO_SECRET)
-    if (!a || !key) throw new Error(L('O Gemini não está conectado.', 'Gemini is not connected.'))
+    if (!a || !key) throw new Error(L('core.video.geminiIsNotConnected'))
     const idx: VideoIndex = this.read(id) ?? { status: { phase: 'failed', reason: 'other' }, frames: [] }
     const range = from !== undefined && to !== undefined ? { from, to } : undefined
     const stored = idx.gemini && idx.gemini.expires > Date.now() + 60_000 ? idx.gemini : undefined
@@ -198,7 +198,7 @@ export class VideoService {
         if (!existsSync(this.file(id, a))) throw e
       }
     }
-    if (a.size > MAX_VIDEO_GEMINI) throw new Error(L('Esse vídeo é grande demais para o Gemini.', 'That video is too big for Gemini.'))
+    if (a.size > MAX_VIDEO_GEMINI) throw new Error(L('core.video.thatVideoIsTooBigForGemini'))
     const ref = await uploadVideo(key, this.file(id, a), videoMime(a.name))
     this.write(id, { ...(this.read(id) ?? idx), gemini: ref }, false)
     return askVideo(key, ref, question, range, lang())

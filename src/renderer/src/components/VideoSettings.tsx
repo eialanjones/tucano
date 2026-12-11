@@ -26,49 +26,49 @@ export function VideoSettings(): ReactNode {
   return (
     <div className="settings-group">
       <p className="settings-group__lead">
-        {L('Anexe um vídeo na conversa e seus agentes entendem o que acontece nele: uma gravação de tela, uma reunião, um vídeo de cliente.', "Attach a video to the conversation and your agents understand what happens in it: a screen recording, a meeting, a customer's video.")}
+        {L('ui.videoSettings.attachAVideoToTheConversation')}
       </p>
       <div className="settings-group__box">
         {gemini ? (
           <>
             <div className="row">
-              <span className="tag tag--ok">{L('Gemini conectado', 'Gemini connected')}</span>
+              <span className="tag tag--ok">{L('ui.videoSettings.geminiConnected')}</span>
               <div className="grow">
                 <div>
-                  <strong>{L('O Gemini assiste seus vídeos', 'Gemini watches your videos')}</strong> <span className="muted">· {L('de até 1 GB', 'up to 1 GB')}</span>
+                  <strong>{L('ui.videoSettings.geminiWatchesYourVideos')}</strong> <span className="muted">· {L('ui.videoSettings.upTo1Gb')}</span>
                 </div>
-                <div className="muted small">{L('Os vídeos anexados, e os que chegam pelo WhatsApp e um agente abre, são enviados ao Google e ficam lá por até 48 horas.', 'Attached videos, and those that arrive on WhatsApp and an agent opens, are sent to Google and stay there for up to 48 hours.')}</div>
+                <div className="muted small">{L('ui.videoSettings.attachedVideosAndThoseThat')}</div>
               </div>
               {admin && (
                 <button className="btn btn--sm btn--ghost" disabled={busy} onClick={() => save(null)}>
-                  {L('Desconectar', 'Disconnect')}
+                  {L('ui.videoSettings.disconnect')}
                 </button>
               )}
             </div>
             <div className="row">
-              <span className="tag">{L('Plano B', 'Plan B')}</span>
-              <div className="grow muted small">{L('Se o Gemini não responder, vídeos de até 100 MB são entendidos neste computador.', "If Gemini doesn't answer, videos up to 100 MB are understood on this computer.")}</div>
+              <span className="tag">{L('ui.videoSettings.planB')}</span>
+              <div className="grow muted small">{L('ui.videoSettings.ifGeminiDoesntAnswerVideos')}</div>
             </div>
             {error && <p className="note note--error">{error}</p>}
           </>
         ) : (
           <>
             <div className="row">
-              <span className="tag tag--ok">{L('Funcionando', 'Working')}</span>
+              <span className="tag tag--ok">{L('ui.videoSettings.working')}</span>
               <div className="grow">
                 <div>
-                  <strong>{L('Neste computador', 'On this computer')}</strong> <span className="muted">· {L('vídeos de até 100 MB', 'videos up to 100 MB')}</span>
+                  <strong>{L('ui.videoSettings.onThisComputer')}</strong> <span className="muted">· {L('ui.videoSettings.videosUpTo100Mb')}</span>
                 </div>
-                <div className="muted small">{L('Os agentes veem as cenas e leem a fala. Nada sai daqui.', 'Agents see the scenes and read the speech. Nothing leaves here.')}</div>
+                <div className="muted small">{L('ui.videoSettings.agentsSeeTheScenesAndRead')}</div>
               </div>
             </div>
             {voice && !voice.ready && (
               <div className="row">
-                <span className="tag tag--warn">{L('Sem a fala', 'No speech')}</span>
-                <div className="grow muted small">{L('O modelo de voz ainda não foi baixado: os agentes veem o vídeo, mas não ouvem o que é dito.', "The voice model hasn't been downloaded yet: agents see the video but don't hear what is said.")}</div>
+                <span className="tag tag--warn">{L('ui.videoSettings.noSpeech')}</span>
+                <div className="grow muted small">{L('ui.videoSettings.voiceModelHasntBeenDownloaded')}</div>
                 {admin && (
                   <button className="btn btn--sm" onClick={() => openSettingsAt('app-dictation')}>
-                    {L('Ativar o ditado', 'Turn on dictation')}
+                    {L('ui.videoSettings.turnOnDictation')}
                   </button>
                 )}
               </div>
@@ -76,27 +76,27 @@ export function VideoSettings(): ReactNode {
             {admin ? (
               <div>
                 <label className="field">
-                  <span className="field__label">{L('Vídeos maiores: conecte o Gemini', 'Bigger videos: connect Gemini')}</span>
+                  <span className="field__label">{L('ui.videoSettings.biggerVideosConnectGemini')}</span>
                   {/* Said before the key is pasted: where the videos go is the first thing to know, not a footnote. */}
-                  <span className="hint hint--warn">{L('Com o Gemini, seus vídeos (também os que chegam pelo WhatsApp) saem deste computador e vão para o Google.', 'With Gemini, your videos (also those that arrive on WhatsApp) leave this computer and go to Google.')}</span>
+                  <span className="hint hint--warn">{L('ui.videoSettings.withGeminiYourVideosAlso')}</span>
                   <div className="row">
-                    <input className="grow" type="password" autoComplete="off" spellCheck={false} value={key} placeholder={L('Cole a chave aqui', 'Paste the key here')} onChange={(e) => setKey(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && key.trim() && !busy && save(key)} />
+                    <input className="grow" type="password" autoComplete="off" spellCheck={false} value={key} placeholder={L('ui.videoSettings.pasteTheKeyHere')} onChange={(e) => setKey(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && key.trim() && !busy && save(key)} />
                     <button className="btn" disabled={busy || !key.trim()} onClick={() => save(key)}>
-                      {busy ? L('Conferindo…', 'Checking…') : L('Salvar', 'Save')}
+                      {busy ? L('ui.videoSettings.checking') : L('ui.videoSettings.save')}
                     </button>
                   </div>
                   <span className="hint hint--flow">
-                    {L('Vídeos de até 1 GB. ', 'Videos up to 1 GB. ')}
+                    {L('ui.videoSettings.videosUpTo1Gb')}
                     <a className="link" href={KEY_URL} target="_blank" rel="noreferrer" onClick={(e) => (e.preventDefault(), openExternal(KEY_URL))}>
-                      {L('Pegar uma chave grátis', 'Get a free key')}
+                      {L('ui.videoSettings.getAFreeKey')}
                     </a>
-                    {L('. O app confere a chave antes de guardar.', '. The app checks the key before saving it.')}
+                    {L('ui.videoSettings.appChecksTheKeyBeforeSaving')}
                   </span>
                 </label>
                 {error && <p className="note note--error">{error}</p>}
               </div>
             ) : (
-              <p className="muted small">{L('Peça a um administrador para conectar o Gemini.', 'Ask an admin to connect Gemini.')}</p>
+              <p className="muted small">{L('ui.videoSettings.askAnAdminToConnectGemini')}</p>
             )}
           </>
         )}

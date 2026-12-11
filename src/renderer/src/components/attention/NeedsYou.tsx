@@ -10,31 +10,31 @@ import { NoticeWhy } from './NoticeWhy'
 
 const TAG = (t: NoticeType): { label: string; tone: string } => {
   switch (t) {
-    case 'approval_risk': return { label: L('Aprovação de risco', 'Risky approval'), tone: 'risk' }
-    case 'approval': return { label: L('Aprovação', 'Approval'), tone: 'ask' }
-    case 'question': return { label: L('Pergunta', 'Question'), tone: 'ask' }
-    case 'delivery_for_me': return { label: L('Entrega', 'Delivery'), tone: 'ok' }
-    case 'review_for_me': return { label: L('Para aprovar', 'To approve'), tone: 'ok' }
-    case 'task_suggested': return { label: L('Sugestão', 'Suggestion'), tone: 'ok' }
-    case 'raised_hand': return { label: L('Chamou você', 'Called you'), tone: 'warn' }
-    case 'task_waiting': return { label: L('Tarefa travada', 'Stuck task'), tone: 'warn' }
-    case 'task_for_me': return { label: L('Tarefa para você', 'Task for you'), tone: 'ask' }
-    case 'failed': return { label: L('Deu errado', 'Went wrong'), tone: 'risk' }
-    case 'goal_alert': return { label: L('Meta', 'Goal'), tone: 'warn' }
-    case 'account_limit': return { label: L('Limite', 'Limit'), tone: 'warn' }
+    case 'approval_risk': return { label: L('ui.attention.needsYou.riskyApproval'), tone: 'risk' }
+    case 'approval': return { label: L('ui.attention.needsYou.approval'), tone: 'ask' }
+    case 'question': return { label: L('ui.attention.needsYou.question'), tone: 'ask' }
+    case 'delivery_for_me': return { label: L('ui.attention.needsYou.delivery'), tone: 'ok' }
+    case 'review_for_me': return { label: L('ui.attention.needsYou.toApprove'), tone: 'ok' }
+    case 'task_suggested': return { label: L('ui.attention.needsYou.suggestion'), tone: 'ok' }
+    case 'raised_hand': return { label: L('ui.attention.needsYou.calledYou'), tone: 'warn' }
+    case 'task_waiting': return { label: L('ui.attention.needsYou.stuckTask'), tone: 'warn' }
+    case 'task_for_me': return { label: L('ui.attention.needsYou.taskForYou'), tone: 'ask' }
+    case 'failed': return { label: L('ui.attention.needsYou.wentWrong'), tone: 'risk' }
+    case 'goal_alert': return { label: L('ui.attention.needsYou.goal'), tone: 'warn' }
+    case 'account_limit': return { label: L('ui.attention.needsYou.limit'), tone: 'warn' }
     default: return { label: typeLabel(t), tone: 'ask' }
   }
 }
 
 const BUTTON = (t: NoticeType): string => {
   switch (t) {
-    case 'question': return L('Responder', 'Answer')
-    case 'delivery_for_me': return L('Conferir', 'Check')
-    case 'task_suggested': return L('Aceitar', 'Accept')
-    case 'task_for_me': return L('Abrir a tarefa', 'Open the task')
+    case 'question': return L('ui.attention.needsYou.answer')
+    case 'delivery_for_me': return L('ui.attention.needsYou.check')
+    case 'task_suggested': return L('ui.attention.needsYou.accept')
+    case 'task_for_me': return L('ui.attention.needsYou.openTheTask')
     case 'approval_risk':
-    case 'approval': return L('Ver', 'See')
-    default: return L('Abrir', 'Open')
+    case 'approval': return L('ui.attention.needsYou.see')
+    default: return L('ui.attention.needsYou.open')
   }
 }
 
@@ -122,7 +122,7 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
   }, [all])
   const needs = (skipCards ? all?.filter((n) => !listedAsCards(n)) : all)?.filter((n) => !gone.has(n.id))
   // "Também" only makes sense when the page shows other waiting things above this list.
-  const heading = (skipCards && !all?.some(listedAsCards) ? undefined : title) ?? L('Precisa de você', 'Needs you')
+  const heading = (skipCards && !all?.some(listedAsCards) ? undefined : title) ?? L('ui.attention.needsYou.needsYou')
   if (!needs || (needs.length === 0 && hideWhenEmpty)) return null
   // Accepting a suggested task happens right here: one call at a time, and the row leaves at once on success.
   const accept = (n: AttentionItem): void => {
@@ -134,9 +134,9 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
       .then(
         () => {
           setGone((g) => new Set(g).add(n.id))
-          toast(L('Tarefa aceita. Está na sua lista.', 'Task accepted. It is on your list.'))
+          toast(L('ui.attention.needsYou.taskAcceptedItIsOnYourList'))
         },
-        () => toast(L('Não consegui aceitar. Ela pode já ter sido resolvida.', "I couldn't accept it. It may already be settled."))
+        () => toast(L('ui.attention.needsYou.iCouldntAcceptItItMayAlready'))
       )
       .finally(() => setBusy(null))
   }
@@ -149,9 +149,9 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
       .then(
         () => {
           setGone((g) => new Set(g).add(n.id))
-          toast(L('Sugestão dispensada.', 'Suggestion dismissed.'))
+          toast(L('ui.attention.needsYou.suggestionDismissed'))
         },
-        () => toast(L('Não consegui dispensar. Tente de novo.', "I couldn't dismiss it. Try again."))
+        () => toast(L('ui.attention.needsYou.iCouldntDismissItTryAgain'))
       )
       .finally(() => setBusy(null))
   }
@@ -175,10 +175,10 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
     <section className="att-needs" aria-label={heading}>
       <div className="att-needs__head">
         <h2>{needs.length > 0 ? `${heading} · ${needs.length}` : heading}</h2>
-        {needs.length > 0 && !skipCards && <p>{L('O mais urgente primeiro.', 'Most urgent first.')}</p>}
+        {needs.length > 0 && !skipCards && <p>{L('ui.attention.needsYou.mostUrgentFirst')}</p>}
       </div>
       {needs.length === 0 ? (
-        <p className="att-needs__empty">{L('Nada esperando você.', 'Nothing waiting for you.')}</p>
+        <p className="att-needs__empty">{L('ui.attention.needsYou.nothingWaitingForYou')}</p>
       ) : (
         shown.map((n) => {
           const tag = TAG(n.type)
@@ -192,13 +192,13 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
                 <span className="att-need__line">{[line, ago(n.at)].filter(Boolean).join(' · ')}</span>
                 {n.noticeId && (
                   <button className="link att-need__why" onClick={() => setWhy(n.noticeId ?? null)}>
-                    {L('Por que recebi isto?', 'Why did I get this?')}
+                    {L('ui.attention.needsYou.whyDidIGetThis')}
                   </button>
                 )}
               </div>
               {n.type === 'task_suggested' && (
                 <button className="btn btn--sm" disabled={busy === n.id} onClick={() => notNow(n)}>
-                  {L('Agora não', 'Not now')}
+                  {L('ui.attention.needsYou.notNow')}
                 </button>
               )}
               <button className="btn btn--sm btn--primary" disabled={busy === n.id} onClick={() => (n.type === 'task_suggested' ? accept(n) : go(n))}>
@@ -210,7 +210,7 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
       )}
       {needs.length > FIRST && !more && (
         <button className="link" onClick={() => setMore(true)}>
-          {L('Ver mais', 'Show more')}
+          {L('ui.attention.needsYou.showMore')}
         </button>
       )}
       {why && <NoticeWhy id={why} onClose={() => setWhy(null)} />}

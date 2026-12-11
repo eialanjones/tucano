@@ -34,37 +34,37 @@ export function GoalMenu({ goal, epicCount, onEdit }: { goal: Goal; epicCount: n
   }
   const archive = async (): Promise<void> => {
     setBusy(true)
-    const r = await act(() => call('saveGoal', { id: goal.id, title: goal.title, measure: goal.measure, guard: goal.guard ?? null, state: 'archived' }), L('Não consegui arquivar.', "I couldn't put it away."))
+    const r = await act(() => call('saveGoal', { id: goal.id, title: goal.title, measure: goal.measure, guard: goal.guard ?? null, state: 'archived' }), L('ui.epics.goalMenu.iCouldntPutItAway'))
     setBusy(false)
-    if (r) toast(L('Objetivo guardado. Ele sai da tela, e nada se perde.', 'Goal put away. It leaves the screen, and nothing is lost.'))
+    if (r) toast(L('ui.epics.goalMenu.goalPutAwayItLeavesTheScreen'))
     close()
   }
   const remove = async (): Promise<void> => {
     setBusy(true)
-    const r = await act(() => call('removeGoal', { id: goal.id }), L('Não consegui apagar.', "I couldn't delete it."))
+    const r = await act(() => call('removeGoal', { id: goal.id }), L('ui.epics.goalMenu.iCouldntDeleteIt'))
     setBusy(false)
-    if (r) toast(L('Objetivo apagado.', 'Goal deleted.'))
+    if (r) toast(L('ui.epics.goalMenu.goalDeleted'))
     close()
   }
 
   return (
     <div className="ep-menu-wrap" ref={root}>
-      <button className="ep-menu-btn" aria-haspopup="menu" aria-expanded={open} aria-label={L('Opções do objetivo', 'Goal options')} onClick={() => (open ? close() : setOpen(true))}>⋯</button>
+      <button className="ep-menu-btn" aria-haspopup="menu" aria-expanded={open} aria-label={L('ui.epics.goalMenu.goalOptions')} onClick={() => (open ? close() : setOpen(true))}>⋯</button>
       {open && (
         <div className="ep-menu" role="menu">
           {ask ? (
             <>
-              <div className="ask">{epicCount ? L(`Apagar este objetivo? Os ${epicCount} épicos dele somem também. As tarefas continuam na lista. Não dá para desfazer.`, `Delete this goal? Its ${epicCount} epics go too. The tasks stay on the list. This can't be undone.`) : L('Apagar este objetivo? Não dá para desfazer.', "Delete this goal? This can't be undone.")}</div>
+              <div className="ask">{epicCount ? L('ui.epics.goalMenu.deleteThisGoalItsEpiccount', { epicCount }) : L('ui.epics.goalMenu.deleteThisGoalThisCantBe')}</div>
               <div className="acts">
-                <button className="bd-btn quiet sm" disabled={busy} onClick={() => setAsk(false)}>{L('Voltar', 'Back')}</button>
-                <button className="bd-btn ink sm" disabled={busy} onClick={() => void remove()}>{L('Apagar', 'Delete')}</button>
+                <button className="bd-btn quiet sm" disabled={busy} onClick={() => setAsk(false)}>{L('ui.epics.goalMenu.back')}</button>
+                <button className="bd-btn ink sm" disabled={busy} onClick={() => void remove()}>{L('ui.epics.goalMenu.delete')}</button>
               </div>
             </>
           ) : (
             <>
-              <button role="menuitem" onClick={() => (close(), onEdit())}>{L('Editar objetivo', 'Edit goal')}</button>
-              <button role="menuitem" disabled={busy} onClick={() => void archive()}>{L('Guardar (tirar da tela)', 'Put away (off the screen)')}</button>
-              <button role="menuitem" className="danger" onClick={() => setAsk(true)}>{L('Apagar…', 'Delete…')}</button>
+              <button role="menuitem" onClick={() => (close(), onEdit())}>{L('ui.epics.goalMenu.editGoal')}</button>
+              <button role="menuitem" disabled={busy} onClick={() => void archive()}>{L('ui.epics.goalMenu.putAwayOffTheScreen')}</button>
+              <button role="menuitem" className="danger" onClick={() => setAsk(true)}>{L('ui.epics.goalMenu.delete2')}</button>
             </>
           )}
         </div>

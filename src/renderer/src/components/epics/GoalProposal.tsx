@@ -13,24 +13,24 @@ import { fmt, withUnit } from './epics'
 type Parts = { head: ReactNode; body: ReactNode; done: ReactNode; apply: string }
 type AgentOf = (id: string) => Agent | undefined
 
-const none = (): string => L('nenhum', 'none')
+const none = (): string => L('ui.epics.goalProposal.none')
 
 // How we will know it got there, as the new-goal dialog says it.
 function howWords(m: Measure): string {
-  if (m.how === 'work') return L('Quando os épicos deste objetivo estiverem aceitos', 'When this goal’s epics are accepted')
-  if (m.how === 'check') return L(`Quando isto valer: ${m.label ?? ''}`, `When this holds: ${m.label ?? ''}`)
-  const from = m.start !== undefined ? L(` (hoje ${withUnit(m.start, m.unit)})`, ` (today ${withUnit(m.start, m.unit)})`) : ''
-  return L(`Quando ${m.label ?? 'o número'} chegar a ${withUnit(m.target ?? 0, m.unit)}${from}`, `When ${m.label ?? 'the number'} reaches ${withUnit(m.target ?? 0, m.unit)}${from}`)
+  if (m.how === 'work') return L('ui.epics.goalProposal.whenThisGoalsEpicsAreAccepted')
+  if (m.how === 'check') return L('ui.epics.goalProposal.whenThisHoldsLabel', { label: m.label ?? '' })
+  const from = m.start !== undefined ? L('ui.epics.goalProposal.todayWithunit', { withUnit: withUnit(m.start, m.unit) }) : ''
+  return L('ui.epics.goalProposal.whenTheNumberReachesWithunit', { label: m.label, hasLabel: m.label != null, withUnit: withUnit(m.target ?? 0, m.unit), from })
 }
 function whoWords(m: Measure, agentOf: AgentOf): string {
-  if (m.how === 'work') return L('O Quadro conta sozinho', 'The board counts by itself')
-  if (!m.agentId) return L('Você anota', 'You write it down')
+  if (m.how === 'work') return L('ui.epics.goalProposal.boardCountsByItself')
+  if (!m.agentId) return L('ui.epics.goalProposal.youWriteItDown')
   const when = m.schedule ? ` (${scheduleWords(m.schedule)})` : ''
-  return `${agentOf(m.agentId)?.name ?? L('Um agente', 'An agent')}${when}`
+  return `${agentOf(m.agentId)?.name ?? L('ui.epics.goalProposal.agent')}${when}`
 }
-const guardWords = (g: Guard | null | undefined): string => (g ? `${g.label} ${g.direction === 'below' ? L('abaixo de', 'below') : L('acima de', 'above')} ${fmt(g.limit)}` : none())
-const goalState = (s: GoalChange['state']): string => (s === 'archived' ? L('arquivado', 'archived') : L('ativo', 'active'))
-const epicState = (s: EpicChange['state']): string => (s === 'done' ? L('concluído', 'done') : L('aberto', 'open'))
+const guardWords = (g: Guard | null | undefined): string => (g ? `${g.label} ${g.direction === 'below' ? L('ui.epics.goalProposal.below') : L('ui.epics.goalProposal.above')} ${fmt(g.limit)}` : none())
+const goalState = (s: GoalChange['state']): string => (s === 'archived' ? L('ui.epics.goalProposal.archived') : L('ui.epics.goalProposal.active'))
+const epicState = (s: EpicChange['state']): string => (s === 'done' ? L('ui.epics.goalProposal.done') : L('ui.epics.goalProposal.open'))
 
 function Rows({ rows }: { rows: [string, string, string][] }): ReactNode {
   if (!rows.length) return null
@@ -72,7 +72,7 @@ const Head = ({ icon, title, sub }: { icon: 'gauge' | 'layers'; title: string; s
 )
 const onBoard = (epic?: string): ReactNode => (
   <button className="link" onClick={() => navigate({ kind: 'board', tab: 'epics', ...(epic ? { epic } : {}) })}>
-    {L('Ver no Quadro', 'See on the board')}
+    {L('ui.epics.goalProposal.seeOnTheBoard')}
   </button>
 )
 
@@ -80,41 +80,41 @@ function goalParts(p: GoalProposal, agentOf: AgentOf, title: string): Parts {
   const g = p.goal
   if (!p.goalId) {
     return {
-      head: <Head icon="gauge" title={g.title ?? ''} sub={L('Objetivo novo', 'New goal')} />,
+      head: <Head icon="gauge" title={g.title ?? ''} sub={L('ui.epics.goalProposal.newGoal')} />,
       body: (
         <Facts
           facts={[
-            [L('Como vamos saber', 'How we will know'), g.measure && howWords(g.measure)],
-            [L('Quem mede', 'Who measures'), g.measure && whoWords(g.measure, agentOf)],
-            [L('Sem deixar piorar', 'Without letting it get worse'), g.guard ? guardWords(g.guard) : undefined],
-            [L('Em foco', 'In focus'), p.focus ? L('Passa a ser o objetivo em foco', 'Becomes the goal in focus') : undefined]
+            [L('ui.epics.goalProposal.howWeWillKnow'), g.measure && howWords(g.measure)],
+            [L('ui.epics.goalProposal.whoMeasures'), g.measure && whoWords(g.measure, agentOf)],
+            [L('ui.epics.goalProposal.withoutLettingItGetWorse'), g.guard ? guardWords(g.guard) : undefined],
+            [L('ui.epics.goalProposal.inFocus'), p.focus ? L('ui.epics.goalProposal.becomesTheGoalInFocus') : undefined]
           ]}
         />
       ),
       done: onBoard(),
-      apply: L('Criar objetivo', 'Create goal')
+      apply: L('ui.epics.goalProposal.createGoal')
     }
   }
   const b = p.before ?? {}
   const rows: [string, string, string][] = []
-  if (g.title !== undefined) rows.push([L('Objetivo', 'Goal'), b.title ?? '', g.title])
+  if (g.title !== undefined) rows.push([L('ui.epics.goalProposal.goal'), b.title ?? '', g.title])
   if (g.measure !== undefined) {
     const was = b.measure
-    if (!was || howWords(was) !== howWords(g.measure)) rows.push([L('Como vamos saber', 'How we will know'), was ? howWords(was) : '', howWords(g.measure)])
-    if (!was || whoWords(was, agentOf) !== whoWords(g.measure, agentOf)) rows.push([L('Quem mede', 'Who measures'), was ? whoWords(was, agentOf) : '', whoWords(g.measure, agentOf)])
+    if (!was || howWords(was) !== howWords(g.measure)) rows.push([L('ui.epics.goalProposal.howWeWillKnow'), was ? howWords(was) : '', howWords(g.measure)])
+    if (!was || whoWords(was, agentOf) !== whoWords(g.measure, agentOf)) rows.push([L('ui.epics.goalProposal.whoMeasures'), was ? whoWords(was, agentOf) : '', whoWords(g.measure, agentOf)])
   }
-  if (g.guard !== undefined) rows.push([L('Sem deixar piorar', 'Without letting it get worse'), guardWords(b.guard), guardWords(g.guard)])
-  if (g.state !== undefined) rows.push([L('Situação', 'Status'), goalState(b.state), goalState(g.state)])
+  if (g.guard !== undefined) rows.push([L('ui.epics.goalProposal.withoutLettingItGetWorse'), guardWords(b.guard), guardWords(g.guard)])
+  if (g.state !== undefined) rows.push([L('ui.epics.goalProposal.status'), goalState(b.state), goalState(g.state)])
   return {
-    head: <Head icon="gauge" title={g.title ?? title} sub={L('Mudança no objetivo', 'Change to the goal')} />,
+    head: <Head icon="gauge" title={g.title ?? title} sub={L('ui.epics.goalProposal.changeToTheGoal')} />,
     body: (
       <>
         <Rows rows={rows} />
-        {p.focus && <p className="hint">{L('Passa a ser o objetivo em foco.', 'It becomes the goal in focus.')}</p>}
+        {p.focus && <p className="hint">{L('ui.epics.goalProposal.itBecomesTheGoalInFocus')}</p>}
       </>
     ),
     done: onBoard(),
-    apply: L('Aplicar mudança', 'Apply change')
+    apply: L('ui.epics.goalProposal.applyChange')
   }
 }
 
@@ -122,7 +122,7 @@ function Tasks({ p, agentOf }: { p: EpicProposal; agentOf: AgentOf }): ReactNode
   if (!p.tasks?.length) return null
   return (
     <div className="gp-tasks small">
-      <span className="muted">{p.epicId ? L('Tarefas novas', 'New tasks') : L('Primeiras tarefas', 'First tasks')}</span>
+      <span className="muted">{p.epicId ? L('ui.epics.goalProposal.newTasks') : L('ui.epics.goalProposal.firstTasks')}</span>
       <ol>
         {p.tasks.map((t) => (
           <li key={t.title}>
@@ -137,42 +137,42 @@ function Tasks({ p, agentOf }: { p: EpicProposal; agentOf: AgentOf }): ReactNode
 
 function epicParts(p: EpicProposal, agentOf: AgentOf, title: string): Parts {
   const e = p.epic
-  const who = (id: string | null | undefined): string => (id ? (agentOf(id)?.name ?? L('um agente', 'an agent')) : none())
+  const who = (id: string | null | undefined): string => (id ? (agentOf(id)?.name ?? L('ui.epics.goalProposal.agent2')) : none())
   const bet = (n: number | null | undefined): string => (n === null || n === undefined ? none() : fmt(n))
-  const sub = p.goalTitle ? L(`no objetivo “${p.goalTitle}”`, `in the goal “${p.goalTitle}”`) : ''
+  const sub = p.goalTitle ? L('ui.epics.goalProposal.inTheGoalGoaltitle', { goalTitle: p.goalTitle }) : ''
   if (!p.epicId) {
     return {
-      head: <Head icon="layers" title={e.title ?? ''} sub={L(`Épico novo ${sub}`, `New epic ${sub}`).trim()} />,
+      head: <Head icon="layers" title={e.title ?? ''} sub={L('ui.epics.goalProposal.newEpicSub', { sub }).trim()} />,
       body: (
         <>
           <Facts
             facts={[
-              [L('Por quê', 'Why'), e.why],
-              [L('Pronto quando', 'Done when'), e.doneWhen],
-              [L('Fica de fora', 'Left out'), e.outOfScope],
-              [L('Responsável', 'In charge'), e.agentId ? who(e.agentId) : undefined],
-              [L('Aposta', 'Bet'), typeof e.bet === 'number' ? L(`mover o número em ${fmt(e.bet)}`, `move the number by ${fmt(e.bet)}`) : undefined]
+              [L('ui.epics.goalProposal.why'), e.why],
+              [L('ui.epics.goalProposal.doneWhen'), e.doneWhen],
+              [L('ui.epics.goalProposal.leftOut'), e.outOfScope],
+              [L('ui.epics.goalProposal.inCharge'), e.agentId ? who(e.agentId) : undefined],
+              [L('ui.epics.goalProposal.bet'), typeof e.bet === 'number' ? L('ui.epics.goalProposal.moveTheNumberByFmt', { fmt: fmt(e.bet) }) : undefined]
             ]}
           />
           <Tasks p={p} agentOf={agentOf} />
         </>
       ),
       done: p.appliedId ? onBoard(p.appliedId) : undefined,
-      apply: p.tasks?.length ? L('Criar épico e tarefas', 'Create epic and tasks') : L('Criar épico', 'Create epic')
+      apply: p.tasks?.length ? L('ui.epics.goalProposal.createEpicAndTasks') : L('ui.epics.goalProposal.createEpic')
     }
   }
   const b = p.before ?? {}
   const rows: [string, string, string][] = []
-  if (p.from) rows.push([L('Objetivo', 'Goal'), p.from.title, p.goalTitle])
-  if (e.title !== undefined) rows.push([L('Épico', 'Epic'), b.title ?? '', e.title])
-  if (e.why !== undefined) rows.push([L('Por quê', 'Why'), b.why ?? '', e.why])
-  if (e.doneWhen !== undefined) rows.push([L('Pronto quando', 'Done when'), b.doneWhen ?? '', e.doneWhen])
-  if (e.outOfScope !== undefined) rows.push([L('Fica de fora', 'Left out'), b.outOfScope ?? '', e.outOfScope])
-  if (e.agentId !== undefined) rows.push([L('Responsável', 'In charge'), who(b.agentId), who(e.agentId)])
-  if (e.bet !== undefined) rows.push([L('Aposta', 'Bet'), bet(b.bet), bet(e.bet)])
-  if (e.state !== undefined) rows.push([L('Situação', 'Status'), epicState(b.state), epicState(e.state)])
+  if (p.from) rows.push([L('ui.epics.goalProposal.goal'), p.from.title, p.goalTitle])
+  if (e.title !== undefined) rows.push([L('ui.epics.goalProposal.epic'), b.title ?? '', e.title])
+  if (e.why !== undefined) rows.push([L('ui.epics.goalProposal.why'), b.why ?? '', e.why])
+  if (e.doneWhen !== undefined) rows.push([L('ui.epics.goalProposal.doneWhen'), b.doneWhen ?? '', e.doneWhen])
+  if (e.outOfScope !== undefined) rows.push([L('ui.epics.goalProposal.leftOut'), b.outOfScope ?? '', e.outOfScope])
+  if (e.agentId !== undefined) rows.push([L('ui.epics.goalProposal.inCharge'), who(b.agentId), who(e.agentId)])
+  if (e.bet !== undefined) rows.push([L('ui.epics.goalProposal.bet'), bet(b.bet), bet(e.bet)])
+  if (e.state !== undefined) rows.push([L('ui.epics.goalProposal.status'), epicState(b.state), epicState(e.state)])
   return {
-    head: <Head icon="layers" title={e.title ?? title} sub={L(`Mudança no épico ${sub}`, `Change to the epic ${sub}`).trim()} />,
+    head: <Head icon="layers" title={e.title ?? title} sub={L('ui.epics.goalProposal.changeToTheEpicSub', { sub }).trim()} />,
     body: (
       <>
         <Rows rows={rows} />
@@ -180,7 +180,7 @@ function epicParts(p: EpicProposal, agentOf: AgentOf, title: string): Parts {
       </>
     ),
     done: onBoard(p.epicId),
-    apply: L('Aplicar mudança', 'Apply change')
+    apply: L('ui.epics.goalProposal.applyChange')
   }
 }
 
@@ -191,9 +191,9 @@ export const goalProposalParts = (p: GoalProposal | EpicProposal, agentOf: Agent
 export function goalProposalLabel(p: GoalProposal | EpicProposal, title: string, done: boolean): string {
   const name = (p.kind === 'goal' ? p.goal.title : p.epic.title) ?? title
   if (p.kind === 'goal') {
-    if (p.goalId) return done ? L(`Mudei o objetivo “${name}”.`, `I changed the goal “${name}”.`) : L(`Mudar o objetivo “${name}”`, `Change the goal “${name}”`)
-    return done ? L(`Criei o objetivo “${name}”.`, `I made the goal “${name}”.`) : L(`Criar o objetivo “${name}”`, `Create the goal “${name}”`)
+    if (p.goalId) return done ? L('ui.epics.goalProposal.iChangedTheGoalName', { name }) : L('ui.epics.goalProposal.changeTheGoalName', { name })
+    return done ? L('ui.epics.goalProposal.iMadeTheGoalName', { name }) : L('ui.epics.goalProposal.createTheGoalName', { name })
   }
-  if (p.epicId) return done ? L(`Mudei o épico “${name}”.`, `I changed the epic “${name}”.`) : L(`Mudar o épico “${name}”`, `Change the epic “${name}”`)
-  return done ? L(`Criei o épico “${name}”.`, `I made the epic “${name}”.`) : L(`Criar o épico “${name}”`, `Create the epic “${name}”`)
+  if (p.epicId) return done ? L('ui.epics.goalProposal.iChangedTheEpicName', { name }) : L('ui.epics.goalProposal.changeTheEpicName', { name })
+  return done ? L('ui.epics.goalProposal.iMadeTheEpicName', { name }) : L('ui.epics.goalProposal.createTheEpicName', { name })
 }

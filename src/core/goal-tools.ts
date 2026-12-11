@@ -11,18 +11,15 @@ import { cleanTaskText } from './task-tools'
 export const REGISTRAR_MEDIDA: ToolDef = {
   name: 'registrar_medida',
   get description() {
-    return L(
-      'Registra a medida de hoje do objetivo que esta rotina acompanha: o número (ou 1 se a condição vale, 0 se não vale), de onde ele veio e, se o objetivo tem uma proteção, o valor de hoje dela. Chame uma vez por rodada, só com dado que você de fato conferiu.',
-      'Records today’s reading of the goal this routine follows: the number (or 1 if the condition holds, 0 if it does not), where it came from and, if the goal has a guard, its value today. Call it once per run, only with data you actually checked.'
-    )
+    return L('core.goalTools.recordsTodaysReadingOfThe')
   },
   get inputSchema() {
     return {
       type: 'object' as const,
       properties: {
-        valor: { type: 'number', description: L('O número de hoje. Se for uma condição: 1 se vale, 0 se não vale.', 'Today’s number. For a condition: 1 if it holds, 0 if it does not.') },
-        prova: { type: 'string', description: L('De onde veio o número: a fonte, a consulta, o que você viu.', 'Where the number came from: the source, the query, what you saw.') },
-        protecao: { type: 'number', description: L('Opcional: o valor de hoje do que não pode piorar, se o objetivo tem essa proteção.', 'Optional: today’s value of what must not get worse, if the goal has that guard.') }
+        valor: { type: 'number', description: L('core.goalTools.todaysNumberForACondition') },
+        prova: { type: 'string', description: L('core.goalTools.whereTheNumberCameFromThe') },
+        protecao: { type: 'number', description: L('core.goalTools.optionalTodaysValueOfWhat') }
       },
       required: ['valor']
     }
@@ -32,15 +29,12 @@ export const REGISTRAR_MEDIDA: ToolDef = {
 export const ANOTAR_NO_EPICO: ToolDef = {
   name: 'anotar_no_epico',
   get description() {
-    return L(
-      `Guarda na memória do épico desta tarefa algo que a equipe decidiu ou aprendeu e que as próximas tarefas precisam saber (até ${MAX_EPIC_NOTE} caracteres). Uma ideia por nota; não guarde o que só vale pra esta conversa.`,
-      `Saves to the memory of this task’s epic something the team decided or learned that the next tasks need to know (up to ${MAX_EPIC_NOTE} characters). One idea per note; do not save what only matters in this conversation.`
-    )
+    return L('core.goalTools.savesToTheMemoryOfThisTasks', { maxEpicNote: MAX_EPIC_NOTE })
   },
   get inputSchema() {
     return {
       type: 'object' as const,
-      properties: { nota: { type: 'string', maxLength: MAX_EPIC_NOTE, description: L('A decisão ou o aprendizado, numa ou duas frases.', 'The decision or what was learned, in one or two sentences.') } },
+      properties: { nota: { type: 'string', maxLength: MAX_EPIC_NOTE, description: L('core.goalTools.decisionOrWhatWasLearned') } },
       required: ['nota']
     }
   }
@@ -52,19 +46,19 @@ type Outcome = { reply: string; error?: boolean; detail?: string }
 
 // `registrar_medida`: from a run of the goal's measuring routine.
 export function recordMeasure(deps: GoalDeps, goal: Goal | undefined, agent: Agent, args: Record<string, unknown>): Outcome {
-  if (!goal || goal.state !== 'active') return { reply: L('Esta rotina não mede mais nenhum objetivo.', 'This routine no longer measures a goal.'), error: true }
+  if (!goal || goal.state !== 'active') return { reply: L('core.goalTools.thisRoutineNoLongerMeasures'), error: true }
   const value = typeof args['valor'] === 'number' ? args['valor'] : Number.NaN
-  if (!Number.isFinite(value)) return { reply: L('Falta o valor (valor): um número.', 'The value (valor) is missing: a number.'), error: true }
+  if (!Number.isFinite(value)) return { reply: L('core.goalTools.valueValorIsMissingANumber'), error: true }
   const guard = args['protecao']
-  if (guard !== undefined && !(typeof guard === 'number' && Number.isFinite(guard))) return { reply: L('A proteção (protecao) precisa ser um número.', 'The guard (protecao) has to be a number.'), error: true }
+  if (guard !== undefined && !(typeof guard === 'number' && Number.isFinite(guard))) return { reply: L('core.goalTools.guardProtecaoHasToBeANumber'), error: true }
   try {
     const r = addReading(deps, { goalId: goal.id, value, note: cleanTaskText(args['prova'], 600) || undefined, ...(typeof guard === 'number' ? { guardValue: guard } : {}) }, goal.owner, agent.id)
     const reached = deps.db.goal(goal.id)?.state === 'reached'
     return {
       detail: `${goal.title}: ${r.value}`,
       reply: reached
-        ? L(`Medida registrada: ${r.value}. O objetivo "${goal.title}" chegou onde queria: a rotina de medição foi encerrada. Diga isso em uma linha.`, `Reading recorded: ${r.value}. The goal "${goal.title}" got where it wanted: the measuring routine was ended. Say so in one line.`)
-        : L(`Medida registrada: ${r.value}. Não precisa fazer mais nada.`, `Reading recorded: ${r.value}. Nothing more to do.`)
+        ? L('core.goalTools.readingRecordedValueTheGoal', { value: r.value, title: goal.title })
+        : L('core.goalTools.readingRecordedValueNothing', { value: r.value })
     }
   } catch (e) {
     if (e instanceof UserError) return { reply: e.message, error: true }
@@ -75,9 +69,9 @@ export function recordMeasure(deps: GoalDeps, goal: Goal | undefined, agent: Age
 // `anotar_no_epico`: from a run working on an epic's task.
 export function noteToEpic(deps: GoalDeps, task: Task | undefined, agent: Agent, args: Record<string, unknown>): Outcome {
   const epic = task?.epicId ? deps.db.epic(task.epicId) : undefined
-  if (!task || !epic) return { reply: L('Esta tarefa não está mais num épico.', 'This task is no longer in an epic.'), error: true }
+  if (!task || !epic) return { reply: L('core.goalTools.thisTaskIsNoLongerInAnEpic'), error: true }
   const note = cleanTaskText(args['nota'], MAX_EPIC_NOTE)
-  if (!note) return { reply: L('Falta a nota (nota).', 'The note (nota) is missing.'), error: true }
+  if (!note) return { reply: L('core.goalTools.noteNotaIsMissing'), error: true }
   addNote(deps, epic.id, note, agent.id, task.id)
-  return { detail: epic.title, reply: L('Anotado na memória do épico. As próximas tarefas dele vão ler isso.', 'Saved to the epic’s memory. Its next tasks will read it.') }
+  return { detail: epic.title, reply: L('core.goalTools.savedToTheEpicsMemoryIts') }
 }

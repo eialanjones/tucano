@@ -34,7 +34,7 @@ export function VoiceSection({ agent }: { agent: Agent }): ReactNode {
   const alive = useRef(true)
   const audio = useRef<HTMLAudioElement | null>(null)
   const seq = useRef(0)
-  const name = agent.name || L('O agente', 'The agent')
+  const name = agent.name || L('ui.callParts.agent')
 
   useEffect(() => {
     alive.current = true
@@ -104,7 +104,7 @@ export function VoiceSection({ agent }: { agent: Agent }): ReactNode {
     const stop = (failed: boolean): void => {
       if (audio.current !== next || !alive.current) return
       setPlaying(null)
-      if (failed) setNote({ ok: false, text: L('Não consegui tocar esta amostra.', 'I couldn’t play this sample.') })
+      if (failed) setNote({ ok: false, text: L('ui.callParts.iCouldntPlayThisSample') })
     }
     next.onended = () => stop(false)
     next.onerror = () => stop(true)
@@ -124,7 +124,7 @@ export function VoiceSection({ agent }: { agent: Agent }): ReactNode {
       setQ('')
       audio.current?.pause()
       setPlaying(null)
-      toast(v ? L(`Pronto: ${name} atende com a voz ${v.name}.`, `Done: ${name} answers with the voice ${v.name}.`) : L('Voz tirada.', 'Voice removed.'))
+      toast(v ? L('ui.callParts.doneNameAnswersWithTheVoice', { name, name2: v.name }) : L('ui.callParts.voiceRemoved'))
     } catch (e) {
       if (alive.current) setNote({ ok: false, text: errText(e) })
     } finally {
@@ -132,8 +132,8 @@ export function VoiceSection({ agent }: { agent: Agent }): ReactNode {
     }
   }
 
-  const lead = L(`Como ${name} soa em uma ligação. O que diz vem das instruções do agente.`, `How ${name} sounds on a call. What it says comes from the agent’s instructions.`)
-  const title = L('Voz', 'Voice')
+  const lead = L('ui.callParts.howNameSoundsOnACallWhat', { name })
+  const title = L('ui.callParts.voice')
 
   // No voice service: the chosen voice still shows; only the search and the list give way to the core's sentence.
   const offline = Boolean(voicesError) && !connected
@@ -164,16 +164,16 @@ export function VoiceSection({ agent }: { agent: Agent }): ReactNode {
                 <strong>{chosenName}</strong> {chosenStyle && <span className="muted small">{chosenStyle}</span>}
               </>
             ) : (
-              <span className="muted small">{L('Sem voz escolhida: atende com a voz padrão.', 'No voice chosen: it answers with the default voice.')}</span>
+              <span className="muted small">{L('ui.callParts.noVoiceChosenItAnswersWith')}</span>
             )}
           </div>
           {choice && !open && (
             <button className="btn btn--sm btn--ghost" disabled={busy !== ''} onClick={() => void choose(null)}>
-              {busy === 'clear' ? L('Tirando…', 'Removing…') : L('Tirar', 'Remove')}
+              {busy === 'clear' ? L('ui.callParts.removing') : L('ui.callParts.remove')}
             </button>
           )}
           <button className="btn btn--sm" aria-expanded={open} disabled={busy !== ''} onClick={() => (open ? close() : setOpen(true))}>
-            {open ? L('Fechar', 'Close') : choice ? L('Trocar', 'Change') : L('Escolher voz', 'Choose a voice')}
+            {open ? L('ui.callParts.close') : choice ? L('ui.callParts.change') : L('ui.callParts.chooseAVoice')}
           </button>
         </div>
       )}
@@ -182,18 +182,18 @@ export function VoiceSection({ agent }: { agent: Agent }): ReactNode {
         (offline ? (
           <div className="wa-voice__offline">
             <p className="muted small wa-voice__text">{voicesError}</p>
-            <button className="btn btn--primary btn--sm" onClick={() => navigate({ kind: 'connectors' })}>{L('Conectar', 'Connect')}</button>
+            <button className="btn btn--primary btn--sm" onClick={() => navigate({ kind: 'connectors' })}>{L('ui.callParts.connect')}</button>
           </div>
         ) : (
           <div className="wa-voice__picker">
             <label className="wa-voice__search">
               <Icon name="search" size={14} />
-              <input autoFocus value={q} maxLength={60} placeholder={L('Buscar uma voz pelo nome', 'Search a voice by name')} aria-label={L('Buscar uma voz pelo nome', 'Search a voice by name')} onChange={(e) => setQ(e.target.value)} />
+              <input autoFocus value={q} maxLength={60} placeholder={L('ui.callParts.searchAVoiceByName')} aria-label={L('ui.callParts.searchAVoiceByName')} onChange={(e) => setQ(e.target.value)} />
             </label>
             {voicesError ? (
               <div className="note note--error" role="alert">
                 <p>{voicesError}</p>
-                <button className="btn btn--sm" onClick={() => setRetry((r) => r + 1)}>{L('Tentar de novo', 'Try again')}</button>
+                <button className="btn btn--sm" onClick={() => setRetry((r) => r + 1)}>{L('ui.callParts.tryAgain')}</button>
               </div>
             ) : loading ? (
               <div className="wa-voice__list" aria-hidden>
@@ -202,13 +202,13 @@ export function VoiceSection({ agent }: { agent: Agent }): ReactNode {
                 <div className="wa-skeleton wa-skeleton--line" />
               </div>
             ) : list.length === 0 ? (
-              <p className="muted small wa-voice__text">{q.trim() ? L('Nenhuma voz com esse nome.', 'No voice with that name.') : L('O serviço de voz não trouxe nenhuma voz.', 'The voice service brought no voices.')}</p>
+              <p className="muted small wa-voice__text">{q.trim() ? L('ui.callParts.noVoiceWithThatName') : L('ui.callParts.voiceServiceBroughtNoVoices')}</p>
             ) : (
               <ul className="wa-voice__list">
                 {list.map((v) => {
                   const on = choice?.voiceId === v.voiceId
                   const going = playing === v.voiceId
-                  const label = going ? L(`Parar a amostra de ${v.name}`, `Stop ${v.name}’s sample`) : L(`Ouvir a voz ${v.name}`, `Listen to the voice ${v.name}`)
+                  const label = going ? L('ui.callParts.stopNameSSample', { name: v.name }) : L('ui.callParts.listenToTheVoiceName', { name: v.name })
                   const [head, style] = parts(v.name)
                   return (
                     <li key={v.voiceId} className={`wa-voice__row ${on ? 'is-on' : ''}`}>
@@ -223,10 +223,10 @@ export function VoiceSection({ agent }: { agent: Agent }): ReactNode {
                         <strong>{head}</strong> <span className="muted small">{[style, v.description].filter(Boolean).join(' · ')}</span>
                       </div>
                       {on ? (
-                        <span className="tag tag--agent">{L('Escolhida', 'Chosen')}</span>
+                        <span className="tag tag--agent">{L('ui.callParts.chosen')}</span>
                       ) : (
                         <button className="btn btn--sm btn--ghost" disabled={busy !== ''} onClick={() => void choose(v)}>
-                          {busy === v.voiceId ? L('Escolhendo…', 'Choosing…') : L('Escolher', 'Choose')}
+                          {busy === v.voiceId ? L('ui.callParts.choosing') : L('ui.callParts.choose')}
                         </button>
                       )}
                     </li>
@@ -274,7 +274,7 @@ function useElapsed(startedAt: unknown, on: boolean): number | undefined {
 
 export function CallMessage({ call: c }: { call: CallCard }): ReactNode {
   const state = str(c.state)
-  const person = str(c.person) || L('alguém', 'someone')
+  const person = str(c.person) || L('ui.callParts.someone')
   const where = str(c.numberName)
   const elapsed = useElapsed(c.startedAt, state === 'live')
   const at = typeof c.startedAt === 'number' && Number.isFinite(c.startedAt) ? time(c.startedAt) : ''
@@ -284,7 +284,7 @@ export function CallMessage({ call: c }: { call: CallCard }): ReactNode {
       <div className="wa-call-line wa-call-line--live">
         <span className="wa-call__live" aria-hidden />
         <p>
-          <strong>{L('Em ligação', 'On a call')}</strong> {L('com', 'with')} {person}
+          <strong>{L('ui.callParts.onACall')}</strong> {L('ui.callParts.with')} {person}
           {elapsed !== undefined && <> · <span className="wa-call__clock">{clock(elapsed)}</span></>}
           {where && <span className="muted small"> · {where}</span>}
         </p>
@@ -295,7 +295,7 @@ export function CallMessage({ call: c }: { call: CallCard }): ReactNode {
     return (
       <div className="wa-call-line wa-call-line--warn">
         <Icon name="phone" size={13} />
-        <p>{state === 'missed' ? (c.direction === 'out' ? L(`${person} não atendeu.`, `${person} did not answer.`) : L(`Ligação de ${person} não atendida.`, `Call from ${person} was not answered.`)) : L(`A ligação com ${person} não chegou a começar.`, `The call with ${person} never started.`)}</p>
+        <p>{state === 'missed' ? (c.direction === 'out' ? L('ui.callParts.personDidNotAnswer', { person }) : L('ui.callParts.callFromPersonWasNotAnswered', { person })) : L('ui.callParts.callWithPersonNeverStarted', { person })}</p>
         {at && <span className="muted">{at}</span>}
       </div>
     )
@@ -314,7 +314,7 @@ function DoneCard({ c, person, where, at }: { c: CallCard; person: string; where
     <div className="wa-call">
       <div className="wa-call__head">
         <Icon name="phone" size={15} />
-        <strong>{out ? L('Ligação feita', 'Call made') : L('Ligação atendida', 'Call answered')}</strong>
+        <strong>{out ? L('ui.callParts.callMade') : L('ui.callParts.callAnswered')}</strong>
         <span className="muted wa-call__person">{[person, length, where].filter(Boolean).join(' · ')}</span>
         {at && <span className="muted small wa-call__at">{at}</span>}
       </div>
@@ -323,7 +323,7 @@ function DoneCard({ c, person, where, at }: { c: CallCard; person: string; where
           {summary && <p className="wa-call__summary">{summary}</p>}
           {agreed.length > 0 && (
             <div className="wa-call__agreed">
-              <strong>{L('Ficou combinado', 'What was agreed')}</strong>
+              <strong>{L('ui.callParts.whatWasAgreed')}</strong>
               <ul>
                 {agreed.map((item, i) => (
                   <li key={i}>
@@ -353,17 +353,17 @@ function Said({ turns, person }: { turns: NonNullable<CallCard['turns']>; person
     <div className="wa-call__fold">
       <button type="button" className="wa-call__fold-btn" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}>
         <Icon name="chevron" size={13} />
-        {open ? L('Esconder o que foi dito', 'Hide what was said') : L('Ver o que foi dito', 'See what was said')}
+        {open ? L('ui.callParts.hideWhatWasSaid') : L('ui.callParts.seeWhatWasSaid')}
       </button>
       {open && (
         <div id={id} className="wa-call__turns">
           {turns.slice(0, SAID_MAX).map((t, i) => (
             <div key={i} className={`wa-call__turn ${t.who === 'agent' ? 'wa-call__turn--agent' : ''}`}>
-              <span>{t.who === 'agent' ? L('Agente', 'Agent') : who}</span>
+              <span>{t.who === 'agent' ? L('ui.callParts.agent2') : who}</span>
               <div>{t.text}</div>
             </div>
           ))}
-          {more > 0 && <p className="muted small">{L(`Mais ${more} falas não mostradas aqui.`, `${more} more lines not shown here.`)}</p>}
+          {more > 0 && <p className="muted small">{L('ui.callParts.moreMoreLinesNotShownHere', { more })}</p>}
         </div>
       )}
     </div>

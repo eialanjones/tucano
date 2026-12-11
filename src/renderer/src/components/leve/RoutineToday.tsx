@@ -18,7 +18,7 @@ const ALERTS = 3 // failures shown before the rest are folded into one line
 // "em 10 min", "em 2 h"
 const inWords = (ms: number): string => {
   const min = Math.max(1, Math.round(ms / 60_000))
-  return min < 60 ? L(`em ${min} min`, `in ${min} min`) : L(`em ${Math.round(min / 60)} h`, `in ${Math.round(min / 60)} h`)
+  return min < 60 ? L('ui.leve.routineToday.inMinMin', { min }) : L('ui.leve.routineToday.inRoundH', { round: Math.round(min / 60) })
 }
 
 function Chip({ chip, agent, onOpen }: { chip: HourChip; agent?: Agent; onOpen: () => void }): ReactNode {
@@ -27,7 +27,7 @@ function Chip({ chip, agent, onOpen }: { chip: HourChip; agent?: Agent; onOpen: 
   const first = chip.runs[0]!
   const time = n === 1 && new Date(first.at).getMinutes() !== 0 ? clock(first.at) : ''
   const times = chip.runs.map((r) => clock(r.at)).join(', ')
-  const state = chip.state === 'failed' ? L('falhou', 'failed') : chip.state === 'done' ? L('feita', 'done') : L('ainda vem', 'to come')
+  const state = chip.state === 'failed' ? L('ui.leve.routineToday.failed') : chip.state === 'done' ? L('ui.leve.routineToday.done') : L('ui.leve.routineToday.toCome')
   return (
     <button className={`lv-hr__chip is-${chip.state}`} style={{ '--c': agent ? agentHex(agent) : 'var(--lv-ink-3)' } as CSSProperties} title={`${chip.name} · ${times}`} aria-label={`${[agent?.name, chip.name].filter(Boolean).join(', ')}, ${times}: ${state}`} onClick={onOpen}>
       {agent && <AgentAvatar agent={agent} size={18} still />}
@@ -45,7 +45,7 @@ function Failure({ run: f, agent: who }: { run: Run; agent?: Agent }): ReactNode
       {who && <AgentAvatar agent={who} size={28} still />}
       <span className="lv-hr__failtext">
         <strong>
-          {[who?.name, name].filter(Boolean).join(' · ')} {L(`das ${clock(f.at)} não terminou`, `at ${clock(f.at)} did not finish`)}
+          {[who?.name, name].filter(Boolean).join(' · ')} {L('ui.leve.routineToday.atClockDidNotFinish', { clock: clock(f.at) })}
         </strong>
         {f.reply?.why && (
           <span className="lv-muted" title={f.reply.why}>
@@ -54,21 +54,21 @@ function Failure({ run: f, agent: who }: { run: Run; agent?: Agent }): ReactNode
         )}
       </span>
       {f.reply && (
-        <button className="lv-btn lv-btn--small" aria-label={L(`Ver o que houve com ${name} das ${clock(f.at)}`, `See what happened with ${name} at ${clock(f.at)}`)} onClick={() => navigate({ kind: 'conversation', id: f.reply!.conversationId, message: f.reply!.id })}>
-          {L('Ver o que houve', 'See what happened')}
+        <button className="lv-btn lv-btn--small" aria-label={L('ui.leve.routineToday.seeWhatHappenedWithNameAt', { name, clock: clock(f.at) })} onClick={() => navigate({ kind: 'conversation', id: f.reply!.conversationId, message: f.reply!.id })}>
+          {L('ui.leve.routineToday.seeWhatHappened')}
         </button>
       )}
       <button
         className="lv-btn lv-btn--go lv-btn--small"
-        aria-label={L(`Fazer de novo: ${f.routine.name}`, `Do it again: ${f.routine.name}`)}
+        aria-label={L('ui.leve.routineToday.doItAgainName', { name: f.routine.name })}
         onClick={() => {
           // Answering the same run again keeps it on its own hour; a failure without its reply just runs the routine.
           if (f.reply) retryRun(f.reply.id)
           else runRoutine(f.routine.id)
-          toast(L(`Pedi pra fazer de novo: ${f.routine.name}`, `Asked to do it again: ${f.routine.name}`))
+          toast(L('ui.leve.routineToday.askedToDoItAgainName', { name: f.routine.name }))
         }}
       >
-        {L('Fazer de novo', 'Do it again')}
+        {L('ui.leve.routineToday.doItAgain')}
       </button>
     </div>
   )
@@ -120,16 +120,16 @@ export function RoutineToday({ onOpen }: { onOpen: (agentId: string, family: str
     }
     const day = upcoming ? new Date(upcoming.at).toLocaleDateString(locale(), { weekday: 'long' }).replace(/-feira$/, '') : ''
     return (
-      <section className="lv-card lv-hr" aria-label={L('As rotinas de hoje, por hora', 'Today’s routines, by the hour')}>
+      <section className="lv-card lv-hr" aria-label={L('ui.leve.routineToday.todaysRoutinesByTheHour')}>
         <header className="lv-hr__head">
           <h2 className="lv-hr__title">
-            {L('Hoje', 'Today')}
+            {L('ui.leve.routineToday.today')}
             <small>{date}</small>
           </h2>
         </header>
         <p className="lv-calm">
-          {L('Nada marcado pra hoje.', 'Nothing set for today.')}
-          {upcoming && ` ${L(`A próxima é ${familyName(upcoming.r.name)}, ${day} às ${clock(upcoming.at)}.`, `The next one is ${familyName(upcoming.r.name)}, ${day} at ${clock(upcoming.at)}.`)}`}
+          {L('ui.leve.routineToday.nothingSetForToday')}
+          {upcoming && ` ${L('ui.leve.routineToday.nextOneIsFamilynameDayAt', { familyName: familyName(upcoming.r.name), day, clock: clock(upcoming.at) })}`}
         </p>
       </section>
     )
@@ -159,29 +159,29 @@ export function RoutineToday({ onOpen }: { onOpen: (agentId: string, family: str
   )
 
   return (
-    <section className="lv-card lv-hr" aria-label={L('As rotinas de hoje, por hora', 'Today’s routines, by the hour')}>
+    <section className="lv-card lv-hr" aria-label={L('ui.leve.routineToday.todaysRoutinesByTheHour')}>
       <header className="lv-hr__head">
         <h2 className="lv-hr__title">
-          {L('Hoje', 'Today')}
+          {L('ui.leve.routineToday.today')}
           <small>{date}</small>
         </h2>
         <span className="lv-hr__facts">
           <span>
-            <b>{t.n}</b> {t.n === 1 ? L('rodada', 'run') : L('rodadas', 'runs')}
+            <b>{t.n}</b> {t.n === 1 ? L('ui.leve.routineToday.run') : L('ui.leve.routineToday.runs')}
           </span>
           {t.done > 0 && (
             <span>
-              <b>{t.done}</b> {t.done === 1 ? L('feita', 'done') : L('feitas', 'done')}
+              <b>{t.done}</b> {t.done === 1 ? L('ui.leve.routineToday.done') : L('ui.leve.routineToday.done2')}
             </span>
           )}
           {t.later > 0 && (
             <span>
-              <b>{t.later}</b> {t.later === 1 ? L('ainda vem', 'to come') : L('ainda vêm', 'to come')}
+              <b>{t.later}</b> {t.later === 1 ? L('ui.leve.routineToday.toCome') : L('ui.leve.routineToday.toCome2')}
             </span>
           )}
           {t.failed > 0 && (
             <span className="is-bad">
-              <b>{t.failed}</b> {t.failed === 1 ? L('falhou', 'failed') : L('falharam', 'failed')}
+              <b>{t.failed}</b> {t.failed === 1 ? L('ui.leve.routineToday.failed') : L('ui.leve.routineToday.failed2')}
             </span>
           )}
         </span>
@@ -192,9 +192,9 @@ export function RoutineToday({ onOpen }: { onOpen: (agentId: string, family: str
       ))}
       {alerts.length < failures.length && (
         <p className="lv-hr__more">
-          {L(`E mais ${failures.length - alerts.length} que não terminaram`, `And ${failures.length - alerts.length} more that did not finish`)}
-          <button className="lv-link" aria-label={L(`Ver todas as ${failures.length} que não terminaram`, `See all ${failures.length} that did not finish`)} onClick={() => setAllFailures(true)}>
-            {L('Ver todas', 'See all')}
+          {L('ui.leve.routineToday.andFailurescountMoreThat', { failuresCount: failures.length - alerts.length })}
+          <button className="lv-link" aria-label={L('ui.leve.routineToday.seeAllFailurescountThatDid', { failuresCount: failures.length })} onClick={() => setAllFailures(true)}>
+            {L('ui.leve.routineToday.seeAll')}
           </button>
         </p>
       )}
@@ -204,30 +204,30 @@ export function RoutineToday({ onOpen }: { onOpen: (agentId: string, family: str
           <button className="lv-hr__fold" aria-expanded={false} onClick={() => setUnfolded(true)}>
             <Icon name="chevron" size={12} />
             <span>
-              {L('Mais cedo:', 'Earlier:')} <b>{foldedCount}</b> {foldedCount === 1 ? L('feita', 'done') : L('feitas', 'done')}
-              {L(', todas certas', ', all fine')}
+              {L('ui.leve.routineToday.earlier')} <b>{foldedCount}</b> {foldedCount === 1 ? L('ui.leve.routineToday.done') : L('ui.leve.routineToday.done2')}
+              {L('ui.leve.routineToday.allFine')}
             </span>
           </button>
         )}
         {unfolded && foldable.length > 0 && (
           <button className="lv-hr__fold is-open" aria-expanded onClick={() => setUnfolded(false)}>
             <Icon name="chevron" size={12} />
-            <span>{L('Mostrar só as últimas horas', 'Show only the last hours')}</span>
+            <span>{L('ui.leve.routineToday.showOnlyTheLastHours')}</span>
           </button>
         )}
         {shown.map(row)}
-        <div className="lv-hr__now" role="separator" aria-label={L(`Agora são ${clock(now)}`, `It is ${clock(now)} now`)}>
+        <div className="lv-hr__now" role="separator" aria-label={L('ui.leve.routineToday.itIsClockNow', { clock: clock(now) })}>
           <span>
-            {L('agora', 'now')} · {clock(now)}
+            {L('ui.leve.routineToday.now')} · {clock(now)}
           </span>
           {next && (
             <span className="lv-hr__nexttext">
-              {L('a próxima', 'the next one')} {inWords(next.at - now)}
+              {L('ui.leve.routineToday.nextOne')} {inWords(next.at - now)}
             </span>
           )}
         </div>
         {ahead.map(row)}
-        {ahead.length === 0 && <p className="lv-hr__rest">{t.failed ? L('Não tem mais nada marcado pra hoje.', 'Nothing else is set for today.') : L('Por hoje é só: tudo que estava marcado já rodou.', 'That is all for today: everything set has run.')}</p>}
+        {ahead.length === 0 && <p className="lv-hr__rest">{t.failed ? L('ui.leve.routineToday.nothingElseIsSetForToday') : L('ui.leve.routineToday.thatIsAllForTodayEverything')}</p>}
       </div>
     </section>
   )

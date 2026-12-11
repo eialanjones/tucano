@@ -27,7 +27,7 @@ function Line({ kind, label, text }: { kind: 'done' | 'out'; label: string; text
   return (
     <div className={`ep-brief-line ${kind}`}>
       <span className="ic">{kind === 'done' ? <Done /> : <Out />}</span>
-      <p><b>{label}</b> {text?.trim() || <span className="muted">{L('ainda não escrito', 'not written yet')}</span>}</p>
+      <p><b>{label}</b> {text?.trim() || <span className="muted">{L('ui.epics.epicBrief.notWrittenYet')}</span>}</p>
     </div>
   )
 }
@@ -58,24 +58,24 @@ export function EpicMenu({ epic, notes, tasks, agents, onEdit }: { epic: Epic; n
   const shown = all ? notes : notes.slice(0, SHOWN)
   return (
     <div className="ep-menu-wrap" ref={root}>
-      <button className="ep-menu-btn" aria-haspopup="menu" aria-expanded={!!open} aria-label={L('Opções do épico', 'Epic options')} onClick={() => setOpen(open ? null : 'menu')}>⋯</button>
+      <button className="ep-menu-btn" aria-haspopup="menu" aria-expanded={!!open} aria-label={L('ui.epics.epicBrief.epicOptions')} onClick={() => setOpen(open ? null : 'menu')}>⋯</button>
       {open === 'menu' && (
         <div className="ep-menu" role="menu">
-          <button role="menuitem" onClick={() => setOpen('brief')}>{L('Ver o briefing', 'See the briefing')}</button>
-          <button role="menuitem" onClick={edit}>{L('Editar épico', 'Edit epic')}</button>
+          <button role="menuitem" onClick={() => setOpen('brief')}>{L('ui.epics.epicBrief.seeTheBriefing')}</button>
+          <button role="menuitem" onClick={edit}>{L('ui.epics.epicBrief.editEpic')}</button>
         </div>
       )}
       {open === 'brief' && (
-        <div className="ep-menu ep-brief" role="dialog" aria-label={L('Briefing do épico', "The epic's briefing")}>
+        <div className="ep-menu ep-brief" role="dialog" aria-label={L('ui.epics.epicBrief.epicsBriefing')}>
           <div className="ep-brief-top">
-            <span className="ep-eyebrow">{L('Briefing', 'Briefing')}</span>
-            <small>{L('o que cada agente lê antes de começar', 'what every agent reads before it starts')}</small>
+            <span className="ep-eyebrow">{L('ui.epics.epicBrief.briefing')}</span>
+            <small>{L('ui.epics.epicBrief.whatEveryAgentReadsBefore')}</small>
           </div>
-          <p className={`why ${epic.why?.trim() ? '' : 'muted'}`}>{epic.why?.trim() || L('Ainda falta dizer por que este épico existe.', 'Why this epic exists is still missing.')}</p>
-          <Line kind="done" label={L('Pronto quando', 'Done when')} text={epic.doneWhen} />
-          <Line kind="out" label={L('Fica de fora', 'Left out')} text={epic.outOfScope} />
+          <p className={`why ${epic.why?.trim() ? '' : 'muted'}`}>{epic.why?.trim() || L('ui.epics.epicBrief.whyThisEpicExistsIsStill')}</p>
+          <Line kind="done" label={L('ui.epics.epicBrief.doneWhen')} text={epic.doneWhen} />
+          <Line kind="out" label={L('ui.epics.epicBrief.leftOut')} text={epic.outOfScope} />
           <div className="ep-brief-log">
-            <div className="ep-eyebrow">{L('O que o time já decidiu', 'What the team already decided')}{notes.length > 0 && <span className="n">{notes.length}</span>}</div>
+            <div className="ep-eyebrow">{L('ui.epics.epicBrief.whatTheTeamAlreadyDecided')}{notes.length > 0 && <span className="n">{notes.length}</span>}</div>
             {notes.length ? (
               <ol>
                 {shown.map((n) => {
@@ -87,19 +87,19 @@ export function EpicMenu({ epic, notes, tasks, agents, onEdit }: { epic: Epic; n
                       <div>
                         {p.task && <div className="tk"><span className="ok"><Done /></span><span>{p.task}</span></div>}
                         {p.text && <p>{p.text}</p>}
-                        <small>{who?.name ?? L('Você', 'You')} · {ago(n.at)}</small>
+                        <small>{who?.name ?? L('ui.epics.epicBrief.you')} · {ago(n.at)}</small>
                       </div>
                     </li>
                   )
                 })}
               </ol>
             ) : (
-              <p className="muted">{L('Nada ainda. O que o time decidir neste épico aparece aqui.', 'Nothing yet. What the team decides in this epic shows up here.')}</p>
+              <p className="muted">{L('ui.epics.epicBrief.nothingYetWhatTheTeamDecides')}</p>
             )}
           </div>
           <div className="ep-brief-foot">
-            {notes.length > SHOWN ? <button className="ep-link" aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? L('Só as últimas', 'Only the latest') : L(`Ver as ${notes.length}`, `See all ${notes.length}`)}</button> : <span />}
-            <button className="ep-link" onClick={edit}>{L('Editar', 'Edit')}</button>
+            {notes.length > SHOWN ? <button className="ep-link" aria-expanded={all} onClick={() => setAll((v) => !v)}>{all ? L('ui.epics.epicBrief.onlyTheLatest') : L('ui.epics.epicBrief.seeAllNotescount', { notesCount: notes.length })}</button> : <span />}
+            <button className="ep-link" onClick={edit}>{L('ui.epics.epicBrief.edit')}</button>
           </div>
         </div>
       )}

@@ -55,17 +55,17 @@ export function EpicsPage(): ReactNode {
   const archived = goals ? goals.goals.filter((g) => g.state === 'archived') : []
   const restore = async (g: Goal): Promise<void> => {
     setRestoring(g.id)
-    const r = await act(() => call('saveGoal', { id: g.id, title: g.title, measure: g.measure, guard: g.measure.how === 'work' ? null : (g.guard ?? null), state: 'active' }), L('Não consegui trazer o objetivo de volta.', "I couldn't bring the goal back."))
+    const r = await act(() => call('saveGoal', { id: g.id, title: g.title, measure: g.measure, guard: g.measure.how === 'work' ? null : (g.guard ?? null), state: 'active' }), L('ui.epics.epicsPage.iCouldntBringTheGoalBack'))
     setRestoring(null)
-    if (r) toast(L(`“${g.title}” voltou para a tela.`, `“${g.title}” is back on the screen.`))
+    if (r) toast(L('ui.epics.epicsPage.titleIsBackOnTheScreen', { title: g.title }))
   }
-  const guardButton = archived.length ? <button className="bd-btn quiet sm" aria-expanded={showArchived} onClick={() => setShowArchived((v) => !v)}>{L(`Guardados (${archived.length})`, `Put away (${archived.length})`)}</button> : null
+  const guardButton = archived.length ? <button className="bd-btn quiet sm" aria-expanded={showArchived} onClick={() => setShowArchived((v) => !v)}>{L('ui.epics.epicsPage.putAwayArchivedcount', { archivedCount: archived.length })}</button> : null
   const guardList = showArchived && archived.length ? (
-    <div className="ep-arch" role="list" aria-label={L('Objetivos guardados', 'Goals put away')}>
+    <div className="ep-arch" role="list" aria-label={L('ui.epics.epicsPage.goalsPutAway')}>
       {archived.map((g) => (
         <div className="ep-arch-row" role="listitem" key={g.id}>
           <span className="t">{g.title}</span>
-          <button className="bd-btn soft sm" disabled={restoring === g.id} onClick={() => void restore(g)}>{L('Trazer de volta', 'Bring back')}</button>
+          <button className="bd-btn soft sm" disabled={restoring === g.id} onClick={() => void restore(g)}>{L('ui.epics.epicsPage.bringBack')}</button>
         </div>
       ))}
     </div>
@@ -75,7 +75,7 @@ export function EpicsPage(): ReactNode {
     <div className="bd-top">
       <header className="bd-head">
         <div>
-          <h1>{L('Quadro', 'Board')}</h1>
+          <h1>{L('ui.epics.epicsPage.board')}</h1>
           <div className="bd-date">{new Date(now).toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long' })}</div>
         </div>
         <div className="bd-grow" />
@@ -88,24 +88,24 @@ export function EpicsPage(): ReactNode {
   if (!goals) {
     body = failed ? (
       <div className="ep-empty">
-        <h2>{L('Não consegui carregar os seus objetivos', "I couldn't load your goals")}</h2>
-        <p>{L('Pode ser a conexão. Nada foi perdido.', 'It may be the connection. Nothing was lost.')}</p>
-        <button className="bd-btn ink" onClick={load}>{L('Tentar de novo', 'Try again')}</button>
+        <h2>{L('ui.epics.epicsPage.iCouldntLoadYourGoals')}</h2>
+        <p>{L('ui.epics.epicsPage.itMayBeTheConnectionNothing')}</p>
+        <button className="bd-btn ink" onClick={load}>{L('ui.epics.epicsPage.tryAgain')}</button>
       </div>
     ) : (
       <>
         <div className="ep-skel" aria-hidden="true" />
         <div className="ep-skel" aria-hidden="true" />
-        <span className="ep-sub" role="status" style={{ gridColumn: '1 / -1', margin: '0 4px' }}>{L('Abrindo os seus objetivos…', 'Opening your goals…')}</span>
+        <span className="ep-sub" role="status" style={{ gridColumn: '1 / -1', margin: '0 4px' }}>{L('ui.epics.epicsPage.openingYourGoals')}</span>
       </>
     )
   } else if (!goal) {
     body = (
       <div className="ep-empty">
         <span className="mark" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="2" /><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" strokeWidth="2" /><circle cx="12" cy="12" r="1.2" fill="currentColor" /></svg></span>
-        <h2>{L('Escreva o que você quer alcançar', 'Write what you want to reach')}</h2>
-        <p>{L('Uma frase basta. Depois você divide em épicos, e o Quadro mostra o quanto falta para chegar lá.', 'One sentence is enough. Then you split it into epics, and the board shows how much is left to get there.')}</p>
-        <button className="bd-btn ink" onClick={() => setDialog({})}>{L('Escrever o objetivo', 'Write the goal')}</button>
+        <h2>{L('ui.epics.epicsPage.writeWhatYouWantToReach')}</h2>
+        <p>{L('ui.epics.epicsPage.oneSentenceIsEnoughThenYou')}</p>
+        <button className="bd-btn ink" onClick={() => setDialog({})}>{L('ui.epics.epicsPage.writeTheGoal')}</button>
         {guardButton}
         {guardList}
       </div>
@@ -117,14 +117,14 @@ export function EpicsPage(): ReactNode {
     const waiting = waitingTasks(goalTasks)
     const fed = goal.measure.how === 'number' && goal.measure.source === 'feed'
     const feed = goals.feeds?.[goal.id]
-    const outlook = goal.measure.how === 'number' ? climbOutlook(goal, epics, readings) : burnOutlook(goalTasks, now, L('o time', 'the team'))
+    const outlook = goal.measure.how === 'number' ? climbOutlook(goal, epics, readings) : burnOutlook(goalTasks, now, L('ui.epics.epicsPage.team'))
     const choose = (g: Goal): void => {
       setPick(g.id)
-      if (g.id !== list[0]?.id) void act(() => call('focusGoal', { id: g.id }), L('Não consegui trocar o objetivo em foco.', "I couldn't change the goal in focus."))
+      if (g.id !== list[0]?.id) void act(() => call('focusGoal', { id: g.id }), L('ui.epics.epicsPage.iCouldntChangeTheGoalInFocus'))
     }
     body = (
       <>
-        <div className="ep-goals" role="group" aria-label={L('Objetivos', 'Goals')}>
+        <div className="ep-goals" role="group" aria-label={L('ui.epics.epicsPage.goals')}>
           {list.map((g) => {
             const s = standing(g, tasksOfGoal(tasks, goals.epics, g.id), readingsOf(goals, g.id), goals.feeds?.[g.id])
             return (
@@ -135,7 +135,7 @@ export function EpicsPage(): ReactNode {
               </button>
             )
           })}
-          <button className="ep-chip new" onClick={() => setDialog({})}>+ {L('Novo objetivo', 'New goal')}</button>
+          <button className="ep-chip new" onClick={() => setDialog({})}>+ {L('ui.epics.epicsPage.newGoal')}</button>
           {guardButton}
         </div>
         {guardList}
@@ -143,17 +143,17 @@ export function EpicsPage(): ReactNode {
         {fed ? <FeedDays goal={goal} state={feed} /> : <BurnCard outlook={outlook} />}
         {fed && <FeedItems goal={goal} state={feed} onOpenTask={(id) => navigate({ kind: 'board', task: id })} />}
         <div className="ep-h">
-          <h3>{L('Épicos', 'Epics')}</h3>
-          <small>{epics.length ? L('abra um épico para ver as tarefas dele', 'open an epic to see its tasks') : ''}</small>
+          <h3>{L('ui.epics.epicsPage.epics')}</h3>
+          <small>{epics.length ? L('ui.epics.epicsPage.openAnEpicToSeeItsTasks') : ''}</small>
           <span className="bd-grow" />
-          {epics.length > 0 && <button className="bd-btn soft sm" onClick={() => setEpicPanel({})}>+ {L('Novo épico', 'New epic')}</button>}
+          {epics.length > 0 && <button className="bd-btn soft sm" onClick={() => setEpicPanel({})}>+ {L('ui.epics.epicsPage.newEpic')}</button>}
         </div>
         {epics.length ? epics.map((e, i) => (
           <EpicRow key={e.id} n={i + 1} epic={e} goal={goal} tasks={tasks.filter((t) => t.epicId === e.id)} readings={readings} agent={e.agentId ? agents.get(e.agentId) : undefined} onOpen={() => navigate({ kind: 'board', tab: 'epics', epic: e.id })} />
         )) : (
           <div className="ep-empty slim">
-            <p>{L('Este objetivo ainda não tem épicos. Um épico é uma parte grande do caminho, com o porquê escrito para o time.', 'This goal has no epics yet. An epic is a big part of the way there, with the why written for the team.')}</p>
-            <button className="bd-btn ink" onClick={() => setEpicPanel({})}>{L('Criar o primeiro épico', 'Create the first epic')}</button>
+            <p>{L('ui.epics.epicsPage.thisGoalHasNoEpicsYetAnEpic')}</p>
+            <button className="bd-btn ink" onClick={() => setEpicPanel({})}>{L('ui.epics.epicsPage.createTheFirstEpic')}</button>
           </div>
         )}
       </>
@@ -170,7 +170,7 @@ export function EpicsPage(): ReactNode {
       {dialog && <GoalDialog goal={dialog.goal} team={team} onClose={() => setDialog(null)} onSaved={(g) => {
         setDialog(null)
         setPick(g.id)
-        if (!dialog.goal) void act(() => call('focusGoal', { id: g.id }), L('Não consegui pôr o objetivo em foco.', "I couldn't put the goal in focus."))
+        if (!dialog.goal) void act(() => call('focusGoal', { id: g.id }), L('ui.epics.epicsPage.iCouldntPutTheGoalInFocus'))
       }} />}
       {epicPanel && goal && <EpicPanel epic={epicPanel.epic} goal={goal} team={team} onClose={() => setEpicPanel(null)} onSaved={(e) => {
         setEpicPanel(null)

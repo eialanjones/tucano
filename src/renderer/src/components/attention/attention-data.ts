@@ -46,7 +46,7 @@ const read = (): Snap => snap
 let saving = 0 // saves in flight: a read that lands meanwhile must not undo what the person just chose
 
 // The one plain line for a failed change: never the core's own words (they are for the developer).
-const SAVE_FAILED = (): string => L('Não consegui salvar. Confira a conexão e tente de novo.', "Couldn't save. Check your connection and try again.")
+const SAVE_FAILED = (): string => L('ui.attention.attentionData.couldntSaveCheckYourConnection')
 
 export function reloadPrefs(): Promise<void> {
   return call('attentionPrefs').then(
@@ -117,7 +117,7 @@ export async function setMute(kind: 'agent' | 'conversation' | 'type', id: strin
     else void reloadPrefs()
     return true
   } catch (e) {
-    toast(L('Não consegui mudar o silêncio. Confira a conexão e tente de novo.', "Couldn't change the mute. Check your connection and try again."))
+    toast(L('ui.attention.attentionData.couldntChangeTheMuteCheck'))
     return false
   }
 }

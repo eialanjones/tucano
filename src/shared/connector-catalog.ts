@@ -51,12 +51,12 @@ export type AppProvider = 'google' | 'slack'
 export const CATEGORIES = (): { id: CatalogCategory; name: string }[] => [
   { id: 'google', name: 'Google' },
   { id: 'microsoft', name: 'Microsoft' },
-  { id: 'dev', name: L('Programação', 'Development') },
-  { id: 'work', name: L('Projetos e tarefas', 'Projects and tasks') },
-  { id: 'business', name: L('Negócio e dados', 'Business and data') },
-  { id: 'design', name: L('Design e sites', 'Design and websites') },
-  { id: 'research', name: L('Pesquisa', 'Research') },
-  { id: 'finance', name: L('Finanças', 'Finance') }
+  { id: 'dev', name: L('shared.connectorCatalog.development') },
+  { id: 'work', name: L('shared.connectorCatalog.projectsAndTasks') },
+  { id: 'business', name: L('shared.connectorCatalog.businessAndData') },
+  { id: 'design', name: L('shared.connectorCatalog.designAndWebsites') },
+  { id: 'research', name: L('shared.connectorCatalog.research') },
+  { id: 'finance', name: L('shared.connectorCatalog.finance') }
 ]
 
 const e = (id: string, name: string, url: string, category: CatalogCategory, pt: string, en: string, auth: CatalogEntry['auth'] = 'oauth', more: Partial<CatalogEntry> = {}): CatalogEntry => ({
@@ -77,8 +77,8 @@ const site = (v: string): string => {
 }
 const plain = (v: string): string => v.trim()
 
-const opHint = (): string => L('Ou uma referência do 1Password, como op://Cofre/Item/campo: o segredo fica lá e é lido a cada conexão.', 'Or a 1Password reference, like op://Vault/Item/field: the secret stays there and is read on each connection.')
-const tokenField = (placeholder: string, hint: () => string, label = (): string => L('Token', 'Token')): CatalogField => ({
+const opHint = (): string => L('shared.connectorCatalog.orA1passwordReferenceLike')
+const tokenField = (placeholder: string, hint: () => string, label = (): string => L('shared.connectorCatalog.token')): CatalogField => ({
   id: 'token',
   label,
   placeholder,
@@ -100,7 +100,7 @@ export const SLACK_SCOPES = 'canvases:read canvases:write channels:history chann
 // The Slack app the person makes from a link, filled in: its user scopes, MCP turned on, and the
 // address the sign-in comes back to, which Slack takes only as registered, port and all.
 export const slackManifest = (redirectUrl: string): Record<string, unknown> => ({
-  display_information: { name: 'Tucano', description: L('Os agentes do Tucano no seu Slack, pelo servidor MCP do Slack.', "Tucano's agents in your Slack, through Slack's MCP server.") },
+  display_information: { name: 'Tucano', description: L('shared.connectorCatalog.tucanosAgentsInYourSlack') },
   oauth_config: { redirect_urls: [redirectUrl], scopes: { user: SLACK_SCOPES } },
   settings: { is_mcp_enabled: true, org_deploy_enabled: false, socket_mode_enabled: false, token_rotation_enabled: false }
 })
@@ -130,10 +130,7 @@ export const MS365_COMMAND = 'tucano:ms-365-mcp-server'
 export const MS365_VERSION = '0.191.0' // the one in package.json, which a test holds to
 export const isBuiltin = (command: string | undefined): boolean => command === MS365_COMMAND
 const msNote = (work: boolean): string =>
-  L(
-    `Na primeira vez, o agente te passa um link da Microsoft e um código pra entrar na sua conta${work ? ' do trabalho' : ''}. A tela da Microsoft mostra o app da Softeria, que faz o servidor; os dados vão direto do seu computador pra Microsoft.${work ? ' Se a sua empresa só libera apps aprovados, um admin precisa aprovar esse uma vez.' : ''}`,
-    `The first time, the agent gives you a Microsoft link and a code to sign in to your ${work ? 'work ' : ''}account. Microsoft's page shows the Softeria app, which makes the server; the data goes straight from your computer to Microsoft.${work ? ' If your company only allows approved apps, an admin has to approve this one once.' : ''}`
-  )
+  L('shared.connectorCatalog.firstTimeTheAgentGivesYou', { hasWork: !!work })
 const ms = (id: string, name: string, pt: string, en: string, work: boolean): CatalogEntry =>
   e(id, name, '', 'microsoft', pt, en, 'none', {
     // Personal accounts sign in on "consumers": on the default "common", Microsoft turns down the first renewal and the session dies in about an hour.
@@ -169,8 +166,8 @@ export const CATALOG: CatalogEntry[] = [
     fields: [
       tokenField(
         'github_pat_…',
-        () => L('Um token de acesso pessoal, de github.com/settings/personal-access-tokens, com os repositórios que os agentes podem ver.', 'A personal access token, from github.com/settings/personal-access-tokens, with the repositories the agents may see.'),
-        () => L('Token de acesso pessoal', 'Personal access token')
+        () => L('shared.connectorCatalog.personalAccessTokenFromGithub'),
+        () => L('shared.connectorCatalog.personalAccessToken')
       )
     ]
   }),
@@ -179,9 +176,9 @@ export const CATALOG: CatalogEntry[] = [
     fields: [
       {
         id: 'organization',
-        label: () => L('Organização', 'Organization'),
+        label: () => L('shared.connectorCatalog.organization'),
         placeholder: 'contoso',
-        hint: () => L('O nome em dev.azure.com/organização. Na primeira vez que um agente usar, abre o login da Microsoft no navegador.', 'The name in dev.azure.com/organization. The first time an agent uses it, the Microsoft sign-in opens in the browser.'),
+        hint: () => L('shared.connectorCatalog.nameInDevAzureComOrganization'),
         clean: (v) => {
           const t = v.trim().replace(/^https?:\/\//i, '')
           return (/^dev\.azure\.com\//i.test(t) ? t.split('/')[1]! : t.split(/[./]/)[0]!).trim()
@@ -194,18 +191,18 @@ export const CATALOG: CatalogEntry[] = [
     fields: [
       {
         id: 'profile',
-        label: () => L('Perfil da AWS', 'AWS profile'),
+        label: () => L('shared.connectorCatalog.awsProfile'),
         placeholder: 'default',
-        hint: () => L('Um perfil do ~/.aws/config, de aws configure ou aws sso login. Precisa do uv instalado (docs.astral.sh/uv).', 'A profile in ~/.aws/config, from aws configure or aws sso login. Needs uv installed (docs.astral.sh/uv).'),
+        hint: () => L('shared.connectorCatalog.profileInAwsConfigFromAws'),
         clean: plain
       },
-      { id: 'region', label: () => L('Região', 'Region'), placeholder: 'us-east-1', clean: (v) => v.trim().toLowerCase() }
+      { id: 'region', label: () => L('shared.connectorCatalog.region'), placeholder: 'us-east-1', clean: (v) => v.trim().toLowerCase() }
     ]
   }),
   e('dynatrace', 'Dynatrace', 'https://{environment}.apps.dynatrace.com/platform-reserved/mcp-gateway/v0.1/servers/dynatrace-mcp/mcp', 'dev', 'Problemas, logs e métricas em produção', 'Problems, logs and metrics in production', 'token', {
     fields: [
-      { id: 'environment', label: () => L('Ambiente', 'Environment'), placeholder: 'abc12345', hint: () => L('O começo do endereço: abc12345.apps.dynatrace.com.', 'The start of its address: abc12345.apps.dynatrace.com.'), clean: firstLabel },
-      tokenField('dt0s16.…', () => L('Um platform token, com os escopos mcp-gateway:servers:invoke e mcp-gateway:servers:read.', 'A platform token, with the scopes mcp-gateway:servers:invoke and mcp-gateway:servers:read.'), () => 'Platform token')
+      { id: 'environment', label: () => L('shared.connectorCatalog.environment'), placeholder: 'abc12345', hint: () => L('shared.connectorCatalog.startOfItsAddressAbc12345'), clean: firstLabel },
+      tokenField('dt0s16.…', () => L('shared.connectorCatalog.platformTokenWithTheScopes'), () => 'Platform token')
     ]
   }),
 
@@ -228,20 +225,20 @@ export const CATALOG: CatalogEntry[] = [
   e('airtable', 'Airtable', 'https://mcp.airtable.com/mcp', 'business', 'Bases e tabelas', 'Bases and tables'),
   e('snowflake', 'Snowflake', 'https://{account}.snowflakecomputing.com/api/v2/databases/{database}/schemas/{schema}/mcp-servers/{server}', 'business', 'Consultas e agentes do Cortex', 'Queries and Cortex agents', 'token', {
     fields: [
-      { id: 'account', label: () => L('Conta', 'Account'), placeholder: L('minhaorg-minhaconta', 'myorg-myaccount'), hint: () => L('O começo do endereço: minhaorg-minhaconta.snowflakecomputing.com.', 'The start of its address: myorg-myaccount.snowflakecomputing.com.'), clean: firstLabel },
-      { id: 'database', label: () => L('Banco', 'Database'), placeholder: 'ANALYTICS', clean: plain },
+      { id: 'account', label: () => L('shared.connectorCatalog.account'), placeholder: L('shared.connectorCatalog.myorgMyaccount'), hint: () => L('shared.connectorCatalog.startOfItsAddressMyorgMyaccount'), clean: firstLabel },
+      { id: 'database', label: () => L('shared.connectorCatalog.database'), placeholder: 'ANALYTICS', clean: plain },
       { id: 'schema', label: () => 'Schema', placeholder: 'PUBLIC', clean: plain },
-      { id: 'server', label: () => L('Servidor MCP', 'MCP server'), placeholder: 'AGENTS', hint: () => L('O nome dado em CREATE MCP SERVER.', 'The name given in CREATE MCP SERVER.'), clean: plain },
-      tokenField('…', () => L('Um programmatic access token do seu usuário (ALTER USER … ADD PROGRAMMATIC ACCESS TOKEN).', 'A programmatic access token of your user (ALTER USER … ADD PROGRAMMATIC ACCESS TOKEN).'), () => 'Programmatic access token')
+      { id: 'server', label: () => L('shared.connectorCatalog.mcpServer'), placeholder: 'AGENTS', hint: () => L('shared.connectorCatalog.nameGivenInCreateMcpServer'), clean: plain },
+      tokenField('…', () => L('shared.connectorCatalog.programmaticAccessTokenOf'), () => 'Programmatic access token')
     ]
   }),
   e('metabase', 'Metabase', '{site}/api/metabase-mcp', 'business', 'Perguntas, dashboards e consultas', 'Questions, dashboards and queries', 'oauth', {
     fields: [
       {
         id: 'site',
-        label: () => L('Endereço do seu Metabase', 'Your Metabase address'),
-        placeholder: L('https://metabase.suaempresa.com', 'https://metabase.yourcompany.com'),
-        hint: () => L('Com os recursos de IA ligados, em Admin → IA. O login abre no navegador.', 'With the AI features on, in Admin → AI. The sign-in opens in the browser.'),
+        label: () => L('shared.connectorCatalog.yourMetabaseAddress'),
+        placeholder: L('shared.connectorCatalog.httpsMetabaseYourcompanyCom'),
+        hint: () => L('shared.connectorCatalog.withTheAiFeaturesOnInAdmin'),
         clean: site
       }
     ]
@@ -253,10 +250,7 @@ export const CATALOG: CatalogEntry[] = [
   e('composio', 'Composio', 'https://connect.composio.dev/mcp', 'business', 'Seus dados passam pela Composio · centenas de apps sem configurar nada', 'Your data goes through Composio · hundreds of apps with nothing to set up', 'oauth', {
     scope: 'person', // it holds each person's Google, their mail and files
     warning: () =>
-      L(
-        'Pela Composio, seus dados passam pelos servidores dela: e-mails, planilhas e o que mais os agentes acessarem. O acesso às suas contas (Google, Notion…) fica guardado com a Composio, não no seu computador. O Tucano não controla o que ela guarda nem por quanto tempo. Se preferir que nada passe por terceiros, use os conectores diretos.',
-        "Through Composio, your data goes through its servers: emails, spreadsheets and whatever else the agents reach. The access to your accounts (Google, Notion…) is kept by Composio, not on your computer. Tucano doesn't control what it keeps or for how long. If you'd rather nothing go through a third party, use the direct connectors."
-      )
+      L('shared.connectorCatalog.throughComposioYourDataGoes')
   }),
 
   e('canva', 'Canva', 'https://mcp.canva.com/mcp', 'design', 'Designs, modelos e exportações', 'Designs, templates and exports'),
@@ -283,7 +277,7 @@ export function catalogInput(entry: CatalogEntry, values: Record<string, string>
   const filled: Record<string, string> = {}
   for (const f of entry.fields ?? []) {
     const v = (f.clean ?? plain)(values[f.id] ?? '')
-    if (!v || v === 'https://') throw new Error(L(`Preencha: ${f.label()}.`, `Fill in: ${f.label()}.`))
+    if (!v || v === 'https://') throw new Error(L('shared.connectorCatalog.fillInLabel', { label: f.label() }))
     filled[f.id] = v
   }
   // In an address a value goes in as one piece: a "/" or "?" in it can't reach another path or server.
@@ -398,63 +392,48 @@ const cloud = (path: string): string => `https://console.cloud.google.com/${path
 export function ownAppGuide(provider: AppProvider, redirectUrl: string): OwnAppGuide {
   if (provider === 'slack')
     return {
-      title: L('Seu app do Slack', 'Your Slack app'),
-      lead: L(
-        'O Slack só deixa usar o servidor MCP dele apps do diretório ou apps internos de um workspace. Você cria o seu, interno, em uns 2 minutos: o link já traz tudo preenchido. Os dados vão do Slack direto pro seu Tucano.',
-        "Slack lets only directory apps or a workspace's internal apps use its MCP server. You make yours, internal, in about 2 minutes: the link brings it all filled in. The data goes from Slack straight to your Tucano."
-      ),
+      title: L('shared.connectorCatalog.yourSlackApp'),
+      lead: L('shared.connectorCatalog.slackLetsOnlyDirectoryApps'),
       steps: [
-        { link: slackAppLink(redirectUrl), linkText: L('Crie o app no Slack', 'Create the app in Slack'), text: L(': escolha o seu workspace, clique em Próximo e em Criar. O nome, as permissões, o endereço de volta e o MCP já vêm preenchidos.', ': choose your workspace, click Next and Create. The name, the permissions, the return address and MCP come filled in.') },
-        { text: L('Em Basic Information › App Credentials, copie o Client ID e o Client Secret (Show) e cole aqui:', 'Under Basic Information › App Credentials, copy the Client ID and the Client Secret (Show) and paste them here:') }
+        { link: slackAppLink(redirectUrl), linkText: L('shared.connectorCatalog.createTheAppInSlack'), text: L('shared.connectorCatalog.chooseYourWorkspaceClick') },
+        { text: L('shared.connectorCatalog.underBasicInformationApp') }
       ],
       idLabel: 'Client ID',
       idPlaceholder: '1234567890.1234567890123',
       secretLabel: 'Client Secret',
       secretPlaceholder: '',
-      notes: [L('Num workspace de empresa, o admin pode precisar aprovar o app antes: o Slack avisa no login, e o pedido vai pra ele.', 'In a company workspace, an admin may need to approve the app first: Slack says so at sign-in, and the request goes to them.')]
+      notes: [L('shared.connectorCatalog.inACompanyWorkspaceAnAdmin')]
     }
   return {
-    title: L('Seu app do Google', 'Your Google app'),
-    lead: L(
-      'O Google só deixa entrar apps cadastrados nele. Você cria o seu uma vez, em uns 10 minutos, e o Gmail, o Drive, o Calendar, o Docs e o Sheets entram com ele. Fica tudo na sua conta: os dados vão do Google direto pro seu Tucano.',
-      'Google only lets in apps registered with it. You make yours once, in about 10 minutes, and Gmail, Drive, Calendar, Docs and Sheets sign in with it. It all stays in your account: the data goes from Google straight to your Tucano.'
-    ),
+    title: L('shared.connectorCatalog.yourGoogleApp'),
+    lead: L('shared.connectorCatalog.googleOnlyLetsInAppsRegistered'),
     steps: [
-      { link: cloud('projectcreate'), linkText: L('Crie um projeto no Google Cloud', 'Create a project in Google Cloud'), text: L(', com o nome que quiser (Tucano, por exemplo).', ', named as you like (Tucano, say).') },
-      { link: cloud(`flows/enableapi?apiid=${GOOGLE_APIS.join(',')}`), linkText: L('Ative as APIs', 'Turn on the APIs'), text: L(': com o projeto escolhido no topo, clique em Próxima e em Ativar. São as do Gmail, Drive, Calendar, Docs e Sheets e a MCP de cada um.', ': with the project chosen at the top, click Next and Enable. They are Gmail, Drive, Calendar, Docs and Sheets, and the MCP one of each.') },
+      { link: cloud('projectcreate'), linkText: L('shared.connectorCatalog.createAProjectInGoogleCloud'), text: L('shared.connectorCatalog.namedAsYouLikeTucanoSay') },
+      { link: cloud(`flows/enableapi?apiid=${GOOGLE_APIS.join(',')}`), linkText: L('shared.connectorCatalog.turnOnTheApis'), text: L('shared.connectorCatalog.withTheProjectChosenAtThe') },
       {
         link: 'https://developers.google.com/workspace/preview',
-        linkText: L('Inscreva o projeto no Developer Preview', 'Enroll the project in the Developer Preview'),
-        text: L(
-          ': os servidores MCP do Google ainda estão em prévia e só atendem projetos inscritos no Google Workspace Developer Preview Program. O formulário pede o número do projeto (no painel do projeto). A aprovação costuma levar uns dias: siga os passos e salve, mas até lá os conectores do Google falham.',
-          ": Google's MCP servers are still in preview and only serve projects enrolled in the Google Workspace Developer Preview Program. The form asks for the project number (on the project's dashboard). Approval usually takes a couple of days: go on with the steps and save, but until then the Google connectors fail."
-        )
+        linkText: L('shared.connectorCatalog.enrollTheProjectInTheDeveloper'),
+        text: L('shared.connectorCatalog.googlesMcpServersAreStill')
       },
       {
         link: cloud('auth/overview'),
-        linkText: L('Configure a tela de login', 'Set up the sign-in screen'),
-        text: L(
-          ' (Google Auth Platform › Começar): o nome do app e o seu e-mail; em Público-alvo, Externo (ou Interno, numa conta Google Workspace de empresa). Depois, em Público-alvo › Usuários de teste, adicione o seu e-mail.',
-          ' (Google Auth Platform › Get started): the app name and your email; under Audience, External (or Internal, in a company Google Workspace account). Then, under Audience › Test users, add your email.'
-        )
+        linkText: L('shared.connectorCatalog.setUpTheSignInScreen'),
+        text: L('shared.connectorCatalog.googleAuthPlatformGetStarted')
       },
       {
         link: cloud('auth/clients/create'),
-        linkText: L('Crie o cliente', 'Create the client'),
-        text: L(': em Tipo de aplicativo, App para computador; marque “Usar este cliente para um agente com IA” (sem isso o Google recusa os conectores) e clique em Criar.', ': under Application type, Desktop app; tick “Use this client for an AI-powered agent” (without it Google turns the connectors away) and click Create.')
+        linkText: L('shared.connectorCatalog.createTheClient'),
+        text: L('shared.connectorCatalog.underApplicationTypeDesktop')
       },
-      { text: L('Copie o ID do cliente e a chave secreta do cliente que aparecem e cole aqui:', 'Copy the client ID and the client secret it shows and paste them here:') }
+      { text: L('shared.connectorCatalog.copyTheClientIdAndTheClient') }
     ],
-    idLabel: L('ID do cliente', 'Client ID'),
+    idLabel: L('shared.connectorCatalog.clientId'),
     idPlaceholder: '1234567890-abc….apps.googleusercontent.com',
-    secretLabel: L('Chave secreta do cliente', 'Client secret'),
+    secretLabel: L('shared.connectorCatalog.clientSecret'),
     secretPlaceholder: 'GOCSPX-…',
     notes: [
-      L(
-        'Com o app em teste, o Google pede pra entrar de novo a cada 7 dias. Pra não pedir, em Público-alvo clique em Publicar app: no login vai aparecer “O Google não verificou este app”. É o seu próprio app: clique em Avançado e continue.',
-        'While the app is in testing, Google asks you to sign in again every 7 days. To stop that, click Publish app under Audience: the sign-in will say “Google hasn’t verified this app”. It’s your own app: click Advanced and go on.'
-      ),
-      L('Prefere não configurar? A Composio, na loja, conecta o Google sem isso, mas seus dados passam pelos servidores dela.', "Rather not set this up? Composio, in the store, connects Google without it, but your data goes through its servers.")
+      L('shared.connectorCatalog.whileTheAppIsInTestingGoogle'),
+      L('shared.connectorCatalog.ratherNotSetThisUpComposio')
     ]
   }
 }

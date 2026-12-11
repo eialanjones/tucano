@@ -48,7 +48,7 @@ export function WhoAvatar({ who, size = 26 }: { who: Who; size?: number }): Reac
 }
 
 const openOf = (tasks: Task[], w: Who): number => tasks.filter((t) => t.state !== 'done' && !t.suggestedBy && (w.kind === 'person' ? t.personId === w.person.id : t.agentId === w.agent.id)).length
-const countWords = (n: number): string => (n === 0 ? L('livre', 'free') : n === 1 ? L('1 tarefa', '1 task') : L(`${n} tarefas`, `${n} tasks`))
+const countWords = (n: number): string => (n === 0 ? L('ui.whoPicker.free') : n === 1 ? L('ui.whoPicker.n1Task') : L('ui.whoPicker.nTasks', { n }))
 
 export function WhoPicker({ hits, sel, tasks, you, onPick }: { hits: Who[]; sel: number; tasks: Task[]; you: string; onPick: (w: Who) => void }): ReactNode {
   const selRef = useRef<HTMLButtonElement>(null)
@@ -57,7 +57,7 @@ export function WhoPicker({ hits, sel, tasks, you, onPick }: { hits: Who[]; sel:
   const row = (w: Who, i: number): ReactNode => (
     <button key={whoId(w)} ref={i === sel ? selRef : undefined} type="button" role="option" aria-selected={i === sel} onClick={() => onPick(w)}>
       <WhoAvatar who={w} />
-      <span className="nm">{w.kind === 'person' ? (w.person.id === you ? L(`${w.person.name} (você)`, `${w.person.name} (you)`) : w.person.name) : w.agent.name}</span>
+      <span className="nm">{w.kind === 'person' ? (w.person.id === you ? L('ui.whoPicker.nameYou', { name: w.person.name }) : w.person.name) : w.agent.name}</span>
       <small>{w.kind === 'person' ? w.person.about || w.person.role : w.agent.role}</small>
       <em className={openOf(tasks, w) ? '' : 'free'}>{countWords(openOf(tasks, w))}</em>
     </button>
@@ -67,8 +67,8 @@ export function WhoPicker({ hits, sel, tasks, you, onPick }: { hits: Who[]; sel:
     <div className="bd-mention bd-who-list" role="listbox" onMouseDown={(e) => e.preventDefault()}>
       {hits.map((w, i) => (
         <div key={whoId(w)} role="presentation">
-          {(i === 0 && w.kind === 'person') && <div className="bd-who-h" role="presentation">{L('Pessoas', 'People')}</div>}
-          {i === first && <div className="bd-who-h" role="presentation">{L('Agentes', 'Agents')}</div>}
+          {(i === 0 && w.kind === 'person') && <div className="bd-who-h" role="presentation">{L('ui.whoPicker.people')}</div>}
+          {i === first && <div className="bd-who-h" role="presentation">{L('ui.whoPicker.agents')}</div>}
           {row(w, i)}
         </div>
       ))}

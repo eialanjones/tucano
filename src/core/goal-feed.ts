@@ -168,7 +168,7 @@ function writeReadings(db: Db, goal: Goal, feed: GoalFeed): boolean {
   const have = new Map(db.readingsOf(goal.id).map((r) => [r.id, r]))
   let changed = false
   for (const day of feed.days.slice(0, -1)) {
-    const parts = [day.events !== undefined ? L(`${day.events} eventos`, `${day.events} events`) : '', day.noise ? L(`${day.noise} fora da conta`, `${day.noise} left out`) : ''].filter(Boolean)
+    const parts = [day.events !== undefined ? L('core.goalFeed.eventsEvents', { events: day.events }) : '', day.noise ? L('core.goalFeed.noiseLeftOut', { noise: day.noise }) : ''].filter(Boolean)
     const note = parts.join(', ')
     const id = `feed:${goal.id}:${day.d}`
     const before = have.get(id)
@@ -191,16 +191,13 @@ const utcMoment = (iso: string): string => {
 function taskNotes(item: FeedItem, previous: string | undefined, link: string | undefined, unit: string | undefined): string {
   const u = unit ? ` ${unit}` : ''
   const lines = [
-    L(`A fonte avisa: ${item.title}${item.group ? ` (${item.group})` : ''}.`, `The source reports: ${item.title}${item.group ? ` (${item.group})` : ''}.`),
-    L(`Atingiu ${item.value7}${u} nos últimos 7 dias${item.events7 !== undefined ? `, ${item.events7} vezes` : ''}.`, `It reached ${item.value7}${u} in the last 7 days${item.events7 !== undefined ? `, ${item.events7} times` : ''}.`),
-    L(`Esta ocorrência começou em ${utcMoment(item.since)}.`, `This occurrence started on ${utcMoment(item.since)}.`),
-    item.release ? L(`Versão: ${item.release}.`, `Release: ${item.release}.`) : '',
-    item.state === 'returned' && previous ? L(`Já tinha acontecido antes: tarefa anterior ${previous}.`, `It had happened before: previous task ${previous}.`) : '',
-    link ? L(`Ver na fonte: ${link}`, `See it in the source: ${link}`) : '',
-    L(
-      'O app acompanha isto sozinho: quando a fonte parar de ver isso por alguns dias, aparece como comprovado na página do objetivo; se voltar, uma nova tarefa é aberta.',
-      'The app follows this by itself: when the source stops seeing it for some days it shows as proven on the goal’s page; if it comes back, a new task is opened.'
-    )
+    L('core.goalFeed.sourceReportsTitle', { title: item.title, hasGroup: !!item.group, group: item.group }),
+    L('core.goalFeed.itReachedValue7UInTheLast', { value7: item.value7, u, events7: item.events7 !== undefined, events72: (item.events7 !== undefined) ? item.events7 : undefined }),
+    L('core.goalFeed.thisOccurrenceStartedOnUtcmoment', { utcMoment: utcMoment(item.since) }),
+    item.release ? L('core.goalFeed.releaseRelease', { release: item.release }) : '',
+    item.state === 'returned' && previous ? L('core.goalFeed.itHadHappenedBeforePrevious', { previous }) : '',
+    link ? L('core.goalFeed.seeItInTheSourceLink', { link }) : '',
+    L('core.goalFeed.appFollowsThisByItselfWhen')
   ]
   return lines.filter(Boolean).join('\n')
 }
@@ -215,7 +212,7 @@ function openTasks(db: Db, goal: Goal, feed: GoalFeed, state: Stored): Task[] {
     if (Object.prototype.hasOwnProperty.call(state.seen, item.ref) && state.seen[item.ref] === item.since) continue
     // One person hitting one error once is not worth a task yet: it stays unmarked, so a growing one is caught later.
     if (!(item.value7 >= 2 || (item.events7 ?? 0) >= 5)) continue
-    const title = `${item.state === 'returned' ? L('Voltou', 'Back') : L('Erro novo', 'New')} · ${item.group ? `${item.group}: ` : ''}${item.title}`.slice(0, 120)
+    const title = `${item.state === 'returned' ? L('core.goalFeed.back') : L('core.goalFeed.new')} · ${item.group ? `${item.group}: ` : ''}${item.title}`.slice(0, 120)
     const twin = db.tasks(owner).find((t) => t.state !== 'done' && t.title === title)
     if (twin) {
       state.seen[item.ref] = item.since

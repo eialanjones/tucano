@@ -30,39 +30,39 @@ export function EpicHeader({ epic, goal, tasks, allTasks, notes, agents, now, on
   const waiting = waitingTasks(tasks)
   const first = waiting[0]
   const unlocks = first ? allTasks.filter((x) => x.blockedBy === first.id && x.state !== 'done').length : 0
-  const bet = goal.measure.how === 'number' && epic.bet !== undefined ? L(`Aposta: ${epic.bet >= 0 ? 'subir' : 'cair'} ${fmt(Math.abs(epic.bet))}${goal.measure.label ? ` em ${goal.measure.label}` : ''}.`, `Bet: ${epic.bet >= 0 ? 'rise' : 'drop'} ${fmt(Math.abs(epic.bet))}${goal.measure.label ? ` in ${goal.measure.label}` : ''}.`) : ''
+  const bet = goal.measure.how === 'number' && epic.bet !== undefined ? L('ui.epics.epicHeader.betDropFmt', { bet: epic.bet >= 0, fmt: fmt(Math.abs(epic.bet)), hasLabel: !!goal.measure.label, label: goal.measure.label }) : ''
   const owner = epic.agentId ? agents.get(epic.agentId) : undefined
-  const outlook = burnOutlook(tasks, now, L('o épico', 'the epic'))
+  const outlook = burnOutlook(tasks, now, L('ui.epics.epicHeader.epic'))
   return (
     <div className="ep-grid above">
       <section className="ep-card w2 has-menu">
         <EpicMenu epic={epic} notes={notes} tasks={allTasks} agents={agents} onEdit={onEdit} />
-        <div className="ep-eyebrow">{epic.state === 'done' ? L('Épico concluído', 'Epic done') : L('Progresso do épico', 'Epic progress')}</div>
+        <div className="ep-eyebrow">{epic.state === 'done' ? L('ui.epics.epicHeader.epicDone') : L('ui.epics.epicHeader.epicProgress')}</div>
         {p.total ? (
           <>
-            <div className="ep-num" style={{ marginTop: 10 }}><b>{L(`${p.accepted} de ${p.total}`, `${p.accepted} of ${p.total}`)}</b><small>{L('tarefas aceitas', 'tasks accepted')}</small></div>
+            <div className="ep-num" style={{ marginTop: 10 }}><b>{L('ui.epics.epicHeader.acceptedOfTotal', { accepted: p.accepted, total: p.total })}</b><small>{L('ui.epics.epicHeader.tasksAccepted')}</small></div>
             <Bar p={p} />
             <Legend p={p} />
           </>
         ) : (
           <>
-            <div className="ep-num" style={{ marginTop: 10 }}><b>{L('Sem tarefas', 'No tasks')}</b></div>
-            <div className="ep-sub">{L('Quebre o épico em tarefas pequenas. Cada uma vai para um agente com o porquê já escrito.', 'Split the epic into small tasks. Each goes to an agent with the why already written.')}</div>
+            <div className="ep-num" style={{ marginTop: 10 }}><b>{L('ui.epics.epicHeader.noTasks')}</b></div>
+            <div className="ep-sub">{L('ui.epics.epicHeader.splitTheEpicIntoSmallTasks')}</div>
           </>
         )}
-        {(bet || owner) && <div className="ep-sub">{[bet, owner ? L(`${owner.name} cuida deste épico.`, `${owner.name} looks after this epic.`) : ''].filter(Boolean).join(' ')}</div>}
+        {(bet || owner) && <div className="ep-sub">{[bet, owner ? L('ui.epics.epicHeader.nameLooksAfterThisEpic', { name: owner.name }) : ''].filter(Boolean).join(' ')}</div>}
         <div className="ep-gap" />
         {first ? (
           <div className="ep-you" role="status">
             <span className="dot" />
-            <span><b>{waiting.length === 1 ? L('1 decisão espera você.', '1 decision waits for you.') : L(`${waiting.length} decisões esperam você.`, `${waiting.length} decisions wait for you.`)}</b>{unlocks > 0 ? ' ' + (unlocks === 1 ? L('Uma tarefa depende dela.', 'One task depends on it.') : L(`${unlocks} tarefas dependem dela.`, `${unlocks} tasks depend on it.`)) : ''}</span>
+            <span><b>{waiting.length === 1 ? L('ui.epics.epicHeader.n1DecisionWaitsForYou') : L('ui.epics.epicHeader.waitingcountDecisionsWait', { waitingCount: waiting.length })}</b>{unlocks > 0 ? ' ' + (unlocks === 1 ? L('ui.epics.epicHeader.oneTaskDependsOnIt') : L('ui.epics.epicHeader.unlocksTasksDependOnIt', { unlocks })) : ''}</span>
             <span className="bd-grow" />
-            <button className="bd-btn ink sm" onClick={() => onDecide(first)}>{L('Ver e decidir', 'See and decide')}</button>
+            <button className="bd-btn ink sm" onClick={() => onDecide(first)}>{L('ui.epics.epicHeader.seeAndDecide')}</button>
           </div>
         ) : !p.total ? (
-          <div className="ep-you clear"><span className="dot" /><span>{L('Comece escrevendo a primeira tarefa.', 'Start by writing the first task.')}</span><span className="bd-grow" /><button className="bd-btn ink sm" onClick={onAddTask}>{L('Quebrar em tarefas', 'Split into tasks')}</button></div>
+          <div className="ep-you clear"><span className="dot" /><span>{L('ui.epics.epicHeader.startByWritingTheFirstTask')}</span><span className="bd-grow" /><button className="bd-btn ink sm" onClick={onAddTask}>{L('ui.epics.epicHeader.splitIntoTasks')}</button></div>
         ) : (
-          <div className="ep-you clear"><span className="dot" /><span>{L('Nada espera você. O time segue sozinho.', 'Nothing waits for you. The team carries on.')}</span></div>
+          <div className="ep-you clear"><span className="dot" /><span>{L('ui.epics.epicHeader.nothingWaitsForYouTheTeam')}</span></div>
         )}
       </section>
       <BurnCard outlook={outlook} />

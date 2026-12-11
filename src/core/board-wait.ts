@@ -23,10 +23,10 @@ export const normAbout = (s: string | undefined): string => (s ?? '').normalize(
 
 // Why `blocker` can't be what `t` waits on, or undefined: it is itself, it is already accepted, or it waits on `t` (a loop).
 export function blockerError(db: Db, t: Task, blocker: Task): string | undefined {
-  if (blocker.id === t.id) return L('Uma tarefa não pode esperar por ela mesma.', 'A task cannot wait for itself.')
-  if (blocker.state === 'done') return L(`"${blocker.title}" já foi aceita: não há o que esperar. Siga com a tarefa.`, `"${blocker.title}" was already accepted: there is nothing to wait for. Go on with the task.`)
+  if (blocker.id === t.id) return L('core.boardWait.taskCannotWaitForItself')
+  if (blocker.state === 'done') return L('core.boardWait.titleWasAlreadyAcceptedThere', { title: blocker.title })
   for (let at: Task | undefined = blocker, hops = 0; at && hops < 50; at = at.blockedBy ? db.task(at.blockedBy) : undefined, hops++)
-    if (at.id === t.id) return L(`"${blocker.title}" já espera por esta tarefa: uma não pode esperar a outra.`, `"${blocker.title}" already waits on this task: neither can wait for the other.`)
+    if (at.id === t.id) return L('core.boardWait.titleAlreadyWaitsOnThisTask', { title: blocker.title })
   return undefined
 }
 
@@ -44,8 +44,8 @@ export function outsideNotice(db: Db, notice: Notify | undefined, task: Task, ag
     notice,
     task,
     `wait:${task.id}:outside:${normAbout(about)}`,
-    L(`${agentName} espera alguém de fora`, `${agentName} waits on someone outside`),
-    L(`${agentName} depende de alguém de fora: ${about} — ${waitingOn}. Alguém do nosso lado precisa agir?`, `${agentName} depends on someone outside: ${about} — ${waitingOn}. Does someone on our side need to act?`),
+    L('core.boardWait.agentnameWaitsOnSomeoneOutside', { agentName }),
+    L('core.boardWait.agentnameDependsOnSomeone', { agentName, about, waitingOn }),
     'agent'
   )
 }
@@ -65,14 +65,14 @@ export function countWake(deps: Pick<DeliveryDeps, 'db' | 'emit' | 'notice'>, ta
   const saved: Task = { ...task, progress: { ...kept, at: now, stuckAt: now } }
   deps.db.saveTask(saved)
   deps.emit({ type: 'tasks', for: task.owner })
-  const agent = (task.agentId ? deps.db.agent(task.agentId)?.name : undefined) ?? L('O agente', 'The agent')
+  const agent = (task.agentId ? deps.db.agent(task.agentId)?.name : undefined) ?? L('core.boardWait.agent')
   raiseWaitNotice(
     deps.db,
     deps.notice,
     saved,
     `wait:${task.id}:stuck:${now}`,
-    L(`Tarefa parada: ${task.title}`, `Task stuck: ${task.title}`),
-    L(`“${task.title}” parou: ${agent} esperou ${rounds} vezes e “${p.waitingOn ?? p.text}” não andou.`, `“${task.title}” stopped: ${agent} waited ${rounds} times and “${p.waitingOn ?? p.text}” did not move.`),
+    L('core.boardWait.taskStuckTitle', { title: task.title }),
+    L('core.boardWait.titleStoppedAgentWaitedRounds', { title: task.title, agent, rounds, waitingOn: p.waitingOn ?? p.text }),
     'board'
   )
   return { task: saved, stuck: true }
@@ -82,8 +82,8 @@ export function countWake(deps: Pick<DeliveryDeps, 'db' | 'emit' | 'notice'>, ta
 // the next clock wake is delivered, and only the one after it stops.
 export function extendWait(deps: Pick<DeliveryDeps, 'db' | 'emit'>, taskId: string, ownerId: string, now = Date.now()): void {
   const t = deps.db.task(taskId)
-  if (t?.owner !== ownerId) throw new UserError(L('Essa tarefa não existe mais.', 'That task no longer exists.'))
-  if (!stuckWait(t) || !t.progress) throw new UserError(L('Essa tarefa não está parada esperando: nada a prolongar.', 'This task is not stopped waiting: nothing to extend.'))
+  if (t?.owner !== ownerId) throw new UserError(L('core.boardWait.thatTaskNoLongerExists'))
+  if (!stuckWait(t) || !t.progress) throw new UserError(L('core.boardWait.thisTaskIsNotStoppedWaiting'))
   const { stuckAt, ...rest } = t.progress
   deps.db.saveTask({ ...t, progress: { ...rest, until: now + DAY_MS, rounds: WAIT_MAX_ROUNDS - 2, at: now } })
   try {

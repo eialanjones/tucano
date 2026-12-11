@@ -86,7 +86,7 @@ export function mimeOfFile(name: string): string {
   return (ext && MIME_BY_EXT[ext]) || 'application/octet-stream'
 }
 
-const gone = (): UserError => new UserError(L('Esse arquivo não está mais guardado no computador.', 'That file is no longer kept on this computer.'))
+const gone = (): UserError => new UserError(L('core.whatsapp.media.thatFileIsNoLongerKeptOn'))
 
 export class WhatsAppMedia {
   private root: string
@@ -114,7 +114,7 @@ export class WhatsAppMedia {
     const inChat = chat ? `${createHash('sha256').update(chat).digest('hex').slice(0, 8)}-` : ''
     const rel = `${safe(numberId).slice(0, 80) || 'number'}/${inChat}${unique}.${extOf(mime, fileName)}`
     const full = this.inside(rel)
-    if (!full) throw new UserError(L('Não consegui guardar esse arquivo.', "I couldn't keep that file."))
+    if (!full) throw new UserError(L('core.whatsapp.media.iCouldntKeepThatFile'))
     try {
       await mkdir(join(full, '..'), { recursive: true, mode: 0o700 })
       await writeFile(full, data, { mode: 0o600 })
@@ -122,7 +122,7 @@ export class WhatsAppMedia {
       await this.count(join(full, '..'), data.length)
     } catch (e) {
       console.error('[whatsapp]', e instanceof Error ? e.message : e)
-      throw new UserError(L('Não consegui guardar esse arquivo no computador.', "I couldn't save that file on this computer."))
+      throw new UserError(L('core.whatsapp.media.iCouldntSaveThatFileOnThis'))
     }
     return rel
   }

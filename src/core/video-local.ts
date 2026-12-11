@@ -204,7 +204,7 @@ export class VideoLocal {
   }
 
   private async run(file: string, outDir: string, query: string, onProgress?: (p: VideoProgress) => void): Promise<VideoPageDone> {
-    if (!this.available()) throw new Error(L('Este computador não consegue abrir vídeos sozinho.', "This computer can't open videos by itself."))
+    if (!this.available()) throw new Error(L('core.videoLocal.thisComputerCantOpenVideos'))
     const size = statSync(file).size
     const type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream'
     mkdirSync(outDir, { recursive: true })
@@ -228,7 +228,7 @@ export class VideoLocal {
       const timedOut = new Promise<never>((_, reject) => {
         const arm = (): void => {
           clearTimeout(timer)
-          timer = setTimeout(() => reject(new Error(L('O vídeo demorou demais para ser preparado.', 'The video took too long to prepare.'))), Math.max(1, limit - (Date.now() - started)))
+          timer = setTimeout(() => reject(new Error(L('core.videoLocal.videoTookTooLongToPrepare'))), Math.max(1, limit - (Date.now() - started)))
         }
         arm()
         this.onDuration = (seconds) => {
@@ -236,7 +236,7 @@ export class VideoLocal {
           arm()
         }
       })
-      const died = host.closed.then(() => Promise.reject(new Error(L('A página que abre o vídeo fechou antes de terminar.', 'The page that opens the video closed before it finished.'))))
+      const died = host.closed.then(() => Promise.reject(new Error(L('core.videoLocal.pageThatOpensTheVideoClosed'))))
       const result = await Promise.race([done, timedOut, died])
       return this.normalize(result, written)
     } finally {

@@ -34,7 +34,7 @@ const Lock = (): ReactNode => <svg width="13" height="13" viewBox="0 0 16 16" ar
 // The small label with the epic a task is part of; it opens that epic's page.
 export function EpicTag({ epic }: { epic: Epic }): ReactNode {
   return (
-    <button className="ep-tag" title={epic.title} aria-label={L(`Abrir o épico ${epic.title}`, `Open the epic ${epic.title}`)} onClick={(e) => (stop(e), navigate({ kind: 'board', tab: 'epics', epic: epic.id }))} onPointerDown={stop}>
+    <button className="ep-tag" title={epic.title} aria-label={L('ui.epics.epicCards.openTheEpicTitle', { title: epic.title })} onClick={(e) => (stop(e), navigate({ kind: 'board', tab: 'epics', epic: epic.id }))} onPointerDown={stop}>
       <span>{epic.title}</span>
     </button>
   )
@@ -45,7 +45,7 @@ export function EpicExtras({ epic, blocker, showTag }: { epic: Epic | undefined;
   return (
     <>
       {epic && showTag && <EpicTag epic={epic} />}
-      {blocker && <div className="ep-lock"><Lock /><span>{L(`Espera “${blocker.title}” ser aceita`, `Waits for “${blocker.title}” to be accepted`)}</span></div>}
+      {blocker && <div className="ep-lock"><Lock /><span>{L('ui.epics.epicCards.waitsForTitleToBeAccepted', { title: blocker.title })}</span></div>}
     </>
   )
 }
@@ -57,7 +57,7 @@ export function WorkExtras({ t, epic, showTag, agents, now }: { t: Task; epic: E
     <>
       {epic && showTag && <EpicTag epic={epic} />}
       {t.startedBy && <WorkStatus t={t} agents={agents} now={now} withAgent={false} onCard />}
-      {redo && <div className="ep-rv warm">{L(`Pediram um ajuste · rodada ${Math.min((t.reviewRound ?? 0) + 1, MAX_REVIEW_ROUNDS)} de ${MAX_REVIEW_ROUNDS}`, `An adjustment was asked · round ${Math.min((t.reviewRound ?? 0) + 1, MAX_REVIEW_ROUNDS)} of ${MAX_REVIEW_ROUNDS}`)}</div>}
+      {redo && <div className="ep-rv warm">{L('ui.epics.epicCards.adjustmentWasAskedRoundMin', { min: Math.min((t.reviewRound ?? 0) + 1, MAX_REVIEW_ROUNDS), maxReviewRounds: MAX_REVIEW_ROUNDS })}</div>}
     </>
   )
 }
@@ -70,22 +70,22 @@ export function ReviewCard({ t, focus, onOpen, agents, tag, queued }: CardProps 
   const reviewer = t.reviewerAgentId ? agents.get(t.reviewerAgentId) : undefined
   const mine = t.reviewStage === 'person' && !queued
   const waitName = queued?.reviewer?.name
-  const label = mine ? L(`${t.title}, entregue, precisa da sua decisão`, `${t.title}, handed in, needs your decision`) : queued ? L(`${t.title}, entregue, na fila ${waitName ? `de ${waitName}` : 'do revisor'}`, `${t.title}, handed in, in ${waitName ? `${waitName}'s` : 'the reviewer’s'} queue`) : L(`${t.title}, entregue, ${reviewer?.name ?? 'o revisor'} está conferindo`, `${t.title}, handed in, ${reviewer?.name ?? 'the reviewer'} is checking it`)
+  const label = mine ? L('ui.epics.epicCards.titleHandedInNeedsYourDecision', { title: t.title }) : queued ? L('ui.epics.epicCards.titleHandedInInTheReviewers', { title: t.title, hasWaitName: !!waitName, waitName }) : L('ui.epics.epicCards.titleHandedInTheReviewer', { title: t.title, name: reviewer?.name, hasName: reviewer?.name != null })
   return (
     <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card ${mine ? 'wait' : 'calm'} ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={label}>
-      <div className="bd-c-top"><Face agent={maker} /><span className="nm">{maker?.name ?? L('Agente', 'Agent')}</span>{mine ? <span className="st">{L('precisa da sua decisão', 'needs your decision')}</span> : <span className="time">{t.delivery ? ago(t.delivery.at) : ''}</span>}</div>
+      <div className="bd-c-top"><Face agent={maker} /><span className="nm">{maker?.name ?? L('ui.epics.epicCards.agent')}</span>{mine ? <span className="st">{L('ui.epics.epicCards.needsYourDecision')}</span> : <span className="time">{t.delivery ? ago(t.delivery.at) : ''}</span>}</div>
       <div className="bd-c-title">{t.title}</div>
       {tag}
       {mine ? (
         <>
-          {reviewer && t.reviewNote && <div className="ep-rv"><Face agent={reviewer} size={18} /><span><b>{reviewer.name}</b> {L('revisou e deixou uma nota', 'reviewed it and left a note')}</span></div>}
-          <div className="bd-acts" onClick={stop}><button className="bd-btn ink sm" onClick={onOpen}>{L('Ver e decidir', 'See and decide')}</button></div>
+          {reviewer && t.reviewNote && <div className="ep-rv"><Face agent={reviewer} size={18} /><span><b>{reviewer.name}</b> {L('ui.epics.epicCards.reviewedItAndLeftANote')}</span></div>}
+          <div className="bd-acts" onClick={stop}><button className="bd-btn ink sm" onClick={onOpen}>{L('ui.epics.epicCards.seeAndDecide')}</button></div>
         </>
       ) : queued ? (
-        <div className="ep-rv quiet">{waitName ? L(`Na fila de ${waitName}`, `In ${waitName}'s queue`) : L('Na fila do revisor', 'In the reviewer’s queue')}</div>
+        <div className="ep-rv quiet">{waitName ? L('ui.epics.epicCards.inWaitnameSQueue', { waitName }) : L('ui.epics.epicCards.inTheReviewersQueue')}</div>
       ) : (
         <div className="ep-rv">
-          {reviewer ? <><Face agent={reviewer} size={18} /><span>{t.delivery?.unfinished ? L(`Parou sem entregar. ${reviewer.name} está conferindo.`, `Stopped without handing in. ${reviewer.name} is checking it.`) : <><b>{reviewer.name}</b> {L('está conferindo', 'is checking it')}</>}</span></> : <span>{L('A entrega está sendo conferida', 'The delivery is being checked')}</span>}
+          {reviewer ? <><Face agent={reviewer} size={18} /><span>{t.delivery?.unfinished ? L('ui.epics.epicCards.stoppedWithoutHandingInName', { name: reviewer.name }) : <><b>{reviewer.name}</b> {L('ui.epics.epicCards.isCheckingIt')}</>}</span></> : <span>{L('ui.epics.epicCards.deliveryIsBeingChecked')}</span>}
         </div>
       )}
     </div>
@@ -100,7 +100,7 @@ export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, a
   const [busy, setBusy] = useState(false)
   const openWork = useOpenWork(t)
   const a = t.agentId ? agents.get(t.agentId) : undefined
-  const name = a?.name ?? L('O agente', 'The agent')
+  const name = a?.name ?? L('ui.epics.epicCards.agent2')
   // Started by one agent and passed to another: the ask goes to the one who holds it now.
   const first = t.startedBy && t.agentId && t.startedBy !== t.agentId ? agents.get(t.startedBy) : undefined
   const asking = !starting && ask.asking
@@ -117,16 +117,16 @@ export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, a
   // The app follows up by itself: one quiet line, and no buttons on the card.
   const autoLine = (): ReactNode => (
     <div className="ep-rv" role="status">
-      {auto?.askedAt ? L(`O app pediu a entrega ${ago(auto.askedAt, now)}. ${name} está respondendo.`, `The app asked for the delivery ${ago(auto.askedAt, now)}. ${name} is answering.`)
-        : auto?.nudgeAt && auto.nudgeAt > now ? L(`Parou sem entregar. O app pede a entrega em ${minutes(auto.nudgeAt)}.`, `Stopped without handing in. The app asks for it in ${minutes(auto.nudgeAt)}.`)
-        : L('Parou sem entregar. O app pede a entrega agora.', 'Stopped without handing in. The app asks for it now.')}
+      {auto?.askedAt ? L('ui.epics.epicCards.appAskedForTheDeliveryAgo', { ago: ago(auto.askedAt, now), name })
+        : auto?.nudgeAt && auto.nudgeAt > now ? L('ui.epics.epicCards.stoppedWithoutHandingInThe', { minutes: minutes(auto.nudgeAt) })
+        : L('ui.epics.epicCards.stoppedWithoutHandingInThe2')}
     </div>
   )
-  const askBtn = (cls: string, label: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L(`Pedido enviado. ${name} vai entregar.`, `Asked. ${name} will hand it in.`), L('Não consegui pedir a entrega.', "I couldn't ask for the delivery."))}>{label}</button>
-  const countBtn = (cls: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('Entrega registrada.', 'Delivery recorded.'), L('Não consegui registrar a entrega.', "I couldn't record the delivery."))}>{L('Contar como entregue', 'Count as handed in')}</button>
+  const askBtn = (cls: string, label: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L('ui.epics.epicCards.askedNameWillHandItIn', { name }), L('ui.epics.epicCards.iCouldntAskForTheDelivery'))}>{label}</button>
+  const countBtn = (cls: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('ui.epics.epicCards.deliveryRecorded'), L('ui.epics.epicCards.iCouldntRecordTheDelivery'))}>{L('ui.epics.epicCards.countAsHandedIn')}</button>
   if (clocked)
     return (
-      <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card clock ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L(`${t.title}, no relógio, ${clockLabel(t, now)}`, `${t.title}, on the clock, ${clockLabel(t, now)}`)}>
+      <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card clock ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L('ui.epics.epicCards.titleOnTheClockClocklabel', { title: t.title, clockLabel: clockLabel(t, now) })}>
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{name}</span></div>
         <div className="bd-c-title">{t.title}</div>
         {tag}
@@ -134,33 +134,33 @@ export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, a
         <WaitChip p={t.progress} after />
       </div>
     )
-  const label = starting ? L(`${t.title}, começando`, `${t.title}, starting`) : asking ? L(`${t.title}, entrega pedida`, `${t.title}, delivery asked`) : stuck ? L(`${t.title}, parou de conferir`, `${t.title}, stopped checking`) : L(`${t.title}, terminou sem entregar`, `${t.title}, finished without handing in`)
+  const label = starting ? L('ui.epics.epicCards.titleStarting', { title: t.title }) : asking ? L('ui.epics.epicCards.titleDeliveryAsked', { title: t.title }) : stuck ? L('ui.epics.epicCards.titleStoppedChecking', { title: t.title }) : L('ui.epics.epicCards.titleFinishedWithoutHanding', { title: t.title })
   return (
     <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card ${starting || asking ? 'live' : ''} ${stuck ? 'stuck' : ''} ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={label}>
       <div className="bd-c-top"><Face agent={a} busy={starting || asking} /><span className="nm">{name}</span>{(starting || asking) && <span className="time"><span className="bd-typing" aria-hidden="true"><i /><i /><i /></span></span>}</div>
       <div className="bd-c-title">{t.title}</div>
       {tag}
-      {first && !starting && <div className="ep-hand"><Face agent={first} size={16} /><span>{L(`${first.name} começou, agora está com ${name}`, `${first.name} started it, now ${name} has it`)}</span></div>}
+      {first && !starting && <div className="ep-hand"><Face agent={first} size={16} /><span>{L('ui.epics.epicCards.nameStartedItNowName2Has', { name: first.name, name2: name })}</span></div>}
       {!starting && !asking && !answer && (t.startedBy || stuck) && <WorkStatus t={t} agents={agents} now={now} withAgent={false} onCard showQuiet={false} />}
       {starting ? (
-        <div className="ep-rv">{L('Começando…', 'Starting…')}</div>
+        <div className="ep-rv">{L('ui.epics.epicCards.starting')}</div>
       ) : asking ? (
         <>
-          <div className="ep-rv" role="status">{L(`Você pediu a entrega ${ago(t.askedAt!, now)}. ${name} está entregando.`, `You asked for the delivery ${ago(t.askedAt!, now)}. ${name} is handing it in.`)}</div>
-          <div className="bd-acts" onClick={stop}><button className="bd-btn soft sm" onClick={openWork}>{L('Ver a conversa', 'See the conversation')}</button></div>
+          <div className="ep-rv" role="status">{L('ui.epics.epicCards.youAskedForTheDeliveryAgo', { ago: ago(t.askedAt!, now), name })}</div>
+          <div className="bd-acts" onClick={stop}><button className="bd-btn soft sm" onClick={openWork}>{L('ui.epics.epicCards.seeTheConversation')}</button></div>
         </>
       ) : stuck ? null : answer ? (
         <>
-          {auto ? autoLine() : <div className="ep-rv warm">{L('Respondeu, mas não entregou', 'Answered, but did not hand it in')}</div>}
+          {auto ? autoLine() : <div className="ep-rv warm">{L('ui.epics.epicCards.answeredButDidNotHandItIn')}</div>}
           <div className="ep-said" title={answer}>{answer}</div>
-          {!auto && <div className="bd-acts" onClick={stop}>{countBtn('ink')}{askBtn('soft', L('Pedir de novo', 'Ask again'))}</div>}
+          {!auto && <div className="bd-acts" onClick={stop}>{countBtn('ink')}{askBtn('soft', L('ui.epics.epicCards.askAgain'))}</div>}
         </>
       ) : (
         <>
-          {!t.progress?.waitingOn && (auto ? autoLine() : <div className="ep-rv warm">{L('Terminou sem entregar', 'Finished without handing in')}</div>)}
+          {!t.progress?.waitingOn && (auto ? autoLine() : <div className="ep-rv warm">{L('ui.epics.epicCards.finishedWithoutHandingIn')}</div>)}
           {!auto && (
             <div className="bd-acts" onClick={stop}>
-              {t.startedBy ? <>{askBtn('ink', L('Pedir a entrega', 'Ask for the delivery'))}{countBtn('soft')}</> : <>{countBtn('ink')}{askBtn('soft', L('Pedir a entrega', 'Ask for the delivery'))}</>}
+              {t.startedBy ? <>{askBtn('ink', L('ui.epics.epicCards.askForTheDelivery'))}{countBtn('soft')}</> : <>{countBtn('ink')}{askBtn('soft', L('ui.epics.epicCards.askForTheDelivery'))}</>}
             </div>
           )}
         </>
@@ -171,14 +171,14 @@ export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, a
 
 // Accepted: small, with who said yes.
 export function AcceptedCard({ t, focus, onOpen, agents, you, tag }: CardProps & { you: string }): ReactNode {
-  const by = !t.acceptedBy ? undefined : t.acceptedBy === you ? L('Aceito por você', 'Accepted by you') : agents.has(t.acceptedBy) ? L(`Aceito por ${agents.get(t.acceptedBy)!.name}`, `Accepted by ${agents.get(t.acceptedBy)!.name}`) : L('Aceito por outra pessoa', 'Accepted by someone else')
+  const by = !t.acceptedBy ? undefined : t.acceptedBy === you ? L('ui.epics.epicCards.acceptedByYou') : agents.has(t.acceptedBy) ? L('ui.epics.epicCards.acceptedByName', { name: agents.get(t.acceptedBy)!.name }) : L('ui.epics.epicCards.acceptedBySomeoneElse')
   const said = t.result || t.delivery?.text.split('\n').map((l) => l.replace(/[*_`#>]+/g, '').trim()).find(Boolean)
   const at = t.acceptedAt ?? t.doneAt
   return (
-    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card done acc ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L(`${t.title}, aceita`, `${t.title}, accepted`)}>
+    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card done acc ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L('ui.epics.epicCards.titleAccepted', { title: t.title })}>
       <div className="bd-done-row"><Check /><div className="bd-c-title">{t.title}</div>{!!at && <span className="time">{new Date(at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}</span>}</div>
       {said && <div className="bd-res"><span>{said}</span></div>}
-      <div className="bd-made"><span className="ep-acc">{by ?? L('Aceito ao ser entregue', 'Accepted on delivery')}</span></div>
+      <div className="bd-made"><span className="ep-acc">{by ?? L('ui.epics.epicCards.acceptedOnDelivery')}</span></div>
       {tag}
     </div>
   )

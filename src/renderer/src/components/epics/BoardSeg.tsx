@@ -5,9 +5,9 @@ import { navigate } from '../../store'
 
 export function BoardSeg({ mode }: { mode: 'tasks' | 'epics' }): ReactNode {
   return (
-    <div className="bd-seg" role="group" aria-label={L('Ver', 'View')}>
-      <button aria-pressed={mode === 'tasks'} onClick={() => navigate({ kind: 'board' })}>{L('Tarefas', 'Tasks')}</button>
-      <button aria-pressed={mode === 'epics'} onClick={() => navigate({ kind: 'board', tab: 'epics' })}>{L('Épicos', 'Epics')}</button>
+    <div className="bd-seg" role="group" aria-label={L('ui.epics.boardSeg.view')}>
+      <button aria-pressed={mode === 'tasks'} onClick={() => navigate({ kind: 'board' })}>{L('ui.epics.boardSeg.tasks')}</button>
+      <button aria-pressed={mode === 'epics'} onClick={() => navigate({ kind: 'board', tab: 'epics' })}>{L('ui.epics.boardSeg.epics')}</button>
     </div>
   )
 }

@@ -69,13 +69,13 @@ export function whyOf(type: NoticeType, reasons: Reason[]): string {
 export function batchSummary(rows: NoticeRow[], nameOf: (agentId: string) => string | undefined): { title: string; body: string } {
   const counts = new Map<string, number>()
   for (const r of rows) {
-    const name = (r.agentId && nameOf(r.agentId)) || L('Outros', 'Others')
+    const name = (r.agentId && nameOf(r.agentId)) || L('core.attentionDeliver.others')
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
   const sorted = [...counts].sort((a, b) => b[1] - a[1])
   const shown = sorted.slice(0, 4).map(([name, n]) => `${name} ${n}`)
-  if (sorted.length > 4) shown.push(L(`mais ${sorted.length - 4}`, `${sorted.length - 4} more`))
-  return { title: rows.length === 1 ? L('1 aviso novo', '1 new notice') : L(`${rows.length} avisos novos`, `${rows.length} new notices`), body: shown.join(', ') }
+  if (sorted.length > 4) shown.push(L('core.attentionDeliver.sortedcountMore', { sortedCount: sorted.length - 4 }))
+  return { title: rows.length === 1 ? L('core.attentionDeliver.n1NewNotice') : L('core.attentionDeliver.rowscountNewNotices', { rowsCount: rows.length }), body: shown.join(', ') }
 }
 
 // A person's devices as one override: a kind of device is off (or capped to quiet) only when every device of
@@ -163,7 +163,7 @@ export class RemoteDelivery {
     const tg = this.deps.telegram()
     if (!tg || row.personId !== this.deps.ownerId() || row.level !== 'call') return
     const db = this.deps.db
-    const name = (id?: string): string => (id ? db.agent(id)?.name : undefined) ?? L('Um agente', 'An agent')
+    const name = (id?: string): string => (id ? db.agent(id)?.name : undefined) ?? L('core.attentionDeliver.agent')
     if (row.type === 'approval' || row.type === 'approval_risk') {
       const ap = extra?.telegram?.approval ?? (row.meta?.approvalId ? db.approval(row.meta.approvalId) : undefined)
       if (ap) {
@@ -178,7 +178,7 @@ export class RemoteDelivery {
         if (this.sentToPhone.has(q.id)) return
         this.sentToPhone.add(q.id)
         const conv = db.conversation(q.conversationId)
-        void tg.questionAsked(q, name(q.author.kind === 'agent' ? q.author.id : undefined), conv?.kind === 'channel' ? `#${conv.name}` : L('na DM', 'in the DM'))
+        void tg.questionAsked(q, name(q.author.kind === 'agent' ? q.author.id : undefined), conv?.kind === 'channel' ? `#${conv.name}` : L('core.attentionDeliver.inTheDm'))
         return
       }
     }
