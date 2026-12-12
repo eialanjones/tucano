@@ -38,6 +38,7 @@ import {
   type Effort,
   type Invite,
   type LentFolder,
+  type Specialty,
   type Memory,
   type MemoryMode,
   type MemoryState,
@@ -853,6 +854,14 @@ export const MIGRATIONS = [
   CREATE INDEX IF NOT EXISTS notice_pending ON notice_log (sent_at) WHERE sent_at IS NULL AND level != 'off';
   CREATE INDEX IF NOT EXISTS notice_unescalated ON notice_log (at) WHERE escalated = 0 AND acted_at IS NULL;
   CREATE INDEX IF NOT EXISTS notice_raises ON notice_log (person_id, agent_id, type, at);
+  `,
+  // Each person's id for the usage data (src/core/usage-telemetry.ts): random, made the first time it's
+  // needed and made again when the data is turned back on. Nothing else reads it, and no call returns it.
+  `
+  CREATE TABLE IF NOT EXISTS telemetry_people (
+    person_id TEXT PRIMARY KEY,
+    telemetry_id TEXT NOT NULL
+  );
   `
 ]
 
@@ -875,6 +884,15 @@ const moreReserves = (v: unknown): Reserve[] => {
     return []
   }
 }
+// A Specialty as kept (JSON); anything that doesn't read as one is none.
+const specialtyOf = (v: unknown): Specialty | undefined => {
+  try {
+    const o = typeof v === 'string' && v ? (JSON.parse(v) as Specialty) : undefined
+    return o && typeof o.area === 'string' && Array.isArray(o.topics) && Array.isArray(o.sources) ? o : undefined
+  } catch {
+    return undefined
+  }
+}
 // The same reserves on the harnesses' usual logins: for a workspace copied to where its accounts aren't.
 const RESERVES_NO_ACCOUNT = "CASE WHEN json_valid(more_reserves) THEN (SELECT json_group_array(json_object('modelId', json_extract(value, '$.modelId'))) FROM json_each(more_reserves)) END"
 
@@ -884,6 +902,8 @@ const COLUMNS: [string, string, string][] = [
   // A contact of the app channel (src/core/app-channel/store.ts): a person no list shows (people()).
   ['people', 'app_contact', 'INTEGER'],
   ['agents', 'action_rules', "TEXT NOT NULL DEFAULT '{}'"],
+  // What the agent studied to be a specialist in (Specialty, as JSON; src/core/specialty.ts).
+  ['agents', 'specialty', 'TEXT'],
   ['agents', 'autonomy', 'TEXT'],
   ['agents', 'outside_guard', 'INTEGER'],
   // A phone's push handle (src/core/push.ts), on its device key: {"handle", "tag"} as JSON.
@@ -1185,6 +1205,8 @@ export class Db {
           DELETE FROM goals;
           DELETE FROM activity;
           DELETE FROM kept_sessions;
+          DELETE FROM telemetry_people;
+          DELETE FROM meta WHERE key LIKE 'telemetry.%';
         `)
         target.keepOnly(parts)
         if (!parts.wiki) target.db.prepare("DELETE FROM settings WHERE key = 'wikiDir'").run() // its own, empty
@@ -1322,6 +1344,8 @@ export class Db {
         DELETE FROM settings WHERE key IN ('quota', 'codexQuota', 'opencodeQuota', 'accountQuotas', 'telegram', 'accounts', 'wikiDir', 'harnesses');
         UPDATE agents SET account = NULL, fallback_account = NULL, more_reserves = ${RESERVES_NO_ACCOUNT}, apps = '[]', folders = '[]', computer = CASE WHEN computer_kind = 'mac' THEN 0 ELSE computer END;
         UPDATE routines SET enabled = 0;
+        DELETE FROM telemetry_people;
+        DELETE FROM meta WHERE key LIKE 'telemetry.%';
       `)
     })
     this.ownerCache = ''
@@ -1365,6 +1389,18 @@ export class Db {
 
   setMeta(key: string, value: string): void {
     this.db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(key, value)
+  }
+
+  // ---------- usage data ----------
+
+  // This person's id for the usage data, made the first time: random, never derived from anything of theirs.
+  telemetryId(personId: string): string {
+    this.db.prepare('INSERT OR IGNORE INTO telemetry_people (person_id, telemetry_id) VALUES (?, ?)').run(personId, randomUUID())
+    return str((this.db.prepare('SELECT telemetry_id FROM telemetry_people WHERE person_id = ?').get(personId) as Row)['telemetry_id'])
+  }
+
+  resetTelemetryIds(): void {
+    this.db.exec('DELETE FROM telemetry_people')
   }
 
   // ---------- settings ----------
@@ -1436,7 +1472,11 @@ export class Db {
       ...(r['proactive'] === 0 ? { proactive: false } : {}),
       ...(r['one_at_a_time'] === 1 ? { oneAtATime: true as const } : {}),
       ...(r['creates_tasks'] === 1 ? { createsTasks: true as const } : {}),
-      ...(r['pulls_tasks'] === 1 ? { pullsTasks: true as const } : {})
+      ...(r['pulls_tasks'] === 1 ? { pullsTasks: true as const } : {}),
+      ...(() => {
+        const sp = specialtyOf(r['specialty'])
+        return sp ? { specialty: sp } : {}
+      })()
     }
   }
 
@@ -1472,6 +1512,11 @@ export class Db {
   }
 
   // Kept apart from saveAgent: folders change only after the core checks them.
+  // What the agent studied to be a specialist in, on its own: saving the agent never touches it.
+  setSpecialty(agentId: string, specialty: Specialty | undefined): void {
+    this.db.prepare('UPDATE agents SET specialty = ? WHERE id = ?').run(specialty ? JSON.stringify(specialty) : null, agentId)
+  }
+
   setFolders(agentId: string, folders: LentFolder[]): void {
     this.db.prepare('UPDATE agents SET folders = ? WHERE id = ?').run(JSON.stringify(folders), agentId)
   }
@@ -1767,7 +1812,7 @@ export class Db {
       this.db
         .prepare(
           `UPDATE agents SET deleted_at = ?, archived = 1, handle = ?, role = '', instructions = '', grants = '{}', computer = 0, browser = 0, apps = '[]',
-             auto_approve = '[]', action_rules = '{}', folders = '[]', reports_to = NULL, sector_name = NULL, sector_does = NULL, entry = NULL WHERE id = ?`
+             auto_approve = '[]', action_rules = '{}', folders = '[]', reports_to = NULL, sector_name = NULL, sector_does = NULL, entry = NULL, specialty = NULL WHERE id = ?`
         )
         .run(Date.now(), `~${id}`, id)
     })
@@ -3441,6 +3486,7 @@ export class Db {
       this.db.prepare('DELETE FROM unread WHERE person_id = ?').run(personId)
       this.db.prepare('DELETE FROM reply_inbox WHERE person_id = ?').run(personId)
       this.db.prepare('DELETE FROM watch_asks WHERE person_id = ?').run(personId)
+      this.db.prepare('DELETE FROM telemetry_people WHERE person_id = ?').run(personId)
       this.db.prepare('DELETE FROM routine_watchers WHERE person_id = ?').run(personId)
       this.db.prepare('DELETE FROM invites WHERE restore = ? AND used_at IS NULL').run(personId)
       this.db.prepare("UPDATE people SET purged_at = ?, prefs = '{}', about = '', delegate_to = NULL, delegate_until = NULL WHERE id = ? AND removed_at IS NOT NULL").run(now, personId)

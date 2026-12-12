@@ -6,7 +6,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { L, locale } from '../shared/lang'
 import { firstSentence } from '../shared/errors'
 import type { CoreEvent } from '../shared/rpc'
-import { cleanTimes, dateAt, describeSchedule, isoDay, MAX_AGENT_ROUTINES, MAX_TIMES, nextRun, routineCap, validDate, validTime, type Schedule, type Agent, type Connector, type Conversation, type Message, type Routine, type RoutineInput, type Trigger } from '../shared/types'
+import { cleanTimes, dateAt, describeSchedule, isoDay, MAX_AGENT_ROUTINES, MAX_TIMES, nextRun, routineCap, validDate, validTime, type Schedule, type Agent, type Connector, type Conversation, type Message, type Routine, type RoutineInput, type RunStatus, type Trigger } from '../shared/types'
 import type { Db } from './db'
 import { routineCut } from './access-policy'
 import { nodeOf } from '../shared/node-link'
@@ -128,6 +128,15 @@ export interface RoutineDeps {
   onSkip?: (r: Routine, why: 'running' | 'missed' | 'poll_error', detail?: string) => void // an occurrence dropped with no run
   now?: () => number
   wait?: (ms: number) => Promise<void> // between tries (tests skip it)
+  ran?: (run: RoutineRunReport) => void // each run that ended, for the usage data: how it started, how it ended, how long
+}
+
+// What set a run off: the clock, a call from outside, "Rodar agora", or a connector's new item.
+export type RoutineStart = 'schedule' | 'webhook' | 'manual' | 'event'
+export interface RoutineRunReport {
+  trigger: RoutineStart
+  status: RunStatus | 'none' // 'none': it didn't start (no reply)
+  ms: number
 }
 
 export class Routines {
@@ -430,7 +439,7 @@ export class Routines {
   }
 
   runNow(id: string): void {
-    this.fire(id, { scheduledAt: this.now(), late: false })
+    this.fire(id, { scheduledAt: this.now(), late: false }, false, 'manual')
   }
 
   // Resolves when no routine is running (tests).
@@ -529,7 +538,7 @@ export class Routines {
 
   // One run of a routine at a time: if the last one is still going, this one skips.
   // `more`: a connector check left new items, so check again when this run ends.
-  private fire(id: string, when: { scheduledAt: number; late: boolean; event?: RoutineEvent }, more = false): void {
+  private fire(id: string, when: { scheduledAt: number; late: boolean; event?: RoutineEvent }, more = false, how?: RoutineStart): void {
     const r = this.deps.db.routine(id)
     if (!r) return
     if (this.running.has(id)) return void this.deps.onSkip?.(r, 'running')
@@ -539,8 +548,13 @@ export class Routines {
     // app was closed and what is due right then: a run waits for them (a little), or the agent
     // starts without its tools. With none connecting, it starts right now, as before.
     const wait = this.connectorsSettled()
+    const began = this.now()
+    const trigger: RoutineStart = how ?? (!when.event ? 'schedule' : r.trigger?.kind === 'poll' ? 'event' : 'webhook')
     const run = (wait ? wait.then(() => this.runWithRetries(r, when)) : this.runWithRetries(r, when))
       .then((reply) => {
+        try {
+          this.deps.ran?.({ trigger, status: reply?.run?.status ?? 'none', ms: Math.max(0, this.now() - began) })
+        } catch {}
         if (!reply) return
         const latest = this.deps.db.routine(id)
         if (latest) this.store({ ...latest, lastAt: this.now(), lastMessageId: reply.id })
