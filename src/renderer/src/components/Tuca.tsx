@@ -274,7 +274,7 @@ function ProposalCardFull({ message, index, proposal: p }: { message: Message; i
     setBusy(true)
     setError('')
     try {
-      await applyProposal(message.id, index, p.kind === 'board' ? skip : undefined)
+      await applyProposal(message.id, index, p.kind === 'board' ? { skip } : undefined)
     } catch (e) {
       const why = e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e)
       if (forAdmin) setSent(L('ui.tuca.sentToTheAdminsToApplyYoull'))

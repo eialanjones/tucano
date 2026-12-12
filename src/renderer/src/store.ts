@@ -83,7 +83,7 @@ export * from '../../shared/types'
 
 export type View =
   | { kind: 'conversation'; id: string; message?: string } // `message`: scroll to it and flash it
-  | { kind: 'agent'; id: string; from?: string } // from: the conversation it was opened from (Leve's way back)
+  | { kind: 'agent'; id: string; from?: string; study?: boolean } // from: the conversation it was opened from (Leve's way back); study: in Leve, its study's page
   | { kind: 'new-agent'; draft?: Agent; fromMessage?: string } // a draft from a Tuca card, to edit before creating
   | { kind: 'tuca'; from?: View; making?: boolean; byHand?: boolean } // the Tuca's screen; closing goes back to `from`. making: opened to make an agent, so the proposal is beside the chat. byHand: opened on the templates form ("Quem vai trabalhar com você?")
   | { kind: 'approvals' }
@@ -1327,7 +1327,7 @@ export const makeWithTuca = (): void => navigate({ kind: 'tuca', making: true, f
 // The same screen, opened straight on the templates form (the + by Agentes): the Tuca is one link away from it.
 export const makeAgent = (): void => navigate({ kind: 'tuca', making: true, byHand: true, from: state.view?.kind === 'tuca' ? state.view.from : (state.view ?? undefined) })
 // One card of a reply (index: which), or every one still open (draft: its new-agent card too).
-export const applyProposal = (messageId: string, index = 0, skip?: string[]): Promise<{ id: string }> => call('applyProposal', { messageId, index, ...(skip ? { skip } : {}) })
+export const applyProposal = (messageId: string, index = 0, opts?: { skip?: string[]; instructions?: string }): Promise<{ id: string }> => call('applyProposal', { messageId, index, ...(opts?.skip ? { skip: opts.skip } : {}), ...(opts?.instructions !== undefined ? { instructions: opts.instructions } : {}) })
 export const dismissProposal = (messageId: string, index = 0): void => void call('dismissProposal', { messageId, index }).catch(() => {})
 export const applyProposals = (messageId: string, draft: boolean): Promise<ProposalsResult> => call('applyProposals', { messageId, draft })
 export const dismissProposals = (messageId: string, draft: boolean): void => void call('dismissProposals', { messageId, draft }).catch(() => {})

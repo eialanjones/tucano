@@ -33,6 +33,13 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   restoreChannel: { id: 's' },
   openPair: { personId: 's' },
   archiveAgent: { id: 's', archived: 'b' },
+  suggestSpecialtyTopics: { area: 's', role: 's?', instructions: 's?' },
+  draftAgentFromJob: { job: 's' },
+  specializeAgent: { id: 's', area: 's', topics: 'S', sources: 'S' },
+  addToSpecialty: { id: 's', text: 's' },
+  addFileToSpecialty: { id: 's', name: 's', data: 's' },
+  stopSpecialty: { id: 's' },
+  setSpecialtyWeekly: { id: 's', weekly: 'b' },
   setAgentOwner: { id: 's', owner: 's' },
   deleteAgent: { id: 's' },
   setTopic: { id: 's', topic: 's' },
@@ -65,7 +72,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   retryDispatch: { agentId: 's' },
   ensureTuca: { modelId: 's?', fresh: 'b?' },
   createFromDraft: { messageId: 's' },
-  applyProposal: { messageId: 's', index: 'n?', skip: 'S?' },
+  applyProposal: { messageId: 's', index: 'n?', skip: 'S?', instructions: 's?' },
   dismissProposal: { messageId: 's', index: 'n?' },
   applyProposals: { messageId: 's', draft: 'b?' },
   dismissProposals: { messageId: 's', draft: 'b?' },
@@ -358,7 +365,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   noticeStats: {},
   noticeWhatIf: { prefs: 'o' },
   attentionSuggestions: {},
-  dismissSuggestion: { id: 's' }
+  dismissSuggestion: { id: 's' },
+  trackUsage: { events: 'a' }
 }
 
 const fits = (v: unknown, t: string): boolean => {
@@ -399,6 +407,12 @@ const MB = 1_000_000
 export const MAX_WIKI_FILE = 20 * 1024 * 1024
 const MAX_WIKI_FILE_B64 = Math.ceil(MAX_WIKI_FILE / 3) * 4
 export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
+  suggestSpecialtyTopics: { area: 200, role: 300, instructions: 20_000 },
+  applyProposal: { instructions: 20_000 },
+  draftAgentFromJob: { job: 2_000 },
+  addToSpecialty: { text: 2_000 },
+  addFileToSpecialty: { name: 300, data: MAX_WIKI_FILE_B64 },
+  specializeAgent: { area: 200 },
   routineHookSecret: { secret: 1_000 },
   createHarnessKey: { name: 200 },
   sendMessage: { text: MB },

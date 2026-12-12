@@ -3,7 +3,7 @@ import type { Answer } from './questions'
 import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
 import type { AttentionPrefs, Channel, DeviceAttention, NoticeRow, NoticeType } from './attention'
-import type { HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit } from './types'
+import type { HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
 import type { BackupSummary, WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
 import type { AppProvider, CatalogCategory, CatalogView, OwnAppGuide } from './connector-catalog'
@@ -79,7 +79,16 @@ export interface Api {
   restoreChannel(p: { id: string }): void // a channel set aside comes back, with its routines as they were
   openPair(p: { personId: string }): string // my conversation with this person, made when there is none: only the two of us read it
   setAgentOwner(p: { id: string; owner: string }): void // who looks after an agent (its approvals are theirs): any person who sees it
-  archiveAgent(p: { id: string; archived: boolean }): void // out of the sidebar, its replies stopped and routines off; back with archived: false
+  archiveAgent(p: { id: string; archived: boolean }): void
+  // Making an agent a specialist (src/core/specialty.ts): the topics suggested for a subject, then the study
+  // itself (topics and links the person chose), stopping it, and keeping it going once a week.
+  suggestSpecialtyTopics(p: { area: string; role?: string; instructions?: string }): Promise<string[]>
+  draftAgentFromJob(p: { job: string }): Promise<{ name: string; role: string; area: string; topics: string[] }> // the new-agent screen: who it'd be and what it'd study, from what it's going to do
+  specializeAgent(p: { id: string; area: string; topics: string[]; sources: string[] }): Specialty
+  addToSpecialty(p: { id: string; text: string }): Specialty // one more thing to study, now or after: a link to read, or a topic
+  addFileToSpecialty(p: { id: string; name: string; data: string }): Promise<Specialty> // a file to study (PDF, Word, a spreadsheet, text), base64
+  stopSpecialty(p: { id: string }): void
+  setSpecialtyWeekly(p: { id: string; weekly: boolean }): void // out of the sidebar, its replies stopped and routines off; back with archived: false
   deleteAgent(p: { id: string }): void // an archived agent, for good: its messages stay under its name, struck out; the rest goes
   setTopic(p: { id: string; topic: string }): void
   setChannelMembers(p: { id: string; agentIds: string[] }): void
@@ -112,7 +121,7 @@ export interface Api {
   ensureTuca(p: { modelId?: string; fresh?: boolean }): { agentId: string; conversationId: string } // the Tuca, with this person's conversation with him that was last talked in; fresh starts another ("Nova conversa") and keeps the rest
   setConversationTitle(p: { id: string; title: string }): void // names one of my conversations with the Tuca; '': back to what I first asked there
   createFromDraft(p: { messageId: string }): { agentId: string; conversationId: string } // the agent a Tuca card proposed
-  applyProposal(p: { messageId: string; index?: number; skip?: string[] }): { id: string } // what a Tuca card proposed changing: the agent, routine or channel it touched; index: which of the reply's cards (unset: the first)
+  applyProposal(p: { messageId: string; index?: number; skip?: string[]; instructions?: string }): { id: string } // what a Tuca card proposed changing: the agent, routine or channel it touched; index: which of the reply's cards (unset: the first)
   dismissProposal(p: { messageId: string; index?: number }): void
   applyProposals(p: { messageId: string; draft?: boolean }): ProposalsResult // every card of the reply still open, in an order that makes agents first; one failing doesn't stop the rest. draft: its new-agent card too
   dismissProposals(p: { messageId: string; draft?: boolean }): void
@@ -430,6 +439,15 @@ export interface Api {
   survey(p: { lang?: Lang }): Promise<SurveyView | null>
   // A choice (kept the moment it's clicked), the same choice with its comment, or dismiss: "Não quero responder".
   answerSurvey(p: { survey: string; choice?: string; comment?: string; dismiss?: boolean; lang?: Lang }): Promise<void>
+  // What the window saw that only it sees (the introduction's screens), for the usage data: checked against
+  // the events a window may send (shared/usage-telemetry.ts) and dropped unless it's on.
+  trackUsage(p: { events: UsageEventInput[] }): void
+}
+
+// An event as a window hands it to the core (trackUsage): checked there, never trusted as it comes.
+export interface UsageEventInput {
+  name: string
+  props?: Record<string, unknown>
 }
 
 // A survey as the app shows it, already in the person's language (core/feedback.ts).

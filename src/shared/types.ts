@@ -129,6 +129,33 @@ export interface Agent {
   oneAtATime?: true // its replies go one at a time, wherever they are: the next waits for the one running (src/core/runs.ts, enqueue)
   createsTasks?: true // puts tasks straight on its person's board (criar_tarefa) instead of only suggesting them; off unless true
   pullsTasks?: true // starts the board tasks that are its own (comecar_tarefa) without waiting for its person; off unless true
+  specialty?: Specialty // what it studied to be a specialist in (src/core/specialty.ts); kept apart from the rest, so saving the agent never touches it
+}
+
+// An agent made a specialist (src/core/specialty.ts): it studies each topic on the web and in the sources it
+// was given, in a thread of its DM, and what it learned on each becomes a skill of its own, read when it needs it.
+export const SPECIALTY_MAX_TOPICS = 10
+export const SPECIALTY_MAX_SOURCES = 10
+export interface SpecialtyTopic {
+  title: string
+  state: 'pending' | 'studying' | 'done' | 'failed'
+  skillId?: string // the skill it became, once done
+  sources?: number // the links it read and cited
+  own?: true // the topic about this business: the workspace's context, its wiki and its documents
+  source?: string // a link the person gave: this topic is reading it
+  file?: string // a file the person gave: where its text is kept (the core's key); this topic is reading it
+}
+export interface Specialty {
+  area: string // what it's a specialist in, as the person said it: "distribution for Tucano"
+  topics: SpecialtyTopic[]
+  sources: string[] // links the person gave: read first
+  state: 'studying' | 'done' | 'stopped'
+  by?: string // the person who started it: the DM it studies in is theirs
+  threadId?: string // where it studies: a thread of that DM
+  startedAt: number
+  endedAt?: number
+  weekly?: boolean // keeps studying: once a week it looks for what changed and adds it
+  lastStudiedAt?: number
 }
 
 // One of the person's apps given to an agent, by the name the system shows.
@@ -896,6 +923,14 @@ export interface Settings {
   accountChecks?: Record<string, { state: 'checking' | 'failed'; at: number }>
   primaryAccounts?: Partial<Record<AccountEngine, string>> // the primary login of a harness with accounts (its id, or unset: the usual login); the reply goes there first
   surveys?: boolean // the owner sees the small surveys in the sidebar's foot (core/feedback.ts); unset: on
+  // Anonymous usage data to the people who make Tucano (core/usage-telemetry.ts, docs/telemetry.md): the
+  // owner's choice, asked on the introduction's last screen. Unset: off (on where TUCANO_TELEMETRY_DEFAULT=on).
+  telemetry?: boolean
+  telemetryLock?: 'do_not_track' | 'env' // computed: the environment keeps it off (DO_NOT_TRACK, TUCANO_TELEMETRY=off)
+  telemetryOn?: boolean // computed: whether it is on now (the setting, its default and the environment together)
+  // The owner of an install that updated was asked once, in a window over the app (UsageAsk), whatever they said.
+  // Only that it was asked: it says nothing about consent, which is `telemetry` alone.
+  telemetryAsked?: boolean
   tucaApplyNow?: boolean // what the Tuca changes inside the app (agents, teams, channels, routines) applies at once, with Desfazer; access waits for a click. Unset: on
 }
 export type AccountUse = 'order' | 'balance'

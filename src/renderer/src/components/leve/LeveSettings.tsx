@@ -11,6 +11,7 @@ import { message as errorText } from '../Invite'
 import { Toggle } from '../Pages'
 import { savePrefs, useSavedFlash, usePrefsStatus } from '../attention/attention-data'
 import { PRESET_CARDS } from '../attention/AttentionSettings'
+import { UsageToggle } from '../UsageSetting'
 import { Icon, type IconName } from '../ui'
 import { PageHead } from './Leve'
 import { startWithTuca } from './Home'
@@ -111,6 +112,13 @@ function LanguageRow(): ReactNode {
       </select>
     </label>
   )
+}
+
+// "Ajudar a melhorar o Tucano": the owner's switch for the usage data (components/UsageSetting.tsx).
+function ShareUsageRow(): ReactNode {
+  const owner = useStore(amOwner)
+  if (!owner) return null
+  return <Row icon="chart" color="#0f8a86" title={L('ui.leve.leveSettings.helpImproveTucano')} sub={L('ui.leve.leveSettings.usageNumbersNeverWhatYou')} right={<UsageToggle />} />
 }
 
 // How much calls me: the three modes of Settings › Avisos, and the sound.
@@ -297,6 +305,7 @@ function SoloSettings(): ReactNode {
       <Group title={L('ui.leve.leveSettings.security')}>
         <Row icon="key" color="#6e6e73" title={L('ui.leve.leveSettings.savedLogins')} sub={L('ui.leve.leveSettings.soTheTeamSignsInToSitesWithout')} right={logins ? <span className="lv-set__value">{logins}</span> : undefined} onClick={() => navigate({ kind: 'vault', tab: 'logins' })} />
         <SignedInRow />
+        <ShareUsageRow />
       </Group>
 
       {admin && (
@@ -520,6 +529,7 @@ function TeamSettings(): ReactNode {
             onClick={openLogins}
           />
           <UsageRows />
+          <ShareUsageRow />
         </TeamGroup>
       )}
 
