@@ -228,6 +228,8 @@ export const channelName = (s: string): string =>
 
 export type StepStatus = 'running' | 'done' | 'error'
 export interface Step {
+  action?: 'skill.read'
+  skillId?: string
   id: string
   label: string
   detail?: string
@@ -297,6 +299,7 @@ export interface FeedbackDraft {
 }
 
 export interface Run {
+  cutReason?: 'loop' | 'errors' | 'stall' | 'sleeping'
   status: RunStatus
   origin?: Origin // where this work came from: decides whether its end calls the person (src/core/origin.ts)
   raised?: { reason: string; urgent?: boolean; at: number } // the agent raised a hand: it needs the person (raise-hand.ts)
@@ -1991,6 +1994,11 @@ export interface WikiReview {
 
 // A whole Tucano in one .zip (Settings › General › Export everything), and what a server finds in
 // one before restoring it (src/core/restore.ts).
+export interface RestorePreview extends BackupSummary {
+  restoreId: string
+  databaseOnly: boolean
+}
+
 export interface BackupSummary {
   version: 1
   madeAt: number

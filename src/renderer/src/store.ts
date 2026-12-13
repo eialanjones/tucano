@@ -69,6 +69,7 @@ import {
   type VoiceStatus,
   type ProposalsResult,
   type BackupSummary,
+  type RestorePreview,
   type NodeInfo,
   type FeedbackDraft
 } from '../../shared/types'
@@ -76,6 +77,7 @@ import { covers } from '../../shared/access'
 import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { call, connect, disconnect } from './rpc'
+import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
@@ -122,6 +124,7 @@ export interface State {
   threadSeen: Record<string, number> // thread root id → when I last had it open (what came after is new)
   navOpen: boolean // on a phone, the sidebar slid in over the view
   view: View | null
+  recents: string[]
   navBack: View[] // the screens behind this one, newest last: the ← button walks back through them
   navForward: View[] // the screens ahead after going back, newest last: the → button walks forward
   me: { name: string; initials: string }
@@ -183,10 +186,10 @@ export interface Toast {
 // 'invite': a new invite (its form, and first the team's name when it has none); 'invite-ready': an invite's
 // link to send, shown once (`summary`: its role, what they do and what they see); 'person-access': what a
 // member sees, by their id.
-export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'archived' | 'new-channel' | 'search' | 'invite' } | { kind: 'invite-ready'; link: string; name?: string; summary: string } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
+export type Dialog = { kind: 'members' | 'settings' | 'channel-people'; id: string } | { kind: 'archived' | 'new-channel' | 'shortcuts' | 'invite' } | { kind: 'search'; conversationId?: string } | { kind: 'invite-ready'; link: string; name?: string; summary: string } | { kind: 'person-access'; personId: string } | { kind: 'workspaces'; create?: boolean } | { kind: 'oauth'; id: string; url: string } | { kind: 'feedback'; image?: { type: 'image/png' | 'image/jpeg'; data: string }; draft?: FeedbackDraft; from?: string } // image: the window, taken before it opened; draft: what the Tuca wrote, from his message `from`
 
 // `thread`: the replies to a message (its id), next to the conversation.
-export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string }
+export type Panel = { kind: 'artifact'; id: string } | { kind: 'service'; agentId: string; name: string } | { kind: 'browser'; agentId: string } | { kind: 'thread'; id: string; focus?: string; token?: number }
 
 export const initials = (name: string): string =>
   name
@@ -221,6 +224,7 @@ let state: State = {
   voiceRev: 0,
   navOpen: false,
   view: null,
+  recents: [],
   navBack: [],
   navForward: [],
   me: { name: 'Eu', initials: 'EU' },
@@ -280,7 +284,16 @@ let state: State = {
 const listeners = new Set<() => void>()
 
 function set(update: (s: State) => State): void {
+  const previous = state
   state = update(state)
+  if (previous.view !== state.view && state.view?.kind === 'conversation' && state.ready) {
+    const id = state.view.id
+    if (state.recents[0] !== id) {
+      const recents = [id, ...state.recents.filter((c) => c !== id)].slice(0, 12)
+      state = { ...state, recents }
+      writeSession('recent', JSON.stringify(recents))
+    }
+  }
   listeners.forEach((l) => l())
 }
 
@@ -884,7 +897,7 @@ export async function start(): Promise<void> {
     }
   })
   // In a browser the screen rides in the address, so a reload (a phone bringing the tab back)
-  // opens where it was. The desktop keeps it in memory, as before.
+  // opens where it was. Desktop sessions are scoped below.
   const web = windowless()
   if (web) {
     const write = (): void => {
@@ -901,23 +914,37 @@ export async function start(): Promise<void> {
       else write()
     })
   }
+  const workspace = !web && window.tucano.workspaces?.list().then((w) => w.selected, () => undefined)
   await connect(apply)
   const snap = await call('snapshot')
+  scopeSession(workspace ? await workspace : undefined, snap.you)
+  const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
+  let route = ''
+  let thread = readSession('thread')
+  if (!web) subscribe(() => {
+    const next = state.view && viewToHash(state.view)
+    if (!next) return
+    const root = state.panel?.kind === 'thread' ? state.panel.id : ''
+    if (next !== route) writeSession('route', route = next)
+    if (root !== thread) writeSession('thread', thread = root)
+  })
   thoughts.clear() // A replacement snapshot may no longer grant access to previously shown replies.
   for (const b of snap.browsers) showFrame(b.lane, b.frame)
   // Someone who just came in with an invite opens once on their welcome (see arrivalView).
   const arrival = state.view ? undefined : arrivalView(snap)
   set((s) => {
     const first = snap.conversations.find((c) => c.kind === 'channel') ?? snap.conversations[0]
-    const there = web ? stillThere(hashToView(location.hash), snap) : undefined
+    const there = web ? stillThere(hashToView(location.hash), snap) : resume || undefined
     const view: View = s.view ?? arrival ?? there ?? (snap.settings.viewMode === 'leve' ? { kind: 'home' } : first ? { kind: 'conversation', id: first.id } : { kind: 'new-agent' })
     return {
       ...withSettings({ ...s, you: snap.you, people: snap.people }, snap.settings),
       ready: true,
+      recents: restoredIds('recent', snap.conversations),
       needsName: !!snap.needsName,
       webhookPort: snap.webhookPort ?? 47717,
       defaultWorkspace: snap.defaultWorkspace ?? true,
       view,
+      ...(view === resume && view.kind === 'conversation' && thread ? { panel: { kind: 'thread' as const, id: thread } } : {}),
       agents: snap.agents,
       conversations: snap.conversations,
       messages: byConversation(snap.messages),
@@ -1347,7 +1374,7 @@ export const chatWith = (agentId: string): void =>
 // Asks an agent something from somewhere else (the organogram): it goes to its DM, and I stay where I am.
 export async function askAgent(agentId: string, text: string, images: ImageUpload[] = [], files: FileUpload[] = [], videos: VideoUpload[] = []): Promise<string> {
   const id = await call('openDm', { agentId })
-  sendMessage(id, text, images, undefined, files, undefined, undefined, videos)
+  if (!(await sendMessage(id, text, images, undefined, files, undefined, undefined, videos))) throw new Error(L('ui.store.iCouldntSendTheMessage'))
   return id
 }
 
@@ -1432,11 +1459,19 @@ export const markRead = (id: string): void => { void call('markRead', { conversa
 let openNext: { conversationId: string; until: number } | null = null
 // `threadId`: a reply in the thread that message started. `mode` 'steer': from a running reply's own pill, for it (`steerTo`).
 // `quiet`: this message is for the people only, even if an agent could have followed it (Esc in the field).
-export const sendMessage = (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, videos: VideoUpload[] = [], quiet?: boolean): void => {
-  if (!(text.trim() || images.length || files.length || videos.length)) return
+export const sendMessage = async (conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, files: FileUpload[] = [], mode?: 'steer', steerTo?: string, videos: VideoUpload[] = [], quiet?: boolean): Promise<boolean> => {
+  if (!(text.trim() || images.length || files.length || videos.length)) return false
   const threads = !threadId && state.conversations.find((c) => c.id === conversationId)?.threads
   openNext = threads ? { conversationId, until: Date.now() + 15_000 } : null
-  void fire(L('ui.store.iCouldntSendTheMessage'), 'sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(videos.length ? { videos } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), ...(quiet ? { quiet: true } : {}) })
+  const opening = openNext
+  try {
+    await call('sendMessage', { conversationId, text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(videos.length ? { videos } : {}), ...(threadId ? { threadId } : {}), ...(mode ? { mode } : {}), ...(steerTo ? { steerTo } : {}), ...(quiet ? { quiet: true } : {}) })
+    return true
+  } catch (e) {
+    if (openNext === opening) openNext = null
+    if (!state.coreDown) toast(`${L('ui.store.iCouldntSendTheMessage')} ${e instanceof Error ? e.message : L('ui.store.tryAgain')}`)
+    return false
+  }
 }
 
 const dropFollowOffer = (messageId: string): void => {
@@ -1542,7 +1577,7 @@ export const closePanel = (): void => {
 }
 // The panel over the whole page, or back beside the conversation. Closing it always brings the conversation back.
 export const widenPanel = (wide: boolean): void => set((s) => ({ ...s, panelWide: wide && !!s.panel }))
-export const openThread = (messageId: string): void => openPanel({ kind: 'thread', id: messageId })
+export const openThread = (messageId: string, focus?: string): void => openPanel({ kind: 'thread', id: messageId, ...(focus && { focus, token: Date.now() }) })
 // I've seen this thread up to now (it's open, or was just closed).
 export const seeThread = (rootId: string): void =>
   set((s) => {
@@ -1653,9 +1688,9 @@ export const unpairTelegram = (): void => void fire(L('ui.store.iCouldntDisconne
 export const exportTeam = (): Promise<string> => call('exportTeam')
 export const importTeam = (text: string): Promise<string> => call('importTeam', { text })
 export const exportBackup = (): Promise<{ path: string } & BackupSummary> => call('exportBackup')
-export const restoreCheck = (path: string): Promise<BackupSummary> => call('restoreCheck', { path })
-export const restoreApply = (): Promise<void> => call('restoreApply')
-export const restoreCancel = (): Promise<void> => call('restoreCancel')
+export const restoreCheck = (path: string): Promise<RestorePreview> => call('restoreCheck', { path })
+export const restoreApply = (restoreId: string): Promise<void> => call('restoreApply', { restoreId })
+export const restoreCancel = (restoreId: string): Promise<void> => call('restoreCancel', { restoreId })
 export const restoreInfo = (): Promise<{ at: number; routines: number } | null> => call('restoreInfo')
 export const importAgents = (p: { path?: string; data?: string }): Promise<string> => call('importAgents', p)
 export const hermesPreview = (path?: string): Promise<HermesPreview> => call('hermesPreview', { path })

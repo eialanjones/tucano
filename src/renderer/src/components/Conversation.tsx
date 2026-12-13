@@ -1,3 +1,4 @@
+import { readingPosition, rememberReading } from '../session'
 import { captureThoughtLine, restoreThoughtLine, type ThoughtLine } from '../thought-reading'
 import { L, lang, locale } from '../../../shared/lang'
 import { overMonthlyLimit } from '../../../shared/limits'
@@ -5,7 +6,7 @@ import { sectorName } from '../../../shared/org'
 import { actionLabel, innerActions, isRunner } from '../../../shared/composio'
 import { neverAllowedForGood, ruleTool, runnerRules } from '../../../shared/classify'
 import { kindLabel, actionVerb, COMPUTADOR, shellActions } from '../../../shared/actions'
-import { isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode } from 'react'
 import Markdown, { type ExtraProps } from 'react-markdown'
 import { StudyScreen } from './SpecialtyParts'
 import { createPortal } from 'react-dom'
@@ -25,6 +26,7 @@ import { localLinkFor } from './LocalLink'
 import remarkGfm from 'remark-gfm'
 import { KeepInWiki, WikiChip, WikiLink, wikiLinks } from './Wiki'
 import { WorkDrawer } from './WorkDrawer'
+import { useDesktopLayout } from './DesktopBar'
 import { FeedbackDraftCard } from './Feedback'
 import { lentComputersOf } from '../lent'
 import { canEditChannel,
@@ -75,7 +77,7 @@ import { canEditChannel,
   ACCESS_REQUEST,
   countedTokens,
   sendMessage,
-  updateSettings,
+  shortcut,
   toast,
   typing,
   setTab,
@@ -111,7 +113,7 @@ import { canEditChannel,
   type State
 } from '../store'
 import { askWay } from './OrgSectors'
-import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, uploadsOf, useAttachments, useFileDrop, VideoNoteLine, type Attached } from './Attachments'
+import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, MessageDraft, uploadsOf, useAttachments, useFileDrop, VideoNoteLine, type Attached } from './Attachments'
 import { runStep } from '../board'
 import { ResultCard } from './ResultCard'
 import { RequestRelay } from './RequestRelay'
@@ -213,6 +215,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   useEffect(() => {
     if (focus && !focusHere) void loadOlder(id, focus)
   }, [id, focus, focusHere])
+  const target = useStore((s) => s.panel?.kind === 'thread' ? s.panel : null)
   const thread = useStore((s) => (s.panel?.kind === 'thread' ? s.panel.id : undefined))
   const wide = useStore((s) => s.panelWide)
   // Something above the field pressed to go to a reply: open its thread first when it lives in one.
@@ -228,6 +231,8 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   }, [focus])
   const [showSummary, setShowSummary] = useState(false)
   const [studyOpen, setStudyOpen] = useState(false)
+  const layout = useDesktopLayout()
+  const platform = useStore((s) => s.platform)
   const firstChannel = useStore((s) => s.conversations.find((c) => c.kind === 'channel'))
   // The DM's agent's routines that post here: a way to them from the top, instead of each run's prompt in the conversation.
   const dmAgentId = conv?.kind === 'dm' ? conv.members[0] : undefined
@@ -273,6 +278,16 @@ export function ConversationView({ id }: { id: string }): ReactNode {
       <section className="conversation">
         <header className="topbar">
           <div className="topbar__title">
+            {layout && (layout.collapsed || layout.focus) && (
+              <button
+                className="icon-btn topbar__peek"
+                aria-label={layout.peek ? L('ui.desktop.collapse') : L('ui.desktop.expand')}
+                title={`${layout.peek ? L('ui.desktop.collapse') : L('ui.desktop.expand')} · ${shortcut(platform, 'Shift+B')}`}
+                onClick={layout.toggle}
+              >
+                <Icon name="panel" size={16} />
+              </button>
+            )}
             {/* A channel's name opens its settings; a DM's, like Slack, the agent's card. In a DM the gear on the right opens the agent's page. */}
             {dmAgent ? (
               <AgentCardButton agentId={dmAgent.id} settingsOf={id} below className="topbar__name" title={L('ui.conversation.nameSProfile', { name: dmAgent.name })}>
@@ -340,6 +355,27 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                 <Icon name="gear" size={16} />
               </button>
             )}
+            {layout && (
+              <>
+                <button
+                  className="icon-btn topbar__find"
+                  aria-label={L('ui.desktop.find')}
+                  title={`${L('ui.desktop.find')} · ${shortcut(platform, 'F')}`}
+                  onClick={() => openDialog({ kind: 'search', conversationId: id })}
+                >
+                  <Icon name="search" size={15} />
+                </button>
+                <button
+                  className={`icon-btn topbar__focus ${layout.focus ? 'is-active' : ''}`}
+                  aria-label={layout.focus ? L('ui.desktop.leaveFocus') : L('ui.desktop.focus')}
+                  aria-pressed={layout.focus}
+                  title={`${layout.focus ? L('ui.desktop.leaveFocus') : L('ui.desktop.focus')} · ${shortcut(platform, 'Shift+F')}`}
+                  onClick={layout.concentrate}
+                >
+                  <Icon name={layout.focus ? 'shrink' : 'expand'} size={15} />
+                </button>
+              </>
+            )}
           </div>
         </header>
 
@@ -363,7 +399,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
           <Composer conversationId={id} members={members} onJump={onJump} placeholder={dmAgent ? L('ui.conversation.messageName', { name: dmAgent.name }) : conv.pair ? L('ui.conversation.messageName', { name: title }) : calledOnly ? L('ui.conversation.messageTitleAnAgentActsOnly', { title }) : L('ui.conversation.messageTitle', { title })} notice={dmAgent && <ComputerOff agent={dmAgent} />} />
         )}
       </section>
-      {thread ? <ThreadPanel rootId={thread} conv={conv} title={conv.kind === 'channel' ? `#${title}` : title} members={members} onJump={onJump} {...(jump && jump.rootId === thread ? { focusId: jump.id, focusKey: jump.n } : {})} /> : <SidePanel />}
+      {thread ? <ThreadPanel rootId={thread} focusId={target?.focus} focusKey={target?.token} conv={conv} title={conv.kind === 'channel' ? `#${title}` : title} members={members} onJump={onJump} {...(jump && jump.rootId === thread ? { focusId: jump.id, focusKey: jump.n } : {})} /> : <SidePanel />}
     </div>
   )
 }
@@ -463,7 +499,19 @@ export function GroupStart({ conversationId }: { conversationId: string }): Reac
   )
 }
 
-export function MessageList({ messages: all, replies, older, conversationId, empty, focus, focusKey, lead }: { messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode }): ReactNode {
+// A snapshot may hold hundreds of rows. Mount a screenful plus a buffer, then
+// prepend small batches as the reader approaches the top. A thread keeps its lead
+// contiguous with its replies, and a jump must be able to find its row immediately.
+const MESSAGE_BATCH = 16
+const rowKey = (row: Shown): string => (row.kind === 'message' ? row.message.id : row.key)
+
+type MessageListProps = { rootId?: string; messages: Message[]; replies?: Map<string, Message[]>; older?: boolean; conversationId: string; empty?: boolean; focus?: string; focusKey?: number; lead?: ReactNode }
+
+export function MessageList(props: MessageListProps): ReactNode {
+  return <ConversationRows key={props.conversationId} {...props} />
+}
+
+function ConversationRows({ rootId, messages: all, replies, older, conversationId, empty, focus, focusKey, lead }: MessageListProps): ReactNode {
   // An answer sent from a decisions card shows on the card, not again as a message (Decisions.asShown).
   const everything = useStore((s) => messagesIn(s, conversationId)) // a list: the store compares a Map as always equal
   // The quiet "Falta contexto?" turn (run.contextTurn) only rewrote a card: it is not a message. Dropped here, before
@@ -505,7 +553,23 @@ export function MessageList({ messages: all, replies, older, conversationId, emp
   })
   const calledOnly = useStore((s) => mentionsOnly(s) && s.conversations.find((x) => x.id === conversationId)?.kind === 'channel')
   const ref = useRef<HTMLDivElement>(null)
-  const stick = useRef(true)
+  const readingKey = rootId ? 'thread/' + rootId : 'chat/' + conversationId
+  const [saved] = useState(() => !focus && (!lead || rootId) ? readingPosition(readingKey) : undefined)
+  const stick = useRef(!saved)
+  const restored = useRef(false)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const remember = (): void => rememberReading(readingKey, el)
+    window.addEventListener('pagehide', remember)
+    return () => {
+      remember()
+      window.removeEventListener('pagehide', remember)
+    }
+  }, [readingKey, !!messages.length])
+  useEffect(() => {
+    if (saved && !rootId && older && !restored.current) void loadOlder(conversationId, saved.id)
+  }, [saved, rootId, conversationId, older])
   const [farFromBottom, setFarFromBottom] = useState(false)
   const [loading, setLoading] = useState(false)
   const before = useRef<{ height: number; top: number } | null>(null) // the list as it was, while older messages come
@@ -518,7 +582,20 @@ export function MessageList({ messages: all, replies, older, conversationId, emp
   // Opened on a message (a routine's run, say): scroll to it and flash it once. It may come a moment
   // later, from further back. Folded into a routine's line, the line opens on it and is what flashes.
   const holder = focus ? shown.find((x) => idsOf(x).includes(focus)) : undefined
-  const focusAt = holder ? (holder.kind === 'message' ? holder.message.id : holder.key) : undefined
+  const focusAt = holder && rowKey(holder)
+  // Anchor by id, not distance from the end: arrivals must never push a row being read off the list.
+  const [anchor, setAnchor] = useState(() => {
+    const row = shown.at(-MESSAGE_BATCH)
+    return row && !lead && !focus && !saved ? rowKey(row) : undefined
+  })
+  // Finishing a reply can reorder it. Never let a moving anchor hide the latest batch.
+  const position = anchor && !focus && !lead ? shown.findIndex((row) => rowKey(row) === anchor) : 0
+  const start = Math.max(0, Math.min(position, shown.length - MESSAGE_BATCH))
+  const visible = start ? shown.slice(start) : shown
+  const first = visible[0] && rowKey(visible[0])
+  useEffect(() => {
+    if (focus) setAnchor(undefined)
+  }, [focus])
   useEffect(() => {
     const el = focusAt ? ref.current?.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(focusAt)}"]`) : null
     if (!el) return
@@ -530,11 +607,21 @@ export function MessageList({ messages: all, replies, older, conversationId, emp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus, conversationId, focusAt, focusKey])
 
-  useEffect(() => {
-    if (!lead) stick.current = true
-    setFarFromBottom(false)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId])
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!saved || !el || restored.current || focus) return
+    const row = el.querySelector<HTMLElement>(`:scope > [data-id="${CSS.escape(saved.id)}"]`)
+    if (!row) {
+      if (!older && !rootId) el.scrollTop = el.scrollHeight
+      return
+    }
+    restored.current = true
+    stick.current = false
+    const restore = (): void => { el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.offset }
+    restore()
+    const frame = requestAnimationFrame(restore)
+    return () => cancelAnimationFrame(frame)
+  }, [saved, shown, older, focus, rootId])
 
   // To the end when a message arrives or changes there; the rows growing on their own (a reply
   // streaming, an image loading) are watched below, so a word streamed doesn't lay the list out again.
@@ -554,7 +641,6 @@ export function MessageList({ messages: all, replies, older, conversationId, emp
   })
 
   // Older messages came in above: what was on screen stays where it was (unless the browser kept it already).
-  const first = messages[0]?.id
   useLayoutEffect(() => {
     const el = ref.current
     const was = before.current
@@ -565,18 +651,23 @@ export function MessageList({ messages: all, replies, older, conversationId, emp
   }, [first])
 
   const more = (el: HTMLDivElement): void => {
-    if (!older || loading || el.scrollTop > 800) return
-    setLoading(true)
+    if (loading || el.scrollTop > 800 || (!start && !older)) return
     before.current = { height: el.scrollHeight, top: el.scrollTop }
+    if (start > 0) {
+      setAnchor(rowKey(shown[Math.max(0, start - MESSAGE_BATCH)]!))
+      return
+    }
+    setLoading(true)
     void loadOlder(conversationId).finally(() => setLoading(false))
   }
   // Too little to scroll: the page before comes without waiting for a scroll (once per page, so a
   // failure doesn't ask again and again).
-  const tried = useRef<string | undefined>(undefined)
+  const tried = useRef<{ first?: string; oldest?: string } | null>(null)
   useEffect(() => {
     const el = ref.current
-    if (!el || tried.current === first) return
-    tried.current = first
+    const oldest = messages[0]?.id
+    if (!el || loading || (tried.current?.first === first && tried.current?.oldest === oldest)) return
+    tried.current = { first, oldest }
     more(el)
   })
 
@@ -584,7 +675,7 @@ export function MessageList({ messages: all, replies, older, conversationId, emp
   // Once more on the next frame, for what lays out a little late (code blocks, images).
   useLayoutEffect(() => {
     const el = ref.current
-    if (!lead || !el) return
+    if (!lead || !el || focus || saved) return
     stick.current = true
     el.scrollTop = el.scrollHeight
     const frame = requestAnimationFrame(() => {
@@ -640,11 +731,11 @@ export function MessageList({ messages: all, replies, older, conversationId, emp
     >
       {loading && <div className="messages__older muted small">{L('ui.conversation.loadingEarlierMessages')}</div>}
       {lead}
-      {shown.map((item, i) => {
+      {visible.map((item, i) => {
         if (item.kind === 'no-news') return <NoNewsLine key={item.key} line={item} focus={holder === item ? focus : undefined} replies={replies} />
         const m = item.message
         if (obvious.has(m.id)) return null
-        const above = shown[i - 1]
+        const above = visible[i - 1]
         const prev = above?.kind === 'message' ? above.message : undefined
         const grouped =
           !!prev &&
@@ -1852,7 +1943,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
       {root?.conversationId === conv.id ? (
         <>
           {showSummary && <ThreadSummaryPanel root={root} replies={replies} onClose={() => setShowSummary(false)} />}
-          <MessageList key={rootId} messages={replies} conversationId={conv.id} lead={lead} {...(focusId ? { focus: focusId } : {})} {...(focusKey ? { focusKey } : {})} />
+          <MessageList rootId={rootId} key={rootId} messages={replies} conversationId={conv.id} lead={lead} {...(focusId ? { focus: focusId } : {})} {...(focusKey ? { focusKey } : {})} />
           <Composer conversationId={conv.id} threadId={rootId} members={members} {...(onJump ? { onJump } : {})} placeholder={L('ui.conversation.replyInThread2')} />
         </>
       ) : looked === rootId || root ? (
@@ -3432,22 +3523,54 @@ export { pastedFiles }
 
 // One draft per conversation (and per thread), kept while the app runs: leaving a
 // channel doesn't lose the message you were typing.
-const drafts = new Map<string, { text: string; images: Attached[] }>()
+const drafts = new Map<string, MessageDraft>()
+function draftFor(key: string): MessageDraft {
+  let draft = drafts.get(key)
+  if (!draft) {
+    draft = new MessageDraft()
+    drafts.set(key, draft)
+  }
+  return draft
+}
 // On a server the page reloads to reconnect (src/server's bridge): the texts are kept in this
 // tab for that moment, and come back once. Images aren't: attach them again.
 const RELOAD_KEY = 'tucano-drafts'
 try {
   const kept = JSON.parse(sessionStorage.getItem(RELOAD_KEY) ?? '{}') as Record<string, string>
-  for (const [k, text] of Object.entries(kept)) if (typeof text === 'string' && text.trim()) drafts.set(k, { text, images: [] })
+  for (const [k, text] of Object.entries(kept)) if (typeof text === 'string' && text.trim()) draftFor(k).setText(text)
   sessionStorage.removeItem(RELOAD_KEY)
 } catch {}
 // What a conversation's field starts with next time it opens (the introduction leaves the first message there, unsent).
-export const setComposerDraft = (key: string, text: string): void => void drafts.set(key, { text, images: [] })
-export const composerDraft = (key: string): string => drafts.get(key)?.text ?? ''
-const keepForReload = (current?: { key: string; text: string }): void => {
+export const setComposerDraft = (key: string, text: string): void => draftFor(key).setText(text)
+export function dropOnChat(id: string, files: File[]): void {
+  if (!files.length) return
+  navigate({ kind: 'conversation', id })
+  openPanel(null)
+  void draftFor(id).add(files, window.tucano?.upload)
+}
+export function chatDrop(id: string) {
+  return {
+    'data-drop-chat': id,
+    onDragOver(e: DragEvent<HTMLElement>) {
+      if (!e.dataTransfer.types.includes('Files')) return
+      e.preventDefault()
+      e.currentTarget.classList.add('is-file-target')
+    },
+    onDragLeave(e: DragEvent<HTMLElement>) {
+      e.currentTarget.classList.remove('is-file-target')
+    },
+    onDrop(e: DragEvent<HTMLElement>) {
+      e.currentTarget.classList.remove('is-file-target')
+      if (!e.dataTransfer.files.length) return
+      e.preventDefault()
+      dropOnChat(id, [...e.dataTransfer.files])
+    }
+  }
+}
+export const composerDraft = (key: string): string => drafts.get(key)?.read().text ?? ''
+const keepForReload = (): void => {
   const texts: Record<string, string> = {}
-  for (const [k, d] of drafts) if (d.text.trim()) texts[k] = d.text
-  if (current?.text.trim()) texts[current.key] = current.text
+  for (const [k, d] of drafts) if (d.read().text.trim()) texts[k] = d.read().text
   try {
     sessionStorage.setItem(RELOAD_KEY, JSON.stringify(texts))
   } catch {}
@@ -3696,14 +3819,12 @@ const TYPE = ['font-family', 'font-size', 'font-weight', 'line-height', 'letter-
 // plain: Leve's field, one line with the send button at its end: no work drawer and no hint under it.
 export function Composer({ conversationId, threadId, members, placeholder, tools, notice, onJump, plain = false }: { conversationId: string; threadId?: string; members: Agent[]; placeholder: string; tools?: ReactNode; notice?: ReactNode; onJump?: (messageId: string, threadId?: string) => void; plain?: boolean }): ReactNode {
   const key = threadId ?? conversationId // the draft's
-  // The field starts with the conversation's draft, not empty: StrictMode (in dev) unmounts
-  // and mounts again at once, and saving an empty first render would wipe the draft.
-  const [text, setText] = useState(() => drafts.get(key)?.text ?? '')
+  const draft = draftFor(key)
   const [mention, setMention] = useState<{ query: string; start: number } | null>(null)
   const [active, setActive] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const focusField = useCallback((): void => void (touchScreen() || ref.current?.focus()), [])
-  const { items: images, setItems: setImages, note, setNote, add: addFiles, uploading, videoNote, dismissVideoNote } = useAttachments(focusField, setText, drafts.get(key)?.images)
+  const { text, setText, items: images, setItems: setImages, note, setNote, add: addFiles, uploading, videoNote, dismissVideoNote } = useAttachments(focusField, draft)
   const mirror = useRef<HTMLDivElement>(null)
   const platform = useStore((s) => s.platform)
   const agents = useStore((s) => s.agents)
@@ -3764,13 +3885,11 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
 
   // What's typed but not sent, per conversation, so leaving a channel and coming
   // back keeps it (like a draft). In memory: closing the app drops the drafts.
-  const live = useRef({ text, images })
-  live.current = { text, images }
   useEffect(() => {
-    const save = (): void => keepForReload({ key, text: live.current.text })
+    const save = (): void => keepForReload()
     window.addEventListener('tucano:reloading', save)
     return () => window.removeEventListener('tucano:reloading', save)
-  }, [key])
+  }, [])
   // Opened: the agent that answers here gets its process up while the person reads.
   useEffect(() => typing(conversationId, threadId, true), [conversationId, threadId])
   // A picture right-clicked in a reply, "copy to prompt": it lands here as if it had been dropped,
@@ -3784,7 +3903,6 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           const pics = all.filter((a) => !isFile(a))
           if (pics.length > MAX_IMAGES_PER_MESSAGE) setNote(L('ui.conversation.upToMaximagespermessageImages', { maxImagesPerMessage: MAX_IMAGES_PER_MESSAGE }))
           const room = [...pics.slice(0, MAX_IMAGES_PER_MESSAGE), ...all.filter(isFile)]
-          drafts.set(key, { text: live.current.text, images: room })
           return room
         })
         ref.current?.focus()
@@ -3792,26 +3910,15 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
     [key]
   )
   useEffect(() => {
-    const draft = drafts.get(key)
-    setText(draft?.text ?? '')
-    setImages(draft?.images ?? [])
-    setNote('')
     setQuiet(false)
     if (!touchScreen()) ref.current?.focus()
-    return () => {
-      const { text, images } = live.current
-      const kept = images.filter((a) => !a.video || a.video.upload) // a video still going up has nothing to come back to
-      if (kept.length < images.length) toast(L('ui.conversation.videoWasStillUploadingAnd'))
-      if (text.trim() || kept.length) drafts.set(key, { text, images: kept })
-      else drafts.delete(key)
-    }
   }, [key])
 
   // A file dropped anywhere in the window comes here (and never opens in place of the app).
   // With a thread open there are two fields: a drop on the thread goes to its own.
   const inThread = !!threadId
   const dragging = useFileDrop(
-    (e) => !!(e.target instanceof Element && e.target.closest('.side-panel--thread')) === inThread,
+    (e) => !(e.target instanceof Element && e.target.closest('[data-drop-chat]')) && !!(e.target instanceof Element && e.target.closest('.side-panel--thread')) === inThread,
     (files) => void addFiles(files)
   )
 
@@ -3918,15 +4025,13 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   // A prompt starts its own reply beside what runs here, up to the replies at once the workspace allows;
   // past them it waits its turn (see `send` in src/core/runs.ts). A running reply is steered from its own pill.
   const submit = (): void => {
-    if ((!text.trim() && images.length === 0) || uploading) return
-    const { images: pics, files, videos } = uploadsOf(images)
-    sendMessage(conversationId, text, pics, threadId, files, undefined, undefined, videos, canQuiet && quiet)
-    setQuiet(false)
-    drafts.delete(key)
-    live.current = { text: '', images: [] } // gone with the message, even if the field goes before it draws again
-    setText('')
-    setImages([])
-    setNote('')
+    if (uploading) return
+    const hush = canQuiet && quiet
+    void draft.send(async (body, { images, files, videos }) => {
+      const ok = await sendMessage(conversationId, body, images, threadId, files, undefined, undefined, videos, hush)
+      if (ok) setQuiet(false)
+      return ok
+    })
     setMention(null)
   }
 

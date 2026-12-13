@@ -2,7 +2,7 @@
 // conversation's composer and the Team page's ask box share it, so both take the same things.
 import { L } from '../../../shared/lang'
 import { withMessage } from '../../../shared/attach'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type SetStateAction, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { IMAGE_MIMES, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, MAX_IMAGES_PER_MESSAGE, type FileUpload, type ImageUpload } from '../../../shared/types'
 import { isVideoName, type VideoUpload } from '../../../shared/video'
@@ -61,7 +61,7 @@ export async function prepareImage(file: File): Promise<Attached | string> {
     }
     if (blob.size > MAX_RAW) return L('ui.attachments.nameIsTooBig', { name: file.name })
     const url = blob === file ? src : await dataUrlOf(blob)
-    return { name: file.name || L('ui.attachments.image'), mime: blob.type, data: url.slice(url.indexOf(',') + 1), url }
+    return { name: file.name || L('ui.attachments.image'), mime: blob.type, data: url.slice(url.indexOf(',') + 1), url, size: blob.size }
   } catch {
     return L('ui.attachments.nameCouldntBeOpenedTrySaving', { name: file.name })
   }
@@ -92,91 +92,136 @@ export function uploadsOf(items: Attached[]): { images: ImageUpload[]; files: Fi
   }
 }
 
-// The attached things of one message, the warning about them, and how to add more. `focus` returns
-// the caret to the field after an add; `onText` lets an upload to a server write where the file went.
-export function useAttachments(focus: () => void, onText: (update: (text: string) => string) => void, initial: Attached[] = []) {
-  const [items, setItems] = useState<Attached[]>(initial)
-  const [note, setNote] = useState('')
-  const [videoNote, setVideoNote] = useState<VideoNote | null>(null)
-  const [uploading, setUploading] = useState(false)
-  const held = useRef(items)
-  held.current = items
-  const chips = useRef(0)
+// A draft owns outstanding reads, uploads and the send acknowledgement. Keeping these together
+// lets a completion update its original conversation even after the field has been unmounted.
+// A video is a chip of its own: it shows the moment it is picked and holds the send until it is up.
+type DraftState = { text: string; items: Attached[]; pending: number; note: string; sending: boolean; videoNote: VideoNote | null }
+const empty = (): DraftState => ({ text: '', items: [], pending: 0, note: '', sending: false, videoNote: null })
+const videoGoing = (items: Attached[]): boolean => items.some((a) => a.video && !a.video.upload)
+export class MessageDraft {
+  private state = empty()
+  private listeners = new Set<() => void>()
+  private videoId = 0
+  read = (): DraftState => this.state
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+  private update(patch: Partial<DraftState>): void {
+    this.state = { ...this.state, ...patch }
+    this.listeners.forEach((fn) => fn())
+  }
+  setText = (text: SetStateAction<string>): void => this.update({ text: typeof text === 'function' ? text(this.state.text) : text })
+  setItems = (items: SetStateAction<Attached[]>): void => this.update({ items: typeof items === 'function' ? items(this.state.items) : items })
+  // Clearing the note clears the video's too: both are about what's in the field now.
+  setNote = (note: string): void => this.update(note ? { note } : { note, videoNote: null })
+  dismissVideoNote = (): void => this.update({ videoNote: null })
+
+  async send(deliver: (text: string, uploads: ReturnType<typeof uploadsOf>) => Promise<boolean>): Promise<boolean> {
+    const { text, items, pending, sending } = this.state
+    if (pending || sending || videoGoing(items) || (!text.trim() && !items.length)) return false
+    this.update({ sending: true })
+    try {
+      if (!(await deliver(text, uploadsOf(items)))) return false
+      // Preserve edits made while the acknowledgement was in flight.
+      this.update({
+        text: this.state.text === text ? '' : this.state.text,
+        items: this.state.items.filter((a) => !items.includes(a)),
+        ...(this.state.pending ? {} : { note: '', videoNote: null })
+      })
+      return true
+    } finally {
+      this.update({ sending: false })
+    }
+  }
+
   // The chip appears the moment the file is picked; the limits are checked first, so a refused video
   // never shows as one. A second video takes the first one's place, as the last one picked does.
-  const addVideo = useCallback(
-    async (file: File, more: boolean): Promise<void> => {
-      const ctx = { gemini: !!getState().settings.videoGemini, admin: amAdmin(getState()), server: !!window.tucano?.upload }
-      const refused = videoLimit(file, ctx)
-      if (refused) return setVideoNote(refused)
-      const id = ++chips.current
-      const name = file.name || L('ui.attachments.video2')
-      const chip: Attached = { name, mime: file.type || 'video/mp4', data: '', url: '', size: file.size, video: { id, name, upload: null, ...(ctx.server ? { pct: 0 } : {}) } }
-      setVideoNote(more || held.current.some((a) => a.video) ? { text: L('ui.attachments.oneVideoPerMessageIKeptThe'), connect: false } : null)
-      setItems((cur) => [...cur.filter((a) => !a.video), chip])
-      focus()
-      const done = await prepareVideo(file, { ...ctx, onProgress: (pct) => setItems((cur) => cur.map((a) => (a.video?.id === id ? { ...a, video: { ...a.video, pct } } : a))) })
-      if (chips.current !== id) return // replaced by another video while this one went up
-      if ('note' in done) {
-        // A chip the person already took off has nothing for its error to be about: no note for it.
-        const shown = held.current.some((a) => a.video?.id === id)
-        setItems((cur) => cur.filter((a) => a.video?.id !== id))
-        if (shown) setVideoNote(done.note)
-        return
+  private async addVideo(file: File, more: boolean): Promise<void> {
+    const ctx = { gemini: !!getState().settings.videoGemini, admin: amAdmin(getState()), server: !!window.tucano?.upload }
+    const refused = videoLimit(file, ctx)
+    if (refused) return this.update({ videoNote: refused })
+    const id = ++this.videoId
+    const name = file.name || L('ui.attachments.video2')
+    const chip: Attached = { name, mime: file.type || 'video/mp4', data: '', url: '', size: file.size, video: { id, name, upload: null, ...(ctx.server ? { pct: 0 } : {}) } }
+    const replaced = more || this.state.items.some((a) => a.video)
+    this.update({
+      videoNote: replaced ? { text: L('ui.attachments.oneVideoPerMessageIKeptThe'), connect: false } : null,
+      items: [...this.state.items.filter((a) => !a.video), chip]
+    })
+    const done = await prepareVideo(file, { ...ctx, onProgress: (pct) => this.setItems((cur) => cur.map((a) => (a.video?.id === id ? { ...a, video: { ...a.video, pct } } : a))) })
+    if (this.videoId !== id) return // replaced by another video while this one went up
+    if ('note' in done) {
+      // A chip the person already took off has nothing for its error to be about: no note for it.
+      const shown = this.state.items.some((a) => a.video?.id === id)
+      this.update({ items: this.state.items.filter((a) => a.video?.id !== id), ...(shown ? { videoNote: done.note } : {}) })
+      return
+    }
+    this.setItems((cur) => cur.map((a) => (a.video?.id === id ? { ...a, video: { ...a.video, upload: done.upload, pct: undefined } } : a)))
+  }
+
+  async add(picked: File[], upload?: Window['tucano']['upload']): Promise<void> {
+    const videos = picked.filter((f) => isVideoName(f.name))
+    const files = picked.filter((f) => !isVideoName(f.name))
+    if (videos.length) void this.addVideo(videos.at(-1)!, videos.length > 1)
+    if (!files.length) return
+    this.update({ pending: this.state.pending + 1, ...(this.state.pending ? {} : { note: '' }) })
+    const errors: string[] = []
+    try {
+      // Avoid reading an entire multi-file drop into memory when only a few can fit.
+      const fits = upload ? withMessage(files.map((f) => ({ size: f.type.startsWith('image/') ? 0 : f.size, type: f.type }))) : undefined
+      const prepared = await Promise.all(files.map(async (file, i) => {
+        if (file.type.startsWith('image/')) return prepareImage(file)
+        if (fits && !fits[i]) return null
+        return prepareFile(file)
+      }))
+      // Commit the reservation before awaiting any upload. Another batch sees the new total.
+      const items = [...this.state.items]
+      let bytes = items.reduce((sum, item) => sum + (item.size ?? Math.ceil(item.data.length * 3 / 4)), 0)
+      const remote: File[] = []
+      for (const [i, item] of prepared.entries()) {
+        if (typeof item === 'string') { errors.push(item); continue }
+        const size = item?.size ?? files[i]!.size
+        if (!item || (upload && !withMessage([{ size, type: files[i]!.type }], bytes)[0])) {
+          remote.push(files[i]!)
+          continue
+        }
+        const count = items.filter((a) => !a.video && isFile(a) === isFile(item)).length
+        if (isFile(item) && count >= MAX_FILES_PER_MESSAGE) errors.push(L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: MAX_FILES_PER_MESSAGE }))
+        else if (!isFile(item) && count >= MAX_IMAGES_PER_MESSAGE) errors.push(L('ui.attachments.upToMaximagespermessageImages', { maxImagesPerMessage: MAX_IMAGES_PER_MESSAGE }))
+        else { items.push(item); bytes += size }
       }
-      setItems((cur) => cur.map((a) => (a.video?.id === id ? { ...a, video: { ...a.video, upload: done.upload, pct: undefined } } : a)))
-    },
-    [focus]
-  )
-  const add = useCallback(
-    async (picked: File[]): Promise<void> => {
-      const videos = picked.filter((f) => isVideoName(f.name))
-      const all = picked.filter((f) => !isVideoName(f.name))
-      if (videos.length) void addVideo(videos.at(-1)!, videos.length > 1)
-      if (!all.length) return
-      // On a server too, a file goes with the message, and its text to the agents. Only one too big for
-      // that (or for what a browser's request holds) goes up to the server (~/Enviados) and the message
-      // says where: an agent with a computer opens it there, and the link brings it back down.
-      const upload = window.tucano?.upload
-      const bytes = held.current.filter(isFile).reduce((n, a) => n + (a.size ?? 0), 0)
-      const goes = upload ? withMessage(all, bytes) : all.map(() => true)
-      const files = all.filter((_, i) => goes[i])
-      const others = all.filter((_, i) => !goes[i])
-      if (others.length && upload) {
-        setNote(L('ui.attachments.sendingOtherscountFiles', { othersCount: others.length, name: (others.length === 1) ? others[0]!.name : undefined }))
-        setUploading(true)
-        const sent = await Promise.allSettled(others.map((f) => upload(f, 'message'))).finally(() => setUploading(false))
-        const paths = sent.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
-        if (paths.length) onText((t) => `${t.trim() ? `${t.trimEnd()}\n` : ''}${paths.map((p) => L('ui.attachments.fileSentP', { p })).join('\n')}`)
-        const failed = sent.find((r): r is PromiseRejectedResult => r.status === 'rejected')
-        setNote(failed ? String(failed.reason instanceof Error ? failed.reason.message : failed.reason) : '')
-        if (!files.length) return void focus()
+      this.setItems(items)
+      if (upload && remote.length) {
+        const sent = await Promise.allSettled(remote.map(async (f) => upload(f, 'message')))
+        const lines: string[] = []
+        for (const r of sent) {
+          if (r.status === 'fulfilled') lines.push(L('ui.attachments.fileSentP', { p: r.value }))
+          else errors.push(r.reason instanceof Error ? r.reason.message : String(r.reason))
+        }
+        if (lines.length) this.setText((text) => [...(text.trim() ? [text.trimEnd()] : []), ...lines].join('\n'))
       }
-      if (!files.length) return
-      // In the app, a file that isn't an image goes with the message, and its text to the agents.
-      const done = await Promise.all(files.map((f) => (f.type.startsWith('image/') ? prepareImage(f) : prepareFile(f))))
-      const ok = done.filter((d): d is Attached => typeof d !== 'string')
-      const errors = done.filter((d): d is string => typeof d === 'string')
-      let over = ''
-      setItems((cur) => {
-        const all = [...cur, ...ok]
-        const pics = all.filter((a) => !isFile(a))
-        const docs = all.filter(isFile)
-        over = pics.length > MAX_IMAGES_PER_MESSAGE ? L('ui.attachments.upToMaximagespermessageImages', { maxImagesPerMessage: MAX_IMAGES_PER_MESSAGE }) : docs.length > MAX_FILES_PER_MESSAGE ? L('ui.attachments.upToMaxfilespermessageFiles', { maxFilesPerMessage: MAX_FILES_PER_MESSAGE }) : ''
-        return [...pics.slice(0, MAX_IMAGES_PER_MESSAGE), ...docs.slice(0, MAX_FILES_PER_MESSAGE)]
-      })
-      setNote([...errors, over].filter(Boolean).join(' '))
-      focus()
-    },
-    [focus, onText, addVideo]
-  )
-  // Sending waits for a video still going up; a note is gone with the message that was sent.
-  const going = uploading || items.some((a) => a.video && !a.video.upload)
-  const clearNote = useCallback((text: string): void => {
-    setNote(text)
-    if (!text) setVideoNote(null)
-  }, [])
-  return { items, setItems, note, setNote: clearNote, add, uploading: going, videoNote, dismissVideoNote: () => setVideoNote(null) }
+    } finally {
+      this.update({ pending: this.state.pending - 1, note: [this.state.note, ...new Set(errors)].filter(Boolean).join(' ') })
+    }
+  }
+}
+
+export function useAttachments(focus: () => void, draft: MessageDraft) {
+  const state = useSyncExternalStore(draft.subscribe, draft.read, draft.read)
+  const active = useRef(draft)
+  active.current = draft
+  const add = useCallback(async (files: File[]): Promise<void> => {
+    await draft.add(files, window.tucano?.upload)
+    if (active.current === draft) focus()
+  }, [draft, focus])
+  return {
+    ...state, note: state.pending ? L('ui.attachments.preparing') : state.note,
+    setText: draft.setText, setItems: draft.setItems, setNote: draft.setNote, add,
+    // Sending waits for a video still going up.
+    uploading: state.pending > 0 || state.sending || videoGoing(state.items),
+    videoNote: state.videoNote, dismissVideoNote: draft.dismissVideoNote
+  }
 }
 
 // Why a video wasn't taken (too big, one at a time), over the field: it can be put away, it has at
