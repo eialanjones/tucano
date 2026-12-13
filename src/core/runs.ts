@@ -543,7 +543,7 @@ type TurnStats = { engine: EngineId; model: string; runAt?: number; firstEventAt
 // Studying to be a specialist: held back from every reply but the study's own.
 const studying = (a: Agent): boolean => a.specialty?.state === 'studying'
 
-type ReplyOpts = { study?: boolean; webhook?: boolean; askedIn?: string; depth: number; job?: string; autoContinued?: number; existing?: Message; task?: string; work?: string; routine?: boolean; routineAsk?: string; threadId?: string; trigger?: string; replyTo?: string; for?: Person; outside?: boolean; handed?: string; followed?: boolean; origin?: Origin; clarify?: string; whatsapp?: string } // for: whom it's for, when it isn't read from the conversation (an answer back). clarify: the waiting question (its message) this quiet turn rewrites the context of
+type ReplyOpts = { routineCurrent?: () => boolean; study?: boolean; webhook?: boolean; askedIn?: string; depth: number; job?: string; autoContinued?: number; existing?: Message; task?: string; work?: string; routine?: boolean; routineAsk?: string; threadId?: string; trigger?: string; replyTo?: string; for?: Person; outside?: boolean; handed?: string; followed?: boolean; origin?: Origin; clarify?: string; whatsapp?: string } // for: whom it's for, when it isn't read from the conversation (an answer back). clarify: the waiting question (its message) this quiet turn rewrites the context of
 
 // What a person wrote into a reply that was already running (`send` with mode 'steer'): the agent
 // reads it with its next tool result, and the reply's own chain carries it, in their words, from the
@@ -1468,29 +1468,32 @@ export class Runner {
 
   // Posts a routine's request in its conversation and runs its agent on it.
   // Resolves with the agent's reply once that run ends, or undefined when it can't run.
-  async runRoutine(r: Routine, when: { scheduledAt: number; late: boolean; event?: RoutineEvent }): Promise<Message | undefined> {
+  async runRoutine(r: Routine, when: { scheduledAt: number; late: boolean; event?: RoutineEvent; askId?: string; current?: () => boolean }): Promise<Message | undefined> {
     const { db, emit } = this.deps
     if (this.paused) return undefined // routines don't run while paused
     const conv = db.conversation(r.conversationId)
     const agent = db.agent(r.agentId)
     if (!conv || !agent || agent.archived || studying(agent)) return undefined // its routines wait for the study to end
     const me = (await this.deps.settings()).workspaceName
+    if (this.paused || (when.current && !when.current())) return undefined
     const { event } = when
 
     const ask: Message = {
-      id: randomUUID(),
+      id: when.askId ?? randomUUID(),
       conversationId: conv.id,
       author: { kind: 'routine', id: r.id },
       text: r.prompt.trim(),
       at: Date.now(),
       routine: { name: r.name, scheduledAt: when.scheduledAt, late: when.late, ...(event ? { event: { source: event.source, title: event.title } } : {}) }
     }
-    db.saveMessage(ask)
-    emit({ type: 'message', message: ask })
+    if (!when.askId || !db.message(ask.id)) {
+      db.saveMessage(ask)
+      emit({ type: 'message', message: ask })
+    }
 
     // Beside whatever replies there, like a message of the person's: a routine that waits its turn
     // arrives after the reply the person is already reading, and reads as an answer to it.
-    return this.startReply(agent, conv, { depth: 1, task: this.routineTask(r, when, me), work: event ? workIn(event.title) : undefined, routine: true, routineAsk: ask.id, ...(r.trigger?.kind === 'webhook' ? { webhook: true } : {}) }, { parallel: true })
+    return this.startReply(agent, conv, { depth: 1, task: this.routineTask(r, when, me), work: event ? workIn(event.title) : undefined, routine: true, routineAsk: ask.id, routineCurrent: when.current, ...(r.trigger?.kind === 'webhook' ? { webhook: true } : {}) }, { parallel: true })
   }
 
   // WhatsApp messages arrived for an agent: a note in its conversation (what people read) and a reply
@@ -1641,7 +1644,12 @@ export class Runner {
     Object.assign(m, patch)
     // A card settled while the reply was working stays settled (keepDecided).
     if (m.run?.agentDraft || m.run?.proposals?.length) m.run = keepDecided(m.run, this.deps.db.message(m.id)?.run)
-    this.deps.db.saveMessage(m)
+    const askId = attemptStart && m.run?.routineAsk
+    if (askId) this.deps.db.tx(() => {
+      this.deps.db.saveMessage(m)
+      this.deps.db.consumeRoutineEvent(askId)
+    })
+    else this.deps.db.saveMessage(m)
     this.deps.emit({ type: 'message', message: { ...m }, ...(attemptStart ? { attemptStart: true } : {}) })
   }
 
@@ -1881,11 +1889,19 @@ export class Runner {
     this.waitingMark(p.opts.replyTo)
     const done = (m: Message | undefined): void => p.done.forEach((d) => d(m))
     this.enqueue(
-      () =>
-        this.execute(p.agent, p.conv, { ...p.opts, reserved: true }).then(done, (e: unknown) => {
+      () => {
+        if (p.opts.routineCurrent && !p.opts.routineCurrent()) {
+          this.followups.start(key, true)
+          this.followups.end(key)
+          this.startWaiting(key)
+          done(undefined)
+          return Promise.resolve()
+        }
+        return this.execute(p.agent, p.conv, { ...p.opts, reserved: true }).then(done, (e: unknown) => {
           done(undefined)
           throw e
-        }),
+        })
+      },
       p.urgent,
       p.agent,
       p.conv.id,
@@ -3669,7 +3685,7 @@ ${note}`,
         if (skills && SKILL_TOOL_NAMES.has(name)) {
           const r = name === READ_SKILL.name ? skills.read(agent, args) : skills.propose(db.agent(agent.id) ?? agent, args)
           const file = name === READ_SKILL.name && typeof args['file'] === 'string' && args['file'].trim() ? ` · ${args['file'].trim()}` : ''
-          if (r.skill) addSteps({ id: randomUUID(), label: name === READ_SKILL.name ? L('core.runs.readTheSkill') : L('core.runs.proposedASkill'), detail: r.skill.name + file, status: r.error ? 'error' : 'done', ...(r.error ? { error: r.reply } : {}) })
+          if (r.skill) addSteps({ id: randomUUID(), ...(name === READ_SKILL.name ? { action: 'skill.read' as const, skillId: r.skill.id } : {}), label: name === READ_SKILL.name ? L('core.runs.readTheSkill') : L('core.runs.proposedASkill'), detail: r.skill.name + file, status: r.error ? 'error' : 'done', ...(r.error ? { error: r.reply } : {}) })
           else if (name === READ_SKILL.name && r.error) addSteps({ id: randomUUID(), label: L('core.runs.readTheSkill'), detail: String(args['name'] ?? '') + file, status: 'error', error: r.reply })
           return textResult(r.reply, r.error)
         }
@@ -4867,7 +4883,7 @@ ${note}`,
       }[control.reason]
       save({
         text: msg.text ? `${msg.text} …` : '',
-        run: { ...base, ...again, status: 'failed', steps: closeThinking('error', L('core.runs.stopped2')), error: L('core.runs.iStoppedWhy', { why }) }
+        run: { ...base, ...again, status: 'failed', cutReason: control.reason, steps: closeThinking('error', L('core.runs.stopped2')), error: L('core.runs.iStoppedWhy', { why }) }
       })
     } else if (control.reason === 'computer') {
       save({

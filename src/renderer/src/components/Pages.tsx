@@ -2,6 +2,7 @@ import { CLASSIFIER_JOBS, classifierFor, classifierJobsOf, classifierLabel, clas
 import { squarePicture } from '../picture-file'
 import { useWorkspacePicture } from './PersonPicture'
 import { SidebarParts, WorkspaceMark } from './Workspaces'
+import { useDesktopLayout, type Density } from './DesktopBar'
 import { isHolidaySeason } from '../../../shared/holiday'
 import { L, LANGS, langName, locale } from '../../../shared/lang'
 import { nodeOf } from '../../../shared/node-link'
@@ -97,7 +98,8 @@ import {
   restoreCancel,
   restoreInfo,
   UNDO_HOURS,
-  type BackupSummary
+  type BackupSummary,
+  type RestorePreview
 } from '../store'
 import { ActivityPane, AdminOnly, OpenInAppButton, PeoplePane } from './People'
 import { WhatsAppPane } from './WhatsApp'
@@ -3301,14 +3303,13 @@ export function BackupCard(): ReactNode {
   const web = windowless()
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
-  const [found, setFound] = useState<BackupSummary | null>(null)
+  const [found, setFound] = useState<RestorePreview | null>(null)
   const [info, setInfo] = useState<{ at: number; routines: number } | null>(null)
   useEffect(() => {
     if (web && owner) void restoreInfo().then(setInfo).catch(() => {})
   }, [web, owner])
   if (!owner) return null
   const failed = (e: unknown): void => setNote(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e))
-  const n = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`
   const what = (s: BackupSummary): string =>
     L('ui.pages.nAgentsNChannelsNMessages', { agents: s.agents, channels: s.channels, messages: s.messages, memories: s.memories, wikiPages: s.wikiPages, files: s.files })
   const day = (at: number): string => new Date(at).toLocaleDateString(locale())
@@ -3348,19 +3349,21 @@ export function BackupCard(): ReactNode {
       .catch(() => setTimeout(back, 2000))
   }
   const apply = async (): Promise<void> => {
+    if (!found) return
     const ok = await confirmDialog({
       title: L('ui.pages.replaceEverythingWithThis'),
-      body: L('ui.pages.thisTucanosAgentsConversations'),
+      body: found.databaseOnly ? L('ui.pages.restoreDatabaseOnly') : L('ui.pages.thisTucanosAgentsConversations'),
       confirm: L('ui.pages.restore'),
       danger: true
     })
     if (!ok) return
     setBusy(true)
     try {
-      await restoreApply()
+      await restoreApply(found.restoreId)
       setNote(L('ui.pages.restoringTucanoRestartsAnd'))
       setTimeout(back, 4000)
     } catch (e) {
+      setFound(null)
       failed(e)
       setBusy(false)
     }
@@ -3407,6 +3410,7 @@ export function BackupCard(): ReactNode {
         <>
           <p className="small">
             {L('ui.pages.thisBackupFromDayHasWhat', { hasWorkspace: !!found.workspace, workspace: found.workspace, hasApp: !!found.app, app: found.app, day: day(found.madeAt), what: what(found) })}
+            {found.filesLeftOut > 0 && L('ui.pages.backupOmissions', { count: found.filesLeftOut })}
           </p>
           <div className="row">
             <button className="btn btn--sm btn--danger" disabled={busy} onClick={() => void apply()}>
@@ -3417,7 +3421,7 @@ export function BackupCard(): ReactNode {
               disabled={busy}
               onClick={() => {
                 setFound(null)
-                void restoreCancel()
+                void restoreCancel(found.restoreId).catch(failed)
               }}
             >
               {L('ui.pages.cancel')}
@@ -4113,6 +4117,7 @@ export function SettingsPage(): ReactNode {
                   ))}
                 </div>
               </div>
+              {settings.viewMode !== 'leve' && <DensityRow />}
               {/* Only while it lasts: out of season there's nothing to turn off. */}
               {isHolidaySeason(new Date()) && (
                 <div className="key-row">
@@ -4626,6 +4631,39 @@ function ServerPictureRow(): ReactNode {
         </button>
       )}
       {pic.field}
+    </div>
+  )
+}
+
+function DensityRow(): ReactNode {
+  const layout = useDesktopLayout()
+  if (!layout) return null
+  const options: { value: Density; label: string }[] = [
+    { value: 'compact', label: L('ui.desktop.compact') },
+    { value: 'normal', label: L('ui.desktop.normal') },
+    { value: 'roomy', label: L('ui.desktop.roomy') }
+  ]
+  return (
+    <div className="key-row">
+      <Icon name="lines" />
+      <div className="grow">
+        <strong>{L('ui.desktop.density')}</strong>
+        <p className="muted small">{L('ui.desktop.densityHint')}</p>
+      </div>
+      <div className="segmented" role="radiogroup" aria-label={L('ui.desktop.density')}>
+        {options.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={layout.density === o.value}
+            className={layout.density === o.value ? 'is-active' : ''}
+            onClick={() => layout.resize(o.value)}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
     </div>
   )
 }

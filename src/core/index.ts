@@ -19,7 +19,7 @@ import { validateWorkspacePicture } from '../shared/workspace-picture'
 import { errorFor, errorKind, UserError } from '../shared/errors'
 import type { Api, CoreEvent, Method, Params, Request, Wire } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
-import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, type Step, type EpicChange, type GoalChange, type Quota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, WEBHOOK_PORT, type Account, type AccountEngine, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, routineCap, type Settings, type Task, type TracesView, isTeam, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource, wikiAccess } from '../shared/types'
+import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, type Step, type EpicChange, type GoalChange, type Quota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, type Account, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, routineCap, type Settings, type Task, type TracesView, isTeam, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource, wikiAccess } from '../shared/types'
 import { agentOwner, channelEditError, shareComputer as shareComputerFor, cleanName, dmOwner, hashSecret, Hub, MAX_NAME, mayEditChannel, nameLongError, nameTakenError, People, routineDetail, stripInvisible, type Purged } from './people'
 import { restricted, seesAgent } from '../shared/access'
 import { assertAgentVisible, assertChannelVisible, assertReplyVisible, grantOwnChannel, membersFor, restrictedIds, agentsFor } from './access-policy'
@@ -4275,12 +4275,12 @@ const api: Handlers = {
     return stageRestore({ file: path, dataDir, schemaMax: MIGRATIONS.length, app: appVersion })
   },
   // The swap happens at the next start (src/server applies it before the core opens anything).
-  restoreApply: () => {
+  restoreApply: ({ restoreId }) => {
     if (!serverMode) throw new Error(L('core.index.onlyATucanoOnAServerRestores'))
-    markRestoreReady(dataDir)
+    markRestoreReady(dataDir, restoreId)
     setTimeout(() => toMain({ type: 'restart' }), 500)
   },
-  restoreCancel: () => cancelRestore(dataDir),
+  restoreCancel: ({ restoreId }) => cancelRestore(dataDir, restoreId),
   restoreInfo: () => {
     const at = Number(db.meta('restoredAt') ?? 0)
     return at ? { at, routines: Number(db.meta('restoredRoutines') ?? 0) } : null
@@ -5000,7 +5000,7 @@ const api: Handlers = {
   docSearch: ({ q, folderId }, ctx) => viaDocs(() => docs.search(ctx.person, q, folderId)),
   // One search every SEARCH_GAP_MS per person and one at a time for everyone (SearchGate): the screen waits for
   // typing to stop, and a loop on /rpc doesn't keep the core busy for everyone. Held back, it throws 'busy'.
-  searchMessages: ({ q }, ctx) => searchGate.run(ctx.person.id, () => searchMessagesFor(db, people, ctx.person, q)),
+  searchMessages: ({ q, conversationId }, ctx) => searchGate.run(ctx.person.id, () => searchMessagesFor(db, people, ctx.person, q, undefined, conversationId)),
   docByArtifact: (_p, ctx) => viaDocs(() => docs.docByArtifact(ctx.person)),
   docDecide: async ({ id, ok, note, version }, ctx) => {
     const r = viaDocs(() => docs.decide(ctx.person, id, ok, note, version))

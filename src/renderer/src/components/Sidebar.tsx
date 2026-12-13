@@ -61,6 +61,9 @@ import { FoldToggle, useFold } from './Fold'
 import { MissionsCard, useSidebarParts } from './Missions'
 import { UpdateNote } from './Update'
 import { SidebarFoot, WorkspaceMenu } from './Workspaces'
+import { useDesktopLayout } from './DesktopBar'
+import { ActivityButton } from './Activity'
+import { chatDrop } from './Conversation'
 import { Glyph, hubOf, hubTab, hubTitle, openHub, useHubTabs, type HubId } from './Hubs'
 import { AgentAvatar, Icon, MeAvatar, TucaMark, useJustEnded, type IconName } from './ui'
 import { setChannelHidden, setHidden, topLabel, useAvailable, useHidden, useHiddenChannels, useWaitingIn, type TopItem } from './sidebar-top'
@@ -311,6 +314,7 @@ function groupAgents(agents: Agent[], agentOrder?: string[], sectorOrder?: strin
 }
 
 export function Sidebar(): ReactNode {
+  const desktop = useDesktopLayout()
   // Only what it draws: the whole state changes with every step an agent takes.
   const conversations = useStore((s) => s.conversations)
   const agents = useStore((s) => s.agents)
@@ -562,12 +566,35 @@ export function Sidebar(): ReactNode {
     )
   }
 
+  const sidebarToggleLabel = desktop && (desktop.peek || (!desktop.collapsed && !desktop.focus)) ? L('ui.desktop.collapse') : L('ui.desktop.expand')
+
   return (
     <aside className="sidebar">
       <div className="sidebar__drag" />
       {/* Back and forward are the keyboard's (⌘[ and ⌘], Alt+arrows) and the mouse's side buttons (App.tsx). */}
       <div className="workspace">
         <WorkspaceMenu />
+        {desktop && (
+          <div className="workspace__actions">
+            <ActivityButton />
+            <button
+              className="icon-btn icon-btn--sm"
+              aria-label={L('ui.dialogs.goTo')}
+              title={`${L('ui.dialogs.goTo')} · ${shortcut(platform, 'K')}`}
+              onClick={() => openDialog({ kind: 'search' })}
+            >
+              <Icon name="search" size={14} />
+            </button>
+            <button
+              className="icon-btn icon-btn--sm"
+              aria-label={sidebarToggleLabel}
+              title={`${sidebarToggleLabel} · ${shortcut(platform, 'Shift+B')}`}
+              onClick={desktop.toggle}
+            >
+              <Icon name="panel" size={15} />
+            </button>
+          </div>
+        )}
       </div>
 
       {team && me && (
@@ -855,7 +882,7 @@ const ChannelItem = memo(function ChannelItem({ id, name, unread, closed, person
   // A question or approval waits on the person here: the row stays in place while its folder is folded.
   const attention = !!waiting
   return (
-    <button className={`nav-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''} ${attention ? 'is-attention' : ''}`} onClick={() => navigate({ kind: 'conversation', id })}>
+    <button {...chatDrop(id)} className={`nav-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''} ${attention ? 'is-attention' : ''}`} onClick={() => navigate({ kind: 'conversation', id })}>
       <Icon name={person ? 'user' : closed ? 'lock' : 'hash'} />
       <span className="nav-item__label">{name}</span>
       <MutedMark kind="conversation" id={id} />
@@ -918,7 +945,7 @@ const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string;
   const settingsLabel = L('ui.sidebar.nameSSettings', { name: agent.name })
   return (
     <>
-      <button className={`nav-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''} ${attention ? 'is-attention' : ''}`} onClick={() => (dm ? navigate({ kind: 'conversation', id: dm }) : agent.archived ? navigate({ kind: 'agent', id }) : void openDm(id))}>
+      <button {...(dm && chatDrop(dm))} className={`nav-item ${active ? 'is-active' : ''} ${unread ? 'is-unread' : ''} ${attention ? 'is-attention' : ''}`} onClick={() => (dm ? navigate({ kind: 'conversation', id: dm }) : agent.archived ? navigate({ kind: 'agent', id }) : void openDm(id))}>
         <AgentAvatar agent={agent} size={18} busy={working} />
         <span className="nav-item__label">{agent.name}</span>
         <MutedMark kind="agent" id={id} />

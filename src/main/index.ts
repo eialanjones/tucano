@@ -1,11 +1,13 @@
+import { NotificationBatch } from './notification-batch'
+import { placement } from './window-placement'
 import { randomBytes } from 'node:crypto'
 import { openSigned, verifyLocalUrl } from '../core/local-paths'
 import { localResponse, localType } from './local-file'
 import { readInstall } from '../core/feedback'
 import { downloadsFolder } from '../core/downloads'
-import { app, BrowserWindow, clipboard, ClipboardItem, session, type MediaAccessPermissionRequest, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, Menu, MessageChannelMain, nativeImage, type NativeImage, nativeTheme, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, shell, Tray, utilityProcess, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, session, type MediaAccessPermissionRequest, dialog, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, Menu, MessageChannelMain, nativeImage, type NativeImage, nativeTheme, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, screen, shell, Tray, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { copyFile } from 'node:fs/promises'
 import { basename, dirname, join, normalize, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -107,7 +109,7 @@ function startCore(workspace: Workspace): Runtime {
   }
   const child = utilityProcess.fork(join(import.meta.dirname, 'core.js'), [], {
     serviceName: `tucano-core-${workspace.id}`,
-    env: { ...process.env, TUCANO_DATA: workspace.dataDir, TUCANO_INSTALL_DIR: dataDir(), TUCANO_WORKSPACE_ID: workspace.id, ...(workspace.isDefault ? {} : { TUCANO_WORKSPACE_LABEL: workspace.name }), TUCANO_DEFAULT_WORKSPACE: workspace.isDefault ? '1' : '0', TUCANO_THEME: registry.theme() ?? (workspace.isDefault ? '' : 'system'), TUCANO_WEBHOOK_PORT: String(workspace.webhookPort), TUCANO_GIT_PORT: String(workspace.gitPort), TUCANO_MCP_PORT: String(workspace.webhookPort + 100), TUCANO_PACKAGED: app.isPackaged ? '1' : '0', TUCANO_RUNTIME: process.execPath, TUCANO_VERSION: app.getVersion(), TUCANO_WORKSPACES: String(registry.list().length), TUCANO_WHISPER: whisperDir(), TUCANO_WHATSAPP_BIN: whatsappBin(), TUCANO_LOCAL_KEY: localKey, TUCANO_LOCALE: systemLocale ?? '', ...(systemProxy ? { TUCANO_SYSTEM_PROXY: systemProxy } : {}) }
+    env: { ...process.env, TUCANO_DATA: workspace.dataDir, TUCANO_INSTALL_DIR: dataDir(), TUCANO_WORKSPACE_ID: workspace.id, ...(workspace.isDefault ? {} : { TUCANO_WORKSPACE_LABEL: workspace.name }), TUCANO_DEFAULT_WORKSPACE: workspace.isDefault ? '1' : '0', TUCANO_THEME: registry.theme() ?? (workspace.isDefault ? '' : 'system'), TUCANO_WEBHOOK_PORT: String(workspace.webhookPort), TUCANO_GIT_PORT: String(workspace.gitPort), TUCANO_MCP_PORT: String(workspace.mcpPort), TUCANO_PACKAGED: app.isPackaged ? '1' : '0', TUCANO_RUNTIME: process.execPath, TUCANO_VERSION: app.getVersion(), TUCANO_WORKSPACES: String(registry.list().length), TUCANO_WHISPER: whisperDir(), TUCANO_WHATSAPP_BIN: whatsappBin(), TUCANO_LOCAL_KEY: localKey, TUCANO_LOCALE: systemLocale ?? '', ...(systemProxy ? { TUCANO_SYSTEM_PROXY: systemProxy } : {}) }
   })
   let resolve!: () => void
   let reject!: (e: Error) => void
@@ -419,6 +421,7 @@ function stillOpen(): void {
 }
 
 // Things the core can't do itself: the OS keychain, the browser, notifications.
+const batches = new NotificationBatch()
 function handleCore(child: UtilityProcess, msg: CoreRequest, workspace: Workspace, runtime: Runtime): void {
   // Usage data waiting to leave (src/core/usage-telemetry.ts): quitting gives it a second.
   if (msg.type === 'usage-pending') return void (runtime.usagePending = msg.any)
@@ -494,12 +497,20 @@ function handleCore(child: UtilityProcess, msg: CoreRequest, workspace: Workspac
     phone?.notify(workspace.id, msg)
     // Already looking at that conversation: nothing to tell.
     if (registry.selected().id === workspace.id && msg.conversationId && msg.conversationId === viewing && mainWindow?.isFocused()) return
-    const sound = chirpOf(msg.kind, msg.sound)
-    if (sound) chirp(sound)
-    if (launch.qa || !Notification.isSupported()) return
-    const n = new Notification({ title: msg.title, body: msg.body, silent: true, ...noteIcon() })
-    n.on('click', () => { void switchWorkspace(workspace.id).then(() => showWindow(msg.conversationId, msg.page, msg.threadId)).catch(console.error) })
-    n.show()
+    const deliver = (count: number): void => {
+      if (cores.get(workspace.id) !== runtime) return
+      if (registry.selected().id === workspace.id && msg.conversationId && msg.conversationId === viewing && mainWindow?.isFocused()) return
+      const sound = chirpOf(msg.kind, msg.sound)
+      if (sound) chirp(sound)
+      if (launch.qa || !Notification.isSupported()) return
+      const body = count > 1 ? L('main.index.batch', { count }) + ' · ' + msg.body : msg.body
+      const n = new Notification({ title: msg.title, body, silent: true, ...noteIcon() })
+      n.on('click', () => { void switchWorkspace(workspace.id).then(() => showWindow(msg.conversationId, msg.page, msg.threadId)).catch(console.error) })
+      n.show()
+    }
+    // Questions and approvals are time-sensitive. Only batch ordinary completions.
+    if (msg.kind === 'done' && msg.conversationId) batches.add(JSON.stringify([workspace.id, msg.conversationId, msg.threadId]), deliver)
+    else deliver(1)
   } else if (msg.type === 'dock') {
     if (workspace.isDefault) setDock(msg.hide)
   } else if (msg.type === 'menu-bar-usage') {
@@ -1068,9 +1079,18 @@ ipcMain.handle('image:clipboard', async (event, arg: unknown) => {
 })
 
 function createWindow(): BrowserWindow {
+  const path = join(dataDir(), 'window.json')
+  let bounds
+  let maximized = false
+  try {
+    const saved = JSON.parse(readFileSync(path, 'utf8'))
+    bounds = placement(saved, screen.getAllDisplays().map((d) => d.workArea))
+    maximized = !!bounds && saved.maximized === true
+  } catch { /* First launch or invalid preferences. */ }
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
+    ...bounds,
     minWidth: 900,
     minHeight: 600,
     show: false,
@@ -1091,7 +1111,12 @@ function createWindow(): BrowserWindow {
     }
   })
 
+  win.on('close', () => {
+    if (launch.qa) return
+    try { writeFileSync(path, JSON.stringify({ ...win.getNormalBounds(), maximized: win.isMaximized() })) } catch { /* Best effort. */ }
+  })
   win.once('ready-to-show', () => {
+    if (maximized && !launch.qa) win.maximize()
     if (launch.qa) return
     if (launch.background) win.showInactive()
     else win.show()
