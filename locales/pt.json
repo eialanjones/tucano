@@ -12162,5 +12162,7 @@
   "ui.boardSide.close": "Fechar painel",
   "ui.boardSide.mine": "Comigo",
   "ui.boardSide.suggestions": "Sugestões",
-  "ui.boardSide.noSuggestions": "Nenhuma sugestão agora."
+  "ui.boardSide.noSuggestions": "Nenhuma sugestão agora.",
+  "ui.board.holdOneNews": "1 novidade · mostrar",
+  "ui.board.holdManyNews": "{count} novidades · mostrar"
 }
