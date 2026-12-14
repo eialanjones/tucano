@@ -31,6 +31,8 @@ Quando um agente acha tarefas já feitas, repetidas, que perderam o sentido ou c
 
 Com **Começa as próprias tarefas do Quadro** ligado (na página do agente), ele pega sozinho uma tarefa dele em **A fazer**, uma de cada vez. A tarefa **continua em Fazendo**, com quem começou, há quanto tempo e o que ele disse sobre ela (inclusive se está esperando alguém). Se ficar mais de um dia sem notícia, aparece **sem notícia** e o agente não começa outra antes de entregar ou dizer onde parou.
 
+O que já foi mergeado e só espera o trem de release subir vai pra **Preparado** (o agente marca, ou você arrasta de **Fazendo**). Quando o trem sobe, aperte **O trem subiu** no topo da coluna e confirme: cada agente é chamado na hora pra conferir em produção e entregar. Sem o aviso, vale o horário que a tarefa tiver.
+
 Quando termina, o agente **entrega** com a prova (um PR, um link) e a tarefa vai pra **Precisa de você**: só você manda pra **Feito**, ou pede ajuste. Se não quiser que ela continue com o agente, **devolva pra A fazer**.
 
 ## Repetir até ficar pronto

@@ -122,7 +122,8 @@ import { Routines } from './routines'
 import { cleanSchedule, cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, taskBody, taskState, topPosition } from './task-tools'
 import { receiveFeed } from './goal-feed'
 import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
-import { returnWork } from './board-work'
+import { returnWork, setTrainWait } from './board-work'
+import { trainLeftByPerson } from './board-train'
 import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { extendWait } from './board-wait'
@@ -4069,6 +4070,10 @@ const api: Handlers = {
   // A wait that got stuck (src/core/board-wait.ts): the person keeps waiting one more day.
   extendWait: ({ taskId }, ctx) => extendWait(deliveryDeps, taskId, ctx.person.id),
   wakeTask: ({ taskId, close }, ctx) => wakeTask(deliveryDeps, taskId, ctx.person.id, close === true),
+  // The release train left (src/core/board-train.ts): the prepared tasks of this person's board call their agents. Only this person's own tasks are looked at.
+  trainLeft: (p, ctx) => trainLeftByPerson(deliveryDeps, ctx.person.id, p),
+  // A card dragged into or out of "Preparado": the task waits for the train, or is the agent's work in Fazendo again.
+  setTrainWait: ({ taskId, on }, ctx) => setTrainWait(db, emit, taskId, ctx.person.id, on === true),
   // The person a task was given to: done (with a note), can't (with why), or passing it on. Each checks that the task is theirs.
   myTaskDone: ({ taskId, note }, ctx) => myTaskDone(deliveryDeps, taskId, ctx.person.id, note),
   myTaskCant: ({ taskId, reason }, ctx) => myTaskCant(deliveryDeps, taskId, ctx.person.id, reason),

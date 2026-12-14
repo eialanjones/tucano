@@ -68,6 +68,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   returnTask: { taskId: 's' },
   askDelivery: { taskId: 's' },
   wakeTask: { taskId: 's', close: 'b?' },
+  trainLeft: { taskIds: 'S?', note: 's?' },
+  setTrainWait: { taskId: 's', on: 'b' },
   dispatchState: {},
   retryDispatch: { agentId: 's' },
   ensureTuca: { modelId: 's?', fresh: 'b?' },

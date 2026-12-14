@@ -1,7 +1,7 @@
 // What the board's cards say about epic work: which epic a task belongs to, what it waits on, who is reviewing
 // its delivery, that it needs the person's ok, that it finished without handing in, and who accepted it.
 // Board.tsx places them; they keep the same data-card / focus / open behaviour as the board's other cards.
-import { useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
 import { MAX_REVIEW_ROUNDS, type Epic } from '../../../../shared/goals'
 import type { Task } from '../../../../shared/types'
@@ -96,7 +96,7 @@ export function ReviewCard({ t, focus, onOpen, agents, tag, queued }: CardProps 
 // delivery (`ask.asking`: the card glows and the ask can't be sent twice), the agent answered that ask without handing
 // in (`ask.answer`), or it came to rest without handing anything in. Every one of these is this same card: asking
 // never opens another.
-export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, ask, auto }: CardProps & { starting: boolean; now: number; ask: { asking: boolean; answer?: string }; auto?: { askedAt?: number; nudgeAt?: number } }): ReactNode {
+export function UnfinishedCard({ t, focus, onOpen, onDown, agents, tag, starting, now, ask, auto }: CardProps & { starting: boolean; now: number; ask: { asking: boolean; answer?: string }; auto?: { askedAt?: number; nudgeAt?: number }; onDown?: (e: ReactPointerEvent) => void }): ReactNode {
   const [busy, setBusy] = useState(false)
   const openWork = useOpenWork(t)
   const a = t.agentId ? agents.get(t.agentId) : undefined
@@ -126,7 +126,7 @@ export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, a
   const countBtn = (cls: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('ui.epics.epicCards.deliveryRecorded'), L('ui.epics.epicCards.iCouldntRecordTheDelivery'))}>{L('ui.epics.epicCards.countAsHandedIn')}</button>
   if (clocked)
     return (
-      <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card clock ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L('ui.epics.epicCards.titleOnTheClockClocklabel', { title: t.title, clockLabel: clockLabel(t, now) })}>
+      <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card clock ${focus ? 'focus' : ''}`} onPointerDown={onDown} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L('ui.epics.epicCards.titleOnTheClockClocklabel', { title: t.title, clockLabel: clockLabel(t, now) })}>
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{name}</span></div>
         <div className="bd-c-title">{t.title}</div>
         {tag}
@@ -136,7 +136,7 @@ export function UnfinishedCard({ t, focus, onOpen, agents, tag, starting, now, a
     )
   const label = starting ? L('ui.epics.epicCards.titleStarting', { title: t.title }) : asking ? L('ui.epics.epicCards.titleDeliveryAsked', { title: t.title }) : stuck ? L('ui.epics.epicCards.titleStoppedChecking', { title: t.title }) : L('ui.epics.epicCards.titleFinishedWithoutHanding', { title: t.title })
   return (
-    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card ${starting || asking ? 'live' : ''} ${stuck ? 'stuck' : ''} ${focus ? 'focus' : ''}`} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={label}>
+    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card ${starting || asking ? 'live' : ''} ${stuck ? 'stuck' : ''} ${focus ? 'focus' : ''}`} onPointerDown={onDown} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={label}>
       <div className="bd-c-top"><Face agent={a} busy={starting || asking} /><span className="nm">{name}</span>{(starting || asking) && <span className="time"><span className="bd-typing" aria-hidden="true"><i /><i /><i /></span></span>}</div>
       <div className="bd-c-title">{t.title}</div>
       {tag}

@@ -42,6 +42,7 @@ import { epicBriefing, goalOfRoutine } from './goals'
 import { ANOTAR_NO_EPICO, GOAL_TOOL_NAMES, noteToEpic, recordMeasure, REGISTRAR_MEDIDA } from './goal-tools'
 import { servedAgents } from './dispatch'
 import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, VER_QUADRO, type Busy } from './board-sight'
+import { TREM_SAIU, BOARD_TRAIN_TOOL_NAMES, trainLeftByAgent } from './board-train'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startNow, startWork } from './board-work'
 import { applyGoalProposal, GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
 import { APAGAR_DO_QUADRO, EDITAR_TAREFA, editTask, GOAL_MANAGE_TOOL_NAMES, GRAVAR_EPICO, GRAVAR_OBJETIVO, removeFromBoard } from './goal-manage'
@@ -2475,6 +2476,8 @@ export class Runner {
     // "Cria e organiza direto no Quadro" on (`creates`), writes them, edits a task and deletes what is empty (src/core/goal-manage.ts).
     const managesGoals = suggests && !!board && !!boardOwner
     const goalsAsCards = plans || (managesGoals && !creates)
+    // The release train (src/core/board-train.ts): a team agent that reads the board says when it left, and the prepared work's agents are called.
+    const callsTrain = seesBoard && !!board && isTeam(agent)
     // An agent the dispatcher serves (src/core/dispatch.ts) is handed its tasks by the app: it doesn't pull them.
     const dispatched = !!settings.rhythm && !!settings.rhythmAgents?.includes(agent.id)
     const pulls = seesBoard && agent.pullsTasks === true && isTeam(agent) && !dispatched
@@ -2572,7 +2575,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, REQUEST_ACCOUNT, CONTINUE_IN_DM, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
+    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, REQUEST_ACCOUNT, CONTINUE_IN_DM, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     const policy: Policy = policyOf(agent, settings)
@@ -2824,6 +2827,7 @@ ${note}`,
       ...(concludes ? [CONCLUIR_TAREFA] : []),
       ...(seesBoard ? [VER_QUADRO, ...(proposes ? [ARRUMAR_QUADRO] : [])] : []),
       ...(pulls ? [COMECAR_TAREFA] : []),
+      ...(callsTrain ? [TREM_SAIU] : []),
       ...(measuredGoal ? [REGISTRAR_MEDIDA] : []),
       ...(epicTask?.epicId ? [ANOTAR_NO_EPICO] : []),
       ...(delivers || keepsWork ? [ENTREGAR_TAREFA] : []),
@@ -3294,6 +3298,11 @@ ${note}`,
         if (name === COMECAR_TAREFA.name && pulls) {
           const r = startWork(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, msg.id, Date.now(), dispatched)
           if (r.task) addSteps({ id: randomUUID(), label: L('core.runs.startedABoardTask'), detail: r.task.title, status: 'done' })
+          return textResult(r.reply, r.error)
+        }
+        if (name === TREM_SAIU.name && callsTrain) {
+          const r = trainLeftByAgent(board!, boardOwner!.id, args)
+          if (!r.error) addSteps({ id: randomUUID(), label: L('core.runs.calledTheTeamToCheckTheTrain'), status: 'done' })
           return textResult(r.reply, r.error)
         }
         if (name === ANDAMENTO_TAREFA.name && keepsWork) {

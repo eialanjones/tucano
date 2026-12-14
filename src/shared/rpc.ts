@@ -118,6 +118,8 @@ export interface Api {
   dispatchState(): DispatchState // the board's dispatcher: who works, who is free, what each gets next
   retryDispatch(p: { agentId: string }): void // the person tells the dispatcher to ask a stuck agent again
   wakeTask(p: { taskId: string; close?: boolean }): void // the person wakes a task on the clock early (close: it may close now)
+  trainLeft(p: { taskIds?: string[]; note?: string }): { called: number; failed: number } // the release train reached production: the agents of the prepared tasks (all, or taskIds) are called to check it (src/core/board-train.ts)
+  setTrainWait(p: { taskId: string; on: boolean }): void // the person drags a task in Fazendo into Preparado (on) or back out (src/core/board-work.ts setTrainWait)
   ensureTuca(p: { modelId?: string; fresh?: boolean }): { agentId: string; conversationId: string } // the Tuca, with this person's conversation with him that was last talked in; fresh starts another ("Nova conversa") and keeps the rest
   setConversationTitle(p: { id: string; title: string }): void // names one of my conversations with the Tuca; '': back to what I first asked there
   createFromDraft(p: { messageId: string }): { agentId: string; conversationId: string } // the agent a Tuca card proposed

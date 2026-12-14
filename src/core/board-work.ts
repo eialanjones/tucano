@@ -5,7 +5,7 @@
 // it stopped, so a task that waits on someone isn't mistaken for a forgotten one.
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { activeWork, clockWords, MAX_PROGRESS_TEXT, MAX_WAITING_ON, onClock, parseClock, quietFor } from '../shared/board-work'
+import { activeWork, clockWords, MAX_PROGRESS_TEXT, MAX_WAITING_ON, onClock, onTrain, parseClock, quietFor } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import type { Agent, Task, WaitKind, WorkProgress } from '../shared/types'
 import type { Db } from './db'
@@ -30,7 +30,7 @@ export const ANDAMENTO_TAREFA: ToolDef = {
         volta_em: { type: 'string', description: L('core.boardWork.optionalWhenToCheckAgain') },
         passar_para: { type: 'string', description: L('core.boardWork.optionalTheHandleOrNameOf') },
         comeca_em: { type: 'string', description: L('core.boardWork.optionalIfYouHaveDoneNothing') },
-        depende_de: { type: 'string', enum: ['tarefa', 'evento', 'colega', 'fora', 'pessoa', 'voce', 'decisao'], description: L('core.boardWork.requiredWithEsperandoVolta') },
+        depende_de: { type: 'string', enum: ['tarefa', 'evento', 'colega', 'fora', 'pessoa', 'voce', 'decisao', 'trem'], description: L('core.boardWork.requiredWithEsperandoVolta') },
         pessoa: { type: 'string', description: L('core.boardWork.withDependeDePessoaTheName') },
         o_que: { type: 'string', description: L('core.boardWork.withDependeDePessoaWhatThey') },
         por_que: { type: 'string', description: L('core.boardWork.withDependeDePessoaWhatDepends') },
@@ -149,7 +149,7 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   const waits = !!waitingOn || given(args['volta_em']) || startGiven
   if ((!to || startGiven) && waits && !kind) return { reply: L('core.boardWork.sayWhatThisWaitDependsOn'), error: true }
   if (startGiven && kind !== 'task' && kind !== 'event' && kind !== 'decision') return { reply: L('core.boardWork.orderOfYourTasksIsTheApps'), error: true }
-  if (kind && kind !== 'task' && !waitingOn && !startGiven) return { reply: L('core.boardWork.sayInEsperandoWhatIsStill'), error: true }
+  if (kind && kind !== 'task' && kind !== 'train' && !waitingOn && !startGiven) return { reply: L('core.boardWork.sayInEsperandoWhatIsStill'), error: true }
   const quem = cleanTaskText(args['quem'], MAX_ABOUT).replace(/\s+/g, ' ')
   if ((kind === 'event' || kind === 'teammate' || kind === 'outside' || kind === 'decision') && !quem) return { reply: L('core.boardWork.sayInQuemWhatTheWaitDepends'), error: true }
   // The colleague by name when it can be found on the team; the words as given otherwise.
@@ -195,6 +195,15 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
     db.saveTask({ ...t, blockedBy: blocker!.id, progress: progressFor(w, undefined) })
     emit({ type: 'tasks', for: ownerId })
     return { task: t, reply: L('core.boardWork.notedTitleWaitsForTitle2', { title: t.title, title2: blocker!.title }) }
+  }
+  if (kind === 'train') {
+    // Merged and waiting for the release train: shown in "Preparado" until the train leaves (trem_saiu) or its optional clock runs out.
+    if (to) return { reply: L('core.boardWork.pickOnePassarParaTheWork'), error: true }
+    const at = parseClock(args['volta_em'], now)
+    if (at.error) return { reply: at.error, error: true }
+    db.saveTask({ ...t, ...(t.blockedBy ? { blockedBy: undefined } : {}), progress: progressFor(waitingOn || L('core.boardWork.trainWaitingOn'), at.until) })
+    emit({ type: 'tasks', for: ownerId })
+    return { task: t, reply: L('core.boardWork.trainNoted', { title: t.title, hasUntil: at.until !== undefined, clockWords: at.until !== undefined ? clockWords(at.until) : undefined }) }
   }
   const clock = parseClock(args['volta_em'], now)
   if (clock.error) return { reply: clock.error, error: true }
@@ -246,6 +255,23 @@ export function resolveHandIn(db: Db, ownerId: string, agent: Agent, args: Recor
   return { error: L('core.boardWork.youHaveMoreThanOneTaskIn', { list: list(mine) }) }
 }
 const list = (ts: Task[]): string => ts.map((t) => `[${taskRef(t)}] ${t.title}`).join('; ')
+
+// `setTrainWait` (the person drags a card into or out of "Preparado"): marks a task in "doing" as merged and waiting
+// for the release train, or takes that mark off so it is the agent's work in "Fazendo" again. Only the board's owner.
+export function setTrainWait(db: Db, emit: (e: CoreEvent) => void, taskId: string, owner: string, on: boolean, now = Date.now()): void {
+  const t = db.task(taskId)
+  if (t?.owner !== owner) throw new UserError(L('core.boardWork.thatTaskNoLongerExists'))
+  if (t.state !== 'doing' || !t.workMessageId) throw new UserError(L('core.boardWork.onlyWorkInProgressCanBeMarkedPrepared'))
+  const p = t.progress
+  if (on) {
+    if (onTrain(t)) return
+    db.saveTask({ ...t, ...(t.blockedBy ? { blockedBy: undefined } : {}), progress: { text: p?.text ?? '', waitingOn: L('core.boardWork.trainWaitingOn'), kind: 'train', rounds: 0, at: now, ...(p?.until !== undefined && p.until > now ? { until: p.until } : {}) } })
+  } else {
+    if (!onTrain(t)) return
+    db.saveTask({ ...t, progress: { text: p?.text ?? '', at: now } })
+  }
+  emit({ type: 'tasks', for: owner })
+}
 
 // `returnTask` (the person): work an agent started goes back to "A fazer", as if nobody had started it. An epic's
 // task isn't returned this way: it keeps its delivery and the epic's progress.
