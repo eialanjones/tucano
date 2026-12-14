@@ -91,6 +91,7 @@ import type { Requester } from '../shared/doc-access'
 import { canContinue, WORKLESS_LABELS } from '../shared/run-progress'
 import { countAsk, jobTurn, MAX_CHIMES, newJob, resumeJob, stopNote, withoutGoal, type Job } from './jobs'
 import { passes } from '../shared/errors'
+import { APP_GUIDE, CREATE_APP, EDIT_APP_DATA, editMiniAppData, makeMiniApp, MINI_APP_GUIDE, MINI_APP_TOOL_NAMES, READ_APP, readMiniApp, UPDATE_APP } from './mini-apps'
 
 const refOf = (d: Delegation): DelegationRef => ({ id: d.id, to: d.to, conversationId: d.conversationId, rootId: d.rootId, ...(d.threadId ? { threadId: d.threadId } : {}), ...(d.private ? { private: true as const, person: d.requestedBy } : {}) })
 // The thread a request is worked in: its own, or the one it was asked inside.
@@ -2575,7 +2576,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, REQUEST_ACCOUNT, CONTINUE_IN_DM, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES])
+    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, REQUEST_ACCOUNT, CONTINUE_IN_DM, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     const policy: Policy = policyOf(agent, settings)
@@ -2793,12 +2794,17 @@ ${note}`,
     const pagesRead = new Map<string, string>() // by address: the next part of a long page comes from what this reply read
     // The app's own tools stay in the prompt; the connectors' wait behind tool search (ALWAYS_LOAD).
     const others = db.people()
+    const makesApps = !!this.deps.gateway && !!this.deps.dataDir && !boss && !opts.routine && !routineAskId
+    const myApps = makesApps ? db.miniApps().filter((a) => a.agentId === agent.id && a.conversationId === conv.id) : []
+    let readAppGuide = false // a new app is made from the guide, read in this turn
     const ownTools: ToolDef[] = [
       askUserFor(others.map((p) => (p.id === db.ownerId() ? ownerName || p.name : p.name))),
       // Only where a person reads the reply: a routine's run has no one there, and handed work goes back to an agent.
       ...(boss || opts.routine || routineAskId ? [] : [NEXT_STEPS, DELIVER_RESULT]),
       // Work nobody is waiting for (the board's, a routine's, an agent's) has no other way to call the person.
       ...(origin !== 'person' ? [ACIONAR_PESSOA] : []),
+      // A mini-app runs under the reply, in the full view and in Leve (the phone doesn't show one yet).
+      ...(makesApps ? [APP_GUIDE, CREATE_APP, ...(myApps.length ? [UPDATE_APP.tool(myApps), READ_APP.tool(myApps), EDIT_APP_DATA.tool(myApps)] : [])] : []),
       ...(accessTool ? [accessTool] : []),
       ...(keyTool ? [keyTool] : []),
       ...(saveTool ? [saveTool] : []),
@@ -3100,6 +3106,34 @@ ${note}`,
               ? L('core.runs.cardIsUnderYourReplyEndNow')
               : L('core.runs.cardIsUnderYourReplyFinish')
           )
+        }
+
+        if (name === APP_GUIDE.name && makesApps) {
+          if (!readAppGuide) addSteps({ id: randomUUID(), label: L('core.miniApps.readTheAppGuide'), status: 'done' })
+          readAppGuide = true
+          return textResult(MINI_APP_GUIDE)
+        }
+
+        if (name === CREATE_APP.name && makesApps && !readAppGuide) return textResult(L('core.miniApps.readTheGuideFirst'), true)
+
+        if (name === EDIT_APP_DATA.name && makesApps) {
+          const out = editMiniAppData({ db, emit: this.deps.emit, agent, conversationId: conv.id }, args)
+          if ('error' in out) return textResult(out.error, true)
+          addSteps({ id: randomUUID(), label: L('core.miniApps.changedItsData'), detail: db.miniApp(String(args['app_id']))?.title ?? '', status: 'done' })
+          return textResult(out.text)
+        }
+
+        if (name === READ_APP.name && makesApps) {
+          const out = readMiniApp({ db, dataDir: this.deps.dataDir!, agent, conversationId: conv.id }, args)
+          return 'error' in out ? textResult(out.error, true) : textResult(out.text)
+        }
+
+        if ((name === CREATE_APP.name || name === UPDATE_APP.name) && makesApps) {
+          const out = makeMiniApp({ db, dataDir: this.deps.dataDir!, emit: this.deps.emit, agent, conversationId: conv.id, messageId: msg.id, requester: requester.id, exposed: (n) => exposed.get(n) }, name, args)
+          if ('error' in out) return textResult(out.error, true)
+          msg.run = { ...msg.run!, appId: out.app.id }
+          addSteps({ id: randomUUID(), label: out.made ? L('core.miniApps.madeTheApp') : L('core.miniApps.changedTheApp'), detail: out.app.title, card: true, status: 'done' })
+          return textResult(L('core.miniApps.appIsUnderYourReply', { id: out.app.id, made: out.made ? 'yes' : 'no' }))
         }
 
         if (name === NEXT_STEPS.name) {
@@ -4880,7 +4914,7 @@ ${note}`,
 
     // Handed work, as it stands now (cancelled meanwhile, it's no one's any more).
     const handedNow = handed ? this.handedIn(msg) : undefined
-    const base = { endedAt, ...attempt, ...(followedOn ? { followed: true as const } : {}), depth: opts.depth, work, receipt, question, questions, ...(delegated.length ? { delegations: delegated } : {}), ...(question && (askedTo.id !== requester.id || db.people().length > 1) ? { askedTo: askedTo.id } : {}), ...(question && askContext ? { askContext } : {}), approvalId: approval?.id, memoryIds: memoryIds.length ? memoryIds : undefined, artifactIds: artifactIds.length ? artifactIds : undefined, services: services.length ? services : undefined, routineIds: routineIds.length ? routineIds : undefined, browser: msg.run?.browser, agentDraft: msg.run?.agentDraft, ...(msg.run?.result ? { result: msg.run.result } : {}), feedbackDraft: msg.run?.feedbackDraft, ...(msg.run?.leave ? { leave: msg.run.leave } : {}), proposal: msg.run?.proposal, proposals: msg.run?.proposals, ...(outside ? { outside: true, ...(!outsideElse && chatsRead.size ? { outsideChats: [...chatsRead] } : {}) } : {}), ...(webRead && msg.run?.webRead ? { webRead: true as const } : {}), ...(readPrivate && agent.kind === 'tuca' ? { readService: true as const } : {}), ...(replyTo ? { replyTo } : {}), ...(handedId ? { handed: handedId } : {}), ...(routineAskId ? { routineAsk: routineAskId } : {}), job: jobId, origin, ...(msg.run?.raised ? { raised: msg.run.raised } : {}), ...spanOn, ...(opts.clarify ? { contextTurn: true as const } : {}) }
+    const base = { endedAt, ...attempt, ...(followedOn ? { followed: true as const } : {}), depth: opts.depth, work, receipt, question, questions, ...(delegated.length ? { delegations: delegated } : {}), ...(question && (askedTo.id !== requester.id || db.people().length > 1) ? { askedTo: askedTo.id } : {}), ...(question && askContext ? { askContext } : {}), approvalId: approval?.id, memoryIds: memoryIds.length ? memoryIds : undefined, artifactIds: artifactIds.length ? artifactIds : undefined, services: services.length ? services : undefined, routineIds: routineIds.length ? routineIds : undefined, browser: msg.run?.browser, agentDraft: msg.run?.agentDraft, ...(msg.run?.result ? { result: msg.run.result } : {}), ...(msg.run?.appId ? { appId: msg.run.appId } : {}), feedbackDraft: msg.run?.feedbackDraft, ...(msg.run?.leave ? { leave: msg.run.leave } : {}), proposal: msg.run?.proposal, proposals: msg.run?.proposals, ...(outside ? { outside: true, ...(!outsideElse && chatsRead.size ? { outsideChats: [...chatsRead] } : {}) } : {}), ...(webRead && msg.run?.webRead ? { webRead: true as const } : {}), ...(readPrivate && agent.kind === 'tuca' ? { readService: true as const } : {}), ...(replyTo ? { replyTo } : {}), ...(handedId ? { handed: handedId } : {}), ...(routineAskId ? { routineAsk: routineAskId } : {}), job: jobId, origin, ...(msg.run?.raised ? { raised: msg.run.raised } : {}), ...spanOn, ...(opts.clarify ? { contextTurn: true as const } : {}) }
     if (control.reason === 'stopped') {
       save({ run: { ...base, ...again, status: 'stopped', steps: closeThinking('error', L('core.runs.stopped')) } })
     } else if (control.reason === 'loop' || control.reason === 'errors' || control.reason === 'stall' || control.reason === 'sleeping') {

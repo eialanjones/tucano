@@ -7,7 +7,7 @@ import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } f
 import { L, setLang } from '../../shared/lang'
 import type { Answer } from '../../shared/questions'
 import type { HermesPreview } from '../../shared/hermes-import'
-import type { CoreEvent, Method, ModelRefreshResult, Params, Snapshot } from '../../shared/rpc'
+import type { CoreEvent, Method, MiniAppCallResult, MiniAppDataChange, MiniAppDataOp, ModelRefreshResult, Params, Snapshot } from '../../shared/rpc'
 import type { AppProvider } from '../../shared/connector-catalog'
 import type { VideoStatus, VideoUpload } from '../../shared/video'
 import type { GoalsState } from '../../shared/goals'
@@ -80,6 +80,7 @@ import { call, connect, disconnect } from './rpc'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
+import type { MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 export * from '../../shared/types'
 
@@ -102,6 +103,8 @@ export type View =
   | { kind: 'board'; tab?: 'epics'; epic?: string; task?: string } // task: opens that task's panel on arrival; every agent's work as cards (components/Board.tsx); the Épicos tab, or one epic's page (components/epics)
   | { kind: 'settings' }
   | { kind: 'missions' } // what to try next, each bringing a part of the sidebar on a new install
+  | { kind: 'app'; id: string } // a mini-app on its own (components/MiniApp.tsx)
+  | { kind: 'apps' } // every mini-app this person sees
   // Leve (settings.viewMode 'leve'), the simple face over the same data (components/leve):
   | { kind: 'home' } // Início: what needs me, what was done, the team now
   | { kind: 'pedidos' } // Pedidos ao Tuca: every request to the Tuca; one opens as a conversation
@@ -152,6 +155,7 @@ export interface State {
   memories: Memory[]
   artifacts: Artifact[]
   videos: Record<string, VideoStatus> // an attached video's preparation, by artifact id: from the artifact event, or asked for once when its card first draws
+  miniApps: MiniApp[] // the mini-apps I see, with my own pins (src/core/mini-apps.ts)
   computers: ComputerInfo[]
   browsers: BrowserView[]
   routines: Routine[]
@@ -263,6 +267,7 @@ let state: State = {
   memories: [],
   artifacts: [],
   videos: {},
+  miniApps: [],
   computers: [],
   browsers: [],
   routines: [],
@@ -680,20 +685,36 @@ export function useLiveText(m: Message, every = 0): string {
     (l: () => void) => {
       let timer: ReturnType<typeof setTimeout> | undefined
       let last = 0
+      let cadence = every
+      let frame: number | undefined
+      const resume = (): void => { if (!document.hidden) l() }
+      if (every && typeof document !== 'undefined') document.addEventListener('visibilitychange', resume)
       const off = listen(liveListeners, m.id, () => {
         if (!every) return l()
+        if (typeof document !== 'undefined' && document.hidden) return
         if (timer) return
         timer = setTimeout(
           () => {
             timer = undefined
             last = Date.now()
             l()
+            // Leave breathing room for input when the last batch took several frames.
+            // Recover gradually, and only sample while words are arriving.
+            if (frame === undefined && typeof requestAnimationFrame === 'function') {
+              const sent = last
+              frame = requestAnimationFrame(() => {
+                frame = undefined
+                cadence = Date.now() - sent > 32 ? Math.min(160, cadence + 40) : Math.max(every, cadence - 8)
+              })
+            }
           },
-          Math.max(0, last + every - Date.now())
+          Math.max(0, last + cadence - Date.now())
         )
       })
       return () => {
         clearTimeout(timer)
+        if (frame !== undefined) cancelAnimationFrame(frame)
+        if (every && typeof document !== 'undefined') document.removeEventListener('visibilitychange', resume)
         off()
       }
     },
@@ -759,6 +780,8 @@ function apply(e: CoreEvent): void {
     followOfferTimers.set(messageId, setTimeout(() => dropFollowOffer(messageId), 60_000))
     return
   }
+  // A change to an app's own data goes to its open pages, not into the state.
+  if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
   set((s) => {
     switch (e.type) {
       case 'node':
@@ -805,6 +828,11 @@ function apply(e: CoreEvent): void {
         return { ...s, memories: s.memories.filter((m) => m.id !== e.id) }
       case 'artifact':
         return { ...s, artifacts: upsert(s.artifacts, e.artifact), ...(e.video ? { videos: { ...s.videos, [e.artifact.id]: e.video } } : {}) }
+      case 'mini_app': {
+        // A change that says nothing of my pin (the app made again) keeps the one I have.
+        const was = s.miniApps.find((a) => a.id === e.app.id)
+        return { ...s, miniApps: upsert(s.miniApps, { ...e.app, pinned: e.app.pinned ?? was?.pinned }) }
+      }
       case 'computer': {
         const others = s.computers.filter((c) => c.agentId !== e.computer.agentId)
         return { ...s, computers: [...others, e.computer] }
@@ -829,6 +857,7 @@ function apply(e: CoreEvent): void {
         return {
           ...s,
           conversations: left,
+          miniApps: s.miniApps.filter((a) => a.conversationId !== e.id),
           messages,
           history,
           navBack: s.navBack.filter(notGone),
@@ -953,6 +982,7 @@ export async function start(): Promise<void> {
       approvals: snap.approvals,
       memories: snap.memories,
       artifacts: snap.artifacts,
+      miniApps: snap.miniApps ?? [],
       computers: snap.computers,
       browsers: snap.browsers,
       routines: snap.routines,
@@ -1512,6 +1542,39 @@ export const retryRun = (messageId: string, note?: string): void =>
 export const continueRun = (messageId: string): void => void fire(L('ui.store.iCouldntContinueTheReply'), 'continueRun', { messageId })
 // The note where a piece of work stopped on its brakes (message.stop): the work goes on from there.
 export const continueJob = (messageId: string): void => void fire(L('ui.store.iCouldntContinueTheWork'), 'continueJob', { messageId })
+
+// A mini-app's call (components/MiniApp.tsx): what the tool returned, or why not, in words.
+export const miniAppCall = async (appId: string, name: string, args: Record<string, unknown>, confirmed = false): Promise<MiniAppCallResult> => {
+  try {
+    return await call('miniAppCall', { appId, name, args, confirmed })
+  } catch (e) {
+    return { ok: false, error: e instanceof Error && e.message ? e.message : L('ui.store.tryAgain') }
+  }
+}
+
+// In my sidebar, or out of it.
+// What a mini-app keeps of its own (core/mini-apps.ts dataMiniApp), and the pages that hear its changes.
+export const miniAppData = async (appId: string, op: MiniAppDataOp): Promise<MiniAppCallResult> => {
+  try {
+    return await call('miniAppData', { appId, op })
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+const miniAppDataListeners = new Set<(appId: string, change: MiniAppDataChange) => void>()
+export const onMiniAppData = (fn: (appId: string, change: MiniAppDataChange) => void): (() => void) => {
+  miniAppDataListeners.add(fn)
+  return () => void miniAppDataListeners.delete(fn)
+}
+
+export const pinMiniApp = (id: string, pinned: boolean): void => {
+  const mark = (on: boolean): void => set((s) => ({ ...s, miniApps: s.miniApps.map((a) => (a.id === id ? { ...a, pinned: on } : a)) }))
+  mark(pinned)
+  call('pinMiniApp', { id, pinned }).catch((e: unknown) => {
+    mark(!pinned)
+    if (!state.coreDown) toast(`${L('ui.miniApp.couldntPin')} ${e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')}`)
+  })
+}
 
 // Returns whether the core acknowledged the decision: the card keeps its controls disabled until it
 // hears one, and when it doesn't hear one it says so instead of pretending the call went through.
