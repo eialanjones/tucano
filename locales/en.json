@@ -12251,5 +12251,7 @@
   "ui.boardSide.close": "Close panel",
   "ui.boardSide.mine": "With me",
   "ui.boardSide.suggestions": "Suggestions",
-  "ui.boardSide.noSuggestions": "No suggestions right now."
+  "ui.boardSide.noSuggestions": "No suggestions right now.",
+  "ui.board.holdOneNews": "1 update · show",
+  "ui.board.holdManyNews": "{count} updates · show"
 }

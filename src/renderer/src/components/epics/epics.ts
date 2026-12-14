@@ -7,6 +7,7 @@ import { askPending } from '../../../../shared/board-work'
 import type { Task } from '../../../../shared/types'
 import type { BoardCard } from '../../board'
 import { loadGoals, loadTasks, toast } from '../../store'
+import { releaseHolds } from '../boardHold'
 
 // "3 mar", "12 nov": the day, short, in the language of the app.
 export const dayLabel = (at: number): string => new Date(at).toLocaleDateString(locale(), { day: 'numeric', month: 'short' }).replace(/\./g, '')
@@ -132,6 +133,7 @@ export function standing(goal: Goal, tasks: Task[], readings: Reading[], feed?: 
 
 // A call that changes goals or deliveries: says why in plain words when it fails, and reads everything again when it works.
 export async function act<T>(job: () => Promise<T>, failed: string): Promise<{ value: T } | undefined> {
+  releaseHolds() // the person's own action: the board shows its result at once
   try {
     const value = await job()
     void loadGoals()

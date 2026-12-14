@@ -9,6 +9,7 @@ import { call } from '../rpc'
 import { loadTasks, navigate, openThread, toast, useStore, type Agent, type Conversation } from '../store'
 import { firstLine, nextOf, nextWords, routineWords } from './routines-view'
 import { ago, AgentAvatar, MeAvatar } from './ui'
+import { releaseHolds } from './boardHold'
 import { EpicFields } from './epics/EpicFields'
 import { ClockLine, WorkActions, WorkStatus } from './epics/WorkStatus'
 import { onClock, stuckWait } from '../../../shared/board-work'
@@ -67,8 +68,8 @@ export function Suggestion({ t, agent }: { t: Task; agent: Agent | undefined }):
         <div className="ti">{t.title}</div>
         {t.fromRoutine && <small>{L('ui.boardTasks.cameFromTheRoutineFromroutine', { fromRoutine: t.fromRoutine })}</small>}
       </div>
-      <button className="bd-btn ink sm" disabled={busy} aria-label={L('ui.boardTasks.acceptTitle', { title: t.title })} onClick={() => void go(async () => { await call('acceptTask', { id: t.id }); toast(L('ui.boardTasks.addedToToDo')) }, L('ui.boardTasks.iCouldntAcceptTheSuggestion'))}>{L('ui.boardTasks.accept')}</button>
-      <button className="bd-btn quiet sm" disabled={busy} aria-label={L('ui.boardTasks.dismissTitle', { title: t.title })} onClick={() => void go(() => call('removeTask', { id: t.id }), L('ui.boardTasks.iCouldntDismissTheSuggestion'))}>{L('ui.boardTasks.dismiss')}</button>
+      <button className="bd-btn ink sm" disabled={busy} aria-label={L('ui.boardTasks.acceptTitle', { title: t.title })} onClick={() => (releaseHolds(), void go(async () => { await call('acceptTask', { id: t.id }); toast(L('ui.boardTasks.addedToToDo')) }, L('ui.boardTasks.iCouldntAcceptTheSuggestion')))}>{L('ui.boardTasks.accept')}</button>
+      <button className="bd-btn quiet sm" disabled={busy} aria-label={L('ui.boardTasks.dismissTitle', { title: t.title })} onClick={() => (releaseHolds(), void go(() => call('removeTask', { id: t.id }), L('ui.boardTasks.iCouldntDismissTheSuggestion')))}>{L('ui.boardTasks.dismiss')}</button>
     </div>
   )
 }
