@@ -57,7 +57,7 @@ const repeatTask = async (id: string, schedule: Schedule | null): Promise<void> 
 
 // ---------- what agents suggest ----------
 
-function Suggestion({ t, agent }: { t: Task; agent: Agent | undefined }): ReactNode {
+export function Suggestion({ t, agent }: { t: Task; agent: Agent | undefined }): ReactNode {
   const [busy, go] = usePending()
   const name = agent?.name ?? L('ui.boardTasks.agent')
   return (
@@ -70,18 +70,6 @@ function Suggestion({ t, agent }: { t: Task; agent: Agent | undefined }): ReactN
       <button className="bd-btn ink sm" disabled={busy} aria-label={L('ui.boardTasks.acceptTitle', { title: t.title })} onClick={() => void go(async () => { await call('acceptTask', { id: t.id }); toast(L('ui.boardTasks.addedToToDo')) }, L('ui.boardTasks.iCouldntAcceptTheSuggestion'))}>{L('ui.boardTasks.accept')}</button>
       <button className="bd-btn quiet sm" disabled={busy} aria-label={L('ui.boardTasks.dismissTitle', { title: t.title })} onClick={() => void go(() => call('removeTask', { id: t.id }), L('ui.boardTasks.iCouldntDismissTheSuggestion'))}>{L('ui.boardTasks.dismiss')}</button>
     </div>
-  )
-}
-
-export function Suggestions({ list, agents }: { list: Task[]; agents: Map<string, Agent> }): ReactNode {
-  const [all, setAll] = useState(false)
-  if (!list.length) return null
-  const rest = list.length - 3
-  return (
-    <section className="bd-sugs" aria-label={L('ui.boardTasks.suggestionsFromYourAgents')}>
-      {(all ? list : list.slice(0, 3)).map((t) => <Suggestion key={t.id} t={t} agent={t.suggestedBy ? agents.get(t.suggestedBy) : undefined} />)}
-      {rest > 0 && <button className="bd-btn quiet sm bd-sugs-more" aria-expanded={all} onClick={() => setAll(!all)}>{all ? L('ui.boardTasks.showFewer') : L('ui.boardTasks.restMore', { rest })}</button>}
-    </section>
   )
 }
 

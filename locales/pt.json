@@ -4815,7 +4815,6 @@
   "ui.boardTasks.ranAndFinished": "Rodou e terminou",
   "ui.boardTasks.reopen": "Reabrir",
   "ui.boardTasks.repeatUntilItsDone": "Repetir até ficar pronto",
-  "ui.boardTasks.restMore": "+{rest} {rest, plural, =1 {sugestão} other {sugestões}}",
   "ui.boardTasks.result": "Resultado",
   "ui.boardTasks.reviewerIsReviewingTheDelivery": "{hasName, select, true {{name}} other {O revisor}} está revisando a entrega",
   "ui.boardTasks.routineFromroutine": " · rotina “{fromRoutine}”",
@@ -4824,7 +4823,6 @@
   "ui.boardTasks.routineUnavailable": "Rotina indisponível",
   "ui.boardTasks.routineUnavailable2": "rotina indisponível",
   "ui.boardTasks.saveTime": "Salvar horário",
-  "ui.boardTasks.showFewer": "Mostrar menos",
   "ui.boardTasks.start": "Começar",
   "ui.boardTasks.stopRepeating": "Parar de repetir",
   "ui.boardTasks.stopWaiting": "Não esperar mais",
@@ -4832,7 +4830,6 @@
   "ui.boardTasks.suggested": "Sugerida",
   "ui.boardTasks.suggestedByAnAgent": "Sugerida por {hasName, select, true {{name}} other {um agente}}",
   "ui.boardTasks.suggestedByName": "Sugerida por {name}",
-  "ui.boardTasks.suggestionsFromYourAgents": "Sugestões dos seus agentes",
   "ui.boardTasks.taskDoneItsRoutineWasEnded": "Tarefa concluída. A rotina dela foi encerrada.",
   "ui.boardTasks.thisScheduleWasMadeInRoutines": "Esse horário foi feito em Rotinas. Mude por lá.",
   "ui.boardTasks.time": "Horário",
@@ -12160,5 +12157,10 @@
   "core.boardWork.thatWaitIsForTheReleaseTrain": "Essa espera é pelo trem de release. Reenvie o andamento_tarefa com depende_de trem (volta_em só se quiser um horário de reserva): a tarefa vai para Preparado e o app chama você quando o trem subir.",
   "ui.board.waiting": "Aguardando",
   "ui.board.comesBackOnItsOwnAtTheSet": "Volta sozinha",
-  "ui.board.nothingWaiting": "Nada aguardando"
+  "ui.board.nothingWaiting": "Nada aguardando",
+  "ui.boardSide.title": "Para você",
+  "ui.boardSide.close": "Fechar painel",
+  "ui.boardSide.mine": "Comigo",
+  "ui.boardSide.suggestions": "Sugestões",
+  "ui.boardSide.noSuggestions": "Nenhuma sugestão agora."
 }

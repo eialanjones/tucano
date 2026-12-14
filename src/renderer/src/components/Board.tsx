@@ -14,11 +14,11 @@ import { headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, taskKind, tasksOf, withoutRoutines, type BoardCard, type TaskKind, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
-import { amAdmin, answerDecision, initials, cancelQuestion, continueRun, isTeam, loadGoals, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
+import { amAdmin, answerDecision, initials, cancelQuestion, continueRun, isTeam, loadGoals, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, teamMode, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
 import { ApprovalCard, QuestionCard, ReplyText, StepsLoading } from './Conversation'
-import { Check, DoneTaskCard, Face, OwnCard, StandingCard, Suggestions, TaskPanel } from './BoardTasks'
+import { Check, DoneTaskCard, Face, OwnCard, StandingCard, TaskPanel } from './BoardTasks'
 import { ArtifactCard } from './Panel'
-import { MyLane } from './MyLane'
+import { BoardSide, SideToggle, useBoardSide } from './BoardSide'
 import { PersonAvatar } from './PersonPicture'
 import { foldText, resolveWho, whoHits, whoToken, WhoAvatar, WhoPicker, type Who } from './WhoPicker'
 import { ago, AgentAvatar, MeAvatar, tokens as tokenWords } from './ui'
@@ -176,6 +176,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const ctx: Ctx = { agents, convs, cards: byId, tasks: taskById, inbox }
 
   const [group, setGroup] = useState<Group>('none')
+  const side = useBoardSide()
   const [allDone, setAllDone] = useState(false)
   const [showTeam, setShowTeam] = useState(false)
   const [showQueue, setShowQueue] = useQueueOpen()
@@ -243,6 +244,8 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   // My tasks by what they are; done ones show for today only.
   // A task given to me is in my "Comigo" lane, not in the columns (it would show twice). Epic pages have no lane: they keep it.
   const shownTasks = sortedTasks.filter((t) => (epic || !(you && t.personId === you)) && matches(`${t.title} ${t.notes ?? ''}`, t.suggestedBy ?? t.agentId))
+  // Suggestions are not narrowed by the search box: the panel's list and its badge always agree.
+  const suggested = sortedTasks.filter((t) => t.suggestedBy && !(you && t.personId === you))
   const taskOf = (kind: TaskKind): Task[] => shownTasks.filter((t) => taskKind(t) === kind && (kind !== 'done' || epic || doneTime(t) >= dayStart(now)))
   // Epic work: every handed-in task goes to Revisão (mine on top, the ones with the reviewer below);
   // a started task shows itself only when its agent's card isn't up.
@@ -726,7 +729,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
             )}
           </div>
           <div className="bd-grow" />
-          {!epic && <div className="bd-tools"><BoardSeg mode="tasks" />{tools}</div>}
+          {!epic && <div className="bd-tools"><BoardSeg mode="tasks" />{tools}<SideToggle side={side} suggestions={suggested.length} /></div>}
         </header>
         {!epic && team.length > 0 && (
           <div className="bd-now" role="group" aria-label={L('ui.board.teamNow')}>
@@ -773,8 +776,8 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
             )}
           </div>
         )}
-        {!epic && <Suggestions list={shownTasks.filter((t) => t.suggestedBy)} agents={agents} />}
       </div>
+      <div className="bd-main">
       <div className="bd-wrapbox">
       <div className="bd-wrap" ref={wrapRef} onPointerDown={(e) => open && !(e.target as HTMLElement).closest('[data-card], button, input, a') && setOpen(null)}>
         {epic && epicGoal && <EpicHeader epic={epic} goal={epicGoal} tasks={tasks} allTasks={allTasks} notes={goalsState ? notesOf(goalsState, epic.id) : []} agents={agents} now={now} onEdit={() => setEditEpic(true)} onDecide={(t) => openCard(`t:${t.id}`)} onAddTask={() => addRef.current?.focus()} />}
@@ -786,7 +789,6 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
             <div className="bd-tools">{tools}</div>
           </div>
         )}
-        {!epic && <MyLane />}
         <div className="bd-cols" ref={colsRef}>
           {COLS.map((col) => {
             const n = taskCol[col.id].length + shownCards.filter((c) => c.column === col.id).length
@@ -819,6 +821,8 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
         </div>
       </div>
       <ScrollHints scroller={wrapRef} />
+      </div>
+      {!epic && <BoardSide side={side} suggestions={suggested} agents={agents} team={teamMode({ people })} />}
       </div>
 
       {openC && <CardPanel key={openC.id} c={openC} ctx={ctx} onNav={setOpen} onClose={() => setOpen(null)} onAgain={async (c) => {
