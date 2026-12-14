@@ -131,6 +131,8 @@ export const NEEDS: Record<Method, Need> = {
   returnTask: 'anyone',
   askDelivery: 'anyone',
   wakeTask: 'anyone',
+  trainLeft: 'anyone', // each person's own tasks only
+  setTrainWait: 'anyone',
   dispatchState: 'anyone',
   retryDispatch: 'anyone',
   ensureTuca: 'anyone',

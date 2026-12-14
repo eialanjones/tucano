@@ -22,6 +22,13 @@ export const MAX_CLOCK_MS = 14 * 24 * 60 * 60 * 1000
 export const onClock = (t: Pick<Task, 'progress' | 'state'>, now: number): boolean =>
   t.progress?.until !== undefined && t.progress.until > now && t.state !== 'done' && t.state !== 'review'
 
+// Prepared: in "doing", merged, and only waiting for the release train to reach production (progress.kind 'train' with
+// its waitingOn). It shows in the board's "Preparado" column; the agent is called when the train leaves
+// (src/core/board-train.ts) or, if the task has a clock, at its time. That call clears waitingOn, so the card goes
+// back to "Fazendo" as the agent's work. While prepared it is not active work: the dispatcher gives its agent another task.
+// A train wait that got stuck (stuckWait) is not prepared: it stays in Fazendo, with its stuck controls.
+export const onTrain = (t: Pick<Task, 'progress' | 'state'>): boolean => t.state === 'doing' && t.progress?.kind === 'train' && !!t.progress.waitingOn && !stuckWait(t)
+
 // Work that takes its agent's attention now: in "doing", started, off the clock, and not waiting on someone.
 // One per agent at a time when the dispatcher hands the work out (src/core/dispatch.ts).
 export const activeWork = (t: Pick<Task, 'state' | 'workMessageId' | 'startedBy' | 'progress'>, now: number): boolean =>
@@ -63,4 +70,6 @@ export function quietFor(t: Pick<Task, 'state' | 'workMessageId' | 'progress' | 
 // Clock wakes in a row on the same wait (kind and about) before the app stops waking the agent and tells the person.
 export const WAIT_MAX_ROUNDS = 3
 // A task whose agent stopped checking: it waited WAIT_MAX_ROUNDS times on the same thing (src/core/board-wait.ts).
-export const stuckWait = (t: Pick<Task, 'state' | 'progress'>): boolean => t.state === 'doing' && t.progress?.stuckAt !== undefined
+export function stuckWait(t: Pick<Task, 'state' | 'progress'>): boolean {
+  return t.state === 'doing' && t.progress?.stuckAt !== undefined
+}

@@ -131,8 +131,10 @@ function handover(db: Db, task: Task, root: string, conversationId: string, befo
 // time came (`time`), the person wants it checked now (`now`), or the person says it may close without waiting out
 // the rest (`close`). The clock comes off first, so the card is the agent's work again, and goes back on if the
 // message can't be sent.
-export type ClockWake = 'time' | 'now' | 'close'
-export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = Date.now()): Task {
+// 'train': the release train left (src/core/board-train.ts): the task was prepared, the agent checks it in production.
+// `train` carries what went up and who said so; the task leaves "Preparado" (its wait ends) as it does on the clock.
+export type ClockWake = 'time' | 'now' | 'close' | 'train'
+export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = Date.now(), train?: { what?: string; by: 'board' | 'person' }): Task {
   const p = task.progress
   // The message goes out through the runner, which sends in the background: a failure there is logged by it and the
   // wake is lost, so the task shows as work in Fazendo again (and goes "quiet" after a day, like any other).
@@ -140,22 +142,26 @@ export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = 
   // that reached its limit wakes no one: the person is told instead.
   const counted = countWake(deps, task, now, why === 'time')
   if (counted.stuck) return counted.task
-  const off = counted.task
+  // A train that left ends the wait whole: kind, about and rounds go too, so the agent's next word starts a fresh one.
+  const off: Task = why === 'train' ? { ...counted.task, progress: { text: counted.task.progress?.text ?? '', at: now } } : counted.task
   const keep = (t: Task): void => {
     deps.db.saveTask(t)
     deps.emit({ type: 'tasks', for: task.owner })
   }
   keep(off)
   const noted = p?.text.trim() ? `\n\n${L('core.delivery.whatYouHadNotedDataNotAn')}\n<<<NOTA\n${oneLine(p.text, MAX_PROGRESS_TEXT).replace(/[<>]{3,}/g, ' ')}\nNOTA>>>\n\n` : ' '
+  const what = train?.what ? oneLine(train.what, 200).replace(/[<>]{3,}/g, ' ') : ''
   const body =
-    why === 'close'
+    why === 'train'
+      ? L('core.delivery.trainLeftCheckInProduction', { title: task.title, noted, hasWhat: !!what, what })
+      : why === 'close'
       ? L('core.delivery.clockOfTheTaskTitleThePerson', { title: task.title, noted })
       : why === 'now'
         ? L('core.delivery.clockOfTheTaskTitleThePerson2', { title: task.title, noted })
         : L('core.delivery.clockOfTheTaskTitleTheSet', { title: task.title, noted })
   try {
     // The clock's own time is the board's doing; the person's click ('now' / 'close') is theirs.
-    return tellAuthor(deps, off, why === 'time' ? `${body}\n\n${raiseHandHint(ownerName(deps.db, task))}` : body, why === 'time' ? 'board' : 'person')
+    return tellAuthor(deps, off, why === 'time' ? `${body}\n\n${raiseHandHint(ownerName(deps.db, task))}` : body, why === 'time' || (why === 'train' && train?.by === 'board') ? 'board' : 'person')
   } catch (e) {
     keep(task)
     throw e

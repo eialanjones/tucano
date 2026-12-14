@@ -5,7 +5,7 @@
 // says to go on (retryDispatch). State is the dispatcher's own notes in `meta`, so a restart doesn't forget a wait.
 import { randomUUID } from 'node:crypto'
 import { L } from '../shared/lang'
-import { activeWork, onClock, queuedForReviewer, stuckWait } from '../shared/board-work'
+import { activeWork, onClock, onTrain, queuedForReviewer, stuckWait } from '../shared/board-work'
 import { inQuietHours, isTeam, type Agent, type DispatchAgent, type DispatchState, type Message, type Person, type Rhythm, type Settings, type Task } from '../shared/types'
 import { agentsFor } from './access-policy'
 import { fenced, startableTasks, taskRef } from './board-sight'
@@ -185,8 +185,9 @@ function nextFor(all: Task[], agent: Agent, served: Agent[], now: number): Next 
 const holding = (t: Task, now: number, asked: Set<string>): boolean => {
   if (t.workMessageId && asked.has(t.workMessageId)) return false
   const staleWait = t.state === 'doing' && !!t.startedBy && !!t.workMessageId && !onClock(t, now) && !!t.progress?.waitingOn && t.progress.until === undefined && now - t.progress.at > STALE_WAIT
-  // A wait that stopped checking (the person decides) or one that sits on another task (it starts when that is accepted) is nobody's to nudge.
-  if (stuckWait(t) || (t.progress?.kind === 'task' && !!t.blockedBy)) return false
+  // A wait that stopped checking (the person decides), one that sits on another task (it starts when that is accepted) or
+  // one prepared for the release train (the agent is called when the train leaves) is nobody's to nudge.
+  if (stuckWait(t) || onTrain(t) || (t.progress?.kind === 'task' && !!t.blockedBy)) return false
   return activeWork(t, now) || staleWait
 }
 
