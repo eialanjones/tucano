@@ -18915,13 +18915,46 @@ button.relay-node:hover,
 }
 
 /* ---------- Quadro: suggestions, tasks I do, tasks a routine works on ---------- */
-.bd-sugs { display: flex; flex-direction: column; gap: 8px; padding: 12px 8px 0; }
+/* "Para você": the right-hand panel with what is with me and what agents suggest; an overlay on a narrow window. */
+.bd-main { flex: 1; min-height: 0; display: flex; }
+.bd-main > .bd-wrapbox { min-width: 0; }
+.bd-aside { flex: 0 0 330px; width: 330px; min-height: 0; display: flex; flex-direction: column; overflow: hidden; border-left: 1px solid var(--bd-line); background: var(--bg); transition: flex-basis 0.22s var(--ease-out), border-color 0.22s; }
+.bd-aside.closed { flex-basis: 0; border-left-color: transparent; visibility: hidden; transition: flex-basis 0.22s var(--ease-out), border-color 0.22s, visibility 0s 0.22s; }
+.bd-aside-in { width: 330px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.bd-aside-top { display: flex; align-items: center; gap: 8px; padding: 18px 14px 8px 18px; }
+.bd-aside-top h2 { flex: 1; margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
+.bd-aside-x { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; color: var(--text-3); transition: background 0.15s, color 0.15s; }
+.bd-aside-x:hover { background: var(--hover); color: var(--text); }
+.bd-aside-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 14px 24px; display: flex; flex-direction: column; gap: 20px; }
+.bd-aside-sec h3 { display: flex; gap: 6px; margin: 0 0 8px 2px; font-size: 11.5px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
+.bd-aside-sugs { display: flex; flex-direction: column; gap: 8px; }
+.bd-aside .bd-sug { padding: 11px 12px; border-radius: 12px; align-items: flex-start; gap: 6px 8px; }
+.bd-aside .bd-sug .t { flex: 1 1 100%; }
+.bd-aside .bd-sug .ti { font-size: 13.5px; line-height: 1.35; }
+.bd-aside .bd-my { margin: 0; max-width: none; }
+.bd-aside .bd-my-empty { padding: 12px 14px; border-radius: 12px; }
+.bd-aside .bd-my-focus { padding: 14px 14px; border-radius: 14px; gap: 9px; }
+.bd-aside .bd-my-title { font-size: 15px; }
+.bd-aside .bd-my-row { flex-wrap: wrap; row-gap: 2px; }
+.bd-aside .bd-my-row small { flex: 1 0 100%; padding-left: 36px; }
+.bd .bd-aside-toggle { gap: 8px; }
+.bd-aside-badge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; display: inline-grid; place-items: center; background: var(--accent); color: var(--accent-text); font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.bd-aside-badge.is-pulse { animation: bd-aside-pulse 1.1s var(--ease-out) 1; }
+@keyframes bd-aside-pulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 var(--accent-soft); }
+  40% { transform: scale(1.18); box-shadow: 0 0 0 5px var(--accent-soft); }
+}
+@media (prefers-reduced-motion: reduce) { .bd-aside-badge.is-pulse { animation: none; } }
+@media (max-width: 1000px) {
+  .bd-aside { position: fixed; z-index: 40; top: max(10px, env(safe-area-inset-top, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); bottom: max(10px, env(safe-area-inset-bottom, 0px)); flex: none; width: min(380px, calc(100% - 20px)); border: 0; border-radius: 22px; background: var(--panel); box-shadow: var(--bd-lift), inset 0 0 0 1px var(--bd-line); transition: transform 0.35s var(--bd-spring), opacity 0.2s; }
+  .bd-aside.closed { flex: none; transform: translateX(calc(100% + 20px)); opacity: 0; transition: transform 0.35s var(--bd-spring), opacity 0.2s, visibility 0s 0.35s; }
+  .bd-aside-in { width: auto; }
+}
 .bd-sug { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 14px; border-radius: 14px; background: var(--accent-soft); animation: bd-drop 0.45s var(--bd-spring); }
 .bd-sug .t { flex: 1 1 220px; min-width: 0; }
 .bd-sug .tag { font-size: 11.5px; font-weight: 600; color: var(--accent); }
 .bd-sug .ti { margin-top: 2px; font-size: 14px; font-weight: 550; overflow-wrap: anywhere; }
 .bd-sug small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; }
-.bd .bd-sugs-more { align-self: flex-start; }
 .bd-st { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 12.5px; color: var(--text-2); min-width: 0; }
 .bd-st span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-st.bad { color: var(--danger); font-weight: 550; }

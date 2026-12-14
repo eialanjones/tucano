@@ -133,6 +133,7 @@ function Row({ t, onPick }: { t: Task; onPick: () => void }): ReactNode {
   )
 }
 
+// The "Comigo" lane inside the board's right-hand panel (BoardSide), which brings its own heading and count.
 export function MyLane(): ReactNode {
   const forMe = useStore((s) => s.forMe)
   const failed = useStore((s) => s.forMeError)
@@ -157,7 +158,6 @@ export function MyLane(): ReactNode {
   const rest = open.filter((t) => t.id !== focus.id)
   return (
     <section className="bd-my" aria-label={L('ui.myLane.withMe')}>
-      <div className="bd-my-h"><b>{L('ui.myLane.withMe')}</b><span>{open.length === 1 ? L('ui.myLane.n1Task') : L('ui.myLane.opencountTasks', { openCount: open.length })}</span></div>
       {errorLine}
       <Focus key={focus.id} t={focus} />
       {rest.map((t) => <Row key={t.id} t={t} onPick={() => setPicked(t.id)} />)}

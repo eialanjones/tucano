@@ -4815,7 +4815,6 @@
   "ui.boardTasks.ranAndFinished": "Ran and finished",
   "ui.boardTasks.reopen": "Reopen",
   "ui.boardTasks.repeatUntilItsDone": "Repeat until it's done",
-  "ui.boardTasks.restMore": "+{rest} more",
   "ui.boardTasks.result": "Result",
   "ui.boardTasks.reviewerIsReviewingTheDelivery": "{hasName, select, true {{name}} other {The reviewer}} is reviewing the delivery",
   "ui.boardTasks.routineFromroutine": " · routine “{fromRoutine}”",
@@ -4824,7 +4823,6 @@
   "ui.boardTasks.routineUnavailable": "Routine unavailable",
   "ui.boardTasks.routineUnavailable2": "routine unavailable",
   "ui.boardTasks.saveTime": "Save time",
-  "ui.boardTasks.showFewer": "Show fewer",
   "ui.boardTasks.start": "Start",
   "ui.boardTasks.stopRepeating": "Stop repeating",
   "ui.boardTasks.stopWaiting": "Stop waiting",
@@ -4832,7 +4830,6 @@
   "ui.boardTasks.suggested": "Suggested",
   "ui.boardTasks.suggestedByAnAgent": "Suggested by {hasName, select, true {{name}} other {an agent}}",
   "ui.boardTasks.suggestedByName": "Suggested by {name}",
-  "ui.boardTasks.suggestionsFromYourAgents": "Suggestions from your agents",
   "ui.boardTasks.taskDoneItsRoutineWasEnded": "Task done. Its routine was ended.",
   "ui.boardTasks.thisScheduleWasMadeInRoutines": "This schedule was made in Routines. Change it there.",
   "ui.boardTasks.time": "Time",
@@ -12203,5 +12200,10 @@
   "core.boardWork.thatWaitIsForTheReleaseTrain": "That wait is for the release train. Send andamento_tarefa again with depende_de trem (volta_em only if you want a reserve time): the task goes to Prepared and the app calls you when the train leaves.",
   "ui.board.waiting": "Waiting",
   "ui.board.comesBackOnItsOwnAtTheSet": "Comes back on its own",
-  "ui.board.nothingWaiting": "Nothing waiting"
+  "ui.board.nothingWaiting": "Nothing waiting",
+  "ui.boardSide.title": "For you",
+  "ui.boardSide.close": "Close panel",
+  "ui.boardSide.mine": "With me",
+  "ui.boardSide.suggestions": "Suggestions",
+  "ui.boardSide.noSuggestions": "No suggestions right now."
 }
