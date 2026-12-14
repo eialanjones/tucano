@@ -15807,7 +15807,7 @@ button.relay-node:hover,
 /* ---------- a card ---------- */
 .bd-card { position: relative; padding: 13px 14px 12px; border-radius: 15px; background: var(--panel); box-shadow: var(--bd-shadow1), inset 0 0 0 1px var(--bd-line); cursor: pointer; user-select: none; -webkit-user-select: none; transition: box-shadow 0.2s, transform 0.2s var(--ease-out), opacity 0.25s; outline: none; }
 .bd-card.task { touch-action: none; }
-.bd-card:hover { box-shadow: var(--bd-shadow2), inset 0 0 0 1px var(--bd-line2); transform: translateY(-1px); }
+.bd-card:hover { box-shadow: var(--bd-shadow2), inset 0 0 0 1px var(--bd-line2); } /* no lift: while scrolling, the card under the pointer changes all the time */
 .bd-card.focus, .bd-card:focus-visible { box-shadow: var(--bd-shadow2), inset 0 0 0 1.5px var(--accent); }
 .bd-card.ghost { opacity: 0.25; transform: none; }
 .bd-card.live::before { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none; background: conic-gradient(from var(--bd-ang), transparent 0deg, transparent 285deg, color-mix(in srgb, var(--bd-accent2) 45%, transparent) 325deg, color-mix(in srgb, var(--accent) 85%, transparent) 350deg, transparent 360deg); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: bd-run 2.8s linear infinite; }
@@ -16011,7 +16011,7 @@ button.relay-node:hover,
 .bd.flat .bd-wrap { display: flex; flex-direction: column; overflow-x: auto; overflow-y: hidden; padding-bottom: 12px; }
 .bd.flat .bd-cols { flex: 1; min-height: 0; grid-template-rows: auto minmax(0, 1fr); }
 .bd.flat .bd-ch { position: static; background: none; }
-.bd.flat .bd-col { align-self: stretch; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px; }
+.bd.flat .bd-col { align-self: stretch; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px; overflow-anchor: auto; }
 
 /* Who's on a task: overlapping faces. */
 .bd-crew { display: inline-flex; flex: none; }

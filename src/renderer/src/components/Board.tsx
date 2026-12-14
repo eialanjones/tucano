@@ -29,6 +29,7 @@ import { AcceptedCard, EpicExtras, EpicTag, ReviewCard, UnfinishedCard, WorkExtr
 import { ClockLine } from './epics/WorkStatus'
 import { QueuedCount, RhythmControl, RhythmPanel, useDispatch, useQueueOpen } from './epics/BoardRhythm'
 import { onClock, onHold, onTrain, queuedForReviewer } from '../../../shared/board-work'
+import { HoldCol, releaseHolds, useSettledLive, type HoldItem } from './boardHold'
 import { HoldGlyph, ScrollHints, TrainCard, TrainGlyph, TrainStrip } from './BoardTrain'
 import { EpicHeader } from './epics/EpicHeader'
 import { EpicPanel } from './epics/EpicPanel'
@@ -154,6 +155,18 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards])
   // Epic work: the agent's card stands for its task while it is up; any other time the task stands for the card.
   const eb = useMemo(() => epicBoard(allTasks, byId), [allTasks, byId])
+  // A task swaps to its live card only after being live for a while (boardHold.ts); until then the task card stays, so a task never blinks between the two.
+  const liveSettled = useSettledLive(eb.live)
+  const { settled, holdBack } = useMemo(() => {
+    const settled = new Set<string>()
+    const holdBack = new Set<string>()
+    for (const id of eb.live) {
+      const cid = eb.cardOf.get(id)
+      if (!cid || liveSettled.has(id) || byId.get(cid)?.column !== 'doing') settled.add(id)
+      else holdBack.add(cid)
+    }
+    return { settled, holdBack }
+  }, [eb, liveSettled, byId])
   const epicsById = useMemo(() => new Map((goalsState?.epics ?? []).map((e) => [e.id, e])), [goalsState])
   // A live agent card gets its task's extras (only live tasks, so a card maps to one task; see epicBoard).
   const workTask = useMemo(() => new Map<string, Task>(allTasks.flatMap((t): [string, Task][] => { const id = eb.live.has(t.id) ? eb.cardOf.get(t.id) : undefined; return id ? [[id, t]] : [] })), [allTasks, eb])
@@ -240,7 +253,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const matches = (title: string, agentId?: string): boolean => (!only || agentId === only) && (!q || fold(`${title} ${agentId ? (agents.get(agentId)?.name ?? '') : ''}`).includes(fold(q)))
   // A task matches by its title or by anyone on it.
   const visible = (c: BoardTask): boolean => matches(c.title, c.agentId) || (!!only && c.crew.some((m) => m.agentId === only) && matches(c.title))
-  const shownCards = tasksAll.filter((c) => c.column !== 'stuck' && visible(c))
+  const shownCards = tasksAll.filter((c) => c.column !== 'stuck' && !holdBack.has(c.id) && visible(c))
   // My tasks by what they are; done ones show for today only.
   // A task given to me is in my "Comigo" lane, not in the columns (it would show twice). Epic pages have no lane: they keep it.
   const shownTasks = sortedTasks.filter((t) => (epic || !(you && t.personId === you)) && matches(`${t.title} ${t.notes ?? ''}`, t.suggestedBy ?? t.agentId))
@@ -252,11 +265,11 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const reviews = taskOf('review')
   const taskCol: Record<Col, Task[]> = {
     todo: taskOf('todo'),
-    doing: [...taskOf('own'), ...taskOf('repeated'), ...taskOf('working').filter((t) => !eb.live.has(t.id) && !onTrain(t) && !onHold(t, now))],
+    doing: [...taskOf('own'), ...taskOf('repeated'), ...taskOf('working').filter((t) => !settled.has(t.id) && !onTrain(t) && !onHold(t, now))],
     // Work that only waits for a time or for another task (src/shared/board-work.ts onHold): the app wakes its agent, nothing to press.
-    waiting: taskOf('working').filter((t) => !eb.live.has(t.id) && onHold(t, now)).sort((a, b) => (a.progress?.until ?? Infinity) - (b.progress?.until ?? Infinity)),
+    waiting: taskOf('working').filter((t) => !settled.has(t.id) && onHold(t, now)).sort((a, b) => (a.progress?.until ?? Infinity) - (b.progress?.until ?? Infinity)),
     // Merged work that only waits for the release train: its own column, the agent is called when the train leaves.
-    ready: taskOf('working').filter((t) => !eb.live.has(t.id) && onTrain(t)),
+    ready: taskOf('working').filter((t) => !settled.has(t.id) && onTrain(t)),
     you: reviews,
     done: taskOf('done').sort((a, b) => doneTime(b) - doneTime(a))
   }
@@ -310,6 +323,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
 
   // ---------- to-dos ----------
   const save = async (task: TaskInput): Promise<Task | undefined> => {
+    releaseHolds()
     try {
       return await call('saveTask', { task })
     } catch (e) {
@@ -320,6 +334,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     }
   }
   const start = async (t: Task, anchor?: HTMLElement | null): Promise<void> => {
+    releaseHolds()
     if (t.personId) return void toast(L('ui.board.thisTaskIsForAPersonThey'))
     const waitsOn = blockerOf(t, allTasks)
     if (waitsOn) return void toast(L('ui.board.notYetItWaitsForTitleToBe', { title: waitsOn.title }))
@@ -410,6 +425,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       const d = drag.current
       drag.current = null
       if (!d?.on) return
+      releaseHolds()
       justDragged.current = true
       setTimeout(() => (justDragged.current = false), 60)
       const { who, col } = target(e.clientX, e.clientY)
@@ -594,12 +610,14 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
 
   // ---------- actions on cards ----------
   const decide = (id: string, decision: 'approved' | 'refused'): void => {
+    releaseHolds()
     void call('decideApproval', { id, decision }).then(
       () => toast(decision === 'approved' ? L('ui.board.approvedTheAgentContinues') : L('ui.board.refusedNothingWasDone')),
       (e: unknown) => toast(e instanceof Error ? e.message : L('ui.board.couldntRecordTheDecision'))
     )
   }
   const answerOne = (messageId: string, index: number): void => {
+    releaseHolds()
     answerDecision(messageId, 0, { chosen: [index] })
     void submitDecisions(messageId)
   }
@@ -617,7 +635,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     const tag = epicOf && !epic ? <EpicTag epic={epicOf} /> : undefined
     if (kind === 'review') return <ReviewCard key={t.id} {...card} agents={agents} tag={tag} queued={t.reviewStage === 'person' && queued(t) ? { reviewer: reviewerId ? agents.get(reviewerId) : undefined } : undefined} />
     if (kind === 'working' && onTrain(t)) return <TrainCard key={t.id} {...card} agents={agents} tag={tag} now={now} onDown={(e) => onTaskDown(e, t)} />
-    if (kind === 'working') return <UnfinishedCard key={t.id} {...card} onDown={onHold(t, now) ? undefined : (e) => onTaskDown(e, t)} agents={agents} tag={tag} now={now} auto={dispatch.rhythm === 'normal' || dispatch.rhythm === 'fast' ? dispatch.state?.agents.find((x) => x.agentId === t.agentId && x.nowTaskId === t.id && (x.askedAt !== undefined || x.nudgeAt !== undefined)) : undefined} starting={!eb.cardOf.has(t.id) && justStarted(t, now, !!t.workMessageId && messageIds.has(t.workMessageId))} ask={askState(t, eb.cardOf.has(t.id) ? byId.get(eb.cardOf.get(t.id)!) : undefined, now)} />
+    if (kind === 'working') return <UnfinishedCard key={t.id} {...card} onDown={onHold(t, now) ? undefined : (e) => onTaskDown(e, t)} agents={agents} tag={tag} now={now} auto={dispatch.rhythm === 'normal' || dispatch.rhythm === 'fast' ? dispatch.state?.agents.find((x) => x.agentId === t.agentId && x.nowTaskId === t.id && (x.askedAt !== undefined || x.nudgeAt !== undefined)) : undefined} starting={holdBack.has(eb.cardOf.get(t.id) ?? '') || (!eb.cardOf.has(t.id) && justStarted(t, now, !!t.workMessageId && messageIds.has(t.workMessageId)))} ask={askState(t, eb.cardOf.has(t.id) ? byId.get(eb.cardOf.get(t.id)!) : undefined, now)} />
     if (kind === 'done' && t.acceptedAt !== undefined) return <AcceptedCard key={t.id} {...card} agents={agents} you={you} tag={tag} />
     const blocker = kind === 'todo' ? blockerOf(t, allTasks) : undefined
     const who = t.personId ? people.find((p) => p.id === t.personId) ?? { id: t.personId, name: personName({ you, people, me, former }, t.personId) } : undefined
@@ -651,25 +669,48 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
     // Feito shows the latest few, done tasks first and then cards; the rest are a click away.
     const capped = col === 'done' && !allDone && group === 'none' && !epic
     const tasksShown = capped ? ts.slice(0, DONE_SHOWN) : ts
-    const list = capped ? all.slice(0, Math.max(0, DONE_SHOWN - tasksShown.length)) : all
+    const list0 = capped ? all.slice(0, Math.max(0, DONE_SHOWN - tasksShown.length)) : all
+    // A task whose live card is up keeps its own slot in Fazendo: the card stands where the task was, not after all the tasks.
+    const liveTs = col === 'doing' ? taskOf('working').filter((t) => settled.has(t.id) && lane.has(t.agentId) && all.some((c) => c.id === eb.cardOf.get(t.id))) : []
+    const liveCard = new Map(liveTs.map((t) => [t.id, all.find((c) => c.id === eb.cardOf.get(t.id))!]))
+    const slotted = new Set([...liveCard.values()].map((c) => c.id))
+    const list = slotted.size ? list0.filter((c) => !slotted.has(c.id)) : list0
+    const placed: Task[] = [...tasksShown]
+    const slotOf = new Map(sortedTasks.map((t, i) => [t.id, i]))
+    for (const lt of liveTs) {
+      const at = placed.findIndex((t) => taskKind(t) === 'working' && (slotOf.get(t.id) ?? 0) > (slotOf.get(lt.id) ?? 0))
+      placed.splice(at < 0 ? placed.length : at, 0, lt)
+    }
     // The count in the header is tasks and cards together, so the button says the same total.
     const total = ts.length + all.length
-    const shownCount = tasksShown.length + list.length
-    const empty = !list.length && !ts.length
+    const shownCount = tasksShown.length + list0.length
+    const empty = !list0.length && !ts.length
     // Revisão: what is mine first, then a quiet lane with what the reviewer has.
     const withReviewer = col === 'you' ? tasksShown.filter((t) => !mineReview(t)) : []
     const reviewerIds = new Set(withReviewer.map((t) => t.reviewerAgentId ?? reviewerId))
     const only1 = reviewerIds.size === 1 ? [...reviewerIds][0] : undefined
     const reviewerName = only1 ? agents.get(only1)?.name : undefined
     const mineHere = col === 'you' ? tasksShown.length - withReviewer.length + list.length : 0
+    // One list per column, held still while the person looks at it (boardHold.tsx). A task has one key in either form.
+    const taskItem = (t: Task): HoldItem => ({ key: `t:${t.id}`, node: liveCard.has(t.id) ? renderCard(liveCard.get(t.id)!) : renderTask(t) })
+    const items: HoldItem[] = [
+      ...placed.filter((t) => col !== 'you' || mineReview(t)).map(taskItem),
+      ...list.map((c): HoldItem => ({ key: `c:${c.id}`, node: renderCard(c) })),
+      ...(withReviewer.length > 0 ? [{ key: '~reviewer', node: <div className="bd-clock-h">{reviewerName ? L('ui.board.withReviewernameWithreviewercount', { reviewerName, withReviewerCount: withReviewer.length }) : L('ui.board.beingCheckedWithreviewercount', { withReviewerCount: withReviewer.length })}</div> }] : []),
+      ...withReviewer.map(taskItem)
+    ]
     return (
-      <div key={`${lane.key}:${col}`} className={`bd-col ${col === 'you' && mineHere ? 'wait-col' : ''} ${col === 'waiting' ? 'hold-col' : ''} ${col === 'ready' ? 'ready-col' : ''} ${over === col && first ? 'over' : ''}`} data-col={col}>
-        {col === 'ready' && first && <TrainStrip taskIds={taskCol.ready.map((t) => t.id)} />}
-        {col === 'todo' && first && <QuickAdd team={team} people={people} tasks={[...new Map([...allTasks, ...(forMe ?? [])].map((t) => [t.id, t])).values()]} you={you} inputRef={addRef} onCreate={create} />}
-        {tasksShown.filter((t) => col !== 'you' || mineReview(t)).map(renderTask)}
-        {list.map(renderCard)}
-        {withReviewer.length > 0 && <div className="bd-clock-h">{reviewerName ? L('ui.board.withReviewernameWithreviewercount', { reviewerName, withReviewerCount: withReviewer.length }) : L('ui.board.beingCheckedWithreviewercount', { withReviewerCount: withReviewer.length })}</div>}
-        {withReviewer.map(renderTask)}
+      <HoldCol
+        key={`${lane.key}:${col}`}
+        className={`bd-col ${col === 'you' && mineHere ? 'wait-col' : ''} ${col === 'waiting' ? 'hold-col' : ''} ${col === 'ready' ? 'ready-col' : ''} ${over === col && first ? 'over' : ''}`}
+        col={col}
+        off={preview !== null || over !== null}
+        before={<>
+          {col === 'ready' && first && <TrainStrip taskIds={taskCol.ready.map((t) => t.id)} />}
+          {col === 'todo' && first && <QuickAdd team={team} people={people} tasks={[...new Map([...allTasks, ...(forMe ?? [])].map((t) => [t.id, t])).values()]} you={you} inputRef={addRef} onCreate={create} />}
+        </>}
+        items={items}
+        after={<>
         {total > shownCount && <button className="bd-more-done" onClick={() => setAllDone(true)}>{L('ui.board.seeAllTotalFromToday', { total })} ›</button>}
         {col === 'done' && allDone && group === 'none' && total > DONE_SHOWN && <button className="bd-more-done" onClick={() => setAllDone(false)}>{L('ui.board.showFewer')}</button>}
         {empty && col !== 'todo' && group === 'none' && (
@@ -677,7 +718,8 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
             {col === 'waiting' ? L('ui.board.nothingWaiting') : col === 'ready' ? (over === 'ready' ? L('ui.board.dropHereItsMerged') : L('ui.board.nothingWaitingForTheTrain')) : col === 'you' ? <><Glyph col="done" />{L('ui.board.nothingInReview')}</> : col === 'doing' ? (over === 'doing' ? L('ui.board.dropHereToStart') : L('ui.board.nobodyWorkingRightNow')) : epic ? L('ui.board.nothingAcceptedYet') : L('ui.board.nothingYetToday')}
           </div>
         )}
-      </div>
+        </>}
+      />
     )
   }
 
@@ -835,7 +877,8 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       {deliveryTask && <DeliveryPanel key={deliveryTask.id} t={deliveryTask} allTasks={allTasks} epic={deliveryTask.epicId ? epicsById.get(deliveryTask.epicId) : undefined} agents={agents} onClose={closeDelivery} />}
       {epic && epicGoal && editEpic && <EpicPanel epic={epic} goal={epicGoal} team={team} onClose={() => setEditEpic(false)} onSaved={() => setEditEpic(false)} onRemoved={() => (setEditEpic(false), navigate({ kind: 'board', tab: 'epics' }))} />}
       {openTask && !deliveryTask && <TaskPanel key={openTask.id} t={openTask} team={team} conversations={conversations} routine={openTask.routineId ? routineById.get(openTask.routineId) : undefined} run={openTask.routineId ? runs.get(openTask.routineId) : undefined} now={now} onClose={() => setOpen(null)} onDecide={() => openDelivery(openTask.id)} save={save} onStart={(t) => start(t)} waiting={allTasks.filter((x) => x.blockedBy === openTask.id && x.state !== 'done')} blocker={blockerOf(openTask, allTasks)} onRemove={async (t) => {
-        const freed = t.state === 'done' ? [] : allTasks.filter((x) => x.blockedBy === t.id && x.state !== 'done')
+        releaseHolds()
+        const freed =t.state === 'done' ? [] : allTasks.filter((x) => x.blockedBy === t.id && x.state !== 'done')
         const above = blockerOf(t, allTasks)
         setOpen(null)
         const ok = await call('removeTask', { id: t.id }).then(() => true, () => (toast(L('ui.board.couldntDeleteTheTask')), false))

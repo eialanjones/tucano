@@ -8,6 +8,7 @@ import type { Task } from '../../../shared/types'
 import { call } from '../rpc'
 import { loadTasks, toast, type Agent } from '../store'
 import { Face } from './BoardTasks'
+import { releaseHolds } from './boardHold'
 
 export const HoldGlyph = (): ReactNode => (
   <svg className="bd-glyph" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--text-3)" strokeWidth="1.6" /><path d="M8 4.6V8l2.3 1.4" fill="none" stroke="var(--text-3)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
@@ -40,6 +41,7 @@ export function TrainStrip({ taskIds }: { taskIds: string[] }): ReactNode {
     if (asking) confirmRef.current?.focus()
   }, [asking])
   const go = async (): Promise<void> => {
+    releaseHolds()
     setBusy(true)
     try {
       const r = await call('trainLeft', { taskIds })
