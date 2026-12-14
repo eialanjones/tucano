@@ -344,8 +344,8 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
           // A nudge goes in the work's thread; anything else would land outside threads in the DM, as the answer to
           // a question the agent holds there: that one waits for the person.
           if (!inDm) {
-            // The work hangs on a conversation that is gone, or on one where the agent has no board tools (a channel,
-            // another agent's DM): it goes on in its own DM with the owner, from a new message.
+            // The work hangs on a conversation that is gone, or on one that isn't the agent's DM with the owner (a channel,
+            // another agent's DM, where a nudge would land outside the work's thread): it goes on in that DM, from a new message.
             const r = launch(deps, agent, held, {}, startText(held, ownerName(db, held), undefined, true))
             sent = { msgId: r.msgId, task: r.saved }
           } else {

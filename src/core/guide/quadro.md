@@ -25,7 +25,7 @@ Um agente com **Cria e organiza direto no Quadro** ligado (na página do agente)
 Os agentes do time também leem os objetivos e épicos do Quadro e mexem neles. Com **Cria e organiza direto no Quadro** ligado, o agente cria e ajusta objetivos, épicos e tarefas sozinho e apaga o que ainda está vazio: você vê um card e pode **Desfazer**. Desligado, ele deixa um card de proposta e só vale quando você aplicar.
 
 ## Os agentes leem o Quadro
-Todo agente do time vê, a cada resposta, quantas tarefas há em cada coluna e quantas são dele, e lê a lista com quem faz, quem sugeriu e há quantos dias cada uma espera. Isso só acontece na sua DM ou numa conversa que só você vê.
+Todo agente do time vê, a cada resposta, quantas tarefas há em cada coluna e quantas são dele, e lê a lista com quem faz, quem sugeriu e há quantos dias cada uma espera. Isso vale em qualquer conversa: DM, canal, thread ou rotina. Num canal, quem lê a conversa vê o que o agente contar do Quadro.
 
 Quando um agente acha tarefas já feitas, repetidas, que perderam o sentido ou com o agente errado, ele deixa um card **Arrumar o Quadro**, com o motivo e a prova de cada uma. No caso do agente errado, a tarefa fica e passa para quem ele indicou. Desmarque o que deve ficar como está e use **Aplicar**; dá pra desfazer depois. O agente nunca fecha nem apaga uma tarefa sozinho.
 
