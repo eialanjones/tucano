@@ -73,3 +73,12 @@ export const WAIT_MAX_ROUNDS = 3
 export function stuckWait(t: Pick<Task, 'state' | 'progress'>): boolean {
   return t.state === 'doing' && t.progress?.stuckAt !== undefined
 }
+
+// On hold ("Aguardando"): in "doing", off the release train and not stuck, and it only waits: for a time (the clock) or for
+// another board task (kind 'task' with its blockedBy and waitingOn). Nothing is asked of its agent meanwhile: the app wakes
+// it at the time or when the other task is accepted. The board's "Aguardando" column and ver_quadro use this one rule.
+// Train waits stay in "Preparado" (onTrain); a stuck wait stays in "Fazendo" with its controls (stuckWait).
+export function onHold(t: Pick<Task, 'state' | 'progress' | 'blockedBy'>, now: number): boolean {
+  if (t.state !== 'doing' || onTrain(t) || stuckWait(t)) return false
+  return onClock(t, now) || (t.progress?.kind === 'task' && !!t.blockedBy && !!t.progress.waitingOn)
+}

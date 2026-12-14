@@ -15749,9 +15749,9 @@ button.relay-node:hover,
 
 /* ---------- the columns ---------- */
 .bd-wrapbox { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-/* Five columns do not always fit: the board scrolls sideways, one column at a time (snap), with a hint on the side that has more. */
+/* Six columns do not always fit: the board scrolls sideways, one column at a time (snap), with a hint on the side that has more. */
 .bd-wrap { flex: 1; min-height: 0; overflow: auto; padding: 16px max(16px, 2.2vw) 60px; scroll-snap-type: x proximity; scroll-padding-inline: max(16px, 2.2vw); }
-.bd-cols { position: relative; display: grid; grid-template-columns: repeat(5, minmax(270px, 1fr)); column-gap: 18px; min-width: 1422px; }
+.bd-cols { position: relative; display: grid; grid-template-columns: repeat(6, minmax(270px, 1fr)); column-gap: 18px; min-width: 1710px; }
 .bd-col, .bd-ch { scroll-snap-align: start; }
 .bd-fade { position: absolute; top: 0; bottom: 0; width: 48px; z-index: 6; pointer-events: none; opacity: 0; transition: opacity 0.2s; }
 .bd-fade.on { opacity: 1; }
@@ -15767,6 +15767,7 @@ button.relay-node:hover,
 .bd-ch .hint { margin-left: auto; color: var(--text-3); font-size: 12px; }
 .bd-ch.wait .n { color: var(--warn); }
 .bd-ch.ready h2 { color: var(--ok); }
+.bd-ch.hold h2 { color: var(--text-3); }
 .bd-glyph { width: 16px; height: 16px; flex: none; }
 .bd-glyph.doing { animation: bd-orbit 2.4s linear infinite; }
 .bd-glyph.wait circle.p { animation: bd-halo 1.8s ease-out infinite; transform-origin: 50% 50%; }
@@ -15777,6 +15778,9 @@ button.relay-node:hover,
 .bd-col { position: relative; align-self: start; display: flex; flex-direction: column; gap: 10px; min-height: 90px; padding: 4px; border-radius: 18px; transition: background 0.25s, box-shadow 0.25s; }
 .bd-col.over { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .bd-col.wait-col { background: color-mix(in srgb, var(--warn-soft) 60%, transparent); padding: 8px; }
+/* Aguardando: a quiet neutral grey, work that only waits for a time or another task. */
+.bd-col.hold-col { background: linear-gradient(color-mix(in srgb, var(--text-3) 8%, transparent), color-mix(in srgb, var(--text-3) 3%, transparent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-3) 18%, transparent); padding: 8px; }
+.bd-col.hold-col.over { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
 /* Preparado: a soft green, apart from the work still in motion. */
 .bd-col.ready-col { background: linear-gradient(color-mix(in srgb, var(--ok) 9%, transparent), color-mix(in srgb, var(--ok) 3%, transparent)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok) 20%, transparent); padding: 8px; }
 .bd-col.ready-col.over { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
@@ -15977,7 +15981,7 @@ button.relay-node:hover,
   .bd-head h1 { font-size: 28px; }
   .bd-field { width: 140px; }
   .bd-tally { display: none; }
-  .bd-cols { grid-template-columns: repeat(5, 86vw); min-width: 0; column-gap: 12px; }
+  .bd-cols { grid-template-columns: repeat(6, 86vw); min-width: 0; column-gap: 12px; }
   .bd-wrap { scroll-snap-type: x mandatory; }
   .bd-fade, .bd-arrow { display: none; }
   .bd-row2 { grid-template-columns: 1fr; }
@@ -16002,7 +16006,7 @@ button.relay-node:hover,
 .bd .bd-now-clear { color: var(--text-2); box-shadow: inset 0 0 0 1px var(--bd-line); margin-left: 4px; }
 .bd-now + .bd-team { padding-top: 10px; }
 
-/* The five columns' widths are set once, with the columns above (and on a phone, in its media rule). */
+/* The six columns' widths are set once, with the columns above (and on a phone, in its media rule). */
 /* "Tudo": each column scrolls on its own, under its title. */
 .bd.flat .bd-wrap { display: flex; flex-direction: column; overflow-x: auto; overflow-y: hidden; padding-bottom: 12px; }
 .bd.flat .bd-cols { flex: 1; min-height: 0; grid-template-rows: auto minmax(0, 1fr); }

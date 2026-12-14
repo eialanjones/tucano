@@ -147,6 +147,8 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   if (picked === 'person') return { reply: L('core.boardWork.oneYouWaitOnIsThePersonThat', { ownerName: served?.ownerName, hasOwnerName: served?.ownerName != null }), error: true }
   const kind: WaitKind | undefined = picked
   const waits = !!waitingOn || given(args['volta_em']) || startGiven
+  // Waiting for the release train belongs in "Preparado" (depende_de trem): parked on the clock it would sit in "Aguardando" and never be called when the train leaves.
+  if (kind !== 'train' && kind !== 'task' && waits && /\b(trem|train)\b/.test(plain(`${waitingOn} ${cleanTaskText(args['quem'], MAX_ABOUT)}`))) return { reply: L('core.boardWork.thatWaitIsForTheReleaseTrain'), error: true }
   if ((!to || startGiven) && waits && !kind) return { reply: L('core.boardWork.sayWhatThisWaitDependsOn'), error: true }
   if (startGiven && kind !== 'task' && kind !== 'event' && kind !== 'decision') return { reply: L('core.boardWork.orderOfYourTasksIsTheApps'), error: true }
   if (kind && kind !== 'task' && kind !== 'train' && !waitingOn && !startGiven) return { reply: L('core.boardWork.sayInEsperandoWhatIsStill'), error: true }
