@@ -1,4 +1,4 @@
-// The board seen from the agents' side (read in the person's DM, and in a channel by a team agent when no reader is restricted). Before this an agent could put a task on a person's board but never
+// The board seen from the agents' side (read wherever the agent works for its person). Before this an agent could put a task on a person's board but never
 // read it back, so asked "what is in A fazer?" it could only guess. `ver_quadro` reads the board of the person
 // it works for; a line in its context says how the board stands without asking; `arrumar_quadro` leaves a card
 // (tasks done but still open, repeated, no longer needed) that only that person applies, item by item, and can

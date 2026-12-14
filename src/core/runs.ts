@@ -2466,11 +2466,11 @@ export class Runner {
     const readers = conv.kind === 'dm' ? [] : db.people().filter((p) => sees.canSeeConversation(p, conv))
     const docsRequester: Requester = conv.kind === 'dm' ? docsAsker : readers.length ? readers : null
     // The board (src/core/board-sight.ts): that of the person the agent works for (a routine's: its person; a team
-    // routine's: the Tucano's owner). Read in their DM, in a conversation only they see, and in a channel by a team
-    // agent when none of its readers is restricted (what the agent tells about the board is then no leak).
+    // routine's: the Tucano's owner). Read anywhere the agent works: a DM, a thread, a channel, a routine, a request from
+    // another agent. Channels the team works in are read by members with picked access too, and an agent blind to the
+    // board there could only guess (the owner chose this: the board is the team's working list, not a secret).
     const boardOwner: Person | undefined = (suggests || plans) ? (opts.routine ? (routinePerson(db, routineOf) ?? db.owner()) : requester) : undefined
-    const teamChannel = isTeam(agent) && (readers.length > 0 || !!opts.routine) && !readers.some((p) => restricted(p))
-    const seesBoard = !!boardOwner && (conv.kind === 'dm' ? dmOwner(conv, db.ownerId()) === boardOwner.id : (readers.length > 0 && readers.every((p) => p.id === boardOwner.id)) || teamChannel)
+    const seesBoard = !!boardOwner
     // Goals and epics for a team agent: it reads them (where the board is read) and proposes them on cards, or, with
     // "Cria e organiza direto no Quadro" on (`creates`), writes them, edits a task and deletes what is empty (src/core/goal-manage.ts).
     const managesGoals = suggests && !!board && !!boardOwner
