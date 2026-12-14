@@ -12,7 +12,7 @@ import { ago } from '../ui'
 import { act } from './epics'
 import { minutes } from './BoardRhythm'
 import { clockLabel, ClockLine, useOpenWork, WaitChip, WorkStatus } from './WorkStatus'
-import { onClock, stuckWait } from '../../../../shared/board-work'
+import { onHold, stuckWait } from '../../../../shared/board-work'
 
 interface CardProps {
   t: Task
@@ -106,7 +106,7 @@ export function UnfinishedCard({ t, focus, onOpen, onDown, agents, tag, starting
   const asking = !starting && ask.asking
   // On the clock: done for now, it only waits for its time. Small and quiet: the details are in the task's panel.
   const stuck = !starting && !asking && stuckWait(t)
-  const clocked = !starting && !asking && !stuck && onClock(t, now)
+  const clocked = !starting && !asking && !stuck && onHold(t, now)
   const answer = !starting && !asking && !clocked && !stuck ? ask.answer : undefined
   const run = async (job: () => Promise<unknown>, done: string, failed: string): Promise<void> => {
     setBusy(true)
@@ -130,7 +130,7 @@ export function UnfinishedCard({ t, focus, onOpen, onDown, agents, tag, starting
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{name}</span></div>
         <div className="bd-c-title">{t.title}</div>
         {tag}
-        <ClockLine t={t} now={now} />
+        {t.progress?.until !== undefined ? <ClockLine t={t} now={now} /> : <div className="ep-rv" role="status">{L('ui.epics.epicCards.comesBackWhenTheOtherTask')}</div>}
         <WaitChip p={t.progress} after />
       </div>
     )

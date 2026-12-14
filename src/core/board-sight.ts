@@ -6,7 +6,7 @@
 // in Fazendo and closes through a delivery: src/core/board-work.ts). An agent never closes or removes a task by itself.
 import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { clockWords, lastNews, onClock, onTrain, quietFor } from '../shared/board-work'
+import { clockWords, lastNews, onClock, onHold, onTrain, quietFor } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import { isTeam, type Agent, type BoardAction, type BoardCard as BoardProposal, type BoardItem, type Rhythm, type Task } from '../shared/types'
 import type { Db } from './db'
@@ -29,7 +29,7 @@ export const VER_QUADRO: ToolDef = {
       type: 'object' as const,
       properties: {
         de: { type: 'string', description: L('core.boardSight.optionalOnlyOneAgentsTasks') },
-        coluna: { type: 'string', enum: ['a_fazer', 'fazendo', 'preparado', 'revisao', 'sugestoes', 'feitas', 'time'], description: L('core.boardSight.optionalOnlyOneColumnOrTime') }
+        coluna: { type: 'string', enum: ['a_fazer', 'fazendo', 'aguardando', 'preparado', 'revisao', 'sugestoes', 'feitas', 'time'], description: L('core.boardSight.optionalOnlyOneColumnOrTime') }
       }
     }
   }
@@ -87,13 +87,14 @@ export const taskRef = (t: Pick<Task, 'id'>): string => t.id.replace(/-/g, '').s
 
 type Column = 'todo' | 'doing' | 'review' | 'suggested' | 'done'
 export const columnOf = (t: Task): Column => (t.suggestedBy ? 'suggested' : t.state === 'doing' ? 'doing' : t.state === 'review' ? 'review' : t.state === 'done' ? 'done' : 'todo')
-// What the report lists apart from the board's own columns: "Preparado", the tasks in "doing" that wait for the release
-// train (src/shared/board-work.ts onTrain). They leave "Fazendo" here, as on the screen.
-type ReportColumn = Column | 'ready'
-const reportColumn = (t: Task): ReportColumn => (onTrain(t) ? 'ready' : columnOf(t))
-const COLUMN_ARG: Record<string, ReportColumn> = { a_fazer: 'todo', fazendo: 'doing', preparado: 'ready', revisao: 'review', sugestoes: 'suggested', feitas: 'done' }
+// What the report lists apart from the board's own columns: "Aguardando" (in "doing", only waiting for a time or another
+// task: src/shared/board-work.ts onHold) and "Preparado" (waiting for the release train: onTrain). They leave "Fazendo"
+// here, as on the screen.
+type ReportColumn = Column | 'waiting' | 'ready'
+const reportColumn = (t: Task, now: number): ReportColumn => (onTrain(t) ? 'ready' : onHold(t, now) ? 'waiting' : columnOf(t))
+const COLUMN_ARG: Record<string, ReportColumn> = { a_fazer: 'todo', fazendo: 'doing', aguardando: 'waiting', preparado: 'ready', revisao: 'review', sugestoes: 'suggested', feitas: 'done' }
 const columnName = (c: ReportColumn): string =>
-  ({ todo: L('core.boardSight.toDo'), doing: L('core.boardSight.doing'), ready: L('core.boardSight.preparedWaitingForTheTrain'), review: L('core.boardSight.inReview'), suggested: L('core.boardSight.suggestionsWaitingForADecision'), done: L('core.boardSight.doneInTheLastDonedaysDays', { doneDays: DONE_DAYS }) })[c]
+  ({ todo: L('core.boardSight.toDo'), doing: L('core.boardSight.doing'), waiting: L('core.boardSight.waitingOnATimeOrAnotherTask'), ready: L('core.boardSight.preparedWaitingForTheTrain'), review: L('core.boardSight.inReview'), suggested: L('core.boardSight.suggestionsWaitingForADecision'), done: L('core.boardSight.doneInTheLastDonedaysDays', { doneDays: DONE_DAYS }) })[c]
 
 const days = (since: number, now: number): number => Math.max(0, Math.floor((now - since) / DAY))
 const daysWords = (n: number): string => (n === 0 ? L('core.boardSight.today') : n === 1 ? L('core.boardSight.n1DayAgo') : L('core.boardSight.nDaysAgo', { n }))
@@ -222,12 +223,12 @@ export function boardReport(db: Db, ownerId: string, me: Agent, agents: Agent[],
     tasks = tasks.filter((t) => t.agentId === who.id)
   }
   const only = typeof args['coluna'] === 'string' ? COLUMN_ARG[args['coluna']] : undefined
-  const counts = (['todo', 'doing', 'ready', 'review', 'suggested'] as ReportColumn[]).map((c) => `${columnName(c)}: ${tasks.filter((t) => reportColumn(t) === c).length}`)
+  const counts = (['todo', 'doing', 'waiting', 'ready', 'review', 'suggested'] as ReportColumn[]).map((c) => `${columnName(c)}: ${tasks.filter((t) => reportColumn(t, now) === c).length}`)
   const out = [L('core.boardSight.personsBoardCounts', { name: owner?.name, hasName: owner?.name != null, hasDe: !!de, de, counts: counts.join(' · ') })]
   const teamOnly = args['coluna'] === 'time'
-  for (const c of ['todo', 'doing', 'ready', 'review', 'suggested', 'done'] as ReportColumn[]) {
+  for (const c of ['todo', 'doing', 'waiting', 'ready', 'review', 'suggested', 'done'] as ReportColumn[]) {
     if (teamOnly || (only && only !== c)) continue
-    const list = tasks.filter((t) => reportColumn(t) === c)
+    const list = tasks.filter((t) => reportColumn(t, now) === c)
     if (!list.length) {
       if (only) out.push(`\n## ${columnName(c)}\n${L('core.boardSight.none')}`)
       continue
@@ -252,15 +253,18 @@ export function boardLine(db: Db, ownerId: string, me: Agent, ownerName: string,
   const todo = open.filter((t) => columnOf(t) === 'todo')
   const mine = todo.filter((t) => t.agentId === me.id)
   const oldest = todo.length ? days(Math.min(...todo.map((t) => t.createdAt)), now) : 0
-  const n = (c: Column): number => open.filter((t) => columnOf(t) === c).length
-  const ready = open.filter(onTrain).length // "Preparado": in "doing" in the data, a column of its own on the board
-  const head = L('core.boardSight.todocountInToDoMinecount', { todoCount: todo.length, mineCount: mine.length, hasTodoCount: !!todo.length, daysWords: todo.length ? daysWords(oldest) : undefined, n: n('doing') - ready, hasReady: ready > 0, ready, n2: n('review'), n3: n('suggested') })
+  // Each open task is counted once: "Preparado" (onTrain), "Aguardando" (onHold), else its own column.
+  const bucketOf = (t: Task): Column | 'waiting' | 'ready' => (onTrain(t) ? 'ready' : onHold(t, now) ? 'waiting' : columnOf(t))
+  const n = (c: Column | 'waiting' | 'ready'): number => open.filter((t) => bucketOf(t) === c).length
+  const ready = n('ready')
+  const waiting = n('waiting')
+  const head = L('core.boardSight.todocountInToDoMinecount', { todoCount: todo.length, mineCount: mine.length, hasTodoCount: !!todo.length, daysWords: todo.length ? daysWords(oldest) : undefined, n: n('doing'), hasWaiting: waiting > 0, waiting, hasReady: ready > 0, ready, n2: n('review'), n3: n('suggested') })
   const silent = open.filter((t) => quietFor(t, now) !== undefined)
   const quiet = silent.length ? L('core.boardSight.silentcountInFazendoWith', { silentCount: silent.length }) : ''
   // Its own work in progress, so it hands in or gives news without having to look for it.
   const ownDoing = open.filter((t) => columnOf(t) === 'doing' && t.agentId === me.id && !!t.startedBy && t.workMessageId)
   const own = ownDoing.length
-    ? L('core.boardSight.yoursInFazendoDoingOwndoing2', { ownDoing: ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'sem notícia' : onClock(t, now) ? `no relógio até ${clockWords(t.progress!.until!)}, o app chama você` : t.progress?.waitingOn ? `esperando ${t.progress.waitingOn}` : t.progress ? 'com notícia' : 'em andamento'})`).join('; '), ownDoing2: ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'no news' : onClock(t, now) ? `on the clock until ${clockWords(t.progress!.until!)}, the app calls you` : t.progress?.waitingOn ? `waiting on ${t.progress.waitingOn}` : t.progress ? 'has news' : 'in progress'})`).join('; ') })
+    ? L('core.boardSight.yoursInFazendoDoingOwndoing2', { ownDoing: ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'sem notícia' : onTrain(t) ? (t.progress?.until !== undefined ? `em Preparado, com horário de reserva até ${clockWords(t.progress.until)}, o app chama você` : 'em Preparado, esperando o trem de release') : onClock(t, now) ? `no relógio até ${clockWords(t.progress!.until!)}, o app chama você` : t.progress?.waitingOn ? `esperando ${t.progress.waitingOn}` : t.progress ? 'com notícia' : 'em andamento'})`).join('; '), ownDoing2: ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'no news' : onTrain(t) ? (t.progress?.until !== undefined ? `on Prepared, with a reserve time until ${clockWords(t.progress.until)}, the app calls you` : 'on Prepared, waiting for the release train') : onClock(t, now) ? `on the clock until ${clockWords(t.progress!.until!)}, the app calls you` : t.progress?.waitingOn ? `waiting on ${t.progress.waitingOn}` : t.progress ? 'has news' : 'in progress'})`).join('; ') })
     : ''
   return L('core.boardSight.ownernameSBoardHeadQuiet', { ownerName, head, quiet, own })
 }

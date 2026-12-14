@@ -1,5 +1,6 @@
-// The board's "Preparado" column: work that is merged and only waits for the release train (src/shared/board-work.ts
-// onTrain), and the sideways scroll that five columns need. Board.tsx places these pieces; the rules are in the core
+// The board's "Aguardando" glyph (a drawn clock: its tasks only wait for a time or another task, src/shared/board-work.ts
+// onHold) and the "Preparado" column: work that is merged and only waits for the release train (src/shared/board-work.ts
+// onTrain), and the sideways scroll that six columns need. Board.tsx places these pieces; the rules are in the core
 // (src/core/board-train.ts): "O trem subiu" calls the agent of every prepared task to check it in production.
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { L, locale } from '../../../shared/lang'
@@ -7,6 +8,10 @@ import type { Task } from '../../../shared/types'
 import { call } from '../rpc'
 import { loadTasks, toast, type Agent } from '../store'
 import { Face } from './BoardTasks'
+
+export const HoldGlyph = (): ReactNode => (
+  <svg className="bd-glyph" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="var(--text-3)" strokeWidth="1.6" /><path d="M8 4.6V8l2.3 1.4" fill="none" stroke="var(--text-3)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+)
 
 export const TrainGlyph = (): ReactNode => (
   <svg className="bd-glyph" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="var(--ok)" /><path d="M5 8.2l2 2 4-4.2" fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /></svg>
