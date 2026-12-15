@@ -3979,7 +3979,10 @@ ${note}`,
           // A risky click or key: by how far this agent goes on its own, it waits for me, runs now, or never.
           // In a person's own profile it asks them at every level, as a sensitive call on their own account does:
           // the agent's rules are for everyone it works for, and what is signed in there is theirs alone.
-          const risky = out.approval ? verdict({ cls: 'write', kinds: ['browser'], p: await policyNow(), highRisk: !!profileOf, outside, askByDefault: true }) : undefined
+          // The Tucano's owner's profile is the exception (only in their own DM, see profileOf): the agents' rules are the
+          // owner's to set, so a click there runs unless a rule or the careful level says otherwise.
+          const ownersProfile = !!profileOf && profileOf === db.ownerId()
+          const risky = out.approval ? verdict({ cls: 'write', kinds: ['browser'], p: await policyNow(), highRisk: !!profileOf && !ownersProfile, outside, askByDefault: !ownersProfile }) : undefined
           if (out.approval && risky?.off) {
             msg.run = { ...msg.run!, steps: andThink(close('error', { detail: out.approval.detail })) }
             save()
