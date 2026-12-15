@@ -2409,6 +2409,12 @@ export class Db {
     return rows.map((r) => this.toMessage(r))
   }
 
+  // Questions that ended while the app was paused with agents still waiting on the same answer (src/core/ask-first.ts).
+  messagesWithPendingFollowers(): Message[] {
+    const rows = this.db.prepare(`SELECT * FROM messages WHERE run IS NOT NULL AND json_extract(run, '$.alsoEnded') IS NOT NULL ORDER BY at`).all() as Row[]
+    return rows.map((r) => this.toMessage(r))
+  }
+
   // The approval a reply is waiting on, newest first: one reply asks one thing at a time.
   approvalForMessage(messageId: string): Approval | undefined {
     const r = this.db.prepare('SELECT * FROM approvals WHERE message_id = ? ORDER BY created_at DESC LIMIT 1').get(messageId) as Row | undefined

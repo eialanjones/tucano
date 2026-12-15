@@ -24,6 +24,7 @@ Canal fechado, conversa entre duas pessoas e quem dá cada ok: veja **canais-fec
 
 ## Pra você
 Junta as aprovações que você decide e as perguntas feitas a você. A aprovação vai pro dono do agente (e pros admins), com o nome de quem pediu.
+Antes de chegar aqui, a dúvida de um agente que tem chefe vai primeiro ao chefe: só vem pra você o que é dinheiro, preço ou regra, contrato, promessa a cliente, apagar dados ou algo que só você consegue fazer. Se dois agentes perguntam a mesma coisa, sai um card só, e os dois recebem a sua resposta. Uma pergunta sem resposta há 3 dias é fechada, e o agente resolve com o chefe.
 
 ## Chamar uma pessoa
 - **@nome** avisa a pessoa. Se for só pra pessoas, nenhum agente responde.

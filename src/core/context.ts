@@ -485,7 +485,7 @@ export function transcriptBlocks(opts: TranscriptOpts): { blocks: string[]; bloc
       ...(videos?.get(m.id) ?? []).map((n) => L('core.context.attachedVideoN', { n })),
       questionsOf(m.run).some(isNextSteps) && nextStepsLine(m),
       questionsOf(m.run).length > 0 && !questionsOf(m.run).some(isNextSteps) && L('core.context.questionSentToPersonname2', { personName: m.run?.askedTo ? personName(m.run.askedTo) : me, describeQuestions: describeQuestions(questionsOf(m.run)), hasText: !!m.run?.askContext?.text, text: m.run?.askContext?.text ? m.run.askContext.text : undefined }),
-      m.run?.cancelled && !questionsOf(m.run).some(isNextSteps) && L('core.context.questionWasCancelledNoOne'),
+      m.run?.cancelled && !questionsOf(m.run).some(isNextSteps) && (m.run.staleClosed ? L('core.context.questionClosedNoAnswer') : L('core.context.questionWasCancelledNoOne')),
       cardsLine(m)
     ]
       .filter(Boolean)

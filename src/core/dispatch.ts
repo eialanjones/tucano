@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { L } from '../shared/lang'
 import { activeWork, onClock, onTrain, queuedForReviewer, stuckWait } from '../shared/board-work'
 import { inQuietHours, isTeam, type Agent, type DispatchAgent, type DispatchState, type Message, type Person, type Rhythm, type Settings, type Task } from '../shared/types'
+import { bossOf } from '../shared/org'
 import { agentsFor } from './access-policy'
 import { fenced, startableTasks, taskRef } from './board-sight'
 import type { Db } from './db'
@@ -83,6 +84,22 @@ export function servedAgents(db: Db, settings: Pick<Settings, 'rhythm' | 'rhythm
 function reviewerOf(db: Db, settings: Pick<Settings, 'rhythmReviewer'>): Agent | undefined {
   const a = typeof settings.rhythmReviewer === 'string' ? db.agent(settings.rhythmReviewer) : undefined
   return a && !a.archived && isTeam(a) ? a : undefined
+}
+
+// A reviewer's own boss, when it is live, on the team (the one that checks what the reviewer itself hands in).
+const bossOfReviewer = (db: Db, reviewer: Agent | undefined): Agent | undefined => {
+  const boss = reviewer ? bossOf(db.agents(), reviewer) : undefined
+  return boss && !boss.archived && isTeam(boss) ? boss : undefined
+}
+
+// Who checks what `agent` hands in: the dispatcher's reviewer; when the agent is the reviewer, its own boss, if the
+// owner sees it. None leaves the delivery to the person.
+export function checkerFor(db: Db, settings: Pick<Settings, 'rhythmReviewer'>, agent: Agent, owner?: Person): Agent | undefined {
+  const reviewer = reviewerOf(db, settings)
+  if (!reviewer) return undefined
+  if (reviewer.id !== agent.id) return reviewer
+  const boss = bossOfReviewer(db, reviewer)
+  return boss && (!owner || agentsFor(db, owner, [boss]).length) ? boss : undefined
 }
 
 // The messages a reply has to hang on to be the work of a board task: the work message of every task in progress or in
@@ -366,8 +383,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
           // With a reviewer chosen (and not the one starting), the delivery goes to it first and the person only sees what
           // it sends up: a high-risk (T2) task too is the reviewer's to close, once it checked it. Anything the person already
           // set on the task stays.
-          const reviewer = reviewerOf(db, settings)
-          const reviewerId = reviewer && reviewer.id !== agent.id ? reviewer.id : undefined
+          const reviewerId = checkerFor(db, settings, agent, owner)?.id
           const review: Partial<Task> = reviewerId
             ? { ...(next.task.reviewerAgentId ? {} : { reviewerAgentId: reviewerId }), ...(next.task.personOk ? { personOk: true } : {}) }
             : { personOk: true }
@@ -391,17 +407,19 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     // count: a reviewer that also merges and deploys is rarely idle, and the request waits its turn in its DM.
     // Never one the reviewer already saw.
     const reviewer = reviewerOf(db, settings)
+    // Its own boss checks what the reviewer hands in, and is held to the same rules.
+    const checkers = reviewer ? [reviewer, bossOfReviewer(db, reviewer)].filter((a): a is Agent => !!a) : []
     const everyTask = reviewer ? people.flatMap((p) => db.tasks(p.id)) : []
     // A request the reviewer answered without a verdict (it replied about something else), or never got to in an hour,
     // would hold every delivery behind it for good: it is asked once more, then the delivery goes to the person.
     if (reviewer) {
-      const held = everyTask.filter((t) => t.state === 'review' && t.reviewStage === 'agent' && t.reviewerAgentId === reviewer.id && !!t.delivery?.requestId)
+      const held = everyTask.filter((t) => t.state === 'review' && t.reviewStage === 'agent' && checkers.some((c) => c.id === t.reviewerAgentId) && !!t.delivery?.requestId)
       const reviews = (mem.reviews ??= {})
       for (const id of Object.keys(reviews)) if (!held.some((t) => t.id === id)) delete reviews[id]
       for (const t of held) {
         const req = db.message(t.delivery!.requestId!)
         const conv = req ? db.messageConversation(req.id) : undefined
-        const answers = req && conv ? db.recentMessages(conv, 200).filter((m) => m.author.kind === 'agent' && m.author.id === reviewer.id && (m.run?.replyTo === req.id || m.threadId === req.id)) : []
+        const answers = req && conv ? db.recentMessages(conv, 200).filter((m) => m.author.kind === 'agent' && m.author.id === t.reviewerAgentId && (m.run?.replyTo === req.id || m.threadId === req.id)) : []
         if (answers.some((m) => m.run?.status === 'working' || m.run?.status === 'waiting_approval' || m.run?.status === 'waiting_input' || !!m.run?.retryAt)) continue
         // No answer yet: the wait counts from the last ask (the request itself may still be on its way to the DM).
         if (!answers.length && now - Math.max(req?.at ?? 0, reviews[t.id]?.at ?? 0, req ? 0 : t.delivery!.at) < REVIEW_WAIT) continue
@@ -419,17 +437,19 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
         break
       }
     }
-    if (reviewer && !everyTask.some((t) => t.state === 'review' && t.reviewStage === 'agent' && t.reviewerAgentId === reviewer.id)) {
-      const ids = new Set(served.map((a) => a.id))
+    // Every team agent's delivery counts, not only the served ones'. The reviewer's own deliveries go to its boss.
+    const team = new Set(db.agents().filter(isTeam).map((a) => a.id))
+    for (const checker of checkers) {
+      if (everyTask.some((t) => t.state === 'review' && t.reviewStage === 'agent' && t.reviewerAgentId === checker.id)) continue
       const waiting = everyTask
-        .filter((t) => queuedForReviewer(t, ids, reviewer.id))
-        .sort((a, b) => a.delivery!.at - b.delivery!.at)[0]
-      if (waiting && agentsFor(db, people.find((p) => p.id === waiting.owner)!, [reviewer]).length) {
-        try {
-          sendToReviewer(deps, waiting, reviewer.id)
-        } catch (e) {
-          console.error('[dispatch] review', waiting.id, e)
-        }
+        .filter((t) => queuedForReviewer(t, team, checker.id) && (checker.id === reviewer!.id || t.agentId === reviewer!.id))
+        .sort((a, b) => a.delivery!.at - b.delivery!.at)
+        .find((t) => agentsFor(db, people.find((p) => p.id === t.owner)!, [checker]).length)
+      if (!waiting) continue
+      try {
+        sendToReviewer(deps, waiting, checker.id)
+      } catch (e) {
+        console.error('[dispatch] review', waiting.id, e)
       }
     }
     // Remember a donor only while its task is still open.

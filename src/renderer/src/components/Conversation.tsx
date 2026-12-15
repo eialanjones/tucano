@@ -1161,7 +1161,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           ) : message.run?.stepsReplaced ? (
             <ReplacedStepsCard message={message} />
           ) : team && message.run?.askedTo ? (
-            <QuestionCard id={message.id} agentName={agent?.name} askedTo={message.run.askedTo} question={message.run.question ?? ''} {...(message.run.questions?.length ? { decisions: message.run.questions } : {})} answers={message.run.answers} answeredInText={message.run.answeredInText} cancelled={message.run.cancelled} answered={message.run.status !== 'waiting_input'} answeredBy={message.run.answeredBy} {...(message.run.askContext ? { context: message.run.askContext } : {})} agentId={message.author.id} conversationId={message.conversationId} />
+            <QuestionCard id={message.id} agentName={agent?.name} askedTo={message.run.askedTo} question={message.run.question ?? ''} {...(message.run.questions?.length ? { decisions: message.run.questions } : {})} answers={message.run.answers} answeredInText={message.run.answeredInText} cancelled={message.run.cancelled} {...(message.run.staleClosed ? { staleClosed: true as const } : {})} answered={message.run.status !== 'waiting_input'} answeredBy={message.run.answeredBy} {...(message.run.askContext ? { context: message.run.askContext } : {})} agentId={message.author.id} conversationId={message.conversationId} />
           ) : (
             <AnswersSummary message={message} agentName={agent?.name} />
           ))}
@@ -2497,7 +2497,7 @@ function RoutineChip({ id }: { id: string }): ReactNode {
 // or the card moves (Pra você drops it), it's still there, with who answered.
 export const questionDrafts = new Map<string, string>()
 
-export function QuestionCard(props: { id: string; agentName?: string | undefined; agentId?: string; askedTo?: string; question: string; decisions?: Decision[]; answers?: (Answer | null)[]; answeredInText?: boolean; cancelled?: boolean | undefined; answered: boolean; answeredBy?: string; inbox?: boolean; context?: AskContext; conversationId?: string | undefined }): ReactNode {
+export function QuestionCard(props: { id: string; agentName?: string | undefined; agentId?: string; askedTo?: string; question: string; decisions?: Decision[]; answers?: (Answer | null)[]; answeredInText?: boolean; cancelled?: boolean | undefined; staleClosed?: true; answered: boolean; answeredBy?: string; inbox?: boolean; context?: AskContext; conversationId?: string | undefined }): ReactNode {
   return props.decisions?.length ? <TeamAsk {...props} decisions={props.decisions} /> : <TextQuestion {...props} />
 }
 
@@ -2601,7 +2601,7 @@ function TextQuestion({ id, agentName, agentId, askedTo, question, answered, ans
 // A question with decisions, with a team: whom it's for and who asked; answered on the card by
 // whoever may (the person, whoever covers for them or, past the deadline, the requester: those
 // who have it in For you; an admin, after choosing to answer for them); for anyone else, to read.
-function TeamAsk({ id, agentName, agentId, askedTo, decisions, answers, answeredInText, cancelled, answered, answeredBy, inbox, context, conversationId }: { context?: AskContext; conversationId?: string | undefined; agentId?: string; id: string; agentName?: string | undefined; askedTo?: string; decisions: Decision[]; answers?: (Answer | null)[]; answeredInText?: boolean; cancelled?: boolean | undefined; answered: boolean; answeredBy?: string; inbox?: boolean }): ReactNode {
+function TeamAsk({ id, agentName, agentId, askedTo, decisions, answers, answeredInText, cancelled, staleClosed, answered, answeredBy, inbox, context, conversationId }: { context?: AskContext; conversationId?: string | undefined; agentId?: string; id: string; agentName?: string | undefined; askedTo?: string; decisions: Decision[]; answers?: (Answer | null)[]; answeredInText?: boolean; cancelled?: boolean | undefined; staleClosed?: true; answered: boolean; answeredBy?: string; inbox?: boolean }): ReactNode {
   const team = useStore(teamMode)
   const you = useStore((s) => s.you)
   const admin = useStore(amAdmin)
@@ -2611,7 +2611,7 @@ function TeamAsk({ id, agentName, agentId, askedTo, decisions, answers, answered
   const [answering, setAnswering] = useState(false)
   const who = agentName ?? L('ui.conversation.agent4')
   const card = { id, questions: decisions, saved: answers, ...(context ? { context } : {}), agentName: who, agentId, conversationId }
-  if (cancelled) return <AskCard {...card} mode="done" badge={L('ui.conversation.cancelled2')} cancelled />
+  if (cancelled) return <AskCard {...card} mode="done" badge={staleClosed ? L('ui.decisions.closedStale') : L('ui.conversation.cancelled2')} cancelled {...(staleClosed ? { closedAs: L('ui.decisions.closedStale') } : {})} />
   if (!team || !target) return <AskCard {...card} mode={answered ? 'done' : 'answer'} badge={answered ? L('ui.conversation.answered2') : L('ui.conversation.waitingForYou')} answeredInText={!!answeredInText} />
   const toMe = target.id === you
   const asked = toMe ? L('ui.conversation.whoAsksYou', { who }) : L('ui.conversation.whoAsksName', { who, name: target.name })

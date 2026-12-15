@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { L, locale } from '../../../shared/lang'
 import { CONNECT_ACCOUNT, MAX_TASK_TITLE, type Approval, type Inbox, type Person, type Task, type TaskInput } from '../../../shared/types'
 import type { Epic } from '../../../shared/goals'
-import { headsOf, sectorName, sectorOf } from '../../../shared/org'
+import { bossOf, headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
 import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, taskKind, tasksOf, withoutRoutines, type BoardCard, type TaskKind, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
@@ -196,9 +196,12 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const dispatch = useDispatch(!epic && team.length > 0)
   // Deliveries the person must decide ("mine") vs the ones with the reviewer agent (or on their way to it).
   const rhythmSettings = useStore((s) => s.settings)
-  const served = useMemo(() => new Set(rhythmSettings.rhythmAgents ?? []), [rhythmSettings.rhythmAgents])
+  const teamIds = useMemo(() => new Set(team.map((a) => a.id)), [team])
   const reviewerId = (rhythmSettings.rhythm === 'normal' || rhythmSettings.rhythm === 'fast') && !rhythmSettings.paused && rhythmSettings.rhythmReviewer && team.some((a) => a.id === rhythmSettings.rhythmReviewer) ? rhythmSettings.rhythmReviewer : undefined
-  const queued = (t: Task): boolean => queuedForReviewer(t, served, reviewerId)
+  // The reviewer's own deliveries go to its boss (src/core/dispatch.ts, checkerFor), when that boss is on the team.
+  const reviewerAgent = team.find((a) => a.id === reviewerId)
+  const reviewerBossId = reviewerAgent ? bossOf(team, reviewerAgent)?.id : undefined
+  const queued = (t: Task): boolean => queuedForReviewer(t, teamIds, reviewerId) || (!!reviewerBossId && t.agentId === reviewerId && queuedForReviewer(t, teamIds, reviewerBossId))
   const mineReview = (t: Task): boolean => t.reviewStage === 'person' && !queued(t)
   const admin = amAdmin({ people, you })
   const [allStuck, setAllStuck] = useState(false)

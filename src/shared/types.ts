@@ -298,6 +298,16 @@ export interface FeedbackDraft {
   message: string
 }
 
+// An agent that waits on another agent's open question instead of making a card of its own.
+export interface AlsoFor {
+  agentId: string
+  conversationId: string
+  threadId?: string
+  messageId: string // its own reply, the one that asked (where its origin is read from)
+  ask: string // what it wanted to know, in its words
+  wokenAt?: number
+}
+
 export interface Run {
   cutReason?: 'loop' | 'errors' | 'stall' | 'sleeping'
   status: RunStatus
@@ -328,7 +338,10 @@ export interface Run {
   stepsOpen?: true // its next-steps card can still be answered; the reply itself is done and waits on no one
   stepsReplaced?: true // the same agent proposed a newer card in the same place: this one closed unanswered, and nobody dismissed it
   cancelled?: true // the person dismissed the question on its card (Cancelar): no one answered it, and the agent wasn't woken
+  staleClosed?: true // the app closed it after 3 days with no answer (cancelled is set too): not the person's doing
   answeredInText?: true // the reply had text of its own, beyond the decisions answered
+  alsoFor?: AlsoFor[] // other agents that asked the same thing and wait on this same answer (src/core/ask-first.ts)
+  alsoEnded?: { answer?: string; stale?: true } // the question ended while the app was paused: its followers are woken on a later sweep
   answerMessage?: string // the message that sent the decisions answered on the card (the agent reads it; the card shows it)
   answerTyped?: string // what that message had beyond them, written in the message box
   askedTo?: string // the person the question is for (unset with one person: whoever asked the agent)

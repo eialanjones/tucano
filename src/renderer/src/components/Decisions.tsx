@@ -477,7 +477,7 @@ export function AnswersSummary({ message, agentName, agentId }: { message: Messa
   if (!questions.length) return null
   const waiting = message.run?.status === 'waiting_input'
   const cancelled = !!message.run?.cancelled
-  return <AskCard id={message.id} questions={questions} saved={message.run?.answers} mode={waiting ? 'answer' : 'done'} badge={waiting ? L('ui.decisions.waitingForYou') : cancelled ? L('ui.decisions.cancelled2') : L('ui.decisions.answered')} answeredInText={!!message.run?.answeredInText} cancelled={cancelled} context={message.run?.askContext} agentName={agentName} agentId={agentId ?? (message.author.kind === 'agent' ? message.author.id : undefined)} conversationId={message.conversationId} />
+  return <AskCard id={message.id} questions={questions} saved={message.run?.answers} mode={waiting ? 'answer' : 'done'} badge={waiting ? L('ui.decisions.waitingForYou') : cancelled ? (message.run?.staleClosed ? L('ui.decisions.closedStale') : L('ui.decisions.cancelled2')) : L('ui.decisions.answered')} answeredInText={!!message.run?.answeredInText} cancelled={cancelled} {...(message.run?.staleClosed ? { closedAs: L('ui.decisions.closedStale') } : {})} context={message.run?.askContext} agentName={agentName} agentId={agentId ?? (message.author.kind === 'agent' ? message.author.id : undefined)} conversationId={message.conversationId} />
 }
 
 // Next steps still open, under a reply that's done: a suggestion, so it says "optional" and never

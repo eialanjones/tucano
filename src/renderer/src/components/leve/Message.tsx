@@ -412,7 +412,7 @@ export function LeveAnswered({ message }: { message: Message }): ReactNode {
   if (run?.cancelled)
     return (
       <p className="lva-line">
-        <Icon name="x" size={13} /> {L('ui.leve.message.questionSetAside')}
+        <Icon name="x" size={13} /> {run.staleClosed ? L('ui.decisions.closedStale') : L('ui.leve.message.questionSetAside')}
       </p>
     )
   const said = questions.flatMap((q, i) => {

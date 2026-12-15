@@ -44,6 +44,7 @@ export interface AskContext {
   pending?: true // more context was asked for and the agent hasn't rewritten it yet
   clarifications?: number // how many times more context was asked for (at most MAX_CLARIFICATIONS)
   updatedAt?: number // when the agent last rewrote it on request
+  also?: string // the last line of `text` that names the other agents waiting on the same answer (src/core/ask-first.ts)
 }
 
 export const MAX_CONTEXT_LENGTH = 300

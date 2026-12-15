@@ -13,7 +13,7 @@ import { nodeOf } from '../shared/node-link'
 import type { CoreEvent } from '../shared/rpc'
 import { ErrorCode, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { GrantLevel, LeaveAsk, TucaLeave } from '../shared/types'
-import { ACCESS_REQUEST, reservesOf, CONNECT_ACCOUNT, REQUEST_ACCOUNT, CONTINUE_IN_DM, CACHE_READ_WEIGHT, inChannel, isTeam, describeSchedule, workIn, ENGINES, ERRORS_STOP, usable, modelInfo, PENDING_WAIT_MINUTES, REPEAT_STOP, REPEAT_WARN, SAME_TOOL_STOP, SAME_TOOL_WARN, SLEEPS_FREE, SLEEPS_STOP, RUN_BUDGET_PCT, AUTO_CONTINUES, RUN_STALL_MINUTES, IMAGE_MIMES, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, type FileUpload, type Account, type Agent, type Approval, type Artifact, type ImageUpload, type Connector, type ConnectorTool, type Conversation, type EngineId, type Message, type Quota, type Receipt, type Person, type Proposal, type Question, type Routine, type Run, type RunStatus, type Settings, type Step, wikiAccess, MAX_PROPOSALS, proposalKey, proposalsOf, isAccessChange, onlyAccessChanges } from '../shared/types'
+import { ACCESS_REQUEST, inQuietHours, reservesOf, CONNECT_ACCOUNT, REQUEST_ACCOUNT, CONTINUE_IN_DM, CACHE_READ_WEIGHT, inChannel, isTeam, describeSchedule, workIn, ENGINES, ERRORS_STOP, usable, modelInfo, PENDING_WAIT_MINUTES, REPEAT_STOP, REPEAT_WARN, SAME_TOOL_STOP, SAME_TOOL_WARN, SLEEPS_FREE, SLEEPS_STOP, RUN_BUDGET_PCT, AUTO_CONTINUES, RUN_STALL_MINUTES, IMAGE_MIMES, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, type FileUpload, type Account, type Agent, type Approval, type Artifact, type ImageUpload, type Connector, type ConnectorTool, type Conversation, type EngineId, type Message, type Quota, type Receipt, type Person, type Proposal, type Question, type Routine, type Run, type RunStatus, type Settings, type Step, wikiAccess, MAX_PROPOSALS, proposalKey, proposalsOf, isAccessChange, onlyAccessChanges } from '../shared/types'
 import { SEARCH_THREADS, clock, HISTORY_LIMIT, READ_THREAD, liveContext, mentioned, NO_LIVE, snip, systemPrompt, transcript, transcriptBlocks, type GitHubAccess, type PromptOpts } from './context'
 import { SEARCH_MEMORIES, contextWindow, ESQUECER, REMEMBER, searchThreads, type Memories } from './memory'
 import { WIKI_TOOL_NAMES, WIKI_TOOLS, wikiCall, type Wiki } from './wiki'
@@ -41,7 +41,7 @@ import { createForPerson } from './human-tasks'
 import { noNewsPhrase, noNewsRun } from '../shared/routine-news'
 import { epicBriefing, goalOfRoutine } from './goals'
 import { ANOTAR_NO_EPICO, GOAL_TOOL_NAMES, noteToEpic, recordMeasure, REGISTRAR_MEDIDA } from './goal-tools'
-import { servedAgents } from './dispatch'
+import { checkerFor, servedAgents } from './dispatch'
 import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, VER_QUADRO, type Busy } from './board-sight'
 import { TREM_SAIU, BOARD_TRAIN_TOOL_NAMES, trainLeftByAgent } from './board-train'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startNow, startWork } from './board-work'
@@ -66,7 +66,8 @@ import { ALWAYS_LOAD, missingArgs, textResult, type Gateway, type Session, type 
 import { Followups, replyKey } from './followups'
 import { APP_NO_CONNECTOR, appPrompt, appRefusal, appScoped, cardConfirmed, webGuardRefusal, type AppRunHooks } from './app-channel/run-scope'
 import { sessionConfig, Sessions, type SessionPlan, type Shown } from './sessions'
-import { formatAnswers, MAX_DESCRIPTION_LENGTH, MAX_LABEL_LENGTH, MAX_OPTIONS, MAX_QUESTION_LENGTH, MAX_QUESTIONS, MAX_STEPS, MIN_OPTIONS, hasOpenSteps, isNextSteps, parseNextSteps, questionEnded, parseQuestions, questionHeadline, questionsAsText, questionsOf, type Answer, type AskContext as QuestionContext, type Decision } from '../shared/questions'
+import { formatAnswers, MAX_DESCRIPTION_LENGTH, MAX_LABEL_LENGTH, MAX_OPTIONS, MAX_QUESTION_LENGTH, MAX_QUESTIONS, MAX_STEPS, MIN_OPTIONS, hasOpenSteps, isNextSteps, parseNextSteps, questionEnded, looksSecret, parseQuestions, questionHeadline, questionsAsText, questionsOf, type Answer, type AskContext as QuestionContext, type Decision } from '../shared/questions'
+import { askerOf, askFirstSchema, follow, heldForBoss, readAskFirst, sameAsk, sweepStale, typedBy, wakeFollowers, wakePending, withTentei, type AskFirstHost } from './ask-first'
 import { askForContext, checkContext, clarifyEnded, contextSchema, explainQuestion, EXPLICAR_PERGUNTA, questionBody, redirectQuestion, seesConversation, type AskHost } from './ask-context'
 import { classifierFor, providerSpec, type ClassifierJob, type ClassifierConfig } from '../shared/classifiers'
 import { JEV_MODEL, routeJev } from './jev'
@@ -243,7 +244,7 @@ export function fileChunk(name: string, text: string, from = 0, max = FILE_TEXT_
 export const ASK_USER: ToolDef = {
   name: 'ask_user',
   get description() {
-    return L('core.runs.asksTheUserForTheDecisions2')
+    return `${L('core.runs.asksTheUserForTheDecisions2')} ${L('core.askFirst.descriptionOrder')}`
   },
   get inputSchema() {
     return {
@@ -278,7 +279,8 @@ export const ASK_USER: ToolDef = {
           }
         },
         question: { type: 'string', description: L('core.runs.oldFormOneTextQuestionPrefer') },
-        ...contextSchema()
+        ...contextSchema(),
+        ...askFirstSchema()
       }
     }
   }
@@ -598,6 +600,7 @@ export class Runner {
   private controllers = new Map<string, Control>()
   private held = new Map<string, Promise<void>>() // by agent: its replies on an engine that keeps the MCP connection
   private paused = false // "Pausar tudo": nobody starts working until it's off
+  private followersDeferred = true // agents waiting on another's question that ended while paused may be left to wake (checked once at the start)
   private clarifying = new Set<string>() // questions (their messages) whose context a quiet turn is rewriting now, or is queued to
   private idleWaiters: (() => void)[] = []
   private sessions: Sessions
@@ -901,6 +904,8 @@ export class Runner {
       const link = fromCard && pictures.length === 0 && docs.length === 0 && clips.length === 0 ? { answerMessage: mine.id, ...(typed ? { answerTyped: typed } : {}) } : {}
       const { stepsOpen, ...askedRun } = asked.run!
       this.update(asked, { run: { ...askedRun, status: 'done', ...(q || stepsOpen ? { answeredBy: writer.id } : {}), ...(typed ? { answeredInText: true as const } : {}), ...link } })
+      // Other agents that asked the same thing wait on this answer: each hears it, once, in its own thread.
+      if (q && asked.author.kind === 'agent') wakeFollowers(this.askFirstHost(), asked.id, { answer: body })
       // A question on handed work that a person answered right there: whoever asked for the work has nothing left to answer.
       const handed = asked.run?.handed ? db.delegation(asked.run.handed) : asked.threadId ? db.delegationAt(asked.threadId) : undefined
       if (handed?.asking === asked.id) {
@@ -2949,6 +2954,15 @@ ${note}`,
           const askedName = typeof args['to'] === 'string' ? args['to'].trim() : ''
           const target = askedName ? personNamed(askedName, others) : requester
           if (!target) return textResult(L('core.runs.theresNoOneCalledParaInThis', { to: askedName, others: others.map((p) => p.name).join(', ') }), true)
+          // For a person (not for whoever handed this work down): the boss decides what it can before a card is made
+          // (src/core/ask-first.ts). Not when a person typed to this agent: then it is a clarifying question to them.
+          const toPerson = !(target.id === requester.id && boss)
+          const first = readAskFirst(args)
+          const typed = toPerson ? typedBy(db, msg) : undefined
+          if (toPerson && !typed) {
+            const held = heldForBoss({ agent, agents: db.agents(), team, chain: this.chainOf(handed), args: first })
+            if (held) return textResult(held)
+          }
           // Its context, for whoever answers: required when they don't see this conversation. Work handed down asks
           // the agent above, who didn't read it. Checked before anything is kept, so a fixed call goes through.
           const sees = target.id === requester.id && boss ? false : seesConversation(db, target, conv.id)
@@ -2957,16 +2971,31 @@ ${note}`,
             if (checked.refused) contextRefusals++
             return textResult(checked.error, true)
           }
-          askContext = checked.context
+          if (looksSecret(first.tentei)) return textResult(L('shared.questions.dontPutAPasswordKeyOrToken'), true)
+          // Someone else: in a DM, its person says yes first; then only the question reaches them. The same in a closed
+          // channel or a conversation between two people, for someone who doesn't read it.
+          const dm = dmOwner(conv, db.ownerId())
+          const confirmsFirst = target.id !== requester.id && ((!!dm && dm !== target.id) || (!!conv.people && !inChannel(conv, target.id)))
+          // One question, one card: the same one another agent left open for this person is shared, not asked again.
+          // Not while that person must say yes first: the question is not asked yet.
+          // Nor on handed work: a reply that ended to wait would hand that work in unfinished.
+          if (toPerson && !confirmsFirst && !boss) {
+            const same = sameAsk(db, { me: agent, requester, target, typed: typed === target.id, args: first, follower: conv, text: `${questionsAsText(parsed.questions)} ${checked.context?.text ?? ''}` })
+            if (same && 'text' in same) return textResult(same.text, same.error)
+            if (same) {
+              const asker = askerOf(db, same.joins)
+              follow(this.askFirstHost(), same.joins, { agentId: agent.id, conversationId: conv.id, ...(msg.threadId ? { threadId: msg.threadId } : {}), messageId: msg.id, ask: questionsAsText(parsed.questions) })
+              addSteps({ id: randomUUID(), label: L('core.askFirst.stepWaits', { name: asker?.name ?? '' }), detail: questionHeadline(parsed.questions), status: 'done' })
+              return textResult(L('core.askFirst.followerTold', { name: asker?.name ?? '' }))
+            }
+          }
+          askContext = withTentei(checked.context, first.tentei)
           questions = parsed.questions
           question = questionsAsText(questions)
           const q = questionHeadline(questions)
           askedTo = target
           if (target.id !== requester.id) {
-            // Someone else: in a DM, its person says yes first; then only the question reaches them. The same in
-            // a closed channel or a conversation between two people, for someone who doesn't read it.
-            const dm = dmOwner(conv, db.ownerId())
-            confirming = (!!dm && dm !== target.id) || (!!conv.people && !inChannel(conv, target.id))
+            confirming = confirmsFirst
             addSteps({ id: randomUUID(), label: L('core.runs.askedName', { name: target.name }), detail: q, status: 'done' })
             return textResult(
               confirming
@@ -3790,8 +3819,7 @@ ${note}`,
           const made = name === CRIAR_TAREFA.name && !r.error && r.task ? db.task(r.task.id) : undefined
           if (made && made.agentId === agent.id && !made.state) {
             if (args['comecar_agora'] === true) {
-              const rv = typeof settings.rhythmReviewer === 'string' ? db.agent(settings.rhythmReviewer) : undefined
-              const reviewerId = dispatched && rv && !rv.archived && isTeam(rv) && rv.id !== agent.id ? rv.id : undefined
+              const reviewerId = dispatched ? checkerFor(db, settings, fresh, boardOwner)?.id : undefined
               const s = startNow(db, emit, fresh, made, msg.id, { allowed: seesBoard && !!boardOwner && made.owner === boardOwner.id && (dispatched || pulls), served: dispatched, ...(reviewerId ? { reviewerId } : {}) })
               if (s.started) addSteps({ id: randomUUID(), label: L('core.runs.startedABoardTask'), detail: made.title, status: 'done' })
               return textResult(`${r.reply}\n\n${s.reply}`, r.error)
@@ -5545,6 +5573,7 @@ ${note}`,
     emit({ type: 'inbox' })
     const asked = db.message(q.id)
     if (asked?.run?.status === 'waiting_input') this.update(asked, { run: { ...asked.run, status: 'done' } })
+    wakeFollowers(this.askFirstHost(), q.id, {})
     const conv = db.conversation(q.conversationId)
     if (!agent || agent.archived || !conv || this.paused) return
     const who = target?.name ?? L('core.runs.thatPerson')
@@ -5580,11 +5609,20 @@ ${note}`,
   // Questions to someone else, past their deadline: the requester is told, once, and may answer instead.
   sweepQuestions(now = Date.now()): void {
     const { db, emit } = this.deps
+    // Agents that waited on a question which ended while paused are woken now; and a question open for days goes back to its agent.
+    if (!this.paused) {
+      if (this.followersDeferred) {
+        this.followersDeferred = false
+        wakePending(this.askFirstHost())
+      }
+      void this.deps.settings().then((s) => sweepStale(this.askFirstHost(), now, inQuietHours(s.quietHours))).catch(() => {})
+    }
     for (const q of db.openQuestions()) {
       // Left open by a reply that already ended some other way (a cancelled request, an older version): it closes.
       if (questionEnded(db.message(q.id)?.run)) {
         db.saveQuestion({ ...q, state: 'closed' })
         emit({ type: 'inbox' })
+        wakeFollowers(this.askFirstHost(), q.id, {})
         continue
       }
       if (q.toldAt || q.confirm === 'pending' || q.askedTo === q.requestedBy || now < q.deadlineAt) continue
@@ -5733,7 +5771,7 @@ ${note}`,
   }
 
   // A question closed unanswered: from its card, or by the agent itself (explicar_pergunta with encerrar).
-  private closeQuestion(asked: Message): void {
+  private closeQuestion(asked: Message, stale?: true): void {
     const { db, emit } = this.deps
     const messageId = asked.id
     const q = db.question(messageId)
@@ -5741,7 +5779,8 @@ ${note}`,
       db.saveQuestion({ ...q, state: 'closed' })
       emit({ type: 'inbox' })
     }
-    this.update(asked, { run: { ...asked.run!, status: 'done', cancelled: true } })
+    this.update(asked, { run: { ...asked.run!, status: 'done', cancelled: true, ...(stale ? { staleClosed: true as const } : {}) } })
+    wakeFollowers(this.askFirstHost(), asked.id, stale ? { stale } : {})
     // The question of whoever does handed work, cancelled right where it was asked.
     const handed = asked.run?.handed ? db.delegation(asked.run.handed) : asked.threadId ? db.delegationAt(asked.threadId) : undefined
     if (handed?.state === 'open' && handed.asking === asked.id) {
@@ -5763,6 +5802,24 @@ ${note}`,
 
   redirectQuestion(id: string, to: string | undefined, by: Person): Promise<void> {
     return redirectQuestion(this.askHost(), id, to, by)
+  }
+
+  // What src/core/ask-first.ts uses of the Runner: the questions that wait on the same answer, and the ones left open too long.
+  private askFirstHost(): AskFirstHost {
+    return {
+      db: this.deps.db,
+      emit: this.deps.emit,
+      update: (m, patch) => this.update(m, patch),
+      post: (conversationId, threadId, text) => void this.post(conversationId, threadId, text),
+      close: (asked, o) => this.closeQuestion(asked, o?.stale),
+      paused: () => this.paused,
+      defer: () => {
+        this.followersDeferred = true
+      },
+      wake: (agent, conv, o) => {
+        void this.startReply(agent, conv, { depth: 1, ...(o.threadId ? { threadId: o.threadId } : {}), ...(o.origin ? { origin: o.origin } : {}), ...(o.work ? { work: o.work } : {}), task: o.task }, { urgent: true })
+      }
+    }
   }
 
   private askHost(): AskHost {

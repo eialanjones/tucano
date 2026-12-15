@@ -36,9 +36,9 @@ export const activeWork = (t: Pick<Task, 'state' | 'workMessageId' | 'startedBy'
 
 // A delivery that waits in "review" for the person only because no reviewer had looked yet, while the dispatcher has
 // a reviewer agent: it is on its way to that reviewer (src/core/dispatch.ts sends them one at a time), not the person's
-// to decide. `served`: the dispatcher's agents; `reviewerId`: its reviewer, when valid.
-export const queuedForReviewer = (t: Pick<Task, 'state' | 'reviewStage' | 'delivery' | 'reviewerAgentId' | 'reviewNote' | 'reviewRound' | 'startedBy' | 'agentId'>, served: ReadonlySet<string>, reviewerId: string | undefined): boolean =>
-  !!reviewerId && t.state === 'review' && t.reviewStage === 'person' && !!t.delivery && !t.reviewerAgentId && !t.reviewNote && !t.reviewRound && !!t.startedBy && served.has(t.startedBy) && t.agentId !== reviewerId
+// to decide. `team`: every team agent (the one that started it must be one); `reviewerId`: who would check it, when valid.
+export const queuedForReviewer = (t: Pick<Task, 'state' | 'reviewStage' | 'delivery' | 'reviewerAgentId' | 'reviewNote' | 'reviewRound' | 'startedBy' | 'agentId'>, team: ReadonlySet<string>, reviewerId: string | undefined): boolean =>
+  !!reviewerId && t.state === 'review' && t.reviewStage === 'person' && !!t.delivery && !t.reviewerAgentId && !t.reviewNote && !t.reviewRound && !!t.startedBy && team.has(t.startedBy) && t.agentId !== reviewerId
 
 // A time an agent gives for the clock: an ISO 8601 date and time with its zone ("2026-12-04T15:35:00Z"), between a
 // minute and MAX_CLOCK_MS from now.
