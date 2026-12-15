@@ -89,7 +89,7 @@ import { commandStep, describedAs, execSummary, keyArg, maskSecrets, resultSumma
 import { during, inReplyTool, traceReply, tracing, type ReplyText, type ReplyTrace, type SpanRef } from './telemetry'
 import { askMessage, askTask, followMessage, followTask, fromPlace, byCode, wantsDm, inPlace, placeOf, CANCEL_DELEGATION, ORIENTAR_PEDIDO, channelNamed, codeOf, DELEGATION_TOOL_NAMES, DELEGATION_TOOLS, MAX_DELEGATIONS_PER_REPLY, MAX_OPEN_DELEGATIONS, parseAsk, DELEGATE, ANSWER_DELEGATION, returnTask, teamMember, teammateNote, teamSection, type AskContext, type Returned } from './delegations'
 import { anyoneOf, askKind, channelsOf, entriesOf, headsOf, MAX_CHAIN, sectorName, sectorOf } from '../shared/org'
-import type { Delegation, DelegationRef } from '../shared/types'
+import type { BoardNote, Delegation, DelegationRef } from '../shared/types'
 import type { Requester } from '../shared/doc-access'
 import { canContinue, WORKLESS_LABELS } from '../shared/run-progress'
 import { countAsk, jobTurn, MAX_CHIMES, newJob, resumeJob, stopNote, withoutGoal, type Job } from './jobs'
@@ -782,7 +782,7 @@ export class Runner {
   // `answers`: the question this answers, from the inbox or the decisions card (its asker answers,
   // wherever the person writes from). The caller checked that they may answer it.
   // `id`: the message's, chosen by the caller (src/core/mcp.ts waits on its replies); `via`: a harness sent it over MCP.
-  async send(conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, by?: string, opts: { answers?: string; files?: FileUpload[]; videos?: VideoUpload[]; id?: string; via?: string; mode?: 'steer'; steerTo?: string; quiet?: boolean; fresh?: boolean; origin?: 'board' } = {}): Promise<void> {
+  async send(conversationId: string, text: string, images: ImageUpload[] = [], threadId?: string, by?: string, opts: { answers?: string; files?: FileUpload[]; videos?: VideoUpload[]; id?: string; via?: string; mode?: 'steer'; steerTo?: string; quiet?: boolean; fresh?: boolean; origin?: 'board'; board?: BoardNote } = {}): Promise<void> {
     const { db, emit } = this.deps
     const conv = db.conversation(conversationId)
     // "/objetivo …" from before: every message now runs until it's done, so it reads as the message itself.
@@ -795,7 +795,15 @@ export class Runner {
     // Threads are one level deep: replying to a reply goes in its thread. A root that isn't
     // in this conversation (or is gone) doesn't make one: the message goes to the conversation.
     const root = threadId ? db.message(threadId) : undefined
-    const thread = root?.conversationId === conv.id ? (root.threadId ?? root.id) : undefined
+    let thread = root?.conversationId === conv.id ? (root.threadId ?? root.id) : undefined
+    // A harness that answers a DM question without `thread` (its message is `via`, and nothing is waiting outside threads)
+    // answers in the thread of the writer's latest top-level `via` message, when a question waits in that one.
+    if (!thread && opts.via && conv.kind === 'dm' && !conv.pair && !this.pendingQuestion(conv.id)) {
+      const viaRoot = db.recentMessages(conv.id, 50, null).reverse().find((m) => m.author.kind === 'person' && m.author.id === writer.id && !!m.via)
+      const q = viaRoot ? this.pendingQuestion(conv.id, viaRoot.id) : undefined
+      // Only one just asked: what comes hours later is a new subject, not the answer to an old question.
+      if (viaRoot && q && Date.now() - q.at < 3_600_000) thread = viaRoot.id
+    }
     // A question an agent left waiting is answered by my next message in its thread. What I
     // write outside threads stays outside: it only answers a question that is outside too.
     // A question to someone answers only with their message (or an admin's, or whoever covers
@@ -843,13 +851,16 @@ export class Runner {
     if (opts.mode === 'steer' && typed && !asked && pictures.length === 0 && docs.length === 0 && clips.length === 0 && this.steerIn(conv.id, thread, { who: writer.name, text: typed }, opts.steerTo))
       return
 
-    const mine: Message = { id: opts.id ?? randomUUID(), conversationId, author: { kind: 'person', id: writer.id }, text: body, at: Date.now(), ...(thread ? { threadId: thread } : {}), ...(opts.via ? { via: opts.via } : {}), ...(opts.origin ? { origin: opts.origin } : {}) }
+    const mine: Message = { id: opts.id ?? randomUUID(), conversationId, author: { kind: 'person', id: writer.id }, text: body, at: Date.now(), ...(thread ? { threadId: thread } : {}), ...(opts.via ? { via: opts.via } : {}), ...(opts.origin ? { origin: opts.origin } : {}), ...(opts.board ? { board: opts.board } : {}) }
     // An answer goes in the thread of what it answers. A message of mine outside one opens it
     // only where the conversation answers in threads; elsewhere the answers follow in the conversation.
     // With more than one person a call opens its thread too, but an answer to a question asked outside one
     // (a routine's, say) goes on where it was asked.
     // A conversation between two people stays a chat: its agent answers below, as before.
-    const replyIn = thread ?? (conv.threads || (team && !conv.pair && !asked) ? mine.id : undefined)
+    // In a DM, what the Quadro sent (`board`) and what a harness sent over MCP (`via`, unless it answers a question) open their own
+    // thread too, as a request does: the card is where it came in, and the work and its answer go in the thread.
+    const own = conv.kind === 'dm' && !conv.pair && !asked && (!!mine.board || !!mine.via)
+    const replyIn = thread ?? (conv.threads || (team && !conv.pair && !asked) || own ? mine.id : undefined)
     for (const img of pictures) this.keepImage(mine, img)
     const reading = [...docs.map((f) => this.keepFile(mine, f, writer)), ...clips.map((v) => this.deps.video!.keep(mine, v, writer))]
     db.saveMessage(mine)
@@ -6093,7 +6104,7 @@ ${note}`,
       routines,
       dataDir,
       notice: (n) => this.deps.notice?.(n),
-      send: (conversationId, text, threadId, by, opts) => void this.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}) }).catch((e: unknown) => console.error('[core] delivery', e))
+      send: (conversationId, text, threadId, by, opts) => void this.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }).catch((e: unknown) => console.error('[core] delivery', e))
     }
   }
 

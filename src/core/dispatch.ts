@@ -12,6 +12,7 @@ import { agentsFor } from './access-policy'
 import { fenced, startableTasks, taskRef } from './board-sight'
 import type { Db } from './db'
 import { askReviewerAgain, escalateWork, nudgeWork, ownerName, reviewerSilent, sendToReviewer, type DeliveryDeps } from './delivery'
+import { boardNote } from './board-message'
 import { dmWith } from './goals'
 import { raiseHandHint } from './raise-hand'
 import { taskBody } from './task-tools'
@@ -222,14 +223,15 @@ const pace = (r: Rhythm | null | undefined): 'normal' | 'fast' => (r === 'fast' 
 // Hands the task to the agent in its DM with the owner: saved first, since the answer's run finds its task by this
 // message. The send runs in the background and can be dropped without a word (agents paused meanwhile, conversation
 // gone): `settle` puts the task back when the message never showed up.
-function launch(deps: DeliveryDeps, agent: Agent, task: Task, patch: Partial<Task>, text: string): { msgId: string; saved: Task } {
+function launch(deps: DeliveryDeps, agent: Agent, task: Task, patch: Partial<Task>, text: string, kind: 'start' | 'again'): { msgId: string; saved: Task } {
   const { db, emit } = deps
   const id = randomUUID()
   const saved: Task = { ...task, ...patch, workMessageId: id }
   db.saveTask(saved)
   emit({ type: 'tasks', for: task.owner })
   try {
-    deps.send(dmWith(deps, agent.id, task.owner), text, undefined, task.owner, { id, fresh: true, origin: 'board' })
+    // A person reads the task's notes, not the instructions that come with them.
+    deps.send(dmWith(deps, agent.id, task.owner), text, undefined, task.owner, { id, fresh: true, origin: 'board', board: boardNote(task, { kind, ...(task.notes?.trim() ? { body: task.notes } : {}) }) })
   } catch (e) {
     // Couldn't even be handed to the runner: the task is as it was, and the caller counts the miss.
     db.saveTask(task)
@@ -364,7 +366,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
           if (!inDm) {
             // The work hangs on a conversation that is gone, or on one that isn't the agent's DM with the owner (a channel,
             // another agent's DM, where a nudge would land outside the work's thread): it goes on in that DM, from a new message.
-            const r = launch(deps, agent, held, {}, startText(held, ownerName(db, held), undefined, true))
+            const r = launch(deps, agent, held, {}, startText(held, ownerName(db, held), undefined, true), 'again')
             sent = { msgId: r.msgId, task: r.saved }
           } else {
             const r = nudgeWork(deps, held, nudgeText(held, ownerName(db, held)))
@@ -388,7 +390,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
             ? { ...(next.task.reviewerAgentId ? {} : { reviewerAgentId: reviewerId }), ...(next.task.personOk ? { personOk: true } : {}) }
             : { personOk: true }
           const patch: Partial<Task> = { agentId: agent.id, state: 'doing', startedAt: now, startedBy: agent.id, progress: undefined, ...review }
-          const r = launch(deps, agent, next.task, patch, startText(next.task, ownerName(db, next.task), next.from))
+          const r = launch(deps, agent, next.task, patch, startText(next.task, ownerName(db, next.task), next.from), 'start')
           if (next.from) mem.from[next.task.id] = next.from.id
           m.pending = { msgId: r.msgId, taskId: next.task.id, at: now, mark: fingerprint(r.saved), before: next.task }
           asked(m, next.task.id)

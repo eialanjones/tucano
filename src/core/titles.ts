@@ -42,6 +42,14 @@ export class Titles {
     const m = db.message(id)
     // A routine's run is called by the routine's name; a request short already needs nothing.
     if (!m || m.title || m.author.kind === 'routine' || m.author.kind === 'system' || !m.text.trim() || titledAlready(m.text)) return undefined
+    // What the Quadro sent already says what it is about: the task's own title, no model needed.
+    if (m.board?.title) {
+      const title = m.board.title.replace(/\s+/g, ' ').trim().slice(0, 120)
+      db.setMessageTitle(id, title)
+      const named = db.message(id)
+      if (named) this.deps.emit({ type: 'message', message: named })
+      return title
+    }
     const settings = await this.deps.settings()
     const model = usable(modelInfo(settings.memoryModel)) ?? modelInfo('haiku')!
     const status = settings.engines[model.engine]

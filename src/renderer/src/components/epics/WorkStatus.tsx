@@ -182,6 +182,7 @@ export function useOpenWork(t: Task): () => void {
     if (!conversationId) return void toast(L('ui.epics.workStatus.iCouldntFindThisTasksConversation'))
     navigate({ kind: 'conversation', id: conversationId, message: m?.threadId ?? t.workMessageId })
     if (m?.threadId) openThread(m.threadId)
+    else if (m?.board) openThread(m.id) // the Quadro's own message is a card: the work is in its thread
   }
 }
 

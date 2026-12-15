@@ -14,6 +14,9 @@ Todo pedido que você faz a um agente numa conversa já aparece aqui, sem criar 
 ## Criar uma tarefa
 Escreva em **Nova tarefa** (N) e use @ pra escolher quem faz. **Começar** (S) manda a tarefa pro agente como uma mensagem sua, na DM dele ou no canal escolhido.
 
+## Como o Quadro aparece na conversa
+O que o Quadro manda ao agente (uma tarefa nova, retomar, pedir revisão, passar a tarefa a outro agente) e o que você manda ao apertar **Começar** aparecem na DM como um cartão fechado, igual ao de um pedido entre agentes: quem mandou o quê a quem, como está ("em andamento", "em revisão", "esperando você", "terminado"…) e o título da tarefa. Abra o cartão pra ler o pedido e use **Abrir a thread** pra ver o trabalho; **Ver no Quadro** leva até a tarefa. A resposta do agente fica na thread do cartão. Dentro da thread, os avisos do Quadro (o relógio tocou, o trem subiu, pediram ajustes, a tarefa que faltava ficou pronta) são uma linha discreta que abre pra mostrar a nota. O mesmo vale para o que uma ferramenta como o Claude Code manda a um agente: um cartão "Você pediu a …", com a resposta na thread.
+
 ## Uma tarefa que você mesmo faz
 Em quem faz, escolha **Eu mesmo faço**. Ela vai pra **Fazendo** no seu nome, e nenhum agente é chamado. **Concluir** manda pra **Feito**; arrastar também funciona. Pra passar pra um agente depois, abra a tarefa, escolha o agente e use **Começar**.
 

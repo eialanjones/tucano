@@ -265,7 +265,7 @@ export function myTaskCant(deps: DeliveryDeps, taskId: string, personId: string,
     db.saveTask(next)
     const body = L('core.humanTasks.nameCouldNotDoTitleNowAnd', { name, title: t.title, fence: fence(why), owner })
     try {
-      tellAuthor(deps, next, body, 'board')
+      tellAuthor(deps, next, body, 'board', { kind: 'other', body: why })
     } catch (e) {
       console.error('[human-tasks]', dep.id, e)
     }

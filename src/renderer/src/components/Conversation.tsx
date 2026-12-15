@@ -147,6 +147,7 @@ import { hasOpenSteps, questionsOf, type Answer, type AskContext, type Decision 
 import { ContextActions, ContextBlock } from './AskContext'
 import { AgentCardButton } from './AgentCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
+import { BoardEvent, BoardRow, isBoardRow } from './BoardRows'
 import { FollowChip, FollowMessageBits, type FollowChipState } from './FollowBits'
 import { addressedPerson, followCandidate, hasMention } from '../../../shared/continuation'
 import { toolName } from '../../../shared/tool-aliases'
@@ -765,6 +766,8 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
           (m.author.kind !== 'agent' || (prev.author.kind === 'agent' && prev.author.id === m.author.id)) &&
           (m.author.kind !== 'person' || (prev.author.kind === 'person' && prev.author.id === m.author.id)) &&
           m.at - prev.at < 5 * 60_000 &&
+          !prev.board && // a card or a line of the Quadro's is no one's voice: what follows it starts a group
+          !prev.via &&
           !m.run &&
           m.author.kind !== 'system' &&
           m.author.kind !== 'routine'
@@ -879,11 +882,12 @@ function ReadingText({ fold, children }: { fold: boolean; children: ReactNode })
 // `fold`: a long reply shows its start and "Read all" (every reply in the timeline but the newest one).
 // `plain`: as a thread's own heading, where a request reads whole.
 export const MessageRow = memo(function MessageRow({ message, grouped, replies, plain, ask, askReplies, fold = false }: { message: Message; grouped: boolean; replies?: Message[]; plain?: boolean; ask?: Message; askReplies?: Message[]; fold?: boolean }): ReactNode {
-  const { me, team, leve, agent, approval, folded, other, liveBrowser, threadOpen } = useStore((s) => ({
+  const { me, team, leve, agent, approval, folded, boardRow, other, liveBrowser, threadOpen } = useStore((s) => ({
     me: s.me, team: teamMode(s), leve: isLeve(s),
     agent: message.author.kind === 'agent' ? agentById(s, message.author.id) : undefined,
     approval: message.run?.approvalId ? s.approvals.find((a) => a.id === message.run!.approvalId) : undefined,
     folded: !plain && isRequestRow(s, message),
+    boardRow: isBoardRow(s, message), // what the Quadro or a harness sent: a card (or, as a thread's own heading, the same card open)
     other: message.author.kind === 'person' && !isMine(s, message.author) ? personName(s, message.author.id) : undefined,
     liveBrowser: message.author.kind === 'agent' && liveBrowserOn(s, message),
     threadOpen: !!replies && s.panel?.kind === 'thread' && s.panel.id === message.id
@@ -927,6 +931,10 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   )
   // The same object between renders, or every link would start over.
   const agentMarkdown = useMemo(() => ({ pre: CodeBlock, a: localLinkFor(message.id), span: MentionSpan }), [message.id])
+
+  // What the Quadro said inside a thread is one quiet line; where it came in the conversation, a card: in the Leve too.
+  if (message.board && message.threadId && message.author.kind === 'person') return <BoardEvent message={message} />
+  if (boardRow) return <BoardRow message={message} replies={replies ?? NO_REPLIES} plain={!!plain} />
 
   if (message.author.kind === 'system') {
     if (message.stop) return <StopNote message={message} />
@@ -1263,7 +1271,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
   const mine = (a: Author): boolean => isMine({ you }, a)
   const someone = (id: string): string => personName({ you, people, me, former }, id)
 
-  const said = replies.filter((m) => m.author.kind !== 'system')
+  const said = replies.filter((m) => m.author.kind !== 'system' && !m.board)
   const done = said.filter((m) => m.run?.status !== 'working')
   const working = said.filter((m) => m.run?.status === 'working')
   const nameOf = (m: Message): string => {
@@ -1846,7 +1854,7 @@ function ThreadLink({ message, replies, noReply }: { message: Message; replies: 
   const mine = (a: Author): boolean => isMine({ you }, a)
   const someone = (id: string): string => personName({ you, people, me, former }, id)
   const open = useStore((s) => s.panel?.kind === 'thread' && s.panel.id === message.id)
-  const said = replies.filter((m) => m.author.kind !== 'system')
+  const said = replies.filter((m) => m.author.kind !== 'system' && !m.board)
   const done = said.filter((m) => m.run?.status !== 'working')
   const nameOf = (m: Message): string => {
     const a = m.author
@@ -1916,7 +1924,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   }, [rootId, !root])
   const agents = useStore((s) => s.agents)
   const [showSummary, setShowSummary] = useState(false)
-  const said = replies.filter((m) => m.author.kind !== 'system' && m.run?.status !== 'working').length
+  const said = replies.filter((m) => m.author.kind !== 'system' && !m.board && m.run?.status !== 'working').length // the Quadro's own lines are not replies
   const replying = [...new Set(replies.flatMap((m) => (m.run?.status === 'working' && m.author.kind === 'agent' ? [m.author.id] : [])))].map((id) => agents.find((a) => a.id === id)?.name ?? L('ui.conversation.agent3'))
   // Open, the thread is seen as it goes; closed, up to when it closed.
   const latest = replies.at(-1)?.at

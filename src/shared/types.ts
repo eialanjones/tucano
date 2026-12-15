@@ -792,12 +792,26 @@ export interface Message {
   threadSummary?: ThreadSummary // on the message that started a thread: what the thread has covered
   title?: string // on a request: what it's about in a few words, made when work on it starts (src/core/titles.ts)
   origin?: 'board' // a message the board (a task's start or hand-in) wrote, not a person: its work does not call anyone
+  board?: BoardNote // what the board's machinery (or a click on the Quadro) says in this message: the screens draw a card or a quiet line, not the text the agent got
   via?: string // a person's message a harness sent over MCP: the harness key's name ("Claude Code"). The agent reads it; the screens don't show it
   stop?: { job: string } // the note left where a job stopped on its brakes (src/core/jobs.ts): it carries Continuar
   // A prompt of mine waiting its turn (its conversation had all its replies at once running, or its agent
   // goes one at a time): 'queue' while it waits, unset once its reply goes. Kept in the database, so it
   // outlives a restart (runs.ts, resumeQueued).
   sendMode?: 'queue'
+}
+
+// What a message the Quadro sent is, so the screens can draw it as a card (src/renderer/src/components/BoardRows.tsx) instead of a long bubble
+// the person never wrote. `Message.text` is what the agent reads, whole; this is what a person reads.
+export type BoardKind = 'start' | 'again' | 'review' | 'nudge' | 'clock' | 'train' | 'adjust' | 'free' | 'passed' | 'ask' | 'other'
+export interface BoardNote {
+  kind: BoardKind
+  taskId?: string
+  title?: string // the task's title
+  by?: 'board' | 'person' // 'person': they pressed it just now
+  from?: string // an agent id: who delivered (review), who held the task before (passed), or who reviewed (adjust)
+  outcome?: 'passed' | 'adjust' | 'person' // a review's verdict, written on the request when the reviewer answers
+  body?: string // what a person should read, when it is shorter than the full text
 }
 
 // When a message was said: a reply when it ended, anything else when it was written. `at` stays when it

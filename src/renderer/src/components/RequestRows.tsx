@@ -26,12 +26,17 @@ export function isRequestRow(s: State, message: Message): boolean {
   return conv?.kind === 'dm' && conv.members[0] !== message.author.id
 }
 
-const clock = (at: number): string => new Date(at).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+export const clock = (at: number): string => new Date(at).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 const DONE_WHEN = /\n\n\*\*(Pronto quando|Done when):\*\* [^\n]*/
 const LEAD = /^@\S+?, (um pedido|a request):\s*/
 const DUE = /\n\n\*\*(Prazo|By):\*\* [^\n]*\s*$/
 
-const Face = ({ agent, size }: { agent: Agent | undefined; size: number }): ReactNode => (agent ? <AgentAvatar agent={agent} size={size} still /> : <MeAvatar initials="A" size={size} />)
+// The button under an open card, by how many replies came back (a request's, and the Quadro's).
+export const threadLabel = (done: number): string => (done === 0 ? L('ui.requestRows.openTheThread') : done === 1 ? L('ui.requestRows.seeTheReply') : L('ui.requestRows.seeTheDonecountReplies', { doneCount: done }))
+// Replies that ended, from others, since I last had the thread open: the "N new" on a row.
+export const freshReplies = (done: Message[], you: State['you'], seen: number): number => done.filter((m) => !isMine({ you }, m.author) && saidAt(m) > seen).length
+
+export const Face = ({ agent, size }: { agent: Agent | undefined; size: number }): ReactNode => (agent ? <AgentAvatar agent={agent} size={size} still /> : <MeAvatar initials="A" size={size} />)
 
 // A request as one folded line: who asked whom, how it stands, the start of what was asked. Open, the whole of it
 // and a way to the thread where it is answered. `replies`: that thread's messages.
@@ -48,7 +53,7 @@ export const RequestRow = memo(function RequestRow({ message, replies }: { messa
 
   // The same count the thread link under a message makes: replies that ended, from others, after I last had the thread open.
   const done = replies.filter((m) => m.author.kind !== 'system' && m.run?.status !== 'working')
-  const fresh = threadOpen ? 0 : done.filter((m) => !isMine({ you }, m.author) && saidAt(m) > seen).length
+  const fresh = threadOpen ? 0 : freshReplies(done, you, seen)
 
   const askerName = asker?.name ?? L('ui.requestRows.agent')
   const askedName = asked?.name ?? L('ui.requestRows.agent')
@@ -64,7 +69,7 @@ export const RequestRow = memo(function RequestRow({ message, replies }: { messa
 
   // A request still going shows its deadline; one that ended, how long ago.
   const when = d && d.state !== 'open' ? ago(d.endedAt ?? message.at) : due ? L('ui.requestRows.dueClock', { clock: clock(due) }) : ago(message.at)
-  const label = done.length === 0 ? L('ui.requestRows.openTheThread') : done.length === 1 ? L('ui.requestRows.seeTheReply') : L('ui.requestRows.seeTheDonecountReplies', { doneCount: done.length })
+  const label = threadLabel(done.length)
   const back = asker ? L('ui.requestRows.answerGoesBackToAskername', { askerName }) : L('ui.requestRows.answerGoesBackToWhoeverAsked')
 
   return (

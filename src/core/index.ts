@@ -125,6 +125,7 @@ import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoa
 import { returnWork, setTrainWait } from './board-work'
 import { trainLeftByPerson } from './board-train'
 import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
+import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { extendWait } from './board-wait'
 import { assignTo, closeLeaverNotices, closeTaskNotices, forAssignee, myTaskCant, myTaskDone, myTaskPass, notifyReleased, sweepHumanTasks } from './human-tasks'
@@ -3102,7 +3103,7 @@ const deliveryDeps: DeliveryDeps = {
   routines,
   dataDir,
   notice: (n) => attention.notice(n),
-  send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}) }), 'delivery')
+  send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }), 'delivery')
 }
 const taskGone = (): UserError => new UserError(L('core.index.thatTaskNoLongerExists'))
 
@@ -3980,7 +3981,7 @@ const api: Handlers = {
       if (wake) {
         const body = L('core.index.nameTookBackTheRequestTitle', { name: ctx.person.name, title: t.title })
         try {
-          nudgeWork(deliveryDeps, db.task(other.id) ?? other, body)
+          nudgeWork(deliveryDeps, db.task(other.id) ?? other, body, { kind: 'other', by: 'person' })
         } catch (e) {
           console.error('[human-tasks]', other.id, e)
         }
@@ -4005,7 +4006,8 @@ const api: Handlers = {
     const workId = t.epicId ? beginEpicWork(db, t) : undefined
     if (!workId) db.removeTask(id)
     emit({ type: 'tasks', for: ctx.person.id })
-    bg(runner.send(conversationId, text, [], undefined, ctx.person.id, workId ? { id: workId } : {}), 'startTask')
+    // Starting a board task is never the answer to a question left open in that conversation.
+    bg(runner.send(conversationId, text, [], undefined, ctx.person.id, { ...(workId ? { id: workId } : {}), fresh: true, board: boardNote(t, { kind: 'start', by: 'person', ...(t.notes?.trim() ? { body: t.notes } : {}) }) }), 'startTask')
     return { conversationId }
   },
   // A suggestion an agent left goes on the person's list, at its top.

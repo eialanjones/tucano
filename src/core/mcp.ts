@@ -351,7 +351,11 @@ export class McpDoor {
       ...(m.run?.error ? { error: m.run.error } : {})
     }))
     const status = each.some((r) => r.status === 'still_running') ? 'still_running' : each.length ? (each.every((r) => r.status === 'done') ? 'done' : each.find((r) => r.status !== 'done')!.status) : notices.length ? 'no_reply' : 'still_running'
-    return { message: sent.id, conversation: placeName(snap, sent.conversationId), status, replies: each, ...(notices.length ? { notices } : {}) }
+    // In a DM the answers go in the thread this message opens: to go on in the same subject, pass `thread` with this id.
+    // Still running, a top-level `via` message in a DM already says where its answers will go.
+    const dmVia = !sent.threadId && !!sent.via && snap.conversations.some((c) => c.id === sent.conversationId && c.kind === 'dm')
+    const inThread = replies.some((m) => m.threadId === sent.id) || (replies.length === 0 && dmVia)
+    return { message: sent.id, conversation: placeName(snap, sent.conversationId), status, replies: each, ...(inThread ? { thread: sent.id, note: 'The answers are in the thread of this message: to go on in the same subject (or to answer a question the agent asked), call send_message with thread set to this message id.' } : {}), ...(notices.length ? { notices } : {}) }
   }
 
   private async waitFor(who: McpCaller, sent: Message, seconds: number): Promise<ToolResult> {
@@ -532,7 +536,7 @@ export class McpDoor {
       {
         name: 'send_message',
         level: 'talk',
-        description: 'Sends a message as this person to an agent (in their DM) or to a channel, and optionally waits for the answer (up to 45 s). If it is not ready, returns status "still_running" with the message id for wait_for_reply.',
+        description: 'Sends a message as this person to an agent (in their DM) or to a channel, and optionally waits for the answer (up to 45 s). If it is not ready, returns status "still_running" with the message id for wait_for_reply. In an agent\'s DM the answers come in the thread of the message you sent: to go on in the same subject, send again with thread set to that message id.',
         inputSchema: schema(
           {
             to: s('An agent (name, @handle or id) or a channel ("#name" or id).'),
@@ -556,7 +560,7 @@ export class McpDoor {
       {
         name: 'wait_for_reply',
         level: 'talk',
-        description: 'Waits (up to 45 s) for the answers to a message sent with send_message, and returns them with their status: still_running, done, waiting_approval (someone approves in the app), waiting_input (the agent asked something: answer with send_message in the same place), failed.',
+        description: 'Waits (up to 45 s) for the answers to a message sent with send_message, and returns them with their status: still_running, done, waiting_approval (someone approves in the app), waiting_input (the agent asked something: answer with send_message, with thread set to the message id this returns when the answers are in its thread), failed.',
         inputSchema: schema({ message: s('The message id send_message returned.'), wait_seconds: { type: 'integer', minimum: 0, maximum: MAX_WAIT_SECONDS, description: 'Default 30.' } }, ['message']),
         run: async (a, who) => {
           const sent = d.message(need(a, 'message', 100))

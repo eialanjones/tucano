@@ -10,19 +10,21 @@ import { UserError } from '../shared/errors'
 import { MAX_EPIC_NOTE, MAX_REVIEW_ROUNDS, type Delivery } from '../shared/goals'
 import { askPending, MAX_PROGRESS_TEXT, onClock } from '../shared/board-work'
 import type { NoticeInput } from '../shared/attention'
-import { isTeam, MAX_TASK_RESULT, type Agent, type Artifact, type Task } from '../shared/types'
+import { isTeam, MAX_TASK_RESULT, type Agent, type Artifact, type BoardNote, type Task } from '../shared/types'
 import { artifactKind } from './computer'
 import type { Db } from './db'
 import { addNote, dmWith, epicBriefing, settle, type GoalDeps } from './goals'
 import { raiseHandHint } from './raise-hand'
 import { countWake } from './board-wait'
 import { cleanTaskText, taskBody } from './task-tools'
+import { boardNote, noteReviewOutcome, type NoteInput } from './board-message'
 
 export interface DeliveryDeps extends GoalDeps {
   // Posts a message as a person, in a conversation (and thread); `id`: the message's own.
   // `opts.fresh`: the app's own message, never taken as the answer to a question left open in that place.
   // `opts.origin`: 'board' when the board's machinery sends it (not the person): the run it starts never calls the person.
-  send: (conversationId: string, text: string, threadId: string | undefined, by: string, opts?: { id?: string; fresh?: boolean; origin?: 'board' }) => void
+  // `opts.board`: what a person reads of it (src/core/board-message.ts): the screens draw a card or a line from it, not the whole text.
+  send: (conversationId: string, text: string, threadId: string | undefined, by: string, opts?: { id?: string; fresh?: boolean; origin?: 'board'; board?: BoardNote }) => void
   dataDir?: string | undefined
   // Tells the person something (src/core/attention.ts): a wait that got stuck, or one on someone outside the team.
   notice?: ((n: NoticeInput) => void) | undefined
@@ -70,8 +72,10 @@ export function reviewedTask(db: Db, owner: string, agentId: string, keys: { thr
 // a question): the answer to this message would open a card of its own. So the work hangs on this message from now
 // on, and its answer is the task's card: one task, one card. `asking`: the person asked for the delivery (askedAt).
 // `who`: 'board' when the board's machinery tells it (a nudge, a clock, a review), 'person' when they pressed something just now.
-export function tellAuthor(deps: DeliveryDeps, task: Task, body: string, who: 'board' | 'person', asking = false, sent?: { id?: string }): Task {
+// `note`: what it is, for the card or line people read (board-message.ts); a task that moved to another agent's DM is always 'passed'.
+export function tellAuthor(deps: DeliveryDeps, task: Task, body: string, who: 'board' | 'person', note: NoteInput, opts: { asking?: boolean; sent?: { id?: string } } = {}): Task {
   const { db, emit } = deps
+  const { asking = false, sent } = opts
   const root = task.workMessageId
   const conversationId = root ? db.messageConversation(root) : undefined
   const holder = task.agentId ? db.agent(task.agentId) : undefined
@@ -90,10 +94,13 @@ export function tellAuthor(deps: DeliveryDeps, task: Task, body: string, who: 'b
   }
   // Saved before it is sent: the answer's run finds its task by this message. Undone if it can't be sent.
   if (changed) keep(saved)
-  const opts = { id, ...(who === 'board' ? { origin: 'board' as const } : {}) }
+  const sendOpts = { id, ...(who === 'board' ? { origin: 'board' as const } : {}) }
   try {
-    if (moved) deps.send(dmWith(deps, holder.id, task.owner), `${handover(db, task, root, conversationId, conv.kind === 'dm' ? conv.name : undefined)}${body}`, undefined, task.owner, opts)
-    else deps.send(conversationId, `${conv?.kind === 'channel' ? `@${holder.handle} ` : ''}${body}`, root, task.owner, opts)
+    if (moved) {
+      const before = conv.kind === 'dm' ? conv.name : undefined
+      const passed = boardNote(task, { by: who, kind: 'passed', ...(before ? { from: before } : {}), ...(task.notes?.trim() ? { body: task.notes } : {}) })
+      deps.send(dmWith(deps, holder.id, task.owner), `${handover(db, task, root, conversationId, before)}${body}`, undefined, task.owner, { ...sendOpts, board: passed })
+    } else deps.send(conversationId, `${conv?.kind === 'channel' ? `@${holder.handle} ` : ''}${body}`, root, task.owner, { ...sendOpts, board: boardNote(task, { by: who, ...note }) })
   } catch (e) {
     if (changed) keep(task)
     throw e
@@ -103,9 +110,9 @@ export function tellAuthor(deps: DeliveryDeps, task: Task, body: string, who: 'b
 
 // The dispatcher's nudge (src/core/dispatch.ts): tells the agent that holds the task to go on with it. Returns the task as
 // saved and the id of the message sent, which the agent's answer will point to (undefined when there was nowhere to send it).
-export function nudgeWork(deps: DeliveryDeps, task: Task, body: string): { task: Task; messageId?: string } {
+export function nudgeWork(deps: DeliveryDeps, task: Task, body: string, note: NoteInput = { kind: 'nudge' }): { task: Task; messageId?: string } {
   const sent: { id?: string } = {}
-  const saved = tellAuthor(deps, task, body, 'board', false, sent)
+  const saved = tellAuthor(deps, task, body, 'board', note, { sent })
   return { task: saved, ...(sent.id ? { messageId: sent.id } : {}) }
 }
 
@@ -161,7 +168,10 @@ export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = 
         : L('core.delivery.clockOfTheTaskTitleTheSet', { title: task.title, noted })
   try {
     // The clock's own time is the board's doing; the person's click ('now' / 'close') is theirs.
-    return tellAuthor(deps, off, why === 'time' ? `${body}\n\n${raiseHandHint(ownerName(deps.db, task))}` : body, why === 'time' || (why === 'train' && train?.by === 'board') ? 'board' : 'person')
+    const by = why === 'time' || (why === 'train' && train?.by === 'board') ? 'board' : 'person'
+    // What a person reads is the agent's own note on the wait (or, for a train, what went up), not the instructions.
+    const said = why === 'train' ? train?.what?.trim() || p?.text.trim() : p?.text.trim()
+    return tellAuthor(deps, off, why === 'time' ? `${body}\n\n${raiseHandHint(ownerName(deps.db, task))}` : body, by, { kind: why === 'train' ? 'train' : 'clock', ...(said ? { body: oneLine(said, MAX_PROGRESS_TEXT) } : {}) })
   } catch (e) {
     keep(task)
     throw e
@@ -189,7 +199,8 @@ export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now
     // The wait is over, so the card is the agent's work again; if it can't be told, it stays as work in Fazendo.
     db.saveTask({ ...freed, progress: { text: freed.progress?.text ?? '', at: now } })
     try {
-      tellAuthor(deps, db.task(freed.id) ?? freed, `${body}\n\n${raiseHandHint(ownerName(db, freed))}`, 'board')
+      const read = byPerson && done.result?.trim() ? oneLine(done.result, MAX_TASK_RESULT) : freed.progress?.text.trim()
+      tellAuthor(deps, db.task(freed.id) ?? freed, `${body}\n\n${raiseHandHint(ownerName(db, freed))}`, 'board', { kind: 'free', ...(read ? { body: read } : {}) })
     } catch (e) {
       console.error('[wait]', freed.id, e)
     }
@@ -291,7 +302,11 @@ function route(deps: DeliveryDeps, handed: Task, again = false): Task {
   const conversationId = dmWith(deps, reviewer!.id, task.owner)
   // Fresh: the board's own request, never the answer to a question the reviewer left open in that DM.
   const lead = again ? L('core.delivery.secondRequestTheOneBefore') : ''
-  deps.send(conversationId, lead + reviewRequest(db, saved, reviewer!), undefined, task.owner, { id: requestId, fresh: true, origin: 'board' })
+  // What a person reads of it: the task's notes and the delivery, not the instructions to the reviewer.
+  const notes = task.notes?.trim()
+  const read = [notes ? `${L('core.delivery.task')}\n${notes}` : '', task.delivery?.text ? `${L('core.delivery.delivery')}\n${task.delivery.text}` : ''].filter(Boolean).join('\n\n')
+  const board = boardNote(task, { kind: 'review', ...(task.agentId ? { from: task.agentId } : {}), ...(read ? { body: read } : {}) })
+  deps.send(conversationId, lead + reviewRequest(db, saved, reviewer!), undefined, task.owner, { id: requestId, fresh: true, origin: 'board', board })
   return saved
 }
 
@@ -403,13 +418,20 @@ function adjustedProgress(task: Task, note: string, now: number): Partial<Task> 
 export function reviewVerdict(deps: DeliveryDeps, task: Task, reviewer: Agent, verdict: Verdict, note: string): Task {
   const { db, emit } = deps
   if (task.state !== 'review' || task.reviewStage !== 'agent' || task.reviewerAgentId !== reviewer.id) throw new UserError(L('core.delivery.thisDeliveryIsNotWaiting'))
+  // The request's card says how the reviewer answered, as soon as it did. A verdict that sends it up after the bounces ran out is still "adjust".
+  const mark = (outcome: 'passed' | 'adjust' | 'person'): void => {
+    const req = task.delivery?.requestId ? noteReviewOutcome(db, task.delivery.requestId, outcome) : undefined
+    if (req) emit({ type: 'message', message: req })
+  }
   if (verdict === 'pessoa') {
+    mark('person')
     const saved: Task = { ...task, reviewStage: 'person', reviewNote: note }
     db.saveTask(saved)
     emit({ type: 'tasks', for: task.owner })
     return saved
   }
   if (verdict === 'passou') {
+    mark('passed')
     if (task.personOk) {
       const saved: Task = { ...task, reviewStage: 'person', reviewNote: note }
       db.saveTask(saved)
@@ -419,6 +441,7 @@ export function reviewVerdict(deps: DeliveryDeps, task: Task, reviewer: Agent, v
     return accept(deps, { ...task, reviewNote: note }, reviewer.id)
   }
   const round = (task.reviewRound ?? 0) + 1
+  mark(round >= MAX_REVIEW_ROUNDS ? 'person' : 'adjust')
   if (round >= MAX_REVIEW_ROUNDS) {
     // No more bouncing between agents: the person decides, with the reviewer's note in front of them.
     const saved: Task = { ...task, reviewStage: 'person', reviewRound: round, reviewNote: note }
@@ -433,7 +456,8 @@ export function reviewVerdict(deps: DeliveryDeps, task: Task, reviewer: Agent, v
     deps,
     saved,
     L('core.delivery.automaticReviewOfTitleName', { title: task.title, name: reviewer.name, note }),
-    'board'
+    'board',
+    { kind: 'adjust', from: reviewer.id, body: note }
   )
 }
 
@@ -453,7 +477,7 @@ export function decideDelivery(deps: DeliveryDeps, p: { taskId: string; decision
   const saved: Task = { ...task, state: 'doing', reviewStage: undefined, reviewRound: (task.reviewRound ?? 0) + 1, reviewNote: note, ...adjustedProgress(task, note, Date.now()) }
   db.saveTask(saved)
   emit({ type: 'tasks', for: owner })
-  tellAuthor(deps, saved, L('core.delivery.changesRequestedOnTheDelivery', { title: task.title, note }), 'person')
+  tellAuthor(deps, saved, L('core.delivery.changesRequestedOnTheDelivery', { title: task.title, note }), 'person', { kind: 'adjust', body: note })
 }
 
 // ---------- the person steps in ----------
@@ -493,5 +517,5 @@ export function askDelivery(deps: DeliveryDeps, taskId: string, owner: string, n
     const min = Math.max(1, Math.round((now - task.askedAt) / 60_000))
     throw new UserError(L('core.delivery.youAlreadyAskedForTheDelivery', { min, name }))
   }
-  tellAuthor(deps, task, L('core.delivery.handInTheWorkOfTheTaskTitle', { title: task.title }), 'person', true)
+  tellAuthor(deps, task, L('core.delivery.handInTheWorkOfTheTaskTitle', { title: task.title }), 'person', { kind: 'ask' }, { asking: true })
 }

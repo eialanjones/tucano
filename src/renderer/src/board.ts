@@ -111,7 +111,8 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
   for (const list of Object.values(messages)) {
     for (const m of list) {
       if (m.author.kind === 'routine' && !m.threadId) routineWaiting.set(m.conversationId, m)
-      if (m.author.kind === 'person') {
+      // What the Quadro sent is never the answer to a question (the core marks it fresh): only a person's own message is.
+      if (m.author.kind === 'person' && !m.board) {
         const before = lastAgent.get(place(m))
         const k = before && cardOf.get(before.id)
         // What a person writes right after an agent asked there is the answer: the reply to it goes on the same card.

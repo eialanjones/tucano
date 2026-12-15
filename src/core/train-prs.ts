@@ -139,8 +139,10 @@ export function trainLeftByAgent(deps: DeliveryDeps, ownerId: string, args: Reco
   const others = (ts: Task[]): number => ts.filter((t) => t.owner !== ownerId).length
   const list = (ts: Task[], extra?: (t: Task) => string): string => ts.slice(0, 40).map((t) => `[${taskRef(t)}] ${t.title}${extra ? extra(t) : ''}`).join('; ')
   const calledMine = mineOnly(called)
-  const lines = [L('core.boardTrain.calledCountAgentsToCheck', { count: calledMine.length, names: list(calledMine), hasFailed: failed > 0, failed })]
-  if (others(called)) lines.push(L('core.trainPrs.othersCalled', { count: others(called) }))
+  // Nobody of this board was called but others were: one sentence, not "Ninguém foi chamado" followed by "E mais N".
+  const onlyOthers = calledMine.length === 0 && others(called) > 0
+  const lines = [onlyOthers ? L('core.trainPrs.onlyOthersCalled', { count: others(called), hasFailed: failed > 0, failed }) : L('core.boardTrain.calledCountAgentsToCheck', { count: calledMine.length, names: list(calledMine), hasFailed: failed > 0, failed })]
+  if (others(called) && !onlyOthers) lines.push(L('core.trainPrs.othersCalled', { count: others(called) }))
   if (back) lines.push(L('core.trainPrs.backToDoing', { count: back }))
   if (partial.length) lines.push(L('core.trainPrs.partial', { list: list(mineOnly(partial), (t) => ` (${L('core.trainPrs.stillMissing', { prs: words(partialLeft.get(t.id)!) })})`), hasMine: mineOnly(partial).length > 0, others: others(partial) }))
   const unmatched = live.filter((p) => !matched.some((q) => same(p, q)))

@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { ALL_PARTS, GENERAL_SETTINGS, WORKSPACE_PARTS, type WorkspaceParts } from '../shared/workspaces'
 import { dirname, join } from 'node:path'
 import { foldText } from '../shared/fold-text'
+import { backfillBoardNotes, parseBoardNote } from './board-message'
 import {
   AVATAR_FINISHES,
   CACHE_READ_WEIGHT,
@@ -23,6 +24,7 @@ import {
   type ApprovalSource,
   type ApprovalState,
   type Artifact,
+  type BoardNote,
   type ArtifactKind,
   type Author,
   type Connector,
@@ -1093,11 +1095,17 @@ const COLUMNS: [string, string, string][] = [
   // and where a message came from when it was the board (Message.origin: only 'board' is kept).
   ['people', 'attention', 'TEXT'],
   ['person_keys', 'attention', 'TEXT'],
-  ['messages', 'origin', 'TEXT']
+  ['messages', 'origin', 'TEXT'],
+  // What a message the Quadro sent is, for the card people read (Message.board, src/core/board-message.ts): JSON, null for any other message.
+  ['messages', 'board_note', 'TEXT']
 ]
 
 // Indexes on a column COLUMNS adds: they come after it, in a new file and in an old one alike.
-const INDEXES_AFTER_COLUMNS = ['CREATE INDEX IF NOT EXISTS tasks_by_person ON tasks (person_id) WHERE person_id IS NOT NULL']
+const INDEXES_AFTER_COLUMNS = [
+  'CREATE INDEX IF NOT EXISTS tasks_by_person ON tasks (person_id) WHERE person_id IS NOT NULL',
+  // The board's messages with no note yet (backfillBoardNotes): empty once they are marked, so the pass at each start costs nothing.
+  'CREATE INDEX IF NOT EXISTS messages_board_unmarked ON messages (at) WHERE origin = \'board\' AND board_note IS NULL'
+]
 
 // What a file that ran every migration has, read once per process from the list run on an empty
 // database in memory (a few ms): each table and index with the statement SQLite keeps for it. SQLite
@@ -1186,6 +1194,7 @@ export class Db {
     unsynced(this.db)
     try { this.migrate(file) }
     catch (error) { this.db.close(); throw error }
+    backfillBoardNotes(this) // once: marks what the board sent before messages carried a note (never throws)
   }
 
   close(): void {
@@ -2139,6 +2148,7 @@ export class Db {
       ...(r['title'] ? { title: str(r['title']) } : {}),
       ...(r['via'] ? { via: str(r['via']) } : {}),
       ...(r['origin'] === 'board' ? { origin: 'board' as const } : {}),
+      ...(r['board_note'] ? (() => { const board = parseBoardNote(r['board_note']); return board ? { board } : {} })() : {}),
       ...(r['stop_job'] ? { stop: { job: str(r['stop_job']) } } : {})
     }
   }
@@ -2356,8 +2366,8 @@ export class Db {
   saveMessage(m: Message): void {
     this.db
       .prepare(
-        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, run, routine, thread_id, call, via, stop_job, send_mode, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET text = excluded.text, run = excluded.run, call = excluded.call, stop_job = excluded.stop_job, send_mode = excluded.send_mode`
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, run, routine, thread_id, call, via, stop_job, send_mode, origin, board_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET text = excluded.text, run = excluded.run, call = excluded.call, stop_job = excluded.stop_job, send_mode = excluded.send_mode, board_note = COALESCE(messages.board_note, excluded.board_note)`
       )
       .run(
         m.id,
@@ -2373,8 +2383,20 @@ export class Db {
         m.via ?? null,
         m.stop?.job ?? null,
         m.sendMode ?? null,
-        m.origin === 'board' ? 'board' : null
+        m.origin === 'board' ? 'board' : null,
+        m.board ? JSON.stringify(m.board) : null
       )
+  }
+
+  // A message's board note, written alone (a review's verdict on its request; the pass over old messages).
+  setBoardNote(id: string, note: BoardNote): void {
+    this.db.prepare('UPDATE messages SET board_note = ? WHERE id = ?').run(JSON.stringify(note), id)
+  }
+
+  // The messages the board sent that carry no note yet, oldest first (src/core/board-message.ts backfillBoardNotes).
+  unmarkedBoardMessages(): Pick<Message, 'id' | 'text' | 'threadId'>[] {
+    const rows = this.db.prepare("SELECT id, text, thread_id, at FROM messages WHERE origin = 'board' AND board_note IS NULL ORDER BY at").all() as Row[]
+    return rows.map((r) => ({ id: r['id'] as string, text: r['text'] as string, threadId: (r['thread_id'] as string | null) ?? undefined }))
   }
 
   // My prompts that were still waiting their turn when the app closed, oldest first (runs.ts, `resumeQueued`).
