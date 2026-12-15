@@ -73,7 +73,8 @@ export function countWake(deps: Pick<DeliveryDeps, 'db' | 'emit' | 'notice'>, ta
   // Woken, the task is work again: without its waitingOn, so the dispatcher counts it as held (activeWork) and nudges it.
   // The kind, about and rounds stay, so the agent's next report on the same wait carries the count on.
   if (!stuck) return { task: { ...task, progress: { text: kept.text, ...(kept.kind ? { kind: kept.kind } : {}), ...(kept.about ? { about: kept.about } : {}), ...('rounds' in kept ? { rounds: kept.rounds } : {}), at: now } }, stuck: false }
-  const saved: Task = { ...task, progress: { ...kept, at: now, stuckAt: now } }
+  // A train wait keeps its PRs: they are what the release agent matches when the release goes up.
+  const saved: Task = { ...task, progress: { ...kept, ...(p.kind === 'train' && p.prs?.length ? { prs: p.prs } : {}), at: now, stuckAt: now } }
   deps.db.saveTask(saved)
   deps.emit({ type: 'tasks', for: task.owner })
   const agent = (task.agentId ? deps.db.agent(task.agentId)?.name : undefined) ?? L('core.boardWait.agent')

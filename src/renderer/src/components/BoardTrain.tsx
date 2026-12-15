@@ -4,6 +4,7 @@
 // (src/core/board-train.ts): "O trem subiu" calls the agent of every prepared task to check it in production.
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { L, locale } from '../../../shared/lang'
+import { prsWords } from '../../../shared/board-work'
 import type { Task } from '../../../shared/types'
 import { call } from '../rpc'
 import { loadTasks, toast, type Agent } from '../store'
@@ -74,6 +75,7 @@ export function TrainStrip({ taskIds }: { taskIds: string[] }): ReactNode {
 // One prepared task: who has it, its title, and when it is checked if it has a clock.
 export function TrainCard({ t, agents, focus, onOpen, onDown, now, tag }: { t: Task; agents: Map<string, Agent>; focus: boolean; onOpen: () => void; onDown: (e: ReactPointerEvent) => void; now: number; tag?: ReactNode }): ReactNode {
   const a = t.agentId ? agents.get(t.agentId) : undefined
+  const prs = t.progress?.prs?.length ? prsWords(t.progress.prs) : ''
   const open = (e: ReactKeyboardEvent): void => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
@@ -81,11 +83,11 @@ export function TrainCard({ t, agents, focus, onOpen, onDown, now, tag }: { t: T
     }
   }
   return (
-    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task train ${focus ? 'focus' : ''}`} onPointerDown={onDown} onClick={onOpen} onKeyDown={open} aria-label={L('ui.boardTrain.titleWaitingForTheTrain', { title: t.title })}>
+    <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task train ${focus ? 'focus' : ''}`} onPointerDown={onDown} onClick={onOpen} onKeyDown={open} aria-label={prs ? L('ui.boardTrain.titleWaitingForPrs', { title: t.title, prs }) : L('ui.boardTrain.titleWaitingForTheTrain', { title: t.title })}>
       <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('ui.board.noAgent')}</span></div>
       <div className="bd-c-title">{t.title}</div>
       {tag}
-      <div className="bd-c-foot"><span className="bd-train-pill">{t.progress?.until !== undefined ? L('ui.boardTrain.trainChecksAt', { when: whenWords(t.progress.until, now) }) : L('ui.boardTrain.waitingForTheTrain')}</span></div>
+      <div className="bd-c-foot"><span className="bd-train-pill">{prs ? (t.progress?.until !== undefined ? L('ui.boardTrain.waitsForPrsChecksAt', { prs, when: whenWords(t.progress.until, now) }) : L('ui.boardTrain.waitsForPrs', { prs })) : t.progress?.until !== undefined ? L('ui.boardTrain.trainChecksAt', { when: whenWords(t.progress.until, now) }) : L('ui.boardTrain.waitingForTheTrain')}</span></div>
     </div>
   )
 }

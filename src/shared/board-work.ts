@@ -1,7 +1,7 @@
 // Board work in progress, read the same way by the core (ver_quadro, the agent's context) and the screens:
 // when a task in "doing" last gave news, and whether it went quiet.
 import { L } from './lang'
-import type { Task } from './types'
+import type { Task, TrainPr } from './types'
 
 export const QUIET_WORK_MS = 24 * 60 * 60 * 1000 // a day in "doing" with no news and waiting on no one
 export const MAX_PROGRESS_TEXT = 300
@@ -82,3 +82,7 @@ export function onHold(t: Pick<Task, 'state' | 'progress' | 'blockedBy'>, now: n
   if (t.state !== 'doing' || onTrain(t) || stuckWait(t)) return false
   return onClock(t, now) || (t.progress?.kind === 'task' && !!t.blockedBy && !!t.progress.waitingOn)
 }
+
+// A PR as people read it ("web #718"), and a card's list of them: the first two, then "+N" for the rest.
+export const prLabel = (p: TrainPr): string => `${p.repo} #${p.n}`
+export const prsWords = (prs: TrainPr[]): string => prs.slice(0, 2).map(prLabel).join(', ') + (prs.length > 2 ? ` +${prs.length - 2}` : '')

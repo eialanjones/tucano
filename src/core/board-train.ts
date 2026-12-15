@@ -8,10 +8,9 @@ import { UserError } from '../shared/errors'
 import { onTrain } from '../shared/board-work'
 import type { Task } from '../shared/types'
 import type { ToolDef } from './gateway'
-import { findTask, notFound, taskRef } from './board-sight'
 import { wakeClock, type DeliveryDeps } from './delivery'
 
-const MAX_WHAT = 200 // what went up in the train, as the agents read it
+export const MAX_WHAT = 200 // what went up in the train, as the agents read it
 
 export const TREM_SAIU: ToolDef = {
   name: 'trem_saiu',
@@ -23,6 +22,7 @@ export const TREM_SAIU: ToolDef = {
       type: 'object' as const,
       properties: {
         subiu: { type: 'string', maxLength: MAX_WHAT, description: L('core.boardTrain.whatWentUpInTheTrain') },
+        prs: { type: 'array', items: { type: 'string' }, description: L('core.boardTrain.prsTheReleaseCarried') },
         tarefas: { type: 'array', items: { type: 'string' }, description: L('core.boardTrain.optionalReferencesOfTheTasksThatWent') }
       },
       required: ['subiu']
@@ -57,30 +57,6 @@ export function trainLeft(deps: DeliveryDeps, ownerId: string, what: string | un
     }
   }
   return { called, failed }
-}
-
-// `trem_saiu` (an agent): the tasks the train carried come by reference; without them, every prepared task is called.
-export function trainLeftByAgent(deps: DeliveryDeps, ownerId: string, args: Record<string, unknown>, now = Date.now()): { reply: string; error?: boolean } {
-  const what = typeof args['subiu'] === 'string' ? args['subiu'].replace(/\s+/g, ' ').trim().slice(0, MAX_WHAT) : ''
-  if (!what) return { reply: L('core.boardTrain.sayInSubiuWhatWentUp'), error: true }
-  const all = deps.db.tasks(ownerId)
-  const prepared = all.filter(onTrain)
-  if (!prepared.length) return { reply: L('core.boardTrain.noTaskIsWaitingForTheTrain'), error: true }
-  let only: string[] | undefined
-  if (Array.isArray(args['tarefas']) && args['tarefas'].length) {
-    only = []
-    const problems: string[] = []
-    for (const ref of args['tarefas']) {
-      const t = findTask(all, ref)
-      if (!t) problems.push(`"${String(ref)}": ${notFound(all, ref)}`)
-      else if (!onTrain(t)) problems.push(L('core.boardTrain.titleIsNotWaitingForTheTrain', { title: t.title }))
-      else only.push(t.id)
-    }
-    if (problems.length) return { reply: problems.join('\n'), error: true }
-  }
-  const { called, failed } = trainLeft(deps, ownerId, what, only, 'board', now)
-  const names = called.slice(0, 40).map((t) => `[${taskRef(t)}] ${t.title}`).join('; ')
-  return { reply: L('core.boardTrain.calledCountAgentsToCheck', { count: called.length, names, hasFailed: failed > 0, failed }), error: !called.length }
 }
 
 // `trainLeft` (the person): the "O trem subiu" button. `taskIds`: only these; none: every prepared task.

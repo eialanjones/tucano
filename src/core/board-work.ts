@@ -5,7 +5,7 @@
 // it stopped, so a task that waits on someone isn't mistaken for a forgotten one.
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { activeWork, clockWords, MAX_PROGRESS_TEXT, MAX_WAITING_ON, onClock, onTrain, parseClock, quietFor } from '../shared/board-work'
+import { activeWork, clockWords, MAX_PROGRESS_TEXT, MAX_WAITING_ON, onClock, onTrain, parseClock, prsWords, quietFor } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import type { Agent, Task, WaitKind, WorkProgress } from '../shared/types'
 import type { Db } from './db'
@@ -14,6 +14,7 @@ import { columnOf, fenced, findTask, notFound, taskRef } from './board-sight'
 import { cleanTaskText, taskBody } from './task-tools'
 import { blockerError, MAX_ABOUT, normAbout, outsideNotice, WAIT_KIND_OF, type Notify } from './board-wait'
 import { handToPerson } from './human-tasks'
+import { trainPrsFor } from './train-prs'
 
 export const ANDAMENTO_TAREFA: ToolDef = {
   name: 'andamento_tarefa',
@@ -30,6 +31,7 @@ export const ANDAMENTO_TAREFA: ToolDef = {
         volta_em: { type: 'string', description: L('core.boardWork.optionalWhenToCheckAgain') },
         passar_para: { type: 'string', description: L('core.boardWork.optionalTheHandleOrNameOf') },
         comeca_em: { type: 'string', description: L('core.boardWork.optionalIfYouHaveDoneNothing') },
+        prs: { type: 'array', items: { type: 'string' }, description: L('core.boardWork.withDependeDeTremThePrsItWaits') },
         depende_de: { type: 'string', enum: ['tarefa', 'evento', 'colega', 'fora', 'pessoa', 'voce', 'decisao', 'trem'], description: L('core.boardWork.requiredWithEsperandoVolta') },
         pessoa: { type: 'string', description: L('core.boardWork.withDependeDePessoaTheName') },
         o_que: { type: 'string', description: L('core.boardWork.withDependeDePessoaWhatThey') },
@@ -203,9 +205,12 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
     if (to) return { reply: L('core.boardWork.pickOnePassarParaTheWork'), error: true }
     const at = parseClock(args['volta_em'], now)
     if (at.error) return { reply: at.error, error: true }
-    db.saveTask({ ...t, ...(t.blockedBy ? { blockedBy: undefined } : {}), progress: progressFor(waitingOn || L('core.boardWork.trainWaitingOn'), at.until) })
+    // Which PR it waits for is required: Preparado is for a PR already merged whose site is not live yet (src/core/train-prs.ts).
+    const train = trainPrsFor(db, t, args['prs'])
+    if (train.error) return { reply: train.error, error: true }
+    db.saveTask({ ...t, ...(t.blockedBy ? { blockedBy: undefined } : {}), progress: { ...progressFor(waitingOn || L('core.boardWork.trainWaitingOn'), at.until), prs: train.wait } })
     emit({ type: 'tasks', for: ownerId })
-    return { task: t, reply: L('core.boardWork.trainNoted', { title: t.title, hasUntil: at.until !== undefined, clockWords: at.until !== undefined ? clockWords(at.until) : undefined }) }
+    return { task: t, reply: L('core.boardWork.trainNoted', { title: t.title, hasUntil: at.until !== undefined, clockWords: at.until !== undefined ? clockWords(at.until) : undefined, hasPrs: train.wait.length > 0, prs: prsWords(train.wait) }) + train.notes }
   }
   const clock = parseClock(args['volta_em'], now)
   if (clock.error) return { reply: clock.error, error: true }
@@ -227,10 +232,11 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   if (waitingOn && until === undefined && (!!served || kind === 'event' || kind === 'teammate' || kind === 'outside')) return { reply: L('core.boardWork.alsoSayWhenToCheckAgainVolta') + L('core.boardWork.itIsNowClockwords', { clockWords: clockWords(now) }), error: true }
   const dropped = args['volta_em'] !== undefined && clock.until === undefined && onClock(t, now)
   // A plain note keeps the wait it is in: one still blocked by another task, or one on the clock with a kind (so a note
-  // never resets the rounds the clock counted). A wait of another kind lets go of the old blocker.
+  // never resets the rounds the clock counted). A wait of another kind lets go of the old blocker. A prepared card stays prepared
+  // too: it leaves only when its PRs go up, with another wait, or handed in.
   const blockedStill = !!t.blockedBy && db.task(t.blockedBy) !== undefined && db.task(t.blockedBy)!.state !== 'done'
-  const keepsWait = !kind && !waits && !!prev && (blockedStill || (until !== undefined && !!prev.kind))
-  db.saveTask({ ...t, ...(kind && t.blockedBy ? { blockedBy: undefined } : {}), progress: keepsWait ? { text, at: now, ...(until !== undefined ? { until } : {}), ...(prev!.waitingOn ? { waitingOn: prev!.waitingOn } : {}), ...(prev!.kind ? { kind: prev!.kind } : {}), ...(prev!.about ? { about: prev!.about } : {}), ...(prev!.rounds !== undefined ? { rounds: prev!.rounds } : {}) } : progressFor(waitingOn, until) })
+  const keepsWait = !kind && !waits && !!prev && (blockedStill || (until !== undefined && !!prev.kind) || onTrain(t))
+  db.saveTask({ ...t, ...(kind && t.blockedBy ? { blockedBy: undefined } : {}), progress: keepsWait ? { text, at: now, ...(until !== undefined ? { until } : {}), ...(prev!.waitingOn ? { waitingOn: prev!.waitingOn } : {}), ...(prev!.kind ? { kind: prev!.kind } : {}), ...(prev!.about ? { about: prev!.about } : {}), ...(prev!.kind === 'train' && prev!.prs?.length ? { prs: prev!.prs } : {}), ...(prev!.rounds !== undefined ? { rounds: prev!.rounds } : {}) } : progressFor(waitingOn, until) })
   emit({ type: 'tasks', for: ownerId })
   if (kind === 'outside' && waitingOn && !sameWait(kind, about)) outsideNotice(db, notice, t, agent.name, about, waitingOn)
   if (dropped) return { task: t, reply: L('core.boardWork.notedAndTitleCameOffTheClock', { title: t.title }) }

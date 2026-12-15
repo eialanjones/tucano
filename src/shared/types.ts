@@ -468,7 +468,9 @@ export interface DispatchState {
 export type WaitKind = 'task' | 'event' | 'teammate' | 'outside' | 'decision' | 'train'
 // `kind`/`about`: what the wait depends on and who, in a few words. `rounds`: clock wakes in a row on the same kind and
 // about; at WAIT_MAX_ROUNDS the app stops waking the agent, sets `stuckAt` and tells the person.
-export type WorkProgress = { text: string; waitingOn?: string; until?: number; at: number; kind?: WaitKind; about?: string; rounds?: number; stuckAt?: number }
+// A pull request a prepared card waits for: the repo's short name ("web", "aluno") and its number.
+export type TrainPr = { repo: string; n: number }
+export type WorkProgress = { text: string; waitingOn?: string; prs?: TrainPr[]; until?: number; at: number; kind?: WaitKind; about?: string; rounds?: number; stuckAt?: number }
 // null clears a link or a request.
 export type TaskInput = Pick<Task, 'title'> &
   Partial<Pick<Task, 'id' | 'notes' | 'agentId' | 'conversationId' | 'dueAt' | 'position' | 'state'>> & {

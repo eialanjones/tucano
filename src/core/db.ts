@@ -1149,7 +1149,7 @@ function parseProgress(v: unknown): WorkProgress | undefined {
   if (typeof v !== 'string') return undefined
   try {
     const p = JSON.parse(v) as WorkProgress
-    return p && typeof p === 'object' && typeof p.text === 'string' && typeof p.at === 'number' && (p.until === undefined || typeof p.until === 'number') ? p : undefined
+    return p && typeof p === 'object' && typeof p.text === 'string' && typeof p.at === 'number' && (p.until === undefined || typeof p.until === 'number') ? (Array.isArray(p.prs) ? { ...p, prs: p.prs.filter((x) => typeof x?.repo === 'string' && Number.isInteger(x.n)) } : (delete p.prs, p)) : undefined
   } catch { return undefined }
 }
 
