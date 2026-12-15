@@ -1319,6 +1319,7 @@ export const useLoginShown = (): LoginScreen | null =>
 export const loginScreen = (): Promise<LoginScreen | null> => call('loginScreen')
 export const loginInput = (id: string, input: { text?: string; key?: LoginKey; enter?: boolean }): Promise<LoginScreen | null> => call('loginInput', { id, ...input })
 export const stopLogin = (id: string): void => void call('stopLogin', { id }).catch(() => {})
+export const renameAccount = (id: string, name: string): Promise<void> => call('renameAccount', { id, name })
 export const removeAccount = (id: string): Promise<void> => call('removeAccount', { id })
 // Reads a login's usage with a real minimal request (the balance only weighs logins it has data for).
 export const checkAccount = (id: string, engine: AccountEngine): Promise<void> => call('checkAccount', { id, engine })

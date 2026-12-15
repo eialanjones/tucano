@@ -5565,6 +5565,15 @@ const api: Handlers = {
     if (!hasQuota(engine)) throw new Error('Invalid engine')
     void checkLogin(engine, id).catch(() => {}) // it runs on; the settings events tell how it goes
   },
+  renameAccount: ({ id, name }) => {
+    const nextName = name.trim()
+    if (!nextName) return
+    const accounts = savedAccounts()
+    const existing = accounts.find((a) => a.id === id)
+    if (!existing || existing.name === nextName) return
+    db.setSettings({ accounts: accounts.map((a) => (a.id === id ? { ...a, name: nextName } : a)) })
+    emit({ type: 'settings', settings: settings() })
+  },
   // Its agents go back to the harness's usual login; the folder, with the login in it, goes away.
   removeAccount: ({ id }) => {
     const quotas = { ...(settings().accountQuota ?? {}) }

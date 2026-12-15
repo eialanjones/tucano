@@ -101,6 +101,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   stopLogin: { id: 's' },
   addAccount: { engine: 's', name: 's' },
   loginAccount: { id: 's', screen: 'b?' },
+  renameAccount: { id: 's', name: 's' },
   removeAccount: { id: 's' },
   checkAccount: { id: 's', engine: '[claude,codex]' },
   installEngine: { engine: 's' },
