@@ -1,4 +1,5 @@
 import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, VaultLoginInput, VaultUse } from '../../shared/vault'
+import { COFRE_CHAVE } from '../../shared/vault'
 // Renderer state. Everything except the current view comes from the core and
 // is kept in sync by its events; actions go to the core over RPC.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -1118,6 +1119,8 @@ export const canDecide = (s: Pick<State, 'people' | 'you' | 'agents'>, a: Pick<A
   if (amAdmin(s)) return true
   // A WhatsApp message goes out as the number's owner: admins alone decide it.
   if (a.connectorId === 'whatsapp') return false
+  // A team key is saved to the Cofre: admins alone decide it.
+  if (a.connectorId === COFRE_CHAVE) return false
   const agent = s.agents.find((x) => x.id === a.agentId)
   if (a.requestedBy === s.you && a.connectorId && a.tool && requesterDecides(agent, { connectorId: a.connectorId, tool: a.tool, args: a.args ?? {} })) return true
   const owner = personById(s, agent?.owner)

@@ -242,6 +242,8 @@ export class Vault {
     try {
       host = new URL(origin).host
     } catch {}
+    // Saved for good: it goes by its site from now on, not by the request that held it.
+    if (!id.startsWith('pending:')) for (const [k, v] of this.passwords) if (k.startsWith('pending:') && v.value === password) this.passwords.delete(k)
     this.passwords.set(id, { name: `login:${host}`, value: password })
   }
 
@@ -418,11 +420,11 @@ export class Vault {
     this.seen(`pending:${id}`, 'held', v.password)
   }
 
-  // Reads and deletes: whatever the decision, nothing stays behind.
+  // Reads and deletes the stored value: whatever the decision, nothing stays on disk. The mask stays in memory,
+  // so a refused value is still masked while the app runs.
   async takeHeld(id: string): Promise<Stored | undefined> {
     const raw = await this.deps.secrets.get(pendingSecret(id)).catch(() => undefined)
     await this.deps.secrets.set(pendingSecret(id), undefined).catch(() => {})
-    this.passwords.delete(`pending:${id}`)
     // Never throws (it runs where approvals are decided and expired): a value that can't be read is as good as gone.
     try {
       return raw === undefined ? undefined : (JSON.parse(raw) as Stored)
@@ -431,9 +433,23 @@ export class Vault {
     }
   }
 
-  // At startup: a held password whose approval is no longer pending (the app closed mid-decision) is dropped.
+  // At startup: a held password whose approval is no longer pending (the app closed mid-decision) is dropped. One still
+  // pending is masked again, so it stays hidden after a restart.
   async dropHeldLogins(isPending: (id: string) => boolean): Promise<void> {
-    for (const key of this.deps.db.secretKeys(PENDING)) if (!isPending(key.slice(PENDING.length))) await this.deps.secrets.set(key, undefined)
+    for (const key of this.deps.db.secretKeys(PENDING)) {
+      const id = key.slice(PENDING.length)
+      if (!isPending(id)) {
+        await this.deps.secrets.set(key, undefined)
+        continue
+      }
+      const raw = await this.deps.secrets.get(key).catch(() => undefined)
+      try {
+        const v = raw === undefined ? undefined : (JSON.parse(raw) as Stored)
+        if (v?.password) this.seen(`pending:${id}`, 'held', v.password)
+      } catch {
+        // Unreadable: nothing to mask.
+      }
+    }
   }
 
   // ---------- request_key's card ----------

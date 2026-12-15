@@ -99,7 +99,7 @@ import { VOICE_PROVIDERS } from '../shared/agent-voice'
 import { toWav } from './whatsapp/media'
 import { mainCipher, plainCipher, Secrets } from './secrets'
 import { Vault } from './vault'
-import { COFRE, COFRE_LOGIN, pageOrigin } from '../shared/vault'
+import { COFRE, heldInVault, pageOrigin } from '../shared/vault'
 import { Browser, BROWSER_OWNER, browserTools, CHAT_ONLY_BROWSER_TOOLS, laneOf, type BrowserHost } from './browser'
 import { ENVIAR, sweepUploads } from './browser-upload'
 import { downloadsFolder } from './downloads'
@@ -2854,7 +2854,7 @@ function dropConversation(ctx: Ctx, c: Conversation): void {
   record(ctx, c.kind === 'channel' ? 'channel.deleted' : 'dm.deleted', id, c.kind === 'channel' ? (c.people ? { closed: true } : { name: c.name }) : undefined)
   for (const m of db.messagesWithRun(['working', 'waiting_approval'])) if (m.conversationId === id) runner.stop(m.id)
   for (const r of db.routines()) if (r.conversationId === id) routines.remove(r.id)
-  for (const a of db.approvals()) if (a.conversationId === id && a.connectorId === COFRE_LOGIN) bg(vault.takeHeld(a.id), 'takeHeld') // its held password goes with it
+  for (const a of db.approvals()) if (a.conversationId === id && heldInVault(a.connectorId)) bg(vault.takeHeld(a.id), 'takeHeld') // its held password or key goes with it
   for (const a of db.approvals()) if (a.conversationId === id && a.state === 'pending' && db.decideApproval(a.id, 'expired', L('core.index.channelWasDeleted'))) emit({ type: 'approval', approval: db.approvals().find((x) => x.id === a.id)! })
   runner.forgetSessions({ conversationId: id })
   removeMiniAppPagesIn(db, dataDir, id)

@@ -8,7 +8,7 @@ import { offline, UserError } from '../shared/errors'
 import { CONNECT_ACCOUNT, type Approval, type Message, type TelegramInfo } from '../shared/types'
 import type { Secrets } from './secrets'
 import { INTERNAL_BROWSER_LINK, linkHost, linkRisk, questionsAsText, questionsOf, type AskLink } from '../shared/questions'
-import { COFRE } from '../shared/vault'
+import { COFRE, COFRE_CHAVE } from '../shared/vault'
 
 const API = 'https://api.telegram.org'
 const TOKEN = 'telegram:token'
@@ -218,6 +218,11 @@ export class Telegram {
       await this.api('answerCallbackQuery', { callback_query_id: q.id, text: L('core.telegram.pasteTheKeyInTheCardInTucano') })
       return
     }
+    // A team key is approved in the app's card, not from a chat: a yes here decides nothing (ok and sure both land here).
+    if (approve && ap.connectorId === COFRE_CHAVE) {
+      await this.api('answerCallbackQuery', { callback_query_id: q.id, text: L('core.telegram.approveThisInTheApp') })
+      return
+    }
     // An account asked for (request_account) is connected in the app's card: a yes here would connect nothing.
     if (approve && ap.tool === CONNECT_ACCOUNT) {
       await this.api('answerCallbackQuery', { callback_query_id: q.id, text: L('core.telegram.connectTheAccountInTheCard') })
@@ -237,6 +242,14 @@ export class Telegram {
   // ---------- what goes to the phone ----------
 
   async approvalAsked(ap: Approval, agentName: string): Promise<void> {
+    if (ap.connectorId === COFRE_CHAVE) {
+      const { nome, hasCom, com } = keyWords(ap)
+      await this.send(
+        `${L('core.telegram.keyAsked', { agentName, nome, hasCom, com })}${ap.why ? `\n\n${ap.why}` : ''}\n\n${L('core.telegram.approveItInTheCardInTheConversation')}`,
+        { reply_markup: { inline_keyboard: [[{ text: L('core.telegram.refuse'), callback_data: `ap:${ap.id}:no` }]] } }
+      )
+      return
+    }
     if (ap.connectorId === COFRE) {
       const what = typeof ap.args['name'] === 'string' ? L('core.telegram.nomeKey', { keyName: ap.args['name'] }) : L('core.telegram.loginForSite', { site: String(ap.args['site'] ?? '') })
       await this.send(
@@ -308,8 +321,18 @@ export class Telegram {
 }
 
 function approvalText(ap: Approval): string {
+  if (ap.connectorId === COFRE_CHAVE) {
+    const { nome, hasCom, com } = keyWords(ap)
+    return `${L('core.telegram.keyApprovalText', { nome, hasCom, com })}${ap.why ? `\n\n${ap.why}` : ''}`
+  }
   const args = JSON.stringify(ap.args, null, 1)
   return `${ap.connectorName} · ${ap.tool}${ap.why ? `\n${L('core.telegram.reason')}: ${ap.why}` : ''}\n\n${args.length > 1500 ? `${args.slice(0, 1500)}…` : args}`
+}
+
+// A team key asked to be saved: its name and the colleagues it is for, as plain text for the phone.
+function keyWords(ap: Approval): { nome: string; hasCom: boolean; com: string } {
+  const com = Array.isArray(ap.args['com']) ? ap.args['com'].filter((c): c is string => typeof c === 'string') : []
+  return { nome: typeof ap.args['nome'] === 'string' ? ap.args['nome'] : '', hasCom: com.length > 0, com: com.join(', ') }
 }
 
 const clip = (s: string): string => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s)

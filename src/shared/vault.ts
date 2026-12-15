@@ -80,6 +80,11 @@ export const REQUEST_KEY = 'request_key'
 // An agent saving a new site login it was given (salvar_login): its approval has an id of its own, apart from COFRE (a card where someone pastes a value).
 export const SALVAR_LOGIN = 'salvar_login'
 export const COFRE_LOGIN = 'cofre_login'
+// An agent saving a NEW key it created or was given (guardar_chave): its own approval id too, and always a card, whatever the agent's autonomy.
+export const GUARDAR_CHAVE = 'guardar_chave'
+export const COFRE_CHAVE = 'cofre_chave'
+// Approvals whose value waits encrypted in the Cofre until a person decides: a login to save, or a key to save.
+export const heldInVault = (connectorId: string): boolean => connectorId === COFRE_LOGIN || connectorId === COFRE_CHAVE
 
 // The answer to that card: a key's value or a login pasted, or one already in the Cofre given.
 export interface KeyRequestAnswer {

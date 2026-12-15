@@ -17,6 +17,8 @@ A aba **Sessões** lista onde o navegador de cada agente está logado: num time,
 ## Quando falta uma chave
 O agente pede no chat, num card com o nome da chave (ou o site) e o motivo. Qualquer pessoa da conversa cola ali: vai direto pro Cofre, sem passar pela conversa nem pelo agente, que continua sozinho. Colada, fica entre as suas (só um admin marca **Salvar no time**). Se a chave já existe, o card oferece **Liberar**: a do time, só um admin.
 
+Antes de pedir a você, o agente olha o time: se um colega já tem uma chave parecida, pede a ele que faça o passo (o valor nunca passa pela conversa); se ele consegue entrar num site, cria a chave lá. Uma chave que o agente criou chega num card **Guardar no Cofre**: só entra no Cofre, como chave do time, quando um admin aprova (mesmo que o agente faça tudo sozinho), e vai para quem o card mostra em **Quem vai usar**.
+
 ## Quem pode usar
 Uma chave nova não vale pra nenhum agente. Na própria chave (Editar) ou na página do agente (**Ferramentas › Chaves do Cofre**), marque quem pode usar. Com uma chave que não é dele, o agente não roda o comando e fica sabendo quais tem.
 

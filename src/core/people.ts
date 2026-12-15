@@ -18,6 +18,7 @@ import { harnessSummary } from './mcp'
 import { agentsFor, assertAgentVisible, pairLabelFor, peopleFor, viewedConversations, withinAccess } from './access-policy'
 import { cleanAccess, covers, EVERYTHING, restricted, seesAgent, visibleAgentIds } from '../shared/access'
 import { requesterDecides } from '../shared/actions'
+import { COFRE_CHAVE } from '../shared/vault'
 import { fallbackContext, INTERNAL_BROWSER_LINK, questionEnded, type AskContext } from '../shared/questions'
 
 export { isAdmin }
@@ -630,6 +631,8 @@ export class People {
     if (computer) return computer === person.id
     // A WhatsApp message goes out as the number's owner: admins alone, whoever asked or looks after the agent.
     if (a.connectorId === 'whatsapp') return isAdmin(person)
+    // A team key is saved to the Cofre: admins alone decide it, whoever asked.
+    if (a.connectorId === COFRE_CHAVE) return isAdmin(person)
     // A kind of action the agent leaves to whoever asked: their own request is theirs to allow.
     if (a.requestedBy === person.id && a.connectorId && a.tool && requesterDecides(this.db.agent(a.agentId), { connectorId: a.connectorId, tool: a.tool, args: a.args ?? {} })) return true
     return can(person, { kind: 'approval', agentOwner: agentOwner(this.db, a.agentId) })

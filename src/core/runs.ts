@@ -22,7 +22,8 @@ import { APP_TOOL_NAMES, APPS, appStep, appTools, type DesktopApps } from './app
 import { chatKey, WHATSAPP, WHATSAPP_TOOL_NAMES, type WhatsApp } from './whatsapp'
 import { artifactKind, COMPUTER_TOOL_NAMES, computerTools, folderToLend, stepFor, type Computers } from './computer'
 import type { Vault } from './vault'
-import { COFRE, COFRE_LOGIN, keyNameError, loginOrigin, REQUEST_KEY, SALVAR_LOGIN } from '../shared/vault'
+import { COFRE, COFRE_CHAVE, COFRE_LOGIN, GUARDAR_CHAVE, heldInVault, keyNameError, loginOrigin, REQUEST_KEY, SALVAR_LOGIN } from '../shared/vault'
+import { guardarChaveTool, keyHelp, keyHelpText, prepareKeySave, settleKeySave, withTried } from './key-tools'
 import { drawerAsker, MAX_PENDING_SAVES, MAX_SAVES_PER_REPLY, readSave, salvarLoginTool, saveForAgent, settleSave } from './login-tools'
 import { extractFile } from './wiki-extract'
 import { safeFetch } from './safe-fetch'
@@ -372,7 +373,7 @@ export interface RunnerDeps {
   connectors?: Connectors
   memory?: Memories // without it, agents get no memory and see the last HISTORY_LIMIT messages
   computers?: Pick<Computers, 'call'> & Partial<Pick<Computers, 'mac' | 'unavailable'>> // without it, no agent has a computer
-  vault?: Pick<Vault, 'usable' | 'pick' | 'open' | 'mask' | 'maskAll' | 'warm' | 'loginSites' | 'saveLogin' | 'holdLogin' | 'takeHeld'> // the Cofre's keys, for bash and start_service, and its logins (src/core/vault.ts)
+  vault?: Pick<Vault, 'usable' | 'pick' | 'open' | 'mask' | 'maskAll' | 'warm' | 'loginSites' | 'saveLogin' | 'save' | 'holdLogin' | 'takeHeld'> // the Cofre's keys, for bash and start_service, and its logins (src/core/vault.ts)
   traceText?: (reply: Pick<Message, 'conversationId' | 'at'>) => boolean // Settings › Traces: whether this reply's text goes with its trace
   turnEnded?: (t: TurnReport) => void // each reply that ended, for the usage data (src/core/usage-telemetry.ts): numbers only
   browser?: Pick<Browser, 'call' | 'approved'> & Partial<Pick<Browser, 'loginSites'>> // without it, no agent has a browser
@@ -2576,7 +2577,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, REQUEST_ACCOUNT, CONTINUE_IN_DM, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES])
+    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_ACCOUNT, CONTINUE_IN_DM, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     const policy: Policy = policyOf(agent, settings)
@@ -2655,7 +2656,9 @@ export class Runner {
               properties: {
                 ...(asksKeys ? { name: { type: 'string', description: L('core.runs.keysNameAsAnEnvironmentVariable') } } : {}),
                 ...(asksLogins ? { site: { type: 'string', description: L('core.runs.sitesAddressLikeAccountExample') } } : {}),
-                reason: { type: 'string', description: L('core.runs.whatForInOneSentence') }
+                reason: { type: 'string', description: L('core.runs.whatForInOneSentence') },
+                // A key is asked of a person only after the colleagues and a site were tried (src/core/key-tools.ts).
+                ...(asksKeys ? { tentei: { type: 'string', description: L('core.runs.onlyAfterTryingAColleagueAndCreating') } } : {})
               },
               required: ['reason']
             }
@@ -2663,6 +2666,8 @@ export class Runner {
         : undefined
     // salvar_login: an agent with its own browser saves a new login it made or was given (not the Tuca).
     const saveTool: ToolDef | undefined = this.deps.gateway && browser && this.deps.vault && !isTuca ? salvarLoginTool(settings.workspaceName) : undefined
+    // guardar_chave: an agent with a computer saves a new key it created or was given: always a card, never by itself.
+    const saveKeyTool: ToolDef | undefined = this.deps.gateway && asksKeys && !isTuca ? guardarChaveTool(settings.workspaceName) : undefined
     // request_account: the person this reply is for hasn't connected their own account on a connector this agent is
     // granted (their DM). It asks in a card of the chat, where they connect it; nothing is said yes to: the
     // request is settled when the account connects (accountConnected), and the work goes on then.
@@ -2808,6 +2813,7 @@ ${note}`,
       ...(accessTool ? [accessTool] : []),
       ...(keyTool ? [keyTool] : []),
       ...(saveTool ? [saveTool] : []),
+      ...(saveKeyTool ? [saveKeyTool] : []),
       ...(accountTool ? [accountTool] : []),
       ...(followTool ? [followTool] : []),
       ...(canRemember ? [REMEMBER, ESQUECER] : []),
@@ -4207,6 +4213,13 @@ ${note}`,
           const origin = site ? loginOrigin(site) : undefined
           if (site && !origin) return textResult(L('core.runs.thatAddressWontDoForALogin'), true)
           if (keyName && vault.usable(agent.id, requester.id).some((k) => k.name === keyName)) return textResult(L('core.runs.youAlreadyHaveNomeInTheCofre', { keyName }), true)
+          // A key: a colleague may hold a similar one, or a site it signs in to may make one, before a person is asked.
+          const tried = typeof args['tentei'] === 'string' ? args['tentei'].trim() : ''
+          const reasonText = typeof args['reason'] === 'string' ? args['reason'].trim() : ''
+          if (keyName && !tried) {
+            const help = keyHelp({ keyName, reason: reasonText, agent, agents: agentsFor(db, requester, db.agents()), keys: db.vaultKeys(), sites: asksLogins ? vault.loginSites(agent.id, vaultLoginsOf) : [] })
+            if (help.holders.length || help.sites.length) return textResult(keyHelpText(help, keyName))
+          }
           if (origin && vault.loginSites(agent.id, vaultLoginsOf).includes(origin)) return textResult(L('core.runs.youAlreadyHaveTheLoginFor', { origin }), true)
           if (questions || approval) return textResult(L('core.runs.thereIsAlreadyARequestWaiting'), true)
           const what = keyName ? { name: keyName } : { site: origin! }
@@ -4220,7 +4233,7 @@ ${note}`,
             connectorName: L('core.runs.vault'),
             tool: REQUEST_KEY,
             args: what,
-            why: typeof args['reason'] === 'string' ? args['reason'].trim() : '',
+            why: keyName && tried ? withTried(reasonText, tried) : reasonText,
             highRisk: false,
             state: 'pending',
             createdAt: Date.now(),
@@ -4300,6 +4313,19 @@ ${note}`,
           return textResult(
             L('core.runs.approvalRequestCreatedThe4', { pt: okFrom(created).pt, en: okFrom(created).en }) + askedBecause(v)
           )
+        }
+
+        if (name === GUARDAR_CHAVE && saveKeyTool) {
+          if (questions || approval) return textResult(L('core.runs.thereIsAlreadyARequestWaiting'), true)
+          const asked = await prepareKeySave({ db, vault: this.deps.vault! }, { agent, requester, team: agentsFor(db, requester, db.agents()), conversationId: conv.id, messageId: msg.id, ttlMs: settings.approvalTtlHours * 3_600_000, args, ...(behalf ? { behalf } : {}) })
+          if ('error' in asked) return textResult(asked.error, true)
+          approval = asked.approval
+          emit({ type: 'approval', approval })
+          msg.run = { ...msg.run!, approvalId: approval.id }
+          const keyName = String(approval.args['nome'])
+          addSteps({ id: randomUUID(), label: L('core.runs.askedToSaveAKey'), detail: keyName, approvalId: approval.id, status: 'done' })
+          notifyApproval(L('core.runs.nameWantsToSaveAKey', { name: agent.name }), `${keyName}${asked.why ? `: ${asked.why}` : ''}`, approval)
+          return textResult(L('core.runs.approvalRequestCreatedThe5', { pt: okFrom(approval).pt, en: okFrom(approval).en }))
         }
 
         if (name === REQUEST_ACCOUNT && accountTool && accountOf) {
@@ -5106,14 +5132,16 @@ ${note}`,
     // for good: the rule would be the agent's, for everyone it works for.
     if (ap?.account && decision !== 'expired' && decider !== ap.account) return
     if (ap?.account) always = false
-    if (ap?.connectorId === COFRE_LOGIN) always = false // a save of a login is never allowed for good
+    if (ap && heldInVault(ap.connectorId)) always = false // a save of a login or a key is never allowed for good
     // A WhatsApp message goes out as the number's owner: only an admin says yes or no to one (People.canDecide).
     if (ap?.connectorId === WHATSAPP && decider && !isAdmin(db.person(decider) ?? { role: 'member' })) return
+    // A team key is saved as a team key: only an admin says yes to one (People.canDecide). Before takeHeld, so the held value stays.
+    if (ap?.connectorId === COFRE_CHAVE && decision === 'approved' && decider && !isAdmin(db.person(decider) ?? { role: 'member' })) return
     // A request to connect an account (request_account) is never said yes to: only the account itself, connected, settles it.
     if (ap?.tool === CONNECT_ACCOUNT && decision === 'approved' && !(ap.account && this.accountLinked(ap.connectorId, ap.account))) return
     if (!ap || ap.state !== 'pending' || !db.decideApproval(id, decision, reason, decider)) return
-    // A login an agent asked to save (salvar_login): its password waited in the Cofre, and is taken out on every decision, saved or not.
-    const held = ap.connectorId === COFRE_LOGIN ? await this.deps.vault?.takeHeld(ap.id) : undefined
+    // A login or a key an agent asked to save (salvar_login, guardar_chave): its value waited in the Cofre, and is taken out on every decision, saved or not.
+    const held = heldInVault(ap.connectorId) ? await this.deps.vault?.takeHeld(ap.id) : undefined
     // Everyone who sees the card learns it's decided (and by whom) now, not after the call it allowed.
     emit({ type: 'approval', approval: db.approval(id)! })
     // The reply the decision was holding is over: it asked, and it got an answer. Closing it here
@@ -5280,6 +5308,23 @@ ${note}`,
         outcome = r.ok ? L('core.runs.savedToTheVault') : L('core.runs.didntSaveReason', { reason: r.reason })
         task = r.ok
           ? L('core.runs.meApprovedAndTheAppSaved', { me, what })
+          : L('core.runs.meApprovedWhatButItWasnt', { me, what, reason: r.reason })
+      } else {
+        outcome = decision === 'refused' ? L('core.runs.nothingWasSaved') : expired
+        task = L('core.runs.meDidntAnswerTheRequestTo', { me, decision, what, hasReason: (decision === 'refused') ? (!!reason) : undefined, reason })
+      }
+    } else if (ap.connectorId === COFRE_CHAVE) {
+      // A new key the agent asked to save: saved now as a team key (given to it and to the colleagues named), if it still holds.
+      const keyName = typeof ap.args['nome'] === 'string' ? ap.args['nome'] : ''
+      const what = L('core.runs.nomeKey', { keyName })
+      const vault = this.deps.vault
+      if (decision === 'approved') {
+        attempted = true
+        const r = vault && decider ? await settleKeySave({ db, vault }, ap, held, decider) : { ok: false as const, reason: L('core.runs.vaultIsntAvailableHere2') }
+        ok = r.ok
+        outcome = r.ok ? L('core.runs.savedToTheVault') : L('core.runs.didntSaveReason', { reason: r.reason })
+        task = r.ok
+          ? L('core.runs.meApprovedAndTheAppSavedTheKey', { me, keyName: r.name, hasShared: !!r.shared.length, shared: r.shared.join(', ') })
           : L('core.runs.meApprovedWhatButItWasnt', { me, what, reason: r.reason })
       } else {
         outcome = decision === 'refused' ? L('core.runs.nothingWasSaved') : expired

@@ -6,7 +6,7 @@ import type { AttentionItem } from '../shared/attention'
 import { L } from '../shared/lang'
 import { ACCESS_REQUEST, CONNECT_ACCOUNT, type Agent, type Approval, type Person } from '../shared/types'
 import { toolLabel } from '../shared/errors'
-import { COFRE, COFRE_LOGIN } from '../shared/vault'
+import { COFRE, COFRE_CHAVE, COFRE_LOGIN } from '../shared/vault'
 import type { WatchAgent, WatchAnswerResult, WatchApprovalKind, WatchDecideResult, WatchNeed, WatchPending, WatchReply, WatchSpeech, WatchState } from '../shared/watch'
 import { agentsFor } from './access-policy'
 import type { Db } from './db'
@@ -38,6 +38,7 @@ export function avatarOf(a: Pick<Agent, 'avatar'>): WatchAgent['avatar'] {
 // What kind of ask this is, which decides how it may be answered.
 export function approvalKind(a: Pick<Approval, 'connectorId' | 'tool' | 'highRisk'>): WatchApprovalKind {
   if (a.connectorId === COFRE) return 'paste'
+  if (a.connectorId === COFRE_CHAVE) return 'risk' // a team key needs a hold until a person decides
   if (a.tool === CONNECT_ACCOUNT) return 'account'
   return a.highRisk ? 'risk' : 'normal'
 }
@@ -45,10 +46,15 @@ export function approvalKind(a: Pick<Approval, 'connectorId' | 'tool' | 'highRis
 // A title a person reads without knowing what a connector or a tool is.
 export function approvalTitle(a: Pick<Approval, 'connectorId' | 'connectorName' | 'tool' | 'args'>): string {
   if (a.connectorId === COFRE) {
-    const nome = typeof a.args['nome'] === 'string' ? a.args['nome'] : ''
+    // The card's key is `name` (request_key), `nome` in older ones.
+    const nome = typeof a.args['name'] === 'string' ? a.args['name'] : typeof a.args['nome'] === 'string' ? a.args['nome'] : ''
     return nome ? L('core.watch.asksForTheNomeKey', { nome }) : L('core.watch.asksForALogin')
   }
   if (a.connectorId === COFRE_LOGIN) return L('core.watch.wantsToKeepALoginInTheVault')
+  if (a.connectorId === COFRE_CHAVE) {
+    const com = Array.isArray(a.args['com']) ? a.args['com'].filter((c): c is string => typeof c === 'string') : []
+    return L('core.watch.wantsToKeepAKeyInTheVault', { nome: typeof a.args['nome'] === 'string' ? a.args['nome'] : '', hasCom: com.length > 0, com: com.join(', ') })
+  }
   if (a.tool === CONNECT_ACCOUNT) return L('core.watch.asksYouToConnectYourConnectorname', { connectorName: a.connectorName })
   if (a.tool === ACCESS_REQUEST) return L('core.watch.asksForAccessToConnectorname', { connectorName: a.connectorName })
   if (BASH_TOOLS.has(a.tool)) return L('core.watch.runACommandOnTheComputer')

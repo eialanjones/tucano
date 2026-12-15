@@ -5,7 +5,7 @@ import { CONNECT_ACCOUNT, type Approval } from '../../../../shared/types'
 import { approvalWhat } from '../Pages'
 import { innerActions, isRunner } from '../../../../shared/composio'
 import { toolActions, type ActionKind } from '../../../../shared/actions'
-import { COFRE, COFRE_LOGIN } from '../../../../shared/vault'
+import { COFRE, COFRE_CHAVE, COFRE_LOGIN } from '../../../../shared/vault'
 import { plainTool } from './leve-data'
 
 // What signing in through Composio links, by the app's name: "Ligar o Gmail".
@@ -87,6 +87,12 @@ export function leveArgs(a: Approval): Record<string, unknown> {
     const site = typeof a.args['site'] === 'string' ? a.args['site'].replace(/^https?:\/\//, '').replace(/\/.*$/, '') : ''
     const usuario = typeof a.args['usuario'] === 'string' ? a.args['usuario'] : ''
     return { [L('ui.leve.what.site')]: site, [L('ui.leve.what.user')]: usuario }
+  }
+  // A key to keep in the Cofre: its name and who will use it (the colleagues named), never the ids inside the call.
+  if (a.connectorId === COFRE_CHAVE) {
+    const nome = typeof a.args['nome'] === 'string' ? a.args['nome'] : ''
+    const com = Array.isArray(a.args['com']) ? a.args['com'].filter((c): c is string => typeof c === 'string').join(', ') : ''
+    return { [L('ui.leve.what.key')]: nome, ...(com ? { [L('ui.leve.what.alsoGoesTo')]: com } : {}) }
   }
   if (!isRunner(a.tool)) return a.args
   const tools = a.args['tools']

@@ -16,7 +16,7 @@ import { DocInboxSections } from './docs/DocInbox'
 import { AttentionSettings } from './attention/AttentionSettings'
 import { listedAsCards, NeedsYou } from './attention/NeedsYou'
 import { AgentVaultKeys, AgentVaultLogins } from './Vault'
-import { COFRE, COFRE_LOGIN } from '../../../shared/vault'
+import { COFRE, COFRE_CHAVE, COFRE_LOGIN } from '../../../shared/vault'
 import {
   agentById,
   harnessNoticeSeen,
@@ -2034,6 +2034,7 @@ export function approvalWhat(a: Approval): string {
   const cap = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1)
   if (a.connectorId === COFRE) return typeof a.args['name'] === 'string' ? L('ui.pages.keyNome', { keyName: a.args['name'] }) : L('ui.pages.siteLogin')
   if (a.connectorId === COFRE_LOGIN) return L('ui.pages.saveALoginToTheVault')
+  if (a.connectorId === COFRE_CHAVE) return L('ui.pages.saveAKeyToTheVault')
   if (a.tool === ACCESS_REQUEST) return L('ui.pages.askForAccess')
   if (a.tool === CONNECT_ACCOUNT) return L('ui.pages.connectTheConnectornameAccount', { connectorName: a.connectorName })
   if (a.connectorId === COMPUTADOR) return shellActions(String(a.args['command'] ?? '')).map(kindLabel).join(', ') || L('ui.pages.runACommand')
