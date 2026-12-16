@@ -18,6 +18,7 @@ import {
   type TucaLeave,
   type Account,
   type AccountEngine,
+  type AccountHold,
   MAX_AGENT_ROUTINES,
   MODELS,
   modelInfo,
@@ -1326,6 +1327,8 @@ export const renameAccount = (id: string, name: string): Promise<void> => call('
 export const removeAccount = (id: string): Promise<void> => call('removeAccount', { id })
 // Reads a login's usage with a real minimal request (the balance only weighs logins it has data for).
 export const checkAccount = (id: string, engine: AccountEngine): Promise<void> => call('checkAccount', { id, engine })
+// Freezes an account, focuses the team on it, or takes either off (null).
+export const setAccountHold = (engine: AccountEngine, id: string, hold: AccountHold | null): Promise<void> => fire(L('ui.store.iCouldntChangeTheAccount'), 'setAccountHold', { engine, id, hold })
 export const installEngine = (engine: keyof Settings['engines']): Promise<{ opened: boolean; command: string; needsNode?: boolean }> => call('installEngine', { engine })
 // Codex or Claude Code with no terminal (the introduction): the CLI downloaded, then its own sign-in in the browser.
 export const setupEngine = (engine: SetupEngine): Promise<SetupState> => call('setupEngine', { engine })

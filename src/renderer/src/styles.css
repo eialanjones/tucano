@@ -7992,7 +7992,7 @@ kbd {
   display: inline-flex;
   flex-direction: column;
   gap: 5px;
-  width: min(210px, 100%);
+  min-width: min(210px, 100%); /* wider when the note needs it, so it never runs past its bar */
 }
 .usage-pace__row {
   display: flex;

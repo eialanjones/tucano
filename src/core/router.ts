@@ -330,12 +330,13 @@ export async function chimeIn(opts: {
   connectors?: Connector[]
   asked?: string
   cwd: string
+  account?: string // the folder of the login it runs on (unset: the harness's usual one)
 }): Promise<{ agent?: Agent; reason: string; usage?: Usage; ms: number } | { error: string; usage?: Usage; ms: number }> {
   const started = Date.now()
   let text = ''
   let usage: Usage | undefined
   let error: string | undefined
-  for await (const ev of opts.engine.run({ model: opts.model, effort: 'low', system: chimeSystem(), prompt: chimePrompt(opts), cwd: opts.cwd, signal: AbortSignal.timeout(60_000) })) {
+  for await (const ev of opts.engine.run({ model: opts.model, effort: 'low', system: chimeSystem(), prompt: chimePrompt(opts), cwd: opts.cwd, ...(opts.account ? { account: opts.account } : {}), signal: AbortSignal.timeout(60_000) })) {
     if (ev.type === 'text') text += ev.delta
     else if (ev.type === 'done') {
       text = ev.text || text

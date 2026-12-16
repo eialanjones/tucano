@@ -41,6 +41,12 @@ Em **Configurações › Modelos › Contas** fica **Como usar as contas**, com 
 
 **Uso e limites** mostra as janelas de cada conta. Uma conta só é escolhida depois que o Tucano sabe quanto ela tem: ao ligar **Equilibrar entre as contas** ou abrir **Uso e limites**, ele testa cada conta sem dados com uma mensagem mínima (no Codex, sem gastar nada) e mostra o resultado. Se o teste falhar, dá pra **Testar de novo** ali. Com as contas equilibradas, uma barra ao lado do título soma todas elas: a parte colorida é o uso total e a linha verde é o ritmo; **Dá até zerar** quer dizer que, nesse passo, não falta antes de zerar.
 
+Em **Uso e limites**, cada conta tem dois botões:
+- **Congelar**: nada que o Tucano faz sozinho usa essa conta (respostas dos agentes, modelo reserva, roteador, memória, títulos, wiki). Serve pra quando outra pessoa precisa dela por um tempo. A última conta em uso não pode ser congelada.
+- **Focar nesta**: toda resposta do motor vai pra essa conta enquanto ela tiver algo sobrando, até o limite, mesmo a dos agentes fixos em outra conta. Quando acaba, as outras assumem como de costume; ela volta sozinha assim que tiver de novo. Só uma conta por motor fica em foco.
+
+**Descongelar** e **Parar de focar** desfazem. As respostas que já estão rodando terminam onde estão. Atualizar à mão ainda lê uma conta congelada.
+
 ## Quando dá errado
 - "Parou no limite": suba o limite do agente ou espere o mês virar.
 - A assinatura acabou: a resposta passa pra próxima conta do motor; acabaram todas, os **Modelos reserva**, na ordem (veja **motores**).

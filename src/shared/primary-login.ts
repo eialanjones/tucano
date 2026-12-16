@@ -3,6 +3,7 @@
 // the order they were added. When one runs out, the reply goes on to the next login, each one tried once
 // per reply. Pure: the core and the screen read it the same way.
 import { L, locale } from './lang'
+import { checkKey } from './accounts' // accounts.ts imports only types: no cycle
 import type { Account, AccountEngine, EngineId, Settings } from './types'
 import { ACCOUNT_ENGINES } from './types'
 
@@ -24,16 +25,33 @@ export function primaryAccountOf(settings: Pick<Settings, 'primaryAccounts' | 'a
 export interface Login {
   id: string
   account?: Account // undefined: the usual login
-  ready: boolean // signed in
+  ready: boolean // signed in and not frozen
+  frozen?: true // the admin froze it: nothing the app does on its own uses it
 }
 
-// Every login of a harness, the primary first (when one is set): the usual login, then its accounts in order.
-export function loginsInOrder(settings: Pick<Settings, 'engines' | 'accounts' | 'primaryAccounts'>, engine: EngineId): Login[] {
-  const usual: Login = { id: USUAL_LOGIN, ready: !!settings.engines[engine]?.loggedIn }
-  const accounts: Login[] = (settings.accounts ?? []).filter((a) => a.engine === engine).map((account) => ({ id: account.id, account, ready: !!account.loggedIn }))
+// Every login of a harness, the focus one first, then the primary (when one is set): the usual login, then its accounts in order.
+// A frozen login is listed (so the reason shows) but never ready.
+export function loginsInOrder(settings: Pick<Settings, 'engines' | 'accounts' | 'primaryAccounts' | 'accountHolds'>, engine: EngineId): Login[] {
+  const held = (id: string, signedIn: boolean): Pick<Login, 'ready' | 'frozen'> => (settings.accountHolds?.[checkKey(engine, id)] === 'frozen' ? { ready: false, frozen: true } : { ready: signedIn })
+  const usual: Login = { id: USUAL_LOGIN, ...held(USUAL_LOGIN, !!settings.engines[engine]?.loggedIn) }
+  const accounts: Login[] = (settings.accounts ?? []).filter((a) => a.engine === engine).map((account) => ({ id: account.id, account, ...held(account.id, !!account.loggedIn) }))
   const list = [usual, ...accounts]
+  const focus = list.find((login) => settings.accountHolds?.[checkKey(engine, login.id)] === 'focus')
   const primary = list.find((login) => login.id === primaryAccountOf(settings, engine))
-  return primary ? [primary, ...list.filter((login) => login !== primary)] : list
+  const front = [focus, primary].filter((l, i, all): l is Login => !!l && all.indexOf(l) === i)
+  return [...front, ...list.filter((login) => !front.includes(login))]
+}
+
+// The order for an agent pinned to its own login in 'order' mode: [focus, own] when another login is the focus,
+// every login in order when its own is frozen. Undefined when no hold touches it, so today's path stays.
+export function heldOrder(settings: Pick<Settings, 'engines' | 'accounts' | 'primaryAccounts' | 'accountHolds'>, engine: EngineId, own: string): Login[] | undefined {
+  const holds = settings.accountHolds
+  if (!holds) return undefined
+  const all = loginsInOrder(settings, engine)
+  if (holds[checkKey(engine, own)] === 'frozen') return all
+  const focus = all.find((l) => l.id !== own && holds[checkKey(engine, l.id)] === 'focus')
+  const mine = all.find((l) => l.id === own)
+  return focus && mine ? [focus, mine] : undefined
 }
 
 // Logins that ran out, by harness and login id, until when each one sits out.
@@ -48,6 +66,10 @@ export class Spent {
   of(engine: EngineId, id: string): number {
     return this.until.get(this.key(engine, id)) ?? 0
   }
+  // Forget a login's sit-out: its limit was just read as reset (or it was put in focus).
+  clear(engine: EngineId, id: string): void {
+    this.until.delete(this.key(engine, id))
+  }
 }
 
 // The first login, in order, that can take the reply now: signed in, not out, not tried in this reply yet.
@@ -59,6 +81,7 @@ export function nextLogin(logins: Login[], opts: { engine: EngineId; spent: Spen
 export function noLoginLeft(logins: Login[], opts: { engine: EngineId; label: string; spent: Spent; now: number }): string {
   const name = (login: Login): string => login.account?.name ?? L('shared.primaryLogin.usualLogin')
   const parts = logins.map((login) => {
+    if (login.frozen) return L('shared.primaryLogin.nameIsFrozen', { name: name(login) })
     const until = opts.spent.of(opts.engine, login.id)
     if (until > opts.now) return L('shared.primaryLogin.nameUntilValue', { name: name(login), value: new Date(until).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) })
     return login.ready ? '' : L('shared.primaryLogin.nameIsntSignedIn', { name: name(login) })

@@ -2,15 +2,17 @@
 // one a reply goes to next when the accounts are balanced.
 import { L, locale } from '../../../shared/lang'
 import { useState, type ReactNode } from 'react'
-import { checkKey, leftOf, loginsOf, PACE_MIN_USED, PACE_OVER, paceOf, pickLogin, usedOf, type Login } from '../../../shared/accounts'
-import type { AccountEngine } from '../../../shared/types'
+import { canFreeze, checkKey, leftOf, loginsOf, PACE_MIN_USED, PACE_OVER, paceOf, pickLogin, usedOf, type Login } from '../../../shared/accounts'
+import type { AccountEngine, AccountHold } from '../../../shared/types'
 import type { EngineId } from '../store'
-import { amAdmin, checkAccount, useStore } from '../store'
+import { amAdmin, checkAccount, setAccountHold, useStore } from '../store'
 import { Ring, windowLabel } from './Usage'
 import { Icon } from './ui'
 
-// More than one login: the usual one is then listed in AccountsQuota, not in its own section.
-export const useManyLogins = (engine: EngineId): boolean => useStore((s) => loginsOf(s.settings, engine).length > 1)
+// More than one login: the usual one is then listed in AccountsQuota, not in its own section. One left with a
+// hold on it is listed too: that is where the hold comes off.
+const listed = (logins: Login[]): boolean => logins.length > 1 || logins.some((l) => l.hold)
+export const useManyLogins = (engine: EngineId): boolean => useStore((s) => listed(loginsOf(s.settings, engine)))
 
 // A login with no windows yet: being checked, failed, or not checked; the button asks the core to read it.
 function NoData({ id, engine, state }: { id: string; engine: EngineId; state?: 'checking' | 'failed' }): ReactNode {
@@ -112,21 +114,70 @@ function Pace({ logins, now, total }: { logins: Login[]; now: number; total: num
   )
 }
 
+const nameOf = (l: Login): string => l.account?.name ?? L('ui.usageAccounts.usualOne')
+
+// Puts an account in focus (the team uses only it while it lasts) or freezes it (the team leaves it alone), and
+// takes either off. An admin's to change; the line that says what a hold does is for everyone.
+function Hold({ login, engine, logins, out }: { login: Login; engine: EngineId; logins: Login[]; out: boolean }): ReactNode {
+  const admin = useStore(amAdmin)
+  const [busy, setBusy] = useState(false)
+  if (!admin && !login.hold) return null
+  const set = (hold: AccountHold | null): void => {
+    setBusy(true)
+    void setAccountHold(engine as AccountEngine, login.id, hold).finally(() => setBusy(false))
+  }
+  const name = nameOf(login)
+  const freezable = canFreeze(logins, login.id)
+  if (login.hold) {
+    const focus = login.hold === 'focus'
+    return (
+      <div className="usage-account__hold">
+        {admin && (
+          <button type="button" className="btn btn--sm" disabled={busy} aria-label={focus ? L('ui.usageAccounts.stopFocusingOnName', { name }) : L('ui.usageAccounts.unfreezeName', { name })} onClick={() => set(null)}>
+            {focus ? L('ui.usageAccounts.stopFocusing') : L('ui.usageAccounts.unfreeze')}
+          </button>
+        )}
+        <span className="muted small">
+          {!focus ? L('ui.usageAccounts.teamLeavesThisAccountAlone') : out ? L('ui.usageAccounts.othersTakeOverUntilItResets') : L('ui.usageAccounts.teamUsesOnlyThisAccount')}
+        </span>
+      </div>
+    )
+  }
+  return (
+    <div className="usage-account__hold">
+      <button type="button" className="btn btn--ghost btn--sm" disabled={busy} title={L('ui.usageAccounts.whatFocusingDoes')} aria-label={L('ui.usageAccounts.focusOnName', { name })} onClick={() => set('focus')}>
+        {L('ui.usageAccounts.focusOnThis')}
+      </button>
+      <button
+        type="button"
+        className="btn btn--ghost btn--sm"
+        disabled={busy || !freezable}
+        title={freezable ? L('ui.usageAccounts.whatFreezingDoes') : L('ui.usageAccounts.onlyAccountInUse')}
+        aria-label={L('ui.usageAccounts.freezeName', { name })}
+        onClick={() => set('frozen')}
+      >
+        {L('ui.usageAccounts.freeze')}
+      </button>
+    </div>
+  )
+}
+
 export function AccountsQuota({ engine }: { engine: EngineId }): ReactNode {
   const settings = useStore((s) => s.settings)
   const logins = loginsOf(settings, engine)
-  if (logins.length < 2) return null
+  if (!listed(logins)) return null
   const balancing = settings.accountUse === 'balance'
   const now = Date.now()
   const picked = balancing ? pickLogin(logins, { now }) : undefined
   const next = picked?.windows?.length ? picked.id : undefined
+  const focus = logins.find((l) => l.hold === 'focus' && leftOf(l, now) > 0) // used up: the others are answering, so the heading says how
   const claude = engine === 'claude'
   return (
     <section className="read-group">
       <h2 className="usage-accounts-head">
         {claude ? L('ui.usageAccounts.claudeAccounts') : L('ui.usageAccounts.codexAccounts')}
         <RefreshAll engine={engine} logins={logins} />
-        <span>{balancing ? L('ui.usageAccounts.balancingBetweenTheAccounts') : L('ui.usageAccounts.eachAgentOnItsOwnAccount')}</span>
+        <span>{focus ? L('ui.usageAccounts.everythingOnName', { name: nameOf(focus) }) : balancing ? L('ui.usageAccounts.balancingBetweenTheAccounts') : L('ui.usageAccounts.eachAgentOnItsOwnAccount')}</span>
         {balancing && <Pace logins={logins} now={now} total={logins.length} />}
       </h2>
       <div className="usage-accounts">
@@ -138,17 +189,22 @@ export function AccountsQuota({ engine }: { engine: EngineId }): ReactNode {
           const stale = check === 'failed' && !!l.windows?.length && checked!.at > (l.at ?? 0)
           const at = l.at ? new Date(l.at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : ''
           return (
-            <div key={l.id} className="usage-account" data-login={l.id || 'usual'}>
-              <div className="usage-account__head">
-                <strong className="usage-account__name">{l.account?.name ?? L('ui.usageAccounts.usualOne')}</strong>
-                {out ? (
-                  <span className="usage-account__chip is-out">{L('ui.usageAccounts.usedUpForNow')}</span>
-                ) : (
-                  next === l.id && <span className="usage-account__chip is-next" title={L('ui.usageAccounts.oneWithTheMostToSpendBefore')}>{L('ui.usageAccounts.nextInLine')}</span>
-                )}
-                {balancing && !l.windows?.length && !check && <span className="usage-account__chip">{L('ui.usageAccounts.waitingForItsCheck')}</span>}
-                {stale && <span className="usage-account__chip">{L('ui.usageAccounts.couldntRefresh')}</span>}
-                {at && <span className="muted small">{L('ui.usageAccounts.atAt', { at })}</span>}
+            <div key={l.id} className={`usage-account${l.hold ? ` is-${l.hold}` : ''}`} data-login={l.id || 'usual'}>
+              <div className="usage-account__who">
+                <div className="usage-account__head">
+                  <strong className="usage-account__name">{nameOf(l)}</strong>
+                  {l.hold === 'focus' && <span className="usage-account__chip is-focus">{L('ui.usageAccounts.inFocus')}</span>}
+                  {l.hold === 'frozen' && <span className="usage-account__chip is-frozen">{L('ui.usageAccounts.frozen')}</span>}
+                  {out ? (
+                    <span className="usage-account__chip is-out">{L('ui.usageAccounts.usedUpForNow')}</span>
+                  ) : (
+                    next === l.id && !l.hold && <span className="usage-account__chip is-next" title={L('ui.usageAccounts.oneWithTheMostToSpendBefore')}>{L('ui.usageAccounts.nextInLine')}</span>
+                  )}
+                  {balancing && !l.hold && !l.windows?.length && !check && <span className="usage-account__chip">{L('ui.usageAccounts.waitingForItsCheck')}</span>}
+                  {stale && <span className="usage-account__chip">{L('ui.usageAccounts.couldntRefresh')}</span>}
+                  {at && <span className="muted small">{L('ui.usageAccounts.atAt', { at })}</span>}
+                </div>
+                <Hold login={l} engine={engine} logins={logins} out={out} />
               </div>
               {l.windows?.length ? (
                 <div className="usage-account__rings">

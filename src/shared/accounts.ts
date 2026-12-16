@@ -5,7 +5,7 @@
 // isn't lost; the short windows only gate a login that is too close to its limit to be moved to.
 // A session lives in its login's folder: changing login sends the whole conversation again. So the
 // login in use is kept until another is clearly more urgent, or it is nearly out.
-import type { Account, CodexQuota, EngineId, Quota, Settings } from './types'
+import type { Account, AccountHold, CodexQuota, EngineId, Quota, Settings } from './types'
 
 export interface QuotaWindow {
   minutes: number
@@ -19,6 +19,7 @@ export interface Login {
   account?: Account
   windows?: QuotaWindow[]
   at?: number // when the windows were read
+  hold?: AccountHold // the admin's hold on it (settings.accountHolds); unset: none
 }
 
 export const USUAL_LOGIN = ''
@@ -55,8 +56,9 @@ export const leftOf = (login: Pick<Login, 'windows'>, now: number): number => (l
 export interface Pace { minutes: number; used: number; pace: number; counted: number } // used, pace: 0..1
 export const PACE_OVER = 3 // points past the pace the total may run before it counts as over
 export const PACE_MIN_USED = 10 // below this many points used, a window that just opened is never over
-export function paceOf(logins: Pick<Login, 'windows'>[], now: number): Pace[] {
-  const reported = logins.filter((l) => l.windows?.length)
+export function paceOf(logins: Pick<Login, 'windows' | 'hold'>[], now: number): Pace[] {
+  // A frozen login isn't the team's to spend (someone else needs it): it says nothing about the pace.
+  const reported = logins.filter((l) => l.windows?.length && l.hold !== 'frozen')
   if (reported.length < 2) return []
   const groups = new Map<number, QuotaWindow[]>()
   for (const l of reported)
@@ -84,17 +86,25 @@ export const QUOTA_ENGINES = ['claude', 'codex'] as const
 export type QuotaEngine = (typeof QUOTA_ENGINES)[number]
 export const hasQuota = (engine: EngineId): engine is QuotaEngine => (QUOTA_ENGINES as readonly EngineId[]).includes(engine)
 
-export function loginsOf(settings: Pick<Settings, 'engines' | 'accounts' | 'quota' | 'codexQuota' | 'accountQuota'>, engine: EngineId): Login[] {
+// A frozen login stays in the list: the usage screen shows it; pickLogin and the others leave it out.
+export function loginsOf(settings: Pick<Settings, 'engines' | 'accounts' | 'quota' | 'codexQuota' | 'accountQuota' | 'accountHolds'>, engine: EngineId): Login[] {
   if (!hasQuota(engine)) return []
   const usualQuota = engine === 'claude' ? settings.quota : settings.codexQuota
-  const usual = { windows: quotaWindows(usualQuota), at: usualQuota?.at }
+  const hold = (id: string): { hold?: AccountHold } => {
+    const h = settings.accountHolds?.[checkKey(engine, id)]
+    return h ? { hold: h } : {}
+  }
+  const usual = { windows: quotaWindows(usualQuota), at: usualQuota?.at, ...hold(USUAL_LOGIN) }
   return [
     ...(settings.engines[engine]?.loggedIn ? [{ id: USUAL_LOGIN, ...usual }] : []),
     ...(settings.accounts ?? [])
       .filter((a) => a.engine === engine && a.loggedIn)
-      .map((a) => ({ id: a.id, account: a, windows: quotaWindows(settings.accountQuota?.[a.id]), at: settings.accountQuota?.[a.id]?.at }))
+      .map((a) => ({ id: a.id, account: a, windows: quotaWindows(settings.accountQuota?.[a.id]), at: settings.accountQuota?.[a.id]?.at, ...hold(a.id) }))
   ]
 }
+
+// Whether a login can be frozen: another signed-in login of the harness has to stay unfrozen, or nothing could answer.
+export const canFreeze = (logins: Login[], id: string): boolean => logins.some((l) => l.id !== id && l.hold !== 'frozen')
 
 // A login's budget: its longest window (the week on Claude). The others are short ones that only limit the speed.
 export const budgetOf = (login: Pick<Login, 'windows'>): QuotaWindow | undefined =>
@@ -125,8 +135,12 @@ export function shortLeftOf(login: Pick<Login, 'windows'>, now: number): number 
 // `skip`: the ones that already failed in this reply. Undefined when none is left to try.
 // Only a login whose windows are known is weighed: one that never reported waits for its check. It is
 // used when every known one is out, and a spent one only when there is nothing else.
+// A frozen login is never returned, not even as a last resort. A focus login with anything left wins at once:
+// it bypasses the one in use, the switch ratio and the nearly-out cut, so it is spent right down to its limit.
 export function pickLogin(logins: Login[], opts: { now: number; current?: string; prefer?: string; skip?: ReadonlySet<string> }): Login | undefined {
-  const left0 = logins.filter((l) => !opts.skip?.has(l.id))
+  const left0 = logins.filter((l) => l.hold !== 'frozen' && !opts.skip?.has(l.id))
+  const focus = left0.find((l) => l.hold === 'focus' && leftOf(l, opts.now) > 0)
+  if (focus) return focus
   const live = left0.filter((l) => l.windows?.length && leftOf(l, opts.now) > 0)
   const unknown = left0.filter((l) => !l.windows?.length)
   const open = live.length ? live : unknown.length ? unknown : left0
@@ -149,6 +163,22 @@ export function pickLogin(logins: Login[], opts: { now: number; current?: string
   })
   if (keep && current && best !== current && (urgency(current) > 0 ? urgency(best) < urgency(current) * SWITCH_RATIO : urgency(best) <= 0)) return current
   return best
+}
+
+// The login to use instead of `id` for work that names a login outside pickLogin (a reserve, the router, a
+// side job). With no hold on the harness it is `id` itself. A focus login with anything left takes it over;
+// else `id` stays unless frozen, and then the best of the others. Undefined: `id` is frozen and nothing else
+// is usable (every other is frozen, skipped or not signed in), so the work must not run.
+export function heldLogin(settings: Pick<Settings, 'engines' | 'accounts' | 'quota' | 'codexQuota' | 'accountQuota' | 'accountHolds'>, engine: EngineId, id: string, opts: { now: number; skip?: ReadonlySet<string> }): Login | undefined {
+  const own: Login = { id, ...(id ? { account: (settings.accounts ?? []).find((a) => a.id === id) } : {}) }
+  if (!hasQuota(engine)) return own
+  const logins = loginsOf(settings, engine)
+  const ownHold = settings.accountHolds?.[checkKey(engine, id)]
+  if (!ownHold && !logins.some((l) => l.hold)) return own
+  const focus = logins.find((l) => l.hold === 'focus' && !opts.skip?.has(l.id) && leftOf(l, opts.now) > 0)
+  if (focus) return focus
+  if (ownHold !== 'frozen') return own
+  return pickLogin(logins, { now: opts.now, skip: opts.skip })
 }
 
 // A Claude login that just said it hit its limit: the window that was nearly full is full until it

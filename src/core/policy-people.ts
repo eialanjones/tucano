@@ -358,6 +358,7 @@ export const NEEDS: Record<Method, Need> = {
   addAccount: 'admin',
   loginAccount: 'admin',
   checkAccount: 'admin',
+  setAccountHold: 'admin',
   renameAccount: 'admin',
   removeAccount: 'admin',
   installEngine: 'admin',

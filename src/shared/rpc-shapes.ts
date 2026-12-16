@@ -104,6 +104,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   renameAccount: { id: 's', name: 's' },
   removeAccount: { id: 's' },
   checkAccount: { id: 's', engine: '[claude,codex]' },
+  setAccountHold: { engine: '[claude,codex]', id: 's', hold: '[frozen,focus]|null' },
   installEngine: { engine: 's' },
   setupEngine: { engine: 's' },
   engineSetupState: {},

@@ -1,0 +1,54 @@
+/* Uso e limites: an account in focus, or frozen, and the buttons that set it. */
+.usage-account__who {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+.usage-account__hold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 26px;
+}
+/* The quiet buttons line up with the name above them. */
+.usage-account__hold .btn--ghost:first-child {
+  margin-left: -10px;
+}
+.usage-account {
+  transition: border-color var(--dur-data) var(--ease-out), background var(--dur-data) var(--ease-out);
+}
+.usage-account__rings {
+  transition: opacity var(--dur-data) var(--ease-out);
+}
+.usage-account.is-focus {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+}
+.usage-account.is-frozen {
+  border-style: dashed;
+  background: transparent;
+}
+.usage-account.is-frozen .usage-account__name {
+  color: var(--text-2);
+}
+.usage-account.is-frozen .usage-account__rings {
+  opacity: 0.55;
+}
+.usage-account__chip.is-focus {
+  color: var(--accent-text);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.usage-account__chip.is-frozen {
+  color: var(--text-2);
+  background: var(--hover);
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage-account,
+  .usage-account__rings {
+    transition: none;
+  }
+}

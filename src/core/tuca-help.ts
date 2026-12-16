@@ -4,6 +4,7 @@
 // that's turned off (src/core/tuca-apply.ts); then nothing changes until the person applies it.
 // With workspace_state he sees settings, statuses and error messages, never what was said in a conversation
 // (of the conversations he reads only what comes back from the requests he made: src/core/delegations.ts).
+import { checkKey } from '../shared/accounts'
 import { L } from '../shared/lang'
 import { safeLimit } from '../shared/limits'
 import { usedShare } from '../shared/limits'
@@ -93,6 +94,11 @@ export function workspaceState(area: unknown, x: StateInput): string {
     const c = x.conversations.find((c) => c.id === id)
     return !c ? L('core.tucaHelp.removedConversation') : c.kind === 'dm' ? L('core.tucaHelp.dmWithAgentname', { agentName: agentName(c.name) }) : `#${c.name}`
   }
+  // A hold the admin put on a login, in plain words ('' for none).
+  const holdOf = (e: keyof typeof ENGINES, id: string): string => {
+    const h = s.accountHolds?.[checkKey(e, id)]
+    return h ? ` · ${h === 'frozen' ? L('core.tucaHelp.frozen') : L('core.tucaHelp.inFocus')}` : ''
+  }
   const out: string[] = [
     `${L('core.tucaHelp.workspace')}: ${s.workspaceLabel || s.workspaceName}${s.paused ? L('core.tucaHelp.pausedNoAgentStartsWorking') : ''}${s.quietHours ? L('core.tucaHelp.quietHoursFromTo', { from: s.quietHours.from, to: s.quietHours.to }) : ''}`
   ]
@@ -100,9 +106,9 @@ export function workspaceState(area: unknown, x: StateInput): string {
     const lines = (Object.keys(s.engines) as (keyof typeof ENGINES)[]).map((e) => {
       const st = s.engines[e]
       const state = st.off ? L('core.tucaHelp.turnedOffInTheIntroduction') : !st.installed ? L('core.tucaHelp.notInstalled') : st.loggedIn ? L('core.tucaHelp.ready', { hasAccount: !!st.account, account: st.account }) : L('core.tucaHelp.installedNotSignedIn')
-      return `- ${ENGINES[e].label}: ${state}${st.version ? ` · v${st.version}` : ''}${st.route === 'gateway' ? L('core.tucaHelp.throughGatewayGateway', { gateway: st.gateway ?? '' }) : ''}${st.warning ? ` · ${st.warning}` : ''}`
+      return `- ${ENGINES[e].label}: ${state}${st.version ? ` · v${st.version}` : ''}${st.route === 'gateway' ? L('core.tucaHelp.throughGatewayGateway', { gateway: st.gateway ?? '' }) : ''}${st.warning ? ` · ${st.warning}` : ''}${holdOf(e, '')}`
     })
-    const accounts = (s.accounts ?? []).map((a) => `- ${a.name} (${ENGINES[a.engine].label}): ${a.loggedIn ? L('core.tucaHelp.signedIn') : L('core.tucaHelp.notSignedIn')}`)
+    const accounts = (s.accounts ?? []).map((a) => `- ${a.name} (${ENGINES[a.engine].label}): ${a.loggedIn ? L('core.tucaHelp.signedIn') : L('core.tucaHelp.notSignedIn')}${holdOf(a.engine, a.id)}`)
     out.push(`## ${L('core.tucaHelp.harnesses')}\n${lines.join('\n')}${accounts.length ? `\n${L('core.tucaHelp.extraAccounts')}:\n${accounts.join('\n')}` : ''}\n${L('core.tucaHelp.router')}: ${s.routerModel} · ${L('core.tucaHelp.memory')}: ${s.memoryModel} (${s.memoryLearning}) · ${L('core.tucaHelp.agentsDefaultReserve')}: ${s.defaultFallbackModel ? reserveName(s.defaultFallbackModel) : L('core.tucaHelp.noneSettingsModels')}`)
   }
   if (show('connectors')) {

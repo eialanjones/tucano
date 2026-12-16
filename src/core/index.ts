@@ -40,6 +40,7 @@ import { clineAppDir, clineEngine, clineLoginDir, clineLoginEnv } from './engine
 import { hermesAppDir, hermesEngine } from './engines/hermes'
 import { endpointEngine, type EndpointTarget } from './engines/endpoint'
 import { copilotAppDir, copilotEngine } from './engines/copilot'
+import { withHeldLogins } from './held-logins'
 import { accountDir, accountStatus, adoptLoginShellPath, detectEngines } from './engines/detect'
 import { detectEngine, EngineCheck, type EngineFindings } from './engine-check'
 import { refreshModelLists } from './model-refresh'
@@ -146,7 +147,7 @@ import { accessCard, agentStamp, appliesNow, changedSince, renameMention, routin
 import { initializeWorkspace } from './seed'
 import { SearchGate, searchMessages as searchMessagesFor } from './message-search'
 import { workspacePorts } from './ports'
-import { checkKey, hasQuota, loginsOf, quotaWindows, spentQuota, STALE_MS } from '../shared/accounts'
+import { canFreeze, checkKey, hasQuota, leftOf, loginsOf, quotaWindows, spentQuota, STALE_MS, USUAL_LOGIN } from '../shared/accounts'
 import { readQuota } from './account-check'
 import { outOfQuota } from './engines/cli'
 import { isTheme, workspaceLabel, workspaceParts } from '../shared/workspaces'
@@ -486,6 +487,8 @@ const ready = gateway.start()
 // Checks of a login's windows (key: login id, '' the usual one): the one running, or the last that failed.
 const accountChecks = new Map<string, { state: 'checking' | 'failed'; at: number }>()
 const lastCheck = new Map<string, number>()
+// Set once the runner exists (it is built far below): a reading that shows a limit reset lets the login take replies again.
+let clearSpentLogin: ((engine: EngineId, id: string) => void) | undefined
 // A classifier's key, as the page sees it: saved or not. An install from before Settings ›
 // Classifiers kept Jev's under the old name, and that one still counts.
 const classifierKeySaved = (c: ClassifierConfig): boolean =>
@@ -644,11 +647,16 @@ async function runCheck(engine: 'claude' | 'codex', id: string): Promise<void> {
   const failed = (): void => {
     if (stillSignedIn(id)) accountChecks.set(key, { state: 'failed', at: Date.now() })
   }
+  // A reading with something left means the limit that sat the login out has reset: it stops sitting out.
+  const reset = (q: Quota | CodexQuota): void => {
+    if (leftOf({ windows: quotaWindows(q) }, Date.now()) > 0) clearSpentLogin?.(engine, id)
+  }
   try {
     if (engine === 'codex') {
       const quota = await engineImpls.codex.planUsage?.(account)
       if (!quota || !quotaWindows(quota)) return failed()
       storeQuota(id, quota)
+      reset(quota)
       return void accountChecks.delete(key)
     }
     const m = usable(modelInfo(settings().routerModel))
@@ -661,6 +669,7 @@ async function runCheck(engine: 'claude' | 'codex', id: string): Promise<void> {
     // A reply without windows says nothing about the limits: it is a failure, not a quota.
     if (r.quota && quotaWindows(r.quota)) {
       storeQuota(id || undefined, r.quota)
+      reset(r.quota)
       accountChecks.delete(key)
     } else if (r.error && outOfQuota(r.error)) {
       storeSpent(id || undefined) // out for now is an answer too
@@ -707,9 +716,12 @@ function checkLogins(force = false): void {
     if (logins.length < 2 && !force) continue
     for (const l of logins) {
       if (!force && l.id === '' && s.engines[engine]?.route !== 'plan') continue
+      if (!force && l.hold === 'frozen') continue // nothing automatic touches a frozen login; a manual refresh still reads it
+      if (!force && s.accountUse !== 'balance' && l.hold !== 'focus') continue // outside balancing only the focus is kept read, to come back when its limit resets
       const key = checkKey(engine, l.id)
       const since = Date.now() - (lastCheck.get(key) ?? 0)
-      const fresh = (l.windows?.length ?? 0) > 0 && l.at !== undefined && Date.now() - l.at < STALE_MS
+      // A focus login with nothing left is never fresh: it is read again every 10 minutes, so a limit that reset early brings the focus back.
+      const fresh = (l.windows?.length ?? 0) > 0 && l.at !== undefined && Date.now() - l.at < STALE_MS && !(l.hold === 'focus' && leftOf(l, Date.now()) <= 0)
       if (!force && (fresh || since < 10 * 60_000 || (accountChecks.get(key)?.state === 'failed' && since < 6 * 60 * 60_000))) continue
       void checkLogin(engine, l.id).catch(() => {})
     }
@@ -1568,9 +1580,11 @@ gateway.route('/oauth/callback', oauthCallback)
 // What each person reads of a connector that is each person's: their own account, from the manager that holds it.
 people.accountOf = (id, personId) => connectors.accountStatus(id, personId)
 
-const memory = new Memories({ db, engines: operationEngines(engineImpls, { operation: 'memory' }), settings: () => enginesReady.then(settings), emit, workDir: join(dataDir, 'agents') })
-titles = new Titles({ db, engines: operationEngines(engineImpls, { operation: 'title' }), settings: () => enginesReady.then(settings), emit, workDir: join(dataDir, 'agents') })
-const wikiEngines = operationEngines(engineImpls, { operation: 'wiki' })
+// Side jobs name no login: with a hold on the harness they follow it (the runner's own engines don't: there an unset account is the usual login).
+const sideEngines = withHeldLogins(engineImpls, settings, dataDir)
+const memory = new Memories({ db, engines: operationEngines(sideEngines, { operation: 'memory' }), settings: () => enginesReady.then(settings), emit, workDir: join(dataDir, 'agents') })
+titles = new Titles({ db, engines: operationEngines(sideEngines, { operation: 'title' }), settings: () => enginesReady.then(settings), emit, workDir: join(dataDir, 'agents') })
+const wikiEngines = operationEngines(sideEngines, { operation: 'wiki' })
 
 const computers = new Computers({ db, dataDir, emit, shoot, secrets: (agentId) => vault.openedFor(agentId) })
 
@@ -2050,8 +2064,14 @@ const runner = new Runner({
   jev: jevDeps,
   onBusy: (busy) => toMain({ type: 'busy', busy }),
   onQuota: (quota, accountId) => storeQuota(accountId, quota),
-  onSpent: storeSpent
+  onSpent: storeSpent,
+  // The focus shows as out at once, and the next replies don't try it first again: Claude's is marked, Codex's is read (free).
+  onFocusOut: (engine, id) => {
+    if (engine === 'codex') void checkLogin('codex', id ?? '').catch(() => {})
+    else if (engine === 'claude' && settings().accountUse !== 'balance') storeSpent(id) // balancing marks it itself (onSpent)
+  }
 })
+clearSpentLogin = (engine, id) => runner.clearSpent(engine, id)
 
 // Agents made specialists (src/core/specialty.ts): each topic studied as a reply of its own in a thread of
 // the DM of whoever started it, and what it learned kept as a skill of the agent's.
@@ -2114,7 +2134,8 @@ void enginesReady.then(() => {
   usageInventory()
 })
 // While balancing, readings are kept fresh: every 10 minutes, the ones older than STALE_MS are read again.
-setInterval(() => { if (settings().accountUse === 'balance') checkLogins() }, 10 * 60_000).unref()
+// A focus login is kept read in 'order' too, so it takes the replies back once its limit resets.
+setInterval(() => { const s = settings(); if (s.accountUse === 'balance' || Object.values(s.accountHolds ?? {}).includes('focus')) checkLogins() }, 10 * 60_000).unref()
 
 if (defaultWorkspace) telegram = new Telegram({
   secrets,
@@ -5567,6 +5588,29 @@ const api: Handlers = {
     if (!hasQuota(engine)) throw new Error('Invalid engine')
     void checkLogin(engine, id).catch(() => {}) // it runs on; the settings events tell how it goes
   },
+  // The admin's hold on a login: 'frozen' (nothing automatic uses it), 'focus' (replies go to it while it has anything
+  // left), or null (none). One hold per login; one focus per harness. Replies already running aren't moved.
+  setAccountHold: ({ engine, id, hold }) => {
+    if (!hasQuota(engine)) throw new Error('Invalid engine')
+    const key = checkKey(engine, id)
+    const logins = loginsOf(settings(), engine)
+    const holds = { ...(db.getSettings(DEFAULTS).accountHolds ?? {}) }
+    const prev = holds[key]
+    // A login that signed out can still be released: its hold would wait for it otherwise.
+    if (!logins.some((l) => l.id === id) && !(hold === null && prev)) throw new Error('Invalid account')
+    if (hold === 'frozen' && prev !== 'frozen' && !canFreeze(logins, id)) throw new UserError(L('core.index.cantFreezeTheOnlyAccount'))
+    if (hold === 'focus') for (const other of [USUAL_LOGIN, ...savedAccounts().filter((a) => a.engine === engine).map((a) => a.id)]) if (holds[checkKey(engine, other)] === 'focus') delete holds[checkKey(engine, other)]
+    if (hold) holds[key] = hold
+    else delete holds[key]
+    db.setSettings({ accountHolds: holds })
+    emit({ type: 'settings', settings: settings() })
+    // A login put in focus is read at once, so a limit that was just reset shows and it isn't passed over as spent.
+    if (hold === 'focus') {
+      runner.clearSpent(engine, id)
+      void checkLogin(engine, id).catch(() => {})
+    }
+    if (!hold && prev === 'frozen' && settings().accountUse === 'balance') checkLogins() // an unfrozen login gets its check
+  },
   renameAccount: ({ id, name }) => {
     const nextName = name.trim()
     if (!nextName) return
@@ -5581,7 +5625,8 @@ const api: Handlers = {
     const quotas = { ...(settings().accountQuota ?? {}) }
     delete quotas[id]
     const { [id]: _gone, ...planQuotas } = db.getSettings(DEFAULTS).accountQuotas ?? {}
-    db.setSettings({ accounts: savedAccounts().filter((a) => a.id !== id), accountQuota: quotas, accountQuotas: planQuotas })
+    const { [id]: _hold, ...holds } = db.getSettings(DEFAULTS).accountHolds ?? {}
+    db.setSettings({ accounts: savedAccounts().filter((a) => a.id !== id), accountQuota: quotas, accountQuotas: planQuotas, accountHolds: holds })
     accountLogins.delete(id)
     accountChecks.delete(id)
     lastCheck.delete(id)

@@ -61,8 +61,8 @@ import type { Engine, TurnImage, Usage } from './engines/types'
 import { accountDir } from './engines/detect'
 import { ANTIGRAVITY_TOOL_OUTPUT } from './engines/antigravity'
 import { outOfQuota } from './engines/cli'
-import { leftOf, loginsOf, pickLogin } from '../shared/accounts'
-import { hasAccounts, loginsInOrder, nextLogin, noLoginLeft, Spent, USUAL_LOGIN } from '../shared/primary-login'
+import { checkKey, heldLogin, leftOf, loginsOf, pickLogin } from '../shared/accounts'
+import { hasAccounts, heldOrder, loginsInOrder, nextLogin, noLoginLeft, Spent, USUAL_LOGIN } from '../shared/primary-login'
 import { ALWAYS_LOAD, missingArgs, textResult, type Gateway, type Session, type ToolDef } from './gateway'
 import { Followups, replyKey } from './followups'
 import { APP_NO_CONNECTOR, appPrompt, appRefusal, appScoped, cardConfirmed, webGuardRefusal, type AppRunHooks } from './app-channel/run-scope'
@@ -391,6 +391,7 @@ export interface RunnerDeps {
   onBusy?: (busy: boolean) => void // some reply is running (the Mac shouldn't sleep) or none is
   onQuota?: (q: Quota, accountId?: string) => void // the subscription's windows, as the CLI reports them; accountId unset: the usual login's
   onSpent?: (accountId?: string) => void // a Claude login just hit its limit; accountId unset: the usual login
+  onFocusOut?: (engine: EngineId, accountId?: string) => void // the login in focus just hit its limit: its reading is behind
   skills?: Pick<Skills, 'forAgent' | 'read' | 'propose'> // without it, agents have no skills
   models?: () => { id: string; label: string }[] // what the Tuca may propose; without it, the plans' listed models
   applyNow?: (messageId: string, personId: string) => void // a Tuca reply ended: what it proposed inside the app is applied for that person (Settings.tucaApplyNow); without it, everything stays a card
@@ -1720,7 +1721,10 @@ export class Runner {
       const onReserve = async (why: string): Promise<void> => {
         const reserves = routerReserves(members, settings, model.engine)
         for (const alt of reserves) {
-          const rr = await during({ operation: 'router', sessionId: trigger, conversationId: conv.id }, () => route({ ...input, engine: engines[alt.engine], model: alt.id, cwd }))
+          const held = heldLogin(settings, alt.engine, USUAL_LOGIN, { now: Date.now() })
+          if (!held) continue // frozen, and no other login of that harness to stand in
+          const account = held.account && this.deps.dataDir ? accountDir(this.deps.dataDir, held.account.id) : undefined
+          const rr = await during({ operation: 'router', sessionId: trigger, conversationId: conv.id }, () => route({ ...input, engine: engines[alt.engine], model: alt.id, cwd, account }))
           if (rr.usage) db.addReceipt({ ...rr.usage, model: alt.id, ms: rr.ms, messageId: note.id, agentId: 'router', engine: alt.engine, at: Date.now() })
           if (!('error' in rr)) {
             console.warn(`[router] ${ENGINES[model.engine].label} couldn't pick; ${alt.label} decided`)
@@ -1757,6 +1761,11 @@ export class Runner {
     }
   }
 
+  // A login's limit was read as reset (or the login was put in focus): it stops sitting out, so the next reply can use it.
+  clearSpent(engine: EngineId, id: string): void {
+    this.spent.clear(engine, id)
+  }
+
   // A spent plan shouldn't leave a channel with no one picking who answers: after the usual login, the
   // router tries the app's other signed-in accounts of the same harness. Only a quota error moves it on,
   // since any other failure would repeat on the next login. Undefined when there's no login to try.
@@ -1770,10 +1779,16 @@ export class Runner {
     const status = settings.engines[model.engine]
     const { dataDir } = this.deps
     if (!status.installed) return undefined
+    const holds = settings.accountHolds
+    const frozen = (id: string): boolean => holds?.[checkKey(model.engine, id)] === 'frozen'
     const logins: { account?: Account; folder?: string }[] = [
-      ...(status.loggedIn ? [{}] : []),
-      ...(dataDir ? (settings.accounts ?? []).filter((a) => a.engine === model.engine && a.loggedIn).map((a) => ({ account: a, folder: accountDir(dataDir, a.id) })) : [])
+      ...(status.loggedIn && !frozen(USUAL_LOGIN) ? [{}] : []),
+      ...(dataDir ? (settings.accounts ?? []).filter((a) => a.engine === model.engine && a.loggedIn && !frozen(a.id)).map((a) => ({ account: a, folder: accountDir(dataDir, a.id) })) : [])
     ]
+    // The focus login goes first while it has something left; the rest stay in today's order.
+    const focusId = loginsOf(settings, model.engine).find((l) => l.hold === 'focus' && leftOf(l, Date.now()) > 0)?.id
+    const focused = (l: { account?: Account }): boolean => focusId !== undefined && (l.account?.id ?? USUAL_LOGIN) === focusId
+    logins.sort((a, b) => Number(focused(b)) - Number(focused(a)))
     let last: { result: R; account?: Account; spent: boolean } | undefined
     let ms = 0
     for (const { account, folder } of logins) {
@@ -1977,8 +1992,10 @@ export class Runner {
   // The agent's next reserve that can take the reply, in order: its model, and the account it runs on (unset: its
   // harness's usual login). Its own reserves, else the workspace's (Settings › Models), which takes no account.
   // Passed over: one already tried in this reply, the very model and login that just ran out, and one whose
-  // login isn't ready.
-  private reserveFor(agent: Agent, settings: Settings, from: { modelId: string; account: Account | undefined }, tried: Set<number>): { at: number; id: string; model: NonNullable<ReturnType<typeof modelInfo>>; account?: Account } | undefined {
+  // login isn't ready. A hold moves it too (heldLogin): a frozen login gives way to another of its harness, the
+  // focus one takes it over. `failed`: the logins that already ran out in this reply, skipped for the substitute
+  // (only those of the harness that failed).
+  private reserveFor(agent: Agent, settings: Settings, from: { modelId: string; account: Account | undefined }, tried: Set<number>, failed?: ReadonlySet<string>): { at: number; id: string; model: NonNullable<ReturnType<typeof modelInfo>>; account?: Account } | undefined {
     const own = reservesOf(agent)
     const list = own.length ? own : settings.defaultFallbackModel ? [{ modelId: settings.defaultFallbackModel }] : []
     for (const [at, r] of list.entries()) {
@@ -1986,7 +2003,10 @@ export class Runner {
       const model = modelInfo(r.modelId)
       if (!model?.id) continue
       // An account of another harness (the reserve's model changed since) means the usual login, like the agent's own.
-      const account = r.accountId ? settings.accounts?.find((a) => a.id === r.accountId && a.engine === model.engine) : undefined
+      const named = r.accountId ? settings.accounts?.find((a) => a.id === r.accountId && a.engine === model.engine) : undefined
+      const held = heldLogin(settings, model.engine, named?.id ?? USUAL_LOGIN, { now: Date.now(), skip: failed && modelInfo(from.modelId)?.engine === model.engine ? failed : undefined })
+      if (!held) continue // frozen, and no other login of that harness to stand in
+      const account = held.account
       if (r.modelId === from.modelId && account?.id === from.account?.id) continue
       const status = settings.engines[model.engine]
       if (!status?.installed || (account ? !account.loggedIn : !status.loggedIn)) continue
@@ -2224,17 +2244,26 @@ export class Runner {
     let account = agent.accountId ? settings.accounts?.find((a) => a.id === agent.accountId && a.engine === engineId) : undefined
     // Balancing: the signed-in login with the most to spend before its reset, not the agent's own (its own wins a tie).
     const balancing = settings.accountUse === 'balance'
+    let noneToPick = false // balancing, and every login of the harness is frozen: as if every one were out
     if (balancing) {
       const logins = loginsOf(settings, engineId)
-      if (logins.length > 1) {
-        account = pickLogin(logins, { now: Date.now(), current: this.lastLogin.get(agent.id), prefer: agent.accountId ?? USUAL_LOGIN })?.account
-        this.lastLogin.set(agent.id, account?.id ?? USUAL_LOGIN)
+      // A hold matters even with one login: a focus is picked at once, a frozen one never.
+      if (logins.length > 1 || logins.some((l) => l.hold)) {
+        const picked = pickLogin(logins, { now: Date.now(), current: this.lastLogin.get(agent.id), prefer: agent.accountId ?? USUAL_LOGIN })
+        if (picked) {
+          account = picked.account
+          this.lastLogin.set(agent.id, picked.id)
+        } else noneToPick = true
       }
     }
-    const chain = !balancing && !agent.accountId && hasAccounts(settings, engineId) ? loginsInOrder(settings, engineId) : undefined
+    // An agent on its own login stays there unless a hold moves it (heldOrder: its own frozen, or another is the focus).
+    // A frozen usual login counts even when it is the only one left (its accounts were removed): it must not answer.
+    const usualFrozen = settings.accountHolds?.[checkKey(engineId, USUAL_LOGIN)] === 'frozen'
+    const chain = !balancing && (hasAccounts(settings, engineId) || usualFrozen) ? (agent.accountId ? heldOrder(settings, engineId, account?.id ?? USUAL_LOGIN) : loginsInOrder(settings, engineId)) : undefined
     const tried = new Set<string>()
-    if (chain) {
-      const first = nextLogin(chain, { engine: engineId, spent: this.spent, now: Date.now(), tried })
+    const order = chain ?? (noneToPick ? loginsInOrder(settings, engineId) : undefined)
+    if (order) {
+      const first = noneToPick ? undefined : nextLogin(order, { engine: engineId, spent: this.spent, now: Date.now(), tried })
       // Every login of the harness is out for now: the reply starts on the reserve, as it would have moved there.
       const reserve = first ? undefined : this.reserveFor(agent, settings, { modelId, account: undefined }, reservesTried)
       if (reserve) {
@@ -2260,7 +2289,7 @@ export class Runner {
             depth: opts.depth,
             steps: [],
             ...again,
-            error: L('core.runs.iCouldntReply') + noLoginLeft(chain, { engine: engineId, label: ENGINES[engineId].label, spent: this.spent, now: Date.now() }) + '.'
+            error: L('core.runs.iCouldntReply') + noLoginLeft(order, { engine: engineId, label: ENGINES[engineId].label, spent: this.spent, now: Date.now() }) + '.'
           }
         })
         return msg
@@ -4861,6 +4890,7 @@ ${note}`,
         }
         // The login in use ran out before it did anything: the same reply goes on to the next login of the harness, each once.
         const outNow = !app && !result && error && !control.reason && !acted && !questions && !approval && (!msg.text.trim() || outOfQuota(msg.text)) && outOfQuota(error)
+        if (outNow && settings.accountHolds?.[checkKey(engineId, account?.id ?? USUAL_LOGIN)] === 'focus') this.deps.onFocusOut?.(engineId, account?.id)
         if (outNow && chain && !onReserve) {
           this.spent.mark(engineId, account?.id ?? USUAL_LOGIN, Date.now())
           const next = nextLogin(chain, { engine: engineId, spent: this.spent, now: Date.now(), tried })
@@ -4916,7 +4946,7 @@ ${note}`,
             continue
           }
         }
-        const found = quotaOut ? this.reserveFor(agent, settings, { modelId, account }, reservesTried) : undefined
+        const found = quotaOut ? this.reserveFor(agent, settings, { modelId, account }, reservesTried, new Set([...failed, ...tried])) : undefined
         // Not on a login that already hit its limit in this reply.
         const reserve = found && found.model.engine === engineId && failed.has(found.account?.id ?? USUAL_LOGIN) && found.model.id === modelId ? undefined : found
         if (!reserve) {
@@ -6029,13 +6059,17 @@ ${note}`,
     const model = usable(modelInfo(settings.routerModel)) ?? modelInfo('haiku')!
     const status = settings.engines[model.engine]
     if (!status?.installed || !status.loggedIn) return false
+    // The usual login unless a hold moved the work: a frozen one gives way to another, none left: no chime.
+    const held = heldLogin(settings, model.engine, USUAL_LOGIN, { now: Date.now() })
+    if (!held) return false
+    const account = held.account && this.deps.dataDir ? accountDir(this.deps.dataDir, held.account.id) : undefined
     this.routing++
     try {
       const cwd = join(this.deps.workDir, '_router')
       mkdirSync(cwd, { recursive: true })
       const sees = new People(db)
       const messages = contextWindow(db, msg, ROUTER_HISTORY).messages.filter((m) => sees.visibleAt(requester, m))
-      const r = await during({ operation: 'chime', sessionId: job.id, conversationId: conv.id }, () => chimeIn({ engine: engines[model.engine], model: model.id, reply: msg.text, author: agent, candidates, messages, members, me: settings.workspaceName, people: promptPeople(db, settings, true), connectors: this.deps.connectors?.list(), asked: job.text, cwd }))
+      const r = await during({ operation: 'chime', sessionId: job.id, conversationId: conv.id }, () => chimeIn({ engine: engines[model.engine], model: model.id, reply: msg.text, author: agent, candidates, messages, members, me: settings.workspaceName, people: promptPeople(db, settings, true), connectors: this.deps.connectors?.list(), asked: job.text, cwd, account }))
       if (r.usage) db.addReceipt({ ...r.usage, model: model.id, ms: r.ms, messageId: msg.id, agentId: 'router', engine: model.engine, at: Date.now() })
       if ('error' in r || !r.agent || this.paused || job.state !== 'running') return false
       const who = r.agent

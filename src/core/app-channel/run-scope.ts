@@ -32,7 +32,7 @@ export const APP_NO_CONNECTOR = 'connector unavailable' // the channel's connect
 // The agent and settings as an app run reads them: no other login, no balancing, no reserve model.
 export function appScoped(agent: Agent, settings: Settings): { agent: Agent; settings: Settings } {
   const { accountId: _a, fallbackModelId: _f, fallbackAccountId: _fa, moreReserves: _m, ...rest } = agent
-  return { agent: rest as Agent, settings: { ...settings, accounts: [], accountUse: undefined, defaultFallbackModel: undefined, context: '' } }
+  return { agent: rest as Agent, settings: { ...settings, accounts: [], accountUse: undefined, accountHolds: undefined, defaultFallbackModel: undefined, context: '' } }
 }
 
 // Why an app run can't start, before anything is spawned: a stop that came while it was queued, no key, another harness.

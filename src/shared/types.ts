@@ -956,6 +956,10 @@ export interface Settings {
   accountQuota?: Record<string, Quota | CodexQuota> // by account id: the account's windows, from its last reply or the last check
   // Computed, by checkKey (the account's id, or "usual:<engine>"): a check of its windows that is running, or the last one that failed.
   accountChecks?: Record<string, { state: 'checking' | 'failed'; at: number }>
+  // A hold the admin put on a login, by checkKey (the account's id, or "usual:<engine>"): 'frozen' = nothing the app
+  // does on its own uses it; 'focus' = every reply of the harness goes to it while it has anything left. At most one
+  // focus per harness. Written only by the setAccountHold RPC, so it is not in the settings patch rules.
+  accountHolds?: Record<string, AccountHold>
   primaryAccounts?: Partial<Record<AccountEngine, string>> // the primary login of a harness with accounts (its id, or unset: the usual login); the reply goes there first
   surveys?: boolean // the owner sees the small surveys in the sidebar's foot (core/feedback.ts); unset: on
   // Anonymous usage data to the people who make Tucano (core/usage-telemetry.ts, docs/telemetry.md): the
@@ -969,6 +973,7 @@ export interface Settings {
   tucaApplyNow?: boolean // what the Tuca changes inside the app (agents, teams, channels, routines) applies at once, with Desfazer; access waits for a click. Unset: on
 }
 export type AccountUse = 'order' | 'balance'
+export type AccountHold = 'frozen' | 'focus'
 
 // Which chirp a notification plays: a knock when an agent needs me, two notes when the work
 // is done, none when I turned the sounds off. The system's own notification is always silent,

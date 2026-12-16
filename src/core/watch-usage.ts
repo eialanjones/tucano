@@ -67,7 +67,7 @@ export function watchUsage(db: Db, person: Person, settings: Settings, now: numb
   const logins = loginsOf(settings, 'claude')
   const paces = paceOf(logins, now)
   const windows = paces.map((p) => {
-    const resets = logins.flatMap((l) => (l.windows ?? []).filter((w) => w.minutes === p.minutes && w.resetsAt > now).map((w) => w.resetsAt))
+    const resets = logins.filter((l) => l.hold !== 'frozen').flatMap((l) => (l.windows ?? []).filter((w) => w.minutes === p.minutes && w.resetsAt > now).map((w) => w.resetsAt))
     return { ...p, firstResetAt: resets.length ? Math.min(...resets) : 0 }
   })
   const over = paces.some((p) => {
@@ -91,8 +91,12 @@ export function watchUsage(db: Db, person: Person, settings: Settings, now: numb
 
 // The login whose budget is about to reset with the most left: only when balancing would spend it first.
 function spareOf(logins: Login[], settings: Settings, now: number, name: (l: Login) => string): WatchUsage['pace']['spare'] {
-  if (settings.accountUse !== 'balance' || !logins.length) return null
-  const top = logins.reduce((a, b) => (urgencyOf(b, now) > urgencyOf(a, now) ? b : a))
+  if (settings.accountUse !== 'balance') return null
+  // A frozen login isn't the team's to spend; with a focus, only that one is spent first, so only it can be the spare.
+  const focus = logins.find((l) => l.hold === 'focus')
+  const open = focus ? [focus] : logins.filter((l) => l.hold !== 'frozen')
+  if (!open.length) return null
+  const top = open.reduce((a, b) => (urgencyOf(b, now) > urgencyOf(a, now) ? b : a))
   const budget = budgetOf(top)
   if (!budget || budget.resetsAt <= now || budget.resetsAt - now > SPARE_WITHIN) return null
   const left = 1 - usedOf(budget, now)
