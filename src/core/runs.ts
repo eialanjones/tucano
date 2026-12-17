@@ -42,7 +42,8 @@ import { noNewsPhrase, noNewsRun } from '../shared/routine-news'
 import { epicBriefing, goalOfRoutine } from './goals'
 import { ANOTAR_NO_EPICO, GOAL_TOOL_NAMES, noteToEpic, recordMeasure, REGISTRAR_MEDIDA } from './goal-tools'
 import { checkerFor, servedAgents } from './dispatch'
-import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, VER_QUADRO, type Busy } from './board-sight'
+import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, taskRef, VER_QUADRO, type Busy } from './board-sight'
+import { taskForRequest, taskPlace } from './task-thread'
 import { TREM_SAIU, BOARD_TRAIN_TOOL_NAMES } from './board-train'
 import { trainLeftByAgent } from './train-prs'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startNow, startWork } from './board-work'
@@ -3147,6 +3148,8 @@ ${note}`,
           if (before?.state !== 'open' && myOpen().length >= MAX_OPEN_DELEGATIONS) return textResult(L('core.runs.youAlreadyHaveMaxopendelegations', { maxOpenDelegations: MAX_OPEN_DELEGATIONS }), true)
           let d: Delegation
           let channel: Conversation
+          let thread: string | undefined // set when the request goes to the thread of a board task
+          let aboutNote = '' // appended to the result: where a request about a board task went, or why it is one request per task
           if (before) {
             const there = db.conversation(before.conversationId)
             if (!there || !db.message(before.rootId) || !sees.canSeeConversation(requester, there)) return textResult(L('core.runs.requestCodeofSThreadIsGone', { codeOf: codeOf(before) }), true)
@@ -3164,11 +3167,23 @@ ${note}`,
             // message); the channel named, when one was; otherwise a private conversation of theirs with this
             // person (their DM), which the person opens from the request's line.
             const here = !wanted && conv.members.includes(to.id) && sees.canSeeConversation(requester, conv) ? conv : undefined
-            const picked = here ?? (kept ? this.dmWith(to.id, requester.id) : wantsDm(wanted) ? this.dmWith(to.id, requester.id) : wanted ? named : this.dmWith(to.id, requester.id))
+            // About a board task a person started: it is handed in only from the thread of that start, so the request goes there.
+            const typedTask = typeof args['tarefa'] === 'string' && !!args['tarefa'].trim()
+            const about = taskForRequest(db, { ownerId: requester.id, doerId: to.id, typed: args['tarefa'], text: ask.text })
+            if (about.error) return textResult(about.error, true)
+            const spot = about.task ? taskPlace(db, about.task) : undefined
+            // A channel's thread works for whoever wrote there last: if that is someone else, the task couldn't be handed in there.
+            const reachable = !!spot && sees.canSeeConversation(requester, spot.conversation) && spot.conversation.members.includes(to.id) && !(fromDm && spot.conversation.kind !== 'dm' && spot.conversation.id !== conv.id && !saidChannel(spot.conversation)) && requesterOf(db, spot.conversation, db.recentMessages(spot.conversation.id, 50, spot.threadId), spot.threadId).id === requester.id
+            const at = reachable && (typedTask || !wanted) ? spot : undefined
+            if (typedTask && about.task && !at) return textResult(L('core.runs.thatTasksThreadCantBeReachedFromHere'), true)
+            thread = at?.threadId
+            if (at && about.task) aboutNote = L('core.runs.itWentToTheThreadOfTheTask', { title: about.task.title })
+            else if (about.others?.length) aboutNote = L('core.runs.eachOfTheseTasksIsHandedInOnly', { codes: about.others.map((t) => `[${taskRef(t)}]`).join(', ') })
+            const picked = at?.conversation ?? here ?? (kept ? this.dmWith(to.id, requester.id) : wantsDm(wanted) ? this.dmWith(to.id, requester.id) : wanted ? named : this.dmWith(to.id, requester.id))
             if (!picked && !channels.length) return textResult(L('core.runs.nameIsNotInWantedNorInAny', { name: to.name, wanted }), true)
             if (!picked) return textResult(L('core.runs.nameIsNotInWantedTheirChannels', { name: to.name, wanted, channels: channels.map((c) => `#${c.name}`).join(', ') }), true)
             channel = picked
-            d = this.delegate(agent, to, channel, ask, msg, requester, settings.workspaceName, false, passed.files)
+            d = this.delegate(agent, to, channel, ask, msg, requester, settings.workspaceName, false, passed.files, thread)
             // The parts already under way learn of this one at their next step: no one does another's part.
             for (const x of db.delegationsFrom(agent.id, d.originConversationId, d.originThreadId)) if (x.id !== d.id && x.state === 'open') this.noteFor(x.id, teammateNote('asked', to.name, ask.text))
           }
@@ -3192,7 +3207,7 @@ ${note}`,
           }
           addSteps({ id: randomUUID(), label: before ? L('core.runs.wentOnWithName', { name: to.name }) : L('core.runs.askedName2', { name: to.name }), detail: `${placeOf(channel)} · ${snip(ask.text, 120)}${went.length ? ` · ${went.join(', ')}` : ''}`, card: true, status: 'done' })
           return textResult(
-            L('core.runs.requestCodeofDeliveredTo2', { hasWentCount: !!went.length, went: went.length ? went.join(', ') : undefined, wentCount: went.length < passed.files.length, codeOf: codeOf(d), name: to.name, inPlace: inPlace(channel), hasBefore: !!before, workspaceName: settings.workspaceName })
+            L('core.runs.requestCodeofDeliveredTo2', { hasWentCount: !!went.length, went: went.length ? went.join(', ') : undefined, wentCount: went.length < passed.files.length, codeOf: codeOf(d), name: to.name, inPlace: inPlace(channel), hasBefore: !!before, workspaceName: settings.workspaceName }) + (aboutNote ? ` ${aboutNote}` : '')
           )
         }
 
@@ -6414,12 +6429,12 @@ ${note}`,
   }
 
   // `priv`: the agent handing the work to itself, in its DM with whoever asked (continue_in_dm).
-  private delegate(from: Agent, to: Agent, channel: Conversation, ask: { text: string; done?: string; dueAt?: number }, reply: Message, requester: Person, me: string, priv = false, files: Artifact[] = []): Delegation {
+  private delegate(from: Agent, to: Agent, channel: Conversation, ask: { text: string; done?: string; dueAt?: number }, reply: Message, requester: Person, me: string, priv = false, files: Artifact[] = [], thread?: string): Delegation {
     const id = randomUUID()
     const rootId = randomUUID()
     // Asked from inside a thread, of someone in the same conversation: it stays in that thread, so
     // everything on the subject reads in one place. Elsewhere it opens a thread of its own.
-    const inside = channel.id === reply.conversationId ? (reply.threadId ?? this.originThread(reply)) : undefined
+    const inside = thread ?? (channel.id === reply.conversationId ? (reply.threadId ?? this.originThread(reply)) : undefined)
     const said = priv ? followMessage(fromPlace(this.deps.db.conversation(reply.conversationId)), ask.text) : askMessage(to, ask)
     const root = this.say(from.id, channel.id, inside, said, { id, to: to.id, conversationId: channel.id, rootId, ...(inside ? { threadId: inside } : {}), ...(priv ? { private: true as const, person: requester.id } : {}) }, rootId)
     this.lastPassed = this.passFiles(files, root) // before the one asked starts, so its first turn has them

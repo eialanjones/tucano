@@ -44,7 +44,8 @@ export const DELEGATE: ToolDef = {
         channel: {
           type: 'string',
           description: L('core.delegations.optionalWithNothingSaidIf')
-        }
+        },
+        tarefa: { type: 'string', description: L('core.delegations.optionalTheCodeOfTheBoardTaskAlready') }
       },
       required: ['to', 'request']
     }

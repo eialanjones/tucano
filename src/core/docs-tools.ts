@@ -9,6 +9,7 @@ import { L } from '../shared/lang'
 import type { Agent, Artifact } from '../shared/types'
 import { approvalNeeded, type Requester } from '../shared/doc-access'
 import type { AgentDoc, AgentFolder, Docs } from './docs'
+import { OutOfReachError } from './docs-core'
 import type { ToolDef } from './gateway'
 
 export const DOCS_LIST = 'docs_list'
@@ -120,6 +121,8 @@ const KINDS: Record<string, string> = {
 }
 const kindWord = (k: string): string => (KINDS[k] ? L(KINDS[k]) : k)
 const notFolder = (): string => L('core.docsTools.iDidntFindThatFolderAmong')
+// In a conversation several people read, only the folders all of them may see are reached. The same words for a missing and a forbidden one, so they say nothing about either.
+const sharedNote = (c: DocsCtx, text: string): string => (Array.isArray(c.requester) && c.requester.length > 1 ? `${text} ${L('core.docsTools.hereIOnlyReachFoldersThatEveryone')}` : text)
 const wrongType = (): string => L('core.docsTools.thatKindOfFileDoesntFitIn')
 
 function who(docs: Docs, actor: string): string {
@@ -150,8 +153,8 @@ async function save(c: DocsCtx, a: Record<string, unknown>): Promise<DocsResult>
   // A path is walked through what the agent reads (a folder it saves in can sit under one it only reads), as docs_list prints it.
   const writable = new Set(c.docs.foldersFor(c.agent, c.requester, 'write').map((x) => x.id))
   const readable = new Set(c.docs.foldersFor(c.agent, c.requester, 'read').map((x) => x.id))
-  if (folderRef && !c.docs.resolveFolder(folderRef, writable, undefined, readable)) return fail(L('core.docsTools.iDidntFindThatFolderAmong2'))
-  if (replaces && !c.docs.resolveDoc(replaces, writable, undefined, readable)) return fail(L('core.docsTools.iDidntFindThatDocumentAmong'))
+  if (folderRef && !c.docs.resolveFolder(folderRef, writable, undefined, readable)) return fail(sharedNote(c, L('core.docsTools.iDidntFindThatFolderAmong2')))
+  if (replaces && !c.docs.resolveDoc(replaces, writable, undefined, readable)) return fail(sharedNote(c, L('core.docsTools.iDidntFindThatDocumentAmong')))
   let name = arg(a, 'name').replace(/[/\\]/g, '_')
   const sourceName = file ? basename(file) : ''
   let artifact: Artifact | undefined
@@ -204,7 +207,7 @@ async function save(c: DocsCtx, a: Record<string, unknown>): Promise<DocsResult>
           : L('core.docsTools.savedInFolderAsNameVersion2', { folder, name: d.name, version: d.version, note })
     return { text, step: { label: L('core.docsTools.savedInDocuments'), detail: `${d.name} · ${folder}` } }
   } catch (e) {
-    return fail(c.docs.cleanError(e), name)
+    return fail(e instanceof OutOfReachError ? sharedNote(c, c.docs.cleanError(e)) : c.docs.cleanError(e), name)
   }
 }
 
@@ -233,7 +236,7 @@ export async function docsCall(c: DocsCtx, name: string, args: Record<string, un
       }
       const reach = docs.foldersFor(agent, requester, 'read')
       const at = docs.resolveFolder(folder, new Set(reach.map((f) => f.id)))
-      if (!at) return { text: notFolder(), error: true, step: { label, detail: folder } }
+      if (!at) return { text: sharedNote(c, notFolder()), error: true, step: { label, detail: folder } }
       const inside = docs.listFor(agent, requester, at.id)
       const canSave = docs.foldersFor(agent, requester, 'write').some((f) => f.id === at.id)
       const at2 = reach.find((f) => f.id === at.id)
@@ -251,7 +254,7 @@ export async function docsCall(c: DocsCtx, name: string, args: Record<string, un
       if (!query) return { text: L('core.docsTools.missingWhatToSearchFor'), error: true, step: { label, detail: '' } }
       const hits = docs.searchFor(agent, requester, query, arg(args, 'folder') || undefined)
       const step = { label, detail: `${query} · ${hits.length === 1 ? L('core.docsTools.n1Document') : L('core.docsTools.hitscountDocuments', { hitsCount: hits.length })}` }
-      if (!hits.length) return { text: L('core.docsTools.noDocumentWithBuscaInYour', { query }), step }
+      if (!hits.length) return { text: sharedNote(c, L('core.docsTools.noDocumentWithBuscaInYour', { query })), step }
       return { text: hits.map((h) => `- ${h.doc.path}${h.doc.summary ? ` · ${one(h.doc.summary).slice(0, 140)}` : ''}${mark(h.doc)}\n  ${one(h.snippet)}`).join('\n'), step }
     }
 
@@ -277,7 +280,7 @@ export async function docsCall(c: DocsCtx, name: string, args: Record<string, un
       return { text: L('core.docsTools.movedToWhereAsName', { where: where(d.path), name: d.name }), step: { label: L('core.docsTools.movedInDocuments'), detail: `${d.name} · ${where(d.path)}` } }
     }
   } catch (e) {
-    return { text: docs.cleanError(e), error: true, step: { label: L('core.docsTools.documents'), detail: '' } }
+    return { text: e instanceof OutOfReachError ? sharedNote(c, docs.cleanError(e)) : docs.cleanError(e), error: true, step: { label: L('core.docsTools.documents'), detail: '' } }
   }
   return { text: L('core.docsTools.unknownTool'), error: true, step: { label: L('core.docsTools.documents'), detail: name } }
 }

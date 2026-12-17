@@ -51,8 +51,10 @@ const stripHtml = (h: string): string => withoutBlocks(h.slice(0, 2_000_000)).re
 export const summaryOf = (text: string): string => text.replace(/^#+\s*/gm, '').replace(/[|*_`>]+/g, ' ').replace(/(^|\s)-{3,}(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140)
 const safeSegment = (id: string): string => id.replace(/[^\w-]/g, '_')
 
-export const gone = (): UserError => new UserError(L('core.docsCore.thatDocumentDoesntExistOr'))
-export const noFolder = (): UserError => new UserError(L('core.docsCore.thatFolderDoesntExistOrYou'))
+// "Doesn't exist" and "not allowed" are the same error on purpose; the subclass lets the agent tools tell it from the rest, to add what a shared conversation can't reach.
+export class OutOfReachError extends UserError {}
+export const gone = (): UserError => new OutOfReachError(L('core.docsCore.thatDocumentDoesntExistOr'))
+export const noFolder = (): UserError => new OutOfReachError(L('core.docsCore.thatFolderDoesntExistOrYou'))
 export const readOnly = (): UserError => new UserError(L('core.docsCore.youCanSeeWhatsInThisFolder'))
 export const trashedError = (): UserError => new UserError(L('core.docsCore.thisDocumentIsInTheTrash'))
 

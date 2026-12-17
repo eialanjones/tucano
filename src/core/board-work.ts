@@ -11,6 +11,7 @@ import type { Agent, Task, WaitKind, WorkProgress } from '../shared/types'
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
 import { columnOf, fenced, findTask, notFound, taskRef } from './board-sight'
+import { personStarted, whereItGoes } from './task-thread'
 import { cleanTaskText, taskBody } from './task-tools'
 import { blockerError, MAX_ABOUT, normAbout, outsideNotice, WAIT_KIND_OF, type Notify } from './board-wait'
 import { handToPerson } from './human-tasks'
@@ -131,7 +132,7 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   const tasks = db.tasks(ownerId)
   const t = findTask(tasks, args['tarefa'])
   if (!t) return { reply: notFound(tasks, args['tarefa']), error: true }
-  if (t.state !== 'doing' || t.agentId !== agent.id || !t.startedBy || !t.workMessageId) return { reply: L('core.boardWork.titleIsNotATaskOfYoursIn', { title: t.title }), error: true }
+  if (t.state !== 'doing' || t.agentId !== agent.id || !t.startedBy || !t.workMessageId) return { reply: L('core.boardWork.titleIsNotATaskOfYoursIn', { title: t.title }) + (t.agentId === agent.id && personStarted(t) ? ` ${whereItGoes(db, t)}` : ''), error: true }
   const text = cleanTaskText(args['onde_parou'], MAX_PROGRESS_TEXT).replace(/\s+/g, ' ')
   if (!text) return { reply: L('core.boardWork.sayWhereItStoppedOndeParou'), error: true }
   // Something only a person of the team does: handed to them as a task of theirs (before the guard on naming the person below).
@@ -256,10 +257,17 @@ export function resolveHandIn(db: Db, ownerId: string, agent: Agent, args: Recor
   const typed = args['tarefa']
   if (typeof typed === 'string' && typed.trim()) {
     const t = findTask(mine, typed)
-    return t ? { task: t } : { error: L('core.boardWork.iDidNotFindThatTaskAmong') + (mine.length ? ` ${list(mine)}` : '') }
+    if (t) return { task: t }
+    // A task a person started in a thread is handed in from that thread only: say where, not just "not found".
+    const theirs = findTask(db.tasks(ownerId), typed)
+    const hint = theirs?.agentId === agent.id && personStarted(theirs) ? ` ${whereItGoes(db, theirs)}` : ''
+    return { error: L('core.boardWork.iDidNotFindThatTaskAmong') + (mine.length ? ` ${list(mine)}` : '') + hint }
   }
   if (mine.length === 1) return { task: mine[0]! }
-  if (!mine.length) return { error: L('core.boardWork.youHaveNoTaskInProgressOn') }
+  if (!mine.length) {
+    const theirs = db.tasks(ownerId).filter((t) => t.agentId === agent.id && personStarted(t))
+    return { error: L('core.boardWork.youHaveNoTaskInProgressOn') + (theirs.length === 1 ? ` ${whereItGoes(db, theirs[0]!)}` : '') }
+  }
   return { error: L('core.boardWork.youHaveMoreThanOneTaskIn', { list: list(mine) }) }
 }
 const list = (ts: Task[]): string => ts.map((t) => `[${taskRef(t)}] ${t.title}`).join('; ')
