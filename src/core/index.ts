@@ -154,7 +154,8 @@ import { accessCard, agentStamp, appliesNow, changedSince, renameMention, routin
 import { initializeWorkspace } from './seed'
 import { SearchGate, searchMessages as searchMessagesFor } from './message-search'
 import { workspacePorts } from './ports'
-import { canFreeze, checkKey, hasQuota, leftOf, loginsOf, quotaWindows, spentQuota, STALE_MS, USUAL_LOGIN } from '../shared/accounts'
+import { BALANCE_STALE_MS, canFreeze, checkKey, hasQuota, leftOf, loginsOf, quotaWindows, spentQuota, STALE_MS, USUAL_LOGIN } from '../shared/accounts'
+import { AccountLoads } from './account-load'
 import { readQuota } from './account-check'
 import { outOfQuota } from './engines/cli'
 import { isTheme, workspaceLabel, workspaceParts } from '../shared/workspaces'
@@ -494,6 +495,20 @@ const ready = gateway.start()
 // Checks of a login's windows (key: login id, '' the usual one): the one running, or the last that failed.
 const accountChecks = new Map<string, { state: 'checking' | 'failed'; at: number }>()
 const lastCheck = new Map<string, number>()
+// What each login is doing now (replies running, how fast they spend): the balancing pick reads it through settings.accountLoad.
+const loads = new AccountLoads()
+// A reply starting or ending changes the load: shown at most every 2 seconds, the last change always.
+let loadEmitted = 0
+let loadTimer: NodeJS.Timeout | undefined
+const loadChanged = (): void => {
+  if (loadTimer) return
+  const wait = Math.max(0, loadEmitted + 2000 - Date.now())
+  loadTimer = setTimeout(() => {
+    loadTimer = undefined
+    loadEmitted = Date.now()
+    emit({ type: 'settings', settings: settings() })
+  }, wait)
+}
 // Set once the runner exists (it is built far below): a reading that shows a limit reset lets the login take replies again.
 let clearSpentLogin: ((engine: EngineId, id: string) => void) | undefined
 // A classifier's key, as the page sees it: saved or not. An install from before Settings ›
@@ -545,8 +560,14 @@ const settings = (): Settings => {
     telegram: telegram?.info(),
     accounts: (s.accounts ?? []).map((a) => ({ ...a, ...accountLogins.get(a.id) })),
     ...(accountChecks.size ? { accountChecks: Object.fromEntries(accountChecks) } : {}),
+    ...(s.accountUse === 'balance' ? accountLoadView() : {}),
     ...telemetryView(s)
   }
+}
+// What the logins are doing, for the screens and the pick; nothing when no login is busy.
+function accountLoadView(): Pick<Settings, 'accountLoad'> {
+  const accountLoad = loads.all()
+  return Object.keys(accountLoad).length ? { accountLoad } : {}
 }
 // The usage data's switch as the screens show it: whether it's on now, and what keeps it off if anything.
 function telemetryView(s: Omit<Settings, 'engines'>): Pick<Settings, 'telemetryOn' | 'telemetryLock'> {
@@ -630,6 +651,8 @@ function moved(id: EngineId): Parameters<typeof relocating>[1] {
 
 // What a login reported, or that it hit its limit, kept under its id ('' / undefined: the usual one).
 function storeQuota(accountId: string | undefined, quota: Quota | CodexQuota): void {
+  const engine: EngineId | undefined = !accountId ? ('windows' in quota ? 'codex' : 'claude') : savedAccounts().find((a) => a.id === accountId)?.engine
+  if (engine) loads.read(engine, accountId ?? '', quota)
   if (!accountId) db.setSettings('windows' in quota ? { codexQuota: quota } : { quota })
   else if (savedAccounts().some((a) => a.id === accountId)) db.setSettings({ accountQuota: { ...(settings().accountQuota ?? {}), [accountId]: quota } })
   emit({ type: 'settings', settings: settings() })
@@ -710,8 +733,8 @@ function checkLogin(engine: 'claude' | 'codex', id: string): Promise<void> {
   return run
 }
 // Automatic checks (not `force`) only run when the agents may run (not paused, out of quiet hours). Each
-// login without windows, or whose reading is older than STALE_MS, is checked at most every 10 minutes,
-// and one whose check failed waits 6 hours.
+// login without windows, or whose reading is older than BALANCE_STALE_MS (1 hour; STALE_MS, 6 hours, for a
+// frozen one or outside balancing), is checked at most every 10 minutes, and one whose check failed waits 6 hours.
 // The usual login of a harness is checked only on a ChatGPT or Claude plan: an API key reports no windows.
 // `force` ignores all of that. Only for a harness with more than one login, unless forced.
 function checkLogins(force = false): void {
@@ -728,7 +751,8 @@ function checkLogins(force = false): void {
       const key = checkKey(engine, l.id)
       const since = Date.now() - (lastCheck.get(key) ?? 0)
       // A focus login with nothing left is never fresh: it is read again every 10 minutes, so a limit that reset early brings the focus back.
-      const fresh = (l.windows?.length ?? 0) > 0 && l.at !== undefined && Date.now() - l.at < STALE_MS && !(l.hold === 'focus' && leftOf(l, Date.now()) <= 0)
+      const stale = s.accountUse === 'balance' && l.hold !== 'frozen' ? BALANCE_STALE_MS : STALE_MS
+      const fresh = (l.windows?.length ?? 0) > 0 && l.at !== undefined && Date.now() - l.at < stale && !(l.hold === 'focus' && leftOf(l, Date.now()) <= 0)
       if (!force && (fresh || since < 10 * 60_000 || (accountChecks.get(key)?.state === 'failed' && since < 6 * 60 * 60_000))) continue
       void checkLogin(engine, l.id).catch(() => {})
     }
@@ -1607,10 +1631,14 @@ gateway.route('/oauth/callback', oauthCallback)
 people.accountOf = (id, personId) => connectors.accountStatus(id, personId)
 
 // Side jobs name no login: with a hold on the harness they follow it (the runner's own engines don't: there an unset account is the usual login).
-const sideEngines = withHeldLogins(engineImpls, settings, dataDir)
-const memory = new Memories({ db, engines: operationEngines(sideEngines, { operation: 'memory' }), settings: () => enginesReady.then(settings), emit, workDir: join(dataDir, 'agents') })
-titles = new Titles({ db, engines: operationEngines(sideEngines, { operation: 'title' }), settings: () => enginesReady.then(settings), emit, workDir: join(dataDir, 'agents') })
+// While balancing they pick their own login: heavy work (memory, the wiki's own reading) waits for room that replies don't need, light work (titles, documents, what a person asks for) takes any login with something left.
+const heldOpts = { loads, onQuota: (q: Quota | CodexQuota, id?: string): void => storeQuota(id, q), onSpent: storeSpent }
+const sideEngines = withHeldLogins(engineImpls, settings, dataDir, { ...heldOpts, heavy: true })
+const lightEngines = withHeldLogins(engineImpls, settings, dataDir, heldOpts)
+const memory = new Memories({ db, engines: operationEngines(sideEngines, { operation: 'memory' }), nowEngines: operationEngines(lightEngines, { operation: 'memory' }), settings: () => enginesReady.then(settings), emit, workDir: join(dataDir, 'agents') })
+titles = new Titles({ db, engines: operationEngines(lightEngines, { operation: 'title' }), settings: () => enginesReady.then(settings), emit, workDir: join(dataDir, 'agents') })
 const wikiEngines = operationEngines(sideEngines, { operation: 'wiki' })
+const wikiLightEngines = operationEngines(lightEngines, { operation: 'wiki' })
 
 const computers = new Computers({ db, dataDir, emit, shoot, secrets: (agentId) => vault.openedFor(agentId) })
 
@@ -1854,7 +1882,8 @@ const backgroundReady = (): boolean => {
   const st = model && settings().engines[model.engine]
   return !!st && st.installed && st.loggedIn
 }
-const backgroundLlm = async (system: string, prompt: string, tag: 'wiki' | 'docs' | 'specialty', timeoutMs = 180_000): Promise<string> => {
+// Heavy (waits for room replies don't need): the wiki's own reading. Light: documents, specialties, and what a person asked the wiki to keep.
+const backgroundLlm = async (system: string, prompt: string, tag: 'wiki' | 'docs' | 'specialty', timeoutMs = 180_000, now = false): Promise<string> => {
   await enginesReady
   const model = backgroundModel()!
   const st = settings().engines[model.engine]
@@ -1864,7 +1893,7 @@ const backgroundLlm = async (system: string, prompt: string, tag: 'wiki' | 'docs
   mkdirSync(cwd, { recursive: true })
   const started = Date.now()
   let text = ''
-  for await (const ev of wikiEngines[model.engine].run({ model: model.id, effort: 'low', system, prompt, cwd, signal: AbortSignal.timeout(timeoutMs) })) {
+  for await (const ev of (tag === 'wiki' && !now ? wikiEngines : wikiLightEngines)[model.engine].run({ model: model.id, effort: 'low', system, prompt, cwd, signal: AbortSignal.timeout(timeoutMs) })) {
     if (ev.type === 'text') text += ev.delta
     else if (ev.type === 'done') {
       text = ev.text || text
@@ -1873,7 +1902,7 @@ const backgroundLlm = async (system: string, prompt: string, tag: 'wiki' | 'docs
   }
   return text
 }
-const wikiLlm = (system: string, prompt: string): Promise<string> => backgroundLlm(system, prompt, 'wiki')
+const wikiLlm = (system: string, prompt: string, opts?: { now?: boolean }): Promise<string> => backgroundLlm(system, prompt, 'wiki', 180_000, !!opts?.now)
 // Documentos' cataloguer: summaries, dates, and putting away what people drop in their inbox (core/docs-brain.ts).
 const docsBrain = new DocsBrain({
   docs,
@@ -2089,6 +2118,9 @@ const runner = new Runner({
   jev: jevDeps,
   onBusy: (busy) => toMain({ type: 'busy', busy }),
   onQuota: (quota, accountId) => storeQuota(accountId, quota),
+  loads,
+  onLoad: loadChanged,
+  accountsNow: settings,
   onSpent: storeSpent,
   // The focus shows as out at once, and the next replies don't try it first again: Claude's is marked, Codex's is read (free).
   onFocusOut: (engine, id) => {
@@ -2158,7 +2190,7 @@ void enginesReady.then(() => {
   if (settings().accountUse === 'balance') checkLogins()
   usageInventory()
 })
-// While balancing, readings are kept fresh: every 10 minutes, the ones older than STALE_MS are read again.
+// While balancing, readings are kept fresh: every 10 minutes, the ones older than an hour (BALANCE_STALE_MS) are read again.
 // A focus login is kept read in 'order' too, so it takes the replies back once its limit resets.
 setInterval(() => { const s = settings(); if (s.accountUse === 'balance' || Object.values(s.accountHolds ?? {}).includes('focus')) checkLogins() }, 10 * 60_000).unref()
 

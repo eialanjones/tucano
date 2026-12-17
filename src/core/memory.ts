@@ -12,6 +12,7 @@ import type { Db } from './db'
 import type { Engine } from './engines/types'
 import type { ToolDef } from './gateway'
 import { can } from './policy-people'
+import { limited } from './held-logins'
 
 export const WINDOW = SUMMARY_WINDOW
 export const MAX_AFTER = SUMMARY_MAX_AFTER
@@ -24,6 +25,7 @@ const SWEEP_BATCH = 3
 const MAX_CHUNK = 200 // messages one consolidation reads at most: a long backlog goes in parts
 const REBUILD_BATCH = 40 // a summary made again from scratch, this many messages a time
 const MAX_MEMORY_CHARS = 500
+const LIMIT_PAUSE_MS = 5 * 60_000 // after a failure by the accounts' limit, the sweep and the after-reply consolidations leave it be this long
 
 export const SEARCH_MEMORIES: ToolDef = {
   name: 'search_memories',
@@ -276,6 +278,7 @@ export const normalize = (t: string): string =>
 export interface MemoryDeps {
   db: Db
   engines: Record<EngineId, Engine>
+  nowEngines?: Record<EngineId, Engine> // for what a person asked for (summarize now): it doesn't queue behind replies; `engines` when unset
   settings: () => Promise<Settings>
   emit: (e: CoreEvent) => void
   workDir: string
@@ -284,6 +287,8 @@ export interface MemoryDeps {
 export class Memories {
   private running = new Map<string, Promise<void>>()
   private swept = new Map<string, number>() // thread → the last activity a sweep already tried
+  private pausedUntil = 0 // no account had room: the sweep and the after-reply consolidations wait until then
+  private limitHits = 0 // how many consolidations failed by the limit so far; the sweep compares it around each try
 
   constructor(private deps: MemoryDeps) {}
 
@@ -371,15 +376,33 @@ export class Memories {
 
   // ---------- short term: consolidation ----------
 
+  private paused(): boolean {
+    return Date.now() < this.pausedUntil
+  }
+
+  // A consolidation found no account with room: whatever is not asked for waits a while. One line per pause.
+  private limitHit(): void {
+    const at = Date.now()
+    if (at >= this.pausedUntil) console.log('[memory] waiting for an account with room')
+    this.pausedUntil = at + LIMIT_PAUSE_MS
+    this.limitHits++
+  }
+
+  private failed(e: unknown): void {
+    if (limited(e instanceof Error ? e.message : String(e))) this.limitHit()
+    else console.error('[memory]', e)
+  }
+
   // Folds what is about to leave the window into the conversation's summary (for what reads
   // it: replies outside threads, like a routine's) and extracts memories about me from the
   // messages outside threads; a thread's come from its own consolidation. One at a time per conversation.
   consolidate(conversationId: string, force = false): Promise<void> {
     const current = this.running.get(conversationId)
     if (current) return current
-    const p: Promise<void> = this.doConsolidate(conversationId, force)
+    if (!force && this.paused()) return Promise.resolve()
+    const p: Promise<void> = this.doConsolidate(conversationId, force, force ? { now: true } : {})
       .then(() => {})
-      .catch((e: unknown) => console.error('[memory]', e))
+      .catch((e: unknown) => this.failed(e))
       .finally(() => {
         if (this.running.get(conversationId) === p) this.running.delete(conversationId)
       })
@@ -395,6 +418,7 @@ export class Memories {
   // (when the Tucano gets a second person: what one person's DMs taught the old ones isn't the
   // team's). The old ones go first; nothing is learned again on the way.
   // The old ones are gone when this returns; the new ones are made after it, in the background.
+  // With the old ones gone it doesn't queue behind replies (`now`): a refusal would leave the rest without a summary.
   // `from`: the moment the new summaries start at (the heritage: what the channel held before stays
   // the owner's, so no summary the team reads is made of it).
   rebuild(conversationId: string, from = 0): Promise<void> {
@@ -409,8 +433,8 @@ export class Memories {
     const prev = this.running.get(conversationId) ?? Promise.resolve()
     const p: Promise<void> = prev
       .then(async () => {
-        while (await this.doConsolidate(conv.id, true, { learn: false, batch: REBUILD_BATCH }));
-        for (const id of roots) while (await this.doThread(id, 'now', { learn: false, batch: REBUILD_BATCH }));
+        while (await this.doConsolidate(conv.id, true, { learn: false, batch: REBUILD_BATCH, now: true }));
+        for (const id of roots) while (await this.doThread(id, 'now', { learn: false, batch: REBUILD_BATCH, now: true }));
       })
       .catch((e: unknown) => console.error('[memory]', e))
       .finally(() => {
@@ -421,8 +445,9 @@ export class Memories {
   }
 
   // True when a part was summarized (a rebuild goes on to the next one).
-  private async doConsolidate(conversationId: string, force: boolean, opts: { learn?: boolean; batch?: number } = {}): Promise<boolean> {
-    const { db, engines, emit } = this.deps
+  private async doConsolidate(conversationId: string, force: boolean, opts: { learn?: boolean; batch?: number; now?: boolean } = {}): Promise<boolean> {
+    const { db, emit } = this.deps
+    const engines = opts.now ? (this.deps.nowEngines ?? this.deps.engines) : this.deps.engines
     const conv = db.conversation(conversationId)
     if (!conv) return false
     const after = db.messagesAfter(conv.id, conv.summaryUntil ?? 0).filter((m) => m.author.kind !== 'system' && m.text.trim())
@@ -460,7 +485,10 @@ export class Memories {
       } else if (ev.type === 'error') error = ev.message
     }
     const parsed = error ? null : parseConsolidation(text)
-    if (!parsed) return (console.log(`[memory] consolidation failed: ${error ?? 'resposta fora do formato'}`), false)
+    if (!parsed) {
+      if (error && limited(error)) return (this.limitHit(), false)
+      return (console.log(`[memory] consolidation failed: ${error ?? 'resposta fora do formato'}`), false)
+    }
     if (db.meta('heritageAt') !== epoch) return false
 
     db.setSummary(conv.id, parsed.summary, chunk.at(-1)!.at)
@@ -479,9 +507,10 @@ export class Memories {
     const key = `thread:${rootId}`
     const current = this.running.get(key)
     if (current) return current
-    const p = this.doThread(rootId, reason)
+    if (reason === 'grown' && this.paused()) return Promise.resolve()
+    const p = this.doThread(rootId, reason, reason === 'now' ? { now: true } : {})
       .then(() => {})
-      .catch((e: unknown) => console.error('[memory]', e))
+      .catch((e: unknown) => this.failed(e))
       .finally(() => this.running.delete(key))
     this.running.set(key, p)
     return p
@@ -489,9 +518,12 @@ export class Memories {
 
   // The threads quiet for THREAD_QUIET_MS with at least THREAD_MIN messages since their summary,
   // a few per call (the clock calls it every minute), never one with a reply still being
-  // written. Each is tried once per stretch: if it fails, it waits for something new in it.
+  // written. Each is tried once per stretch: if it fails, it waits for something new in it. A failure by the
+  // accounts' limit is not that: the thread is marked untried again, the batch stops and the sweep pauses
+  // LIMIT_PAUSE_MS, so a thread isn't left without its memory for lack of an account at that moment.
   async sweep(now = Date.now()): Promise<void> {
     const { db } = this.deps
+    if (now < this.pausedUntil) return
     const due = db.quietThreads(now - THREAD_QUIET_MS, now - THREAD_HORIZON_MS).filter((t) => {
       if (this.swept.get(t.id) === t.last) return false
       const root = db.message(t.id)
@@ -502,13 +534,19 @@ export class Memories {
     })
     for (const t of due.slice(0, SWEEP_BATCH)) {
       this.swept.set(t.id, t.last)
+      const hits = this.limitHits
       await this.consolidateThread(t.id, 'quiet')
+      if (this.limitHits === hits) continue
+      this.swept.delete(t.id)
+      this.pausedUntil = Math.max(this.pausedUntil, now + LIMIT_PAUSE_MS)
+      break
     }
   }
 
   // True when a part was summarized (a rebuild goes on to the next one).
-  private async doThread(rootId: string, reason: 'grown' | 'quiet' | 'now', opts: { learn?: boolean; batch?: number } = {}): Promise<boolean> {
-    const { db, engines, emit } = this.deps
+  private async doThread(rootId: string, reason: 'grown' | 'quiet' | 'now', opts: { learn?: boolean; batch?: number; now?: boolean } = {}): Promise<boolean> {
+    const { db, emit } = this.deps
+    const engines = opts.now ? (this.deps.nowEngines ?? this.deps.engines) : this.deps.engines
     const root = db.message(rootId)
     if (!root || root.threadId) return false
     const since = root.threadSummary?.until ?? 0
@@ -547,7 +585,10 @@ export class Memories {
       } else if (ev.type === 'error') error = ev.message
     }
     const parsed = error ? null : parseConsolidation(text)
-    if (!parsed) return (console.log(`[memory] thread consolidation failed: ${error ?? 'resposta fora do formato'}`), false)
+    if (!parsed) {
+      if (error && limited(error)) return (this.limitHit(), false)
+      return (console.log(`[memory] thread consolidation failed: ${error ?? 'resposta fora do formato'}`), false)
+    }
     if (db.meta('heritageAt') !== epoch || !db.message(rootId)) return false
 
     db.setThreadSummary(rootId, parsed.summary, stretch.at(-1)!.at)

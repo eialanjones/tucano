@@ -72,6 +72,10 @@ export interface Engine {
   // at the next start: false when the session can't go on any more (its file is gone).
   saved?(sessionId: string): unknown
   restore?(sessionId: string, state: unknown): boolean
+  // The same session continues on another login of the harness: what it keeps on disk is put where that
+  // login looks for it, and the next turn there resumes it. False (never throws) when it can't, and then
+  // the session stays where it was. `account`: the login's folder; unset: the usual one.
+  moveSession?(sessionId: string, to: { account?: string; cwd: string }): Promise<boolean>
   // Its own daemon keeps the MCP connection from one turn to the next, so the URL it gets has to
   // outlive the turn: the runner hands it a token that stays the same (Hermes' gateway daemon).
   keepsMcp?: boolean

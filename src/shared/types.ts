@@ -324,6 +324,7 @@ export interface Run {
   status: RunStatus
   origin?: Origin // where this work came from: decides whether its end calls the person (src/core/origin.ts)
   raised?: { reason: string; urgent?: boolean; at: number } // the agent raised a hand: it needs the person (raise-hand.ts)
+  account?: string // the login this reply ran on, kept only when its harness has more than one ('' = the usual one); moves with the reply when it changes login (runs.ts)
   steps: Step[]
   brief?: true // its steps came without what each sent and got back (src/shared/run-brief.ts): runSteps brings them whole
   endedAt?: number // when this reply ended, however it ended: where the conversation shows it (saidAt)
@@ -970,6 +971,8 @@ export interface Settings {
   accountQuota?: Record<string, Quota | CodexQuota> // by account id: the account's windows, from its last reply or the last check
   // Computed, by checkKey (the account's id, or "usual:<engine>"): a check of its windows that is running, or the last one that failed.
   accountChecks?: Record<string, { state: 'checking' | 'failed'; at: number }>
+  // Computed, by checkKey, only for logins with a reply running or spending: what each is doing now (core/account-load.ts). Never stored.
+  accountLoad?: Record<string, AccountLoad>
   // A hold the admin put on a login, by checkKey (the account's id, or "usual:<engine>"): 'frozen' = nothing the app
   // does on its own uses it; 'focus' = every reply of the harness goes to it while it has anything left. At most one
   // focus per harness. Written only by the setAccountHold RPC, so it is not in the settings patch rules.
@@ -985,6 +988,11 @@ export interface Settings {
   // Only that it was asked: it says nothing about consent, which is `telemetry` alone.
   telemetryAsked?: boolean
   tucaApplyNow?: boolean // what the Tuca changes inside the app (agents, teams, channels, routines) applies at once, with Desfazer; access waits for a click. Unset: on
+}
+// What a login is doing right now, for the balancing pick and the usage screen.
+export interface AccountLoad {
+  running: number // replies running on it now (side jobs such as memory and wiki are not counted)
+  perMinute: number // points of its short window (0..1 scale) spent per minute now
 }
 export type AccountUse = 'order' | 'balance'
 export type AccountHold = 'frozen' | 'focus'

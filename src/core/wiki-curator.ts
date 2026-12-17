@@ -7,10 +7,12 @@
 // said in the conversation makes the curator keep it.
 import { L, locale } from '../shared/lang'
 import { asSaid, saidAt, type Agent, type Message, type Person, type Settings, type WikiChange, type WikiOp } from '../shared/types'
+import { limited } from './held-logins'
 import { cleanTitle, ftsQuery } from './wiki'
 import type { Wiki } from './wiki'
 
 const QUIET_MS = 20_000 // a conversation that went quiet this long gets read
+const NO_ROOM_RETRY_MS = 5 * 60_000 // a read that found no account with room is tried again after this
 const MAX_MESSAGES = 14
 const MIN_CHARS = 160 // less than this said since the last read: nothing to keep
 const MAX_PAGE_CHARS = 3_000
@@ -20,7 +22,8 @@ export interface CuratorDeps {
   wiki: Wiki
   db: { conversation(id: string): { id: string; kind: string; name: string; wikiCapture?: boolean; owner?: string; people?: unknown[] } | undefined; messagesAfter(conversationId: string, at: number): Message[]; messagesSaidAfter(conversationId: string, at: number): Message[]; message(id: string): Message | undefined; saveMessage(m: Message): void; agents(): Agent[]; ownerId?(): string; people?(opts: { removed?: boolean }): Person[]; teamMode?(): boolean }
   settings: () => Settings
-  llm: (system: string, prompt: string) => Promise<string> // a cheap model, chosen inside; throws when none is ready
+  // A cheap model, chosen inside; throws when none is ready. `now`: someone is waiting for it (a message kept on purpose, a file brought in), so it doesn't queue behind replies.
+  llm: (system: string, prompt: string, opts?: { now?: boolean }) => Promise<string>
   emitMessage: (m: Message) => void
   // The pages (lowercase titles) a curation from this conversation may not read: the ones held for
   // someone other than whose DM it is (see Wiki.inherit). What it writes is read by others.
@@ -104,7 +107,12 @@ export class WikiCurator {
     const cur = this.running.get(conversationId)
     if (cur) return cur
     const p = this.doRead(conversationId)
-      .catch((e: unknown) => console.error('[wiki]', e))
+      .catch((e: unknown) => {
+        // No account has room now: not a failure, so the same conversation is read again later.
+        const message = e instanceof Error ? e.message : String(e)
+        if (limited(message)) this.afterReply(conversationId, NO_ROOM_RETRY_MS)
+        else console.error('[wiki]', e)
+      })
       .finally(() => this.running.delete(conversationId))
     this.running.set(conversationId, p)
     return p
@@ -252,7 +260,7 @@ export class WikiCurator {
       text,
       L('core.wikiCurator.replyWithTheJsonOnly')
     ].join('\n\n')
-    const out = parseCuration(await this.deps.llm(curatorSystem(), prompt))
+    const out = parseCuration(await this.deps.llm(curatorSystem(), prompt, p.kind === 'conversation' ? undefined : { now: true }))
     // While the model read, the source may have been taken back, or its conversation deleted (a
     // purge): nothing of it gets written, and what it left behind goes.
     if ((p.source && !wiki.source(p.source.id)) || (p.conversationId && !this.deps.db.conversation(p.conversationId))) {

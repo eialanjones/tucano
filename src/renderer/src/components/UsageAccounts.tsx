@@ -2,7 +2,7 @@
 // one a reply goes to next when the accounts are balanced.
 import { L, locale } from '../../../shared/lang'
 import { useState, type ReactNode } from 'react'
-import { canFreeze, checkKey, leftOf, loginsOf, PACE_MIN_USED, PACE_OVER, paceOf, pickLogin, usedOf, type Login } from '../../../shared/accounts'
+import { budgetOf, canEnter, canFreeze, checkKey, forecastOf, KEEP_UNDER, leftOf, loginsOf, PACE_MIN_USED, PACE_OVER, paceOf, pickLogin, shortWindowsOf, SWITCH_MIN, usedOf, type Login } from '../../../shared/accounts'
 import type { AccountEngine, AccountHold } from '../../../shared/types'
 import type { EngineId } from '../store'
 import { amAdmin, checkAccount, setAccountHold, useStore } from '../store'
@@ -116,6 +116,38 @@ function Pace({ logins, now, total }: { logins: Login[]; now: number; total: num
 
 const nameOf = (l: Login): string => l.account?.name ?? L('ui.usageAccounts.usualOne')
 
+// What to say under an account's name while the accounts are balanced (null = nothing extra). Pure, so the
+// wording rules sit in one place. Each claim is only made when the numbers behind it hold: "lasts until it resets"
+// is the pick's own forecast plus a straight-line check to the reset, and "new ones go elsewhere" needs an account
+// that could really take them.
+export type LoadNote = { kind: 'busy'; running: number; tail?: 'lasts' | 'elsewhere' } | { kind: 'resting'; until: number }
+export function loadNoteOf(l: Login, logins: Login[], now: number): LoadNote | null {
+  if (l.hold || !l.windows?.length || leftOf(l, now) <= 0) return null
+  const running = l.load?.running ?? 0
+  const short = shortWindowsOf(l).filter((w) => w.resetsAt > now).sort((a, b) => a.minutes - b.minutes)[0]
+  if (running > 0) {
+    // The next reply is what the pick forecasts (one more), as for the login in use.
+    if (forecastOf(l, now, 1) >= KEEP_UNDER) {
+      const room = logins.some((x) => x.id !== l.id && x.hold !== 'frozen' && x.windows?.length && leftOf(x, now) > 0 && canEnter(x, now) && 1 - usedOf(budgetOf(x)!, now) >= SWITCH_MIN)
+      return { kind: 'busy', running, tail: room ? 'elsewhere' : undefined }
+    }
+    const toReset = short ? (short.resetsAt - now) / 60_000 : 0
+    const holds = !!short && usedOf(short, now) + (l.load?.perMinute ?? 0) * toReset < 1
+    return { kind: 'busy', running, tail: holds ? 'lasts' : undefined }
+  }
+  if (short && forecastOf(l, now, 1) >= KEEP_UNDER) return { kind: 'resting', until: short.resetsAt }
+  return null
+}
+
+const clock = (ms: number): string => new Date(ms).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
+
+function LoadLine({ note }: { note: LoadNote }): ReactNode {
+  if (note.kind === 'resting') return <span className="usage-account__chip">{L('ui.usageAccounts.restingUntil', { at: clock(note.until) })}</span>
+  const tail = note.tail === 'lasts' ? L('ui.usageAccounts.lastsUntilItResets') : note.tail === 'elsewhere' ? L('ui.usageAccounts.newOnesGoToAnotherAccount') : ''
+  const text = L('ui.usageAccounts.repliesNow', { count: note.running })
+  return <span className="usage-account__load muted small">{tail ? `${text} · ${tail}` : text}</span>
+}
+
 // Puts an account in focus (the team uses only it while it lasts) or freezes it (the team leaves it alone), and
 // takes either off. An admin's to change; the line that says what a hold does is for everyone.
 function Hold({ login, engine, logins, out }: { login: Login; engine: EngineId; logins: Login[]; out: boolean }): ReactNode {
@@ -187,6 +219,9 @@ export function AccountsQuota({ engine }: { engine: EngineId }): ReactNode {
           const check = checked?.state
           // A failed read newer than what is shown: the numbers below are from before it.
           const stale = check === 'failed' && !!l.windows?.length && checked!.at > (l.at ?? 0)
+          const load = balancing ? loadNoteOf(l, logins, now) : null
+          // The login shown as next is taking replies, so it is not "resting".
+          const note = load?.kind === 'resting' && next === l.id ? null : load
           const at = l.at ? new Date(l.at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : ''
           return (
             <div key={l.id} className={`usage-account${l.hold ? ` is-${l.hold}` : ''}`} data-login={l.id || 'usual'}>
@@ -203,6 +238,7 @@ export function AccountsQuota({ engine }: { engine: EngineId }): ReactNode {
                   {balancing && !l.hold && !l.windows?.length && !check && <span className="usage-account__chip">{L('ui.usageAccounts.waitingForItsCheck')}</span>}
                   {stale && <span className="usage-account__chip">{L('ui.usageAccounts.couldntRefresh')}</span>}
                   {at && <span className="muted small">{L('ui.usageAccounts.atAt', { at })}</span>}
+                  {note && <LoadLine note={note} />}
                 </div>
                 <Hold login={l} engine={engine} logins={logins} out={out} />
               </div>

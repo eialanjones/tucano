@@ -61,7 +61,8 @@ import type { Engine, TurnImage, Usage } from './engines/types'
 import { accountDir } from './engines/detect'
 import { ANTIGRAVITY_TOOL_OUTPUT } from './engines/antigravity'
 import { outOfQuota } from './engines/cli'
-import { checkKey, heldLogin, leftOf, loginsOf, pickLogin } from '../shared/accounts'
+import { checkKey, hasQuota, heldLogin, leftOf, loginsOf, pickLogin, switchReason, type Login } from '../shared/accounts'
+import type { AccountLoads } from './account-load'
 import { hasAccounts, heldOrder, loginsInOrder, nextLogin, noLoginLeft, Spent, USUAL_LOGIN } from '../shared/primary-login'
 import { ALWAYS_LOAD, missingArgs, textResult, type Gateway, type Session, type ToolDef } from './gateway'
 import { Followups, replyKey } from './followups'
@@ -408,6 +409,9 @@ export interface RunnerDeps {
   onQuota?: (q: Quota, accountId?: string) => void // the subscription's windows, as the CLI reports them; accountId unset: the usual login's
   onSpent?: (accountId?: string) => void // a Claude login just hit its limit; accountId unset: the usual login
   onFocusOut?: (engine: EngineId, accountId?: string) => void // the login in focus just hit its limit: its reading is behind
+  loads?: AccountLoads // what each login is doing now: a balanced reply is counted on its login while it runs
+  onLoad?: () => void // a reply took a login or let it go (the screens show the load)
+  accountsNow?: () => Pick<Settings, 'engines' | 'accounts' | 'quota' | 'codexQuota' | 'accountQuota' | 'accountHolds' | 'accountLoad'> // the logins' windows and load as they are now: the pick must not use those from when the reply started
   skills?: Pick<Skills, 'forAgent' | 'read' | 'propose'> // without it, agents have no skills
   models?: () => { id: string; label: string }[] // what the Tuca may propose; without it, the plans' listed models
   applyNow?: (messageId: string, personId: string) => void // a Tuca reply ended: what it proposed inside the app is applied for that person (Settings.tucaApplyNow); without it, everything stays a card
@@ -2067,6 +2071,13 @@ export class Runner {
     }
   }
 
+  // An agent changing login between replies or in the middle of one: one line, to measure how often it happens.
+  private logSwitch(agent: Agent, logins: Login[], from: string | undefined, to: string, reason: 'limit' | 'forecast' | 'urgency'): void {
+    if (from === undefined || from === to) return
+    const name = (id: string): string => (id ? (logins.find((l) => l.id === id)?.account?.name ?? id) : 'usual')
+    console.log(`[accounts] ${agent.handle}: ${name(from)} -> ${name(to)} (${reason})`)
+  }
+
   private async executeReply(agent: Agent, conv: Conversation, opts: ReplyOpts & { reserved?: boolean }): Promise<Message | undefined> {
     const threadId = opts.existing ? opts.existing.threadId : opts.threadId
     const key = replyKey(agent.id, conv.id, threadId)
@@ -2075,7 +2086,7 @@ export class Runner {
     this.clearWaiting(opts.replyTo)
     this.followups.start(key, reserved)
     let msg: Message | undefined
-    const traced: { reply?: ReplyTrace | undefined; turn?: TurnStats } = {}
+    const traced: { reply?: ReplyTrace | undefined; turn?: TurnStats; lease?: (() => void) | undefined } = {}
     const queuedAt = Date.now()
     try {
       msg = await this.reply(agent, conv, rest, traced)
@@ -2091,6 +2102,7 @@ export class Runner {
       this.startWaiting(key)
       throw e
     } finally {
+      traced.lease?.() // the reply no longer counts on its login, however it ended
       // However a question's quiet turn ended (even before it ran: the month's limit, no login), its card stops waiting on it.
       if (opts.clarify) clarifyEnded(this.askHost(), opts.clarify)
     }
@@ -2145,7 +2157,7 @@ export class Runner {
   }
 
   // `threadId`: the reply goes in that thread (an existing reply keeps its own).
-  private async reply(agent: Agent, conv: Conversation, opts: ReplyOpts, traced: { reply?: ReplyTrace | undefined; turn?: TurnStats }): Promise<Message | undefined> {
+  private async reply(agent: Agent, conv: Conversation, opts: ReplyOpts, traced: { reply?: ReplyTrace | undefined; turn?: TurnStats; lease?: (() => void) | undefined }): Promise<Message | undefined> {
     const { db, emit, engines } = this.deps
     let settings = await this.deps.settings()
     const handedId = opts.handed ?? opts.existing?.run?.handed
@@ -2268,14 +2280,26 @@ export class Runner {
     // Balancing: the signed-in login with the most to spend before its reset, not the agent's own (its own wins a tie).
     const balancing = settings.accountUse === 'balance'
     let noneToPick = false // balancing, and every login of the harness is frozen: as if every one were out
+    // The reply counts on the login it runs on (deps.loads) until it ends or moves; executeReply releases it on every way out.
+    const lease = (id: string): void => {
+      traced.lease?.()
+      const release = this.deps.loads?.start(engineId, id, 'reply')
+      traced.lease = release && (() => (release(), this.deps.onLoad?.()))
+      this.deps.onLoad?.()
+    }
     if (balancing) {
-      const logins = loginsOf(settings, engineId)
+      // The windows and load as they are now (this reply waited in the queue), counting each reply already placed.
+      const logins = loginsOf(app ? settings : (this.deps.accountsNow?.() ?? settings), engineId)
       // A hold matters even with one login: a focus is picked at once, a frozen one never.
       if (logins.length > 1 || logins.some((l) => l.hold)) {
-        const picked = pickLogin(logins, { now: Date.now(), current: this.lastLogin.get(agent.id), prefer: agent.accountId ?? USUAL_LOGIN })
+        const was = this.lastLogin.get(agent.id)
+        const now = Date.now()
+        const picked = pickLogin(logins, { now, current: was, prefer: agent.accountId ?? USUAL_LOGIN })
         if (picked) {
           account = picked.account
           this.lastLogin.set(agent.id, picked.id)
+          this.logSwitch(agent, logins, was, picked.id, switchReason(logins.find((l) => l.id === was), now))
+          lease(picked.id) // at once, in the same tick: replies starting together see each other
         } else noneToPick = true
       }
     }
@@ -2321,6 +2345,12 @@ export class Runner {
         account = first.account
       }
     }
+    // Which login this reply is on, kept on the run when its harness has more than one; moves with the reply.
+    const markAccount = (): void => {
+      const { account: _was, ...rest } = msg.run!
+      msg.run = hasAccounts(settings, engineId) ? { ...rest, account: account?.id ?? USUAL_LOGIN } : rest
+    }
+    markAccount()
     if (account && !account.loggedIn) {
       save({
         run: {
@@ -2588,6 +2618,7 @@ export class Runner {
     let failing = 0 // tool calls failing in a row
     let inFlight = 0 // a tool running has its own timeout, so it isn't silence
     let acted = false // called a tool or searched the web: a failed turn then isn't redone on the reserve model
+    let cut: { error: string; thrown: unknown; account: Account | undefined } | undefined // the limit that sent it to another login in the middle, until it does something there
     let lastSign = Date.now()
     let overBudget = false
     let refusedOver = 0
@@ -4728,6 +4759,7 @@ ${note}`,
         }
         inFlight++
         acted = true
+        cut = undefined
         sign()
         try {
           // A steer: what the person wrote while this reply ran, handed over here, between two calls.
@@ -4772,6 +4804,7 @@ ${note}`,
     }
 
     let progress = { tokens: 0, cacheRead: 0 }
+    let carried = progress // what it spent on the logins it ran out of in the middle: each one's CLI counts from zero
     let result: { text: string; usage: Omit<Receipt, 'model' | 'ms'>; context?: number } | null = null
     let error: string | null = null
     let thrown: unknown // what the engine threw, if it did: a bug reads differently from a CLI's own words
@@ -4847,7 +4880,8 @@ ${note}`,
     // reply would see half of: that one goes the usual way, and the session takes it all next time.
     const sessionKey = replyKey(agent.id, conv.id, msg.threadId)
     // Which tools come loaded (_meta) stays out: a tool used for the first time in this reply mustn't end the session.
-    const config = sessionConfig({ engine: engineId, model: modelName, effort: agent.effort, account: account?.id ?? '', web: webOn, system, tools: toolDefs.map(({ _meta: _m, ...t }) => t), gateway: !!this.deps.gateway })
+    const configNow = (): string => sessionConfig({ engine: engineId, model: modelName, effort: agent.effort, account: account?.id ?? '', web: webOn, system, tools: toolDefs.map(({ _meta: _m, ...t }) => t), gateway: !!this.deps.gateway })
+    let config = configNow() // again when the session moves to another login
     const shown: Shown[] = [...blockOf].map(([id, i]) => ({ id, block: blocks[i]! }))
     const writing = history.some((m) => m.author.kind === 'agent' && m.run?.status === 'working')
     // Its session being compacted after the last reply. Awaited only then: an await costs the reply a
@@ -4877,6 +4911,8 @@ ${note}`,
       const sent = [...lead, ...at.map((i) => withFiles[i]!)]
       return { prompt: sent.join('\n\n'), blocks: sent, images: images.flatMap((img) => (pos.has(img.block) ? [{ ...img, block: pos.get(img.block)! }] : [])) }
     }
+    // The same session, gone on with in the middle of a reply.
+    const resumed = ({ compact: _c, ...p }: SessionPlan): SessionPlan => ({ ...p, resume: true })
     let input = plan?.resume ? since(plan) : whole
     try {
       for (;;) {
@@ -4901,7 +4937,10 @@ ${note}`,
             sign()
             stats.firstEventAt ??= Date.now()
             if (ev.type === 'text') {
-              if (ev.delta) stats.firstTextAt ??= Date.now()
+              if (ev.delta) {
+                stats.firstTextAt ??= Date.now()
+                cut = undefined
+              }
               msg.text += ev.delta
               pending += ev.delta
               timer ??= setTimeout(flush, DELTA_FLUSH_MS)
@@ -4912,8 +4951,8 @@ ${note}`,
                 else timer ??= setTimeout(flush, DELTA_FLUSH_MS)
               }
             } else if (ev.type === 'progress') {
-              progress = { tokens: ev.tokens, cacheRead: ev.cacheRead ?? 0 }
-              const counted = Math.round(ev.tokens - progress.cacheRead * (1 - CACHE_READ_WEIGHT))
+              progress = { tokens: carried.tokens + ev.tokens, cacheRead: carried.cacheRead + (ev.cacheRead ?? 0) }
+              const counted = Math.round(progress.tokens - progress.cacheRead * (1 - CACHE_READ_WEIGHT))
               if (used + counted > ceiling) halt('limit')
               else if (counted > budget) {
                 if (!overBudget) addSteps({ id: randomUUID(), label: L('core.runs.reachedTheReplyCap'), detail: `${tokenCount(budget)} tokens`, status: 'error' })
@@ -4929,6 +4968,7 @@ ${note}`,
             } else if (ev.type === 'web') {
               // Not through the gateway, so it can't be refused or warned: the same search over and over is a loop.
               acted = true
+              cut = undefined
               sawWeb() // a search or a page is someone else's text
               replyTrace?.tool(ev.action === 'search' ? 'web_search' : 'web_fetch').end({ ok: true })
               stats.webCalls++
@@ -4944,9 +4984,24 @@ ${note}`,
           error = e instanceof Error ? e.message : String(e)
           thrown = e
         }
+        // Moved in the middle, and the new login never took the session up (the CLI doesn't find it, the API refuses
+        // it, it goes quiet): what it failed on is the limit before that, so it waits and tries again as ever.
+        if (cut && !result && (!control.reason || control.reason === 'stall') && !(error && outOfQuota(error))) {
+          console.error(`[accounts] ${agent.handle}: couldn't go on from where it stopped:`, error ?? control.reason)
+          control.reason = undefined
+          error = cut.error
+          thrown = cut.thrown
+          account = cut.account
+          this.lastLogin.set(agent.id, account?.id ?? USUAL_LOGIN)
+          markAccount()
+          msg.text = msg.text.trimEnd()
+          break
+        }
         // The login in use ran out before it did anything: the same reply goes on to the next login of the harness, each once.
         const outNow = !app && !result && error && !control.reason && !acted && !questions && !approval && (!msg.text.trim() || outOfQuota(msg.text)) && outOfQuota(error)
-        if (outNow && settings.accountHolds?.[checkKey(engineId, account?.id ?? USUAL_LOGIN)] === 'focus') this.deps.onFocusOut?.(engineId, account?.id)
+        // Balancing, it ran out in the middle: tools already ran, so it isn't started over on another login (see below).
+        const outMidway = balancing && !app && !result && !!error && !control.reason && acted && outOfQuota(error)
+        if ((outNow || outMidway) && settings.accountHolds?.[checkKey(engineId, account?.id ?? USUAL_LOGIN)] === 'focus') this.deps.onFocusOut?.(engineId, account?.id)
         if (outNow && chain && !onReserve) {
           this.spent.mark(engineId, account?.id ?? USUAL_LOGIN, Date.now())
           const next = nextLogin(chain, { engine: engineId, spent: this.spent, now: Date.now(), tried })
@@ -4958,7 +5013,10 @@ ${note}`,
             if (plan) lost = plan
             plan = undefined
             input = whole
+            const wasId = account?.id ?? USUAL_LOGIN
             account = next.account
+            this.logSwitch(agent, loginsOf(settings, engineId), wasId, next.id, 'limit')
+            markAccount()
             const to = `${engineLabel}${account ? ` (${account.name})` : ''}`
             addSteps({ id: randomUUID(), label: L('core.runs.switchedAccount'), detail: L('core.runs.fromIsOutOfQuotaForNowGoing', { from, to }), status: 'done' })
             error = null
@@ -4971,7 +5029,7 @@ ${note}`,
         // After a tool call it doesn't, since that would run the call again; the next reply starts on the main model.
         const quotaOut = !!outNow
         // Balancing: a Claude login that hit its limit sits out for a while, once per reply.
-        if (balancing && quotaOut && engineId === 'claude' && !failed.has(account?.id ?? USUAL_LOGIN)) {
+        if (balancing && (quotaOut || outMidway) && engineId === 'claude' && !failed.has(account?.id ?? USUAL_LOGIN)) {
           failed.add(account?.id ?? USUAL_LOGIN)
           this.deps.onSpent?.(account?.id)
         }
@@ -4979,10 +5037,13 @@ ${note}`,
         if (balancing && !onReserve && quotaOut) {
           failed.add(account?.id ?? USUAL_LOGIN)
           const now = Date.now()
-          const next = pickLogin(loginsOf(settings, engineId).filter((l) => leftOf(l, now) > 0), { now, skip: failed, prefer: agent.accountId ?? USUAL_LOGIN })
+          // The windows as they are now: the ones this reply started with may be minutes old, and the login that just failed is marked spent.
+          const fresh = loginsOf(app ? settings : (this.deps.accountsNow?.() ?? settings), engineId)
+          const next = pickLogin(fresh.filter((l) => leftOf(l, now) > 0), { now, skip: failed, prefer: agent.accountId ?? USUAL_LOGIN })
           if (next) {
             const nameOf = (a: Account | undefined): string => a?.name ?? L('core.runs.usual')
             const was = nameOf(account)
+            const wasId = account?.id ?? USUAL_LOGIN
             flush()
             msg.text = ''
             lost = plan ?? lost
@@ -4990,6 +5051,9 @@ ${note}`,
             input = whole
             account = next.account
             this.lastLogin.set(agent.id, next.id)
+            this.logSwitch(agent, fresh, wasId, next.id, 'limit')
+            markAccount()
+            lease(next.id)
             addSteps({
               id: randomUUID(),
               label: L('core.runs.movedToAnotherAccount'),
@@ -5000,6 +5064,49 @@ ${note}`,
             thrown = undefined
             progress = { tokens: 0, cacheRead: 0 }
             continue
+          }
+        }
+        // Balancing, out in the middle: its session goes to another login and goes on from where it stopped, running
+        // no tool again. With no login left, or a session that can't move, it fails and tries again later, from the start.
+        const engine: Engine = engines[engineId]
+        if (outMidway && error && !onReserve && plan && engine.moveSession && !question && !questions && !approval && !overBudget && inFlight === 0) {
+          const now = Date.now()
+          const fresh = loginsOf(this.deps.accountsNow?.() ?? settings, engineId)
+          const next = pickLogin(fresh.filter((l) => leftOf(l, now) > 0), { now, skip: failed, prefer: agent.accountId ?? USUAL_LOGIN })
+          if (next) {
+            lease(next.id) // before the wait: replies choosing meanwhile see it there
+            const moved = await engine.moveSession(plan.id, { ...(next.account && this.deps.dataDir ? { account: accountDir(this.deps.dataDir, next.account.id) } : {}), cwd })
+            sign()
+            if (moved && !control.ctl.signal.aborted) {
+              const nameOf = (a: Account | undefined): string => a?.name ?? L('core.runs.usual')
+              const was = nameOf(account)
+              const wasId = account?.id ?? USUAL_LOGIN
+              cut = { error, thrown, account }
+              account = next.account
+              this.lastLogin.set(agent.id, next.id)
+              this.logSwitch(agent, fresh, wasId, next.id, 'limit')
+              markAccount()
+              config = configNow() // the session is the new login's: the agent's next reply resumes it there
+              plan = resumed(plan)
+              const goOn = L('core.runs.theUsageLimitCutYourLastTurn')
+              input = { prompt: goOn, blocks: [goOn], images: [] }
+              carried = progress
+              // What it wrote stays, without the CLI's own "you've hit your limit", when it wrote it as text. Set aside
+              // while the step goes in, which would take it as its note.
+              flush()
+              const limit = error.trim()
+              let text = msg.text.trimEnd()
+              if (limit && text.endsWith(limit)) text = text.slice(0, -limit.length).trimEnd()
+              msg.text = ''
+              addSteps({ id: randomUUID(), label: L('core.runs.wentOnInAnotherAccount'), detail: L('core.runs.wasAccountHitItsLimitGoingOn', { was, now: nameOf(account) }), status: 'done' })
+              if (text) {
+                msg.text = `${text}\n\n`
+                save()
+              }
+              error = null
+              thrown = undefined
+              continue
+            }
           }
         }
         const found = quotaOut ? this.reserveFor(agent, settings, { modelId, account }, reservesTried, new Set([...failed, ...tried])) : undefined
@@ -5026,6 +5133,12 @@ ${note}`,
         stats.model = modelId
         engineLabel = `${ENGINES[engineId].label} · ${reserve.model.label}`
         account = reserve.account
+        markAccount()
+        if (balancing) {
+          traced.lease?.() // the reserve's login now carries the reply (a harness that reports no windows has no load to count)
+          traced.lease = undefined
+          if (hasQuota(engineId)) lease(account?.id ?? USUAL_LOGIN)
+        }
         const to = `${engineLabel}${account ? ` (${account.name})` : ''}`
         addSteps({ id: randomUUID(), label: L('core.runs.movedToTheReserveModel'), detail: L('core.runs.fromIsOutOfQuotaForNowGoing', { from, to }), status: 'done' })
         error = null
@@ -5033,6 +5146,7 @@ ${note}`,
         progress = { tokens: 0, cacheRead: 0 }
       }
     } finally {
+      traced.lease?.() // the reply stops spending its login here; the rest is bookkeeping
       clearInterval(stall)
       flush()
       session?.close()
@@ -5051,7 +5165,7 @@ ${note}`,
     stats.reason = control.reason
     stats.error = thrown ?? error ?? undefined
     const receipt: Receipt | undefined = result
-      ? { model: modelId, ms, ...result.usage }
+      ? { model: modelId, ms, ...result.usage, inputTokens: result.usage.inputTokens + carried.tokens, cacheReadTokens: result.usage.cacheReadTokens + carried.cacheRead }
       : progress.tokens > 0
         ? { model: modelId, ms, inputTokens: progress.tokens, cacheReadTokens: progress.cacheRead, outputTokens: 0 } // partial: what the stream reported before it ended
         : undefined
@@ -5069,7 +5183,7 @@ ${note}`,
 
     // Handed work, as it stands now (cancelled meanwhile, it's no one's any more).
     const handedNow = handed ? this.handedIn(msg) : undefined
-    const base = { endedAt, ...attempt, ...(followedOn ? { followed: true as const } : {}), depth: opts.depth, work, receipt, question, questions, ...(delegated.length ? { delegations: delegated } : {}), ...(question && (askedTo.id !== requester.id || db.people().length > 1) ? { askedTo: askedTo.id } : {}), ...(question && askContext ? { askContext } : {}), approvalId: approval?.id, memoryIds: memoryIds.length ? memoryIds : undefined, artifactIds: artifactIds.length ? artifactIds : undefined, services: services.length ? services : undefined, routineIds: routineIds.length ? routineIds : undefined, browser: msg.run?.browser, agentDraft: msg.run?.agentDraft, ...(msg.run?.result ? { result: msg.run.result } : {}), ...(msg.run?.appId ? { appId: msg.run.appId } : {}), feedbackDraft: msg.run?.feedbackDraft, ...(msg.run?.leave ? { leave: msg.run.leave } : {}), proposal: msg.run?.proposal, proposals: msg.run?.proposals, ...(outside ? { outside: true, ...(!outsideElse && chatsRead.size ? { outsideChats: [...chatsRead] } : {}) } : {}), ...(webRead && msg.run?.webRead ? { webRead: true as const } : {}), ...(readPrivate && agent.kind === 'tuca' ? { readService: true as const } : {}), ...(replyTo ? { replyTo } : {}), ...(handedId ? { handed: handedId } : {}), ...(routineAskId ? { routineAsk: routineAskId } : {}), ...(continuesId ? { continues: continuesId } : {}), ...(blocked ? { blocked } : {}), job: jobId, origin, ...(msg.run?.raised ? { raised: msg.run.raised } : {}), ...spanOn, ...(opts.clarify ? { contextTurn: true as const } : {}) }
+    const base = { endedAt, ...attempt, ...(followedOn ? { followed: true as const } : {}), depth: opts.depth, work, receipt, question, questions, ...(delegated.length ? { delegations: delegated } : {}), ...(question && (askedTo.id !== requester.id || db.people().length > 1) ? { askedTo: askedTo.id } : {}), ...(question && askContext ? { askContext } : {}), approvalId: approval?.id, memoryIds: memoryIds.length ? memoryIds : undefined, artifactIds: artifactIds.length ? artifactIds : undefined, services: services.length ? services : undefined, routineIds: routineIds.length ? routineIds : undefined, browser: msg.run?.browser, agentDraft: msg.run?.agentDraft, ...(msg.run?.result ? { result: msg.run.result } : {}), ...(msg.run?.appId ? { appId: msg.run.appId } : {}), feedbackDraft: msg.run?.feedbackDraft, ...(msg.run?.leave ? { leave: msg.run.leave } : {}), proposal: msg.run?.proposal, proposals: msg.run?.proposals, ...(outside ? { outside: true, ...(!outsideElse && chatsRead.size ? { outsideChats: [...chatsRead] } : {}) } : {}), ...(webRead && msg.run?.webRead ? { webRead: true as const } : {}), ...(readPrivate && agent.kind === 'tuca' ? { readService: true as const } : {}), ...(replyTo ? { replyTo } : {}), ...(handedId ? { handed: handedId } : {}), ...(routineAskId ? { routineAsk: routineAskId } : {}), ...(continuesId ? { continues: continuesId } : {}), ...(blocked ? { blocked } : {}), job: jobId, origin, ...(msg.run?.account !== undefined ? { account: msg.run.account } : {}), ...(msg.run?.raised ? { raised: msg.run.raised } : {}), ...spanOn, ...(opts.clarify ? { contextTurn: true as const } : {}) }
     if (control.reason === 'stopped') {
       save({ run: { ...base, ...again, status: 'stopped', steps: closeThinking('error', L('core.runs.stopped')) } })
     } else if (control.reason === 'loop' || control.reason === 'errors' || control.reason === 'stall' || control.reason === 'sleeping') {

@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync, rmdirSync, rmSync } from 'node:fs'
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { lastLines, LiveCli, num, parseJson, runCli, type Parser } from './cli'
@@ -237,6 +238,7 @@ async function* compacted(cli: LiveCli, session: NonNullable<Turn['session']>, s
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 export const KEEP_IDLE_MS = 10 * 60_000
 export const MAX_IDLE = 4
+const EXIT_MS = 10_000 // a closed process is killed for good after 5 s: past this, something is wrong with it
 // A process started ahead of a turn with no session (the router's) waits this long, and only this
 // many wait: it's started while the person types, so the message comes soon or not at all.
 export const SPARE_MS = 2 * 60_000
@@ -260,11 +262,16 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
   const spares = new Map<string, { cli: LiveCli; timer: NodeJS.Timeout; at: number }>() // by flags and provider
 
   const removing = new Set<Promise<void>>() // session files waiting for their process to exit
+  const leaving = new Map<string, Promise<void>>() // session id → its closed process, until it exits (it still writes to the file on its way out)
   const close = (id: string): void => {
     const k = kept.get(id)
     if (!k) return
     kept.delete(id)
     if (k.timer) clearTimeout(k.timer)
+    if (k.cli.alive) {
+      const gone: Promise<void> = k.cli.exited().then(() => void (leaving.get(id) === gone && leaving.delete(id)))
+      leaving.set(id, gone)
+    }
     k.cli.kill()
   }
   // Waiting processes past the cap close, the longest waiting first.
@@ -304,6 +311,44 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
       const file = (state as { file?: unknown } | undefined)?.file
       if (typeof file !== 'string' || !SESSION_ID.test(id) || !existsSync(file)) return false
       files.set(id, file)
+      return true
+    },
+    // Its file goes to the other login's folder, with the folder Claude Code may keep beside it (tool results).
+    // Only a whole file, from a process that is gone: one cut short would make the agent run again what already ran.
+    async moveSession(id, to) {
+      const file = files.get(id)
+      if (!file || !SESSION_ID.test(id)) return false
+      const dest = join(claudeProjectDir(configDirOf(to.account), to.cwd), `${id}.jsonl`)
+      if (dest === file) return false
+      const beside = (f: string): string => f.slice(0, -'.jsonl'.length)
+      const drop = async (f: string): Promise<void> => {
+        for (const p of [f, beside(f)]) await rm(p, { recursive: true, force: true }).catch(() => {}) // in use: a later start's clean() takes it
+      }
+      let copying = false
+      try {
+        close(id)
+        const exited = leaving.get(id)
+        if (exited) {
+          let timer: NodeJS.Timeout | undefined
+          const late = new Promise<true>((resolve) => (timer = setTimeout(() => resolve(true), EXIT_MS)))
+          const stuck = await Promise.race([exited, late])
+          clearTimeout(timer)
+          if (stuck === true) return false
+        }
+        const data = await readFile(file)
+        if (data.at(-1) !== 0x0a) return false // empty, or its last line is cut
+        copying = true
+        await mkdir(dirname(dest), { recursive: true, mode: 0o700 })
+        await writeFile(dest, data, { mode: 0o600 })
+        if (existsSync(beside(file))) await cp(beside(file), beside(dest), { recursive: true })
+      } catch (e) {
+        console.error('[claude] move session', e)
+        if (copying) await drop(dest)
+        return false
+      }
+      files.set(id, dest)
+      shapes.delete(id) // the next turn sets it, on the new login
+      await drop(file)
       return true
     },
     async *run(turn) {
