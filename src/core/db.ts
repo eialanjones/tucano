@@ -2014,6 +2014,9 @@ export class Db {
   noticeActedByConversation(personId: string, conversationId: string, at: number): void {
     att.noticeActedByConversation(this.db, personId, conversationId, at)
   }
+  noticeUnacted(personId: string, key: string): void {
+    att.noticeUnacted(this.db, personId, key)
+  }
   forgetActed(personId: string, key: string): void {
     att.forgetActed(this.db, personId, key)
   }

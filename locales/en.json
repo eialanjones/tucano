@@ -12855,5 +12855,11 @@
   "ui.boardRows.youAskedForTheDelivery": "You asked for the delivery",
   "ui.boardRows.personAskedForTheDelivery": "{person} asked for the delivery",
   "ui.boardRows.noteFromTheBoard": "Note from the board",
-  "core.trainPrs.onlyOthersCalled": "{count, plural, =1 {I called 1 agent, on another person's board, to check in production.} other {I called {count} agents, on other people's boards, to check in production.}}{hasFailed, select, true { {failed, plural, =1 {1 task could not be called (no work conversation).} other {{failed} tasks could not be called (no work conversation).}}} other {}}"
+  "core.trainPrs.onlyOthersCalled": "{count, plural, =1 {I called 1 agent, on another person's board, to check in production.} other {I called {count} agents, on other people's boards, to check in production.}}{hasFailed, select, true { {failed, plural, =1 {1 task could not be called (no work conversation).} other {{failed} tasks could not be called (no work conversation).}}} other {}}",
+  "ui.attention.needsYou.dismissLookOnly": "Dismiss what isn't a decision ({n})",
+  "ui.attention.needsYou.dismissHint": "Dismissing clears deliveries, tasks and notices from the list. Approvals and questions stay. If it happens again, it comes back on its own.",
+  "ui.attention.needsYou.dismissing": "Dismissing…",
+  "ui.attention.needsYou.nDismissed": "{n} {n, plural, one {notice dismissed} other {notices dismissed}}.",
+  "ui.attention.needsYou.undo": "Undo",
+  "ui.attention.needsYou.iCouldntBringThemBack": "I couldn't bring them back. Try again."
 }

@@ -51,6 +51,7 @@ import { LoginTerminal, type LoginKey } from './login-terminal'
 import { Push, pushUrl } from './push'
 import { Apns } from './apns'
 import { Attention } from './attention'
+import { dismissNonDecisions, restoreDismissed } from './attention-dismiss'
 import { attentionItems, COVER_KINDS, escalateNeeds, runDigests, settledByOpening, sweepNeeds, type ItemsDeps, type RoutineProblem } from './attention-items'
 import { needsPersonJudge, type NeedsPersonDeps } from './attention-jev'
 import * as attentionRpc from './attention-rpc'
@@ -5471,6 +5472,16 @@ const api: Handlers = {
     }
     if (acted) emit({ type: 'inbox' })
     return acted
+  },
+  // "Dispensar o que não é decisão" on the person's list, and its "Desfazer" (attention-dismiss.ts).
+  dismissNonDecisions: (_, ctx) => {
+    const keys = dismissNonDecisions(itemsDeps, ctx.person.id)
+    if (keys.length) emit({ type: 'inbox' })
+    return keys
+  },
+  restoreDismissed: ({ keys }, ctx) => {
+    restoreDismissed(itemsDeps, ctx.person.id, keys)
+    emit({ type: 'inbox' })
   },
   noticeRecent: (p, ctx) => attentionRpc.recent(attentionDeps, ctx.person, p),
   noticeStats: (_, ctx) => attentionRpc.stats(attentionDeps, ctx.person),

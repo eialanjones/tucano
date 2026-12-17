@@ -2,7 +2,7 @@
 // button that goes where the thing is, and a quiet link to why it reached them.
 import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
-import { typeLabel, type AttentionItem, type NoticeType } from '../../../../shared/attention'
+import { DECISION_TYPES, typeLabel, type AttentionItem, type NoticeType } from '../../../../shared/attention'
 import { call } from '../../rpc'
 import { agentById, getState, isLeve, navigate, toast, useStore } from '../../store'
 import { AgentAvatar, ago, Icon } from '../ui'
@@ -177,11 +177,43 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
     }
     open(n)
   }
+  // "Dispensar o que não é decisão": what only asks to look leaves at once, with "Desfazer" on the toast.
+  const lookOnly = needs.filter((n) => !DECISION_TYPES.includes(n.type) && !/^wait:[^:]+:stuck:/.test(n.id)).length
+  const dismissAll = (): void => {
+    if (busy) return
+    setBusy('all')
+    call('dismissNonDecisions')
+      .then(
+        (keys) => {
+          if (keys.length === 0) return
+          setGone((g) => new Set([...g, ...keys]))
+          toast(L('ui.attention.needsYou.nDismissed', { n: keys.length }), {
+            label: L('ui.attention.needsYou.undo'),
+            run: () => {
+              call('restoreDismissed', { keys }).then(
+                () => setGone((g) => new Set([...g].filter((id) => !keys.includes(id)))),
+                () => toast(L('ui.attention.needsYou.iCouldntBringThemBack'))
+              )
+            }
+          })
+        },
+        () => toast(L('ui.attention.needsYou.iCouldntDismissItTryAgain'))
+      )
+      .finally(() => setBusy(null))
+  }
   const shown = more ? needs : needs.slice(0, FIRST)
   return (
     <section className="att-needs" aria-label={heading}>
       <div className="att-needs__head">
-        <h2>{needs.length > 0 ? `${heading} · ${needs.length}` : heading}</h2>
+        <div className="att-needs__title">
+          <h2>{needs.length > 0 ? `${heading} · ${needs.length}` : heading}</h2>
+          {lookOnly > 0 && (
+            <button className="btn btn--sm" disabled={busy === 'all'} onClick={dismissAll}>
+              {busy === 'all' ? L('ui.attention.needsYou.dismissing') : L('ui.attention.needsYou.dismissLookOnly', { n: lookOnly })}
+            </button>
+          )}
+        </div>
+        {lookOnly > 0 && <p className="att-needs__hint">{L('ui.attention.needsYou.dismissHint')}</p>}
         {needs.length > 0 && !skipCards && <p>{L('ui.attention.needsYou.mostUrgentFirst')}</p>}
       </div>
       {needs.length === 0 ? (

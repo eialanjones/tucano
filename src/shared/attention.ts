@@ -14,6 +14,8 @@ export const NOTICE_TYPES: readonly NoticeType[] = [
 ]
 // What waits on the person until they act (a key that stays open in their list).
 export const NEEDS_YOU_TYPES: readonly NoticeType[] = ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_suggested', 'raised_hand', 'failed', 'goal_alert', 'account_limit', 'task_waiting', 'task_for_me']
+// Of those, the ones that ask the person to choose; the rest only ask them to look ("Dispensar o que não é decisão").
+export const DECISION_TYPES: readonly NoticeType[] = ['approval_risk', 'approval', 'question', 'task_suggested', 'review_for_me']
 
 export type Level = 'call' | 'quiet' | 'off'
 export type Channel = 'desktop' | 'phone' | 'watch' | 'telegram'

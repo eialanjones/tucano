@@ -439,6 +439,8 @@ export interface Api {
   setDeviceAttention(p: { id: string; override: DeviceAttention | null }): void
   muteAttention(p: { kind: 'agent' | 'conversation' | 'type'; id: string; for: '1h' | 'tomorrow' | 'forever' | null }): AttentionPrefs // for: null = unmute
   noticeWhy(p: { id: string }): { notice: NoticeRow; words: string[] }
+  dismissNonDecisions(): string[] // what only asks to look leaves the list; the keys, for "Desfazer"
+  restoreDismissed(p: { keys: string[] }): void // "Desfazer": those keys wait on the person again
   noticeSeen(p: { key: string }): boolean // opened from the list with nothing left but to look: it leaves the list (true)
   noticeRecent(p: { before?: number }): NoticeRow[]
   noticeStats(): { days: number; byType: Partial<Record<NoticeType, { call: number; quiet: number; off: number }>> }

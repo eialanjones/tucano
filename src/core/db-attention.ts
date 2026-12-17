@@ -110,6 +110,12 @@ export function noticeActed(db: DatabaseSync, personId: string, keyOrId: string,
   db.prepare('UPDATE notice_log SET acted_at = ? WHERE key IN (?, ?) AND acted_at IS NULL').run(at, `${keyOrId}:again`, `${keyOrId}:cover`)
 }
 
+// "Desfazer" after dismissing: the person's rows with these keys (and their ':again' nudge) wait on them again.
+// Only rows that still hold their key: an episode that already ended stays in the history.
+export function noticeUnacted(db: DatabaseSync, personId: string, key: string): void {
+  db.prepare('UPDATE notice_log SET acted_at = NULL WHERE person_id = ? AND key IN (?, ?) AND acted_at IS NOT NULL').run(personId, key, `${key}:again`)
+}
+
 // A keyed notice the person already acted on (with its nudges) goes before the same key comes back as a new episode:
 // the unique index would keep the new one from being logged. Only acted rows: an open one is never forgotten. The
 // cover's ':cover' row sits with whoever covers, so it goes whoever holds it.

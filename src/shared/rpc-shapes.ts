@@ -382,6 +382,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   setDeviceAttention: { id: 's', override: 'o|null' },
   muteAttention: { kind: '[agent,conversation,type]', id: 's', for: '[1h,tomorrow,forever]|null' },
   noticeWhy: { id: 's' },
+  dismissNonDecisions: {},
+  restoreDismissed: { keys: 'S' },
   noticeSeen: { key: 's' },
   noticeRecent: { before: 'n?' },
   noticeStats: {},

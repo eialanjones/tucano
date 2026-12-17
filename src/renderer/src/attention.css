@@ -70,6 +70,8 @@
 
 /* The list at the top of Pra você. */
 .att-needs { margin-bottom: 22px; }
+.att-needs__title { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.att-needs__hint { margin: 4px 0 0; font-size: 12.5px; color: var(--text-3); }
 .att-needs__head h2 { margin: 0; font-size: 17px; font-weight: 600; }
 .att-needs__head p { margin: 2px 0 12px; color: var(--text-2); }
 .att-needs__empty { margin: 8px 0 0; color: var(--text-2); }
