@@ -10,6 +10,7 @@ import { ALL_PARTS, GENERAL_SETTINGS, WORKSPACE_PARTS, type WorkspaceParts } fro
 import { dirname, join } from 'node:path'
 import { foldText } from '../shared/fold-text'
 import { backfillBoardNotes, parseBoardNote } from './board-message'
+import { parseWaNote } from '../shared/whatsapp-ignore'
 import {
   AVATAR_FINISHES,
   CACHE_READ_WEIGHT,
@@ -1107,7 +1108,9 @@ const COLUMNS: [string, string, string][] = [
   ['person_keys', 'attention', 'TEXT'],
   ['messages', 'origin', 'TEXT'],
   // What a message the Quadro sent is, for the card people read (Message.board, src/core/board-message.ts): JSON, null for any other message.
-  ['messages', 'board_note', 'TEXT']
+  ['messages', 'board_note', 'TEXT'],
+  // What a WhatsApp line in an agent's DM is (Message.whatsapp, src/shared/whatsapp-ignore.ts): JSON, null for any other message.
+  ['messages', 'whatsapp', 'TEXT']
 ]
 
 // Indexes on a column COLUMNS adds: they come after it, in a new file and in an old one alike.
@@ -2199,6 +2202,7 @@ export class Db {
       ...(r['via'] ? { via: str(r['via']) } : {}),
       ...(r['origin'] === 'board' ? { origin: 'board' as const } : {}),
       ...(r['board_note'] ? (() => { const board = parseBoardNote(r['board_note']); return board ? { board } : {} })() : {}),
+      ...(r['whatsapp'] ? (() => { const whatsapp = parseWaNote(r['whatsapp']); return whatsapp ? { whatsapp } : {} })() : {}),
       ...(r['stop_job'] ? { stop: { job: str(r['stop_job']) } } : {})
     }
   }
@@ -2416,8 +2420,8 @@ export class Db {
   saveMessage(m: Message): void {
     this.db
       .prepare(
-        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, run, routine, thread_id, call, via, stop_job, send_mode, origin, board_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET text = excluded.text, run = excluded.run, call = excluded.call, stop_job = excluded.stop_job, send_mode = excluded.send_mode, board_note = COALESCE(messages.board_note, excluded.board_note)`
+        `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, run, routine, thread_id, call, via, stop_job, send_mode, origin, board_note, whatsapp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET text = excluded.text, run = excluded.run, call = excluded.call, stop_job = excluded.stop_job, send_mode = excluded.send_mode, board_note = COALESCE(messages.board_note, excluded.board_note), whatsapp = COALESCE(excluded.whatsapp, messages.whatsapp)`
       )
       .run(
         m.id,
@@ -2434,7 +2438,8 @@ export class Db {
         m.stop?.job ?? null,
         m.sendMode ?? null,
         m.origin === 'board' ? 'board' : null,
-        m.board ? JSON.stringify(m.board) : null
+        m.board ? JSON.stringify(m.board) : null,
+        m.whatsapp ? JSON.stringify(m.whatsapp) : null
       )
   }
 

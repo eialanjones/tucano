@@ -1,4 +1,5 @@
 // Domain types shared by the core (utility process) and the renderer.
+import type { WaNote } from './whatsapp-ignore'
 import type { UplinkStatus } from './node-link'
 import type { AvatarDefinition } from 'open-bot-avatar'
 import type { ActionKind, ActionRules, Autonomy } from './actions'
@@ -810,6 +811,7 @@ export interface Message {
   board?: BoardNote // what the board's machinery (or a click on the Quadro) says in this message: the screens draw a card or a quiet line, not the text the agent got
   via?: string // a person's message a harness sent over MCP: the harness key's name ("Claude Code"). The agent reads it; the screens don't show it
   stop?: { job: string } // the note left where a job stopped on its brakes (src/core/jobs.ts): it carries Continuar
+  whatsapp?: WaNote // a WhatsApp line in an agent's DM (a wake, a rule an agent made, the day's ignored count): see src/shared/whatsapp-ignore.ts
   // A prompt of mine waiting its turn (its conversation had all its replies at once running, or its agent
   // goes one at a time): 'queue' while it waits, unset once its reply goes. Kept in the database, so it
   // outlives a restart (runs.ts, resumeQueued).

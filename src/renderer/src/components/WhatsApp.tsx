@@ -9,6 +9,7 @@ import { confirmDialog } from './Dialogs'
 import { Card } from './Pages'
 import { Qr } from './People'
 import { AddNumber, ChatPicker } from './WhatsAppAdd'
+import { IgnoreCard } from './WhatsAppIgnore'
 import { CloudCard } from './WhatsAppCloud'
 import { AccessCard, BanRisk, DraftText, InboundCard, LimitsCard, StatusTag, WaIcon, errText, phoneText } from './WhatsAppParts'
 import { AgentAvatar, Icon } from './ui'
@@ -339,6 +340,7 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
 
       <AccessCard n={n} agents={agents} onAccess={(edit) => go(setAccess(edit))} onPick={setPickFor} onRevoke={revoke} />
       <InboundCard n={n} onSettings={settings} />
+      <IgnoreCard n={n} onChanged={(next) => ((latest.current = next), replace(next))} />
       <LimitsCard n={n} onSettings={settings} />
 
       <Card title={L('ui.whatsApp.removeNumber')} lead={L('ui.whatsApp.disconnectsThePhoneAndDeletes')}>

@@ -1546,12 +1546,13 @@ export class Runner {
   // that starts from `task` (what the agent reads). What was written there is from outside.
   // Resolves with the reply, or undefined when it can't run.
   // `chat`: the conversation they came from (chatKey): what was read there may be answered there alone.
+  // `meta`: more of the note's own fields (what the screen draws its buttons from, Message.whatsapp).
   // `chat`: woken by a WhatsApp conversation (chatKey). Each one is a thread of its own in the DM, titled `title`:
   // its own session, so what one contact wrote never counts as read when answering another (whatsappHold).
-  async runInbound(agent: Agent, conv: Conversation, note: string, task: string, chat?: string, title?: string): Promise<Message | undefined> {
+  async runInbound(agent: Agent, conv: Conversation, note: string, task: string, chat?: string, title?: string, meta?: Pick<Message, 'whatsapp'>): Promise<Message | undefined> {
     if (this.paused || agent.archived) return undefined
     const threadId = chat ? this.inboundThread(conv.id, chat, title ?? note) : undefined
-    this.post(conv.id, threadId, note)
+    this.post(conv.id, threadId, note, undefined, meta)
     return this.startReply(agent, conv, { depth: 1, task, outside: true, ...(threadId ? { threadId } : {}), ...(chat ? { whatsapp: chat } : {}) })
   }
 
@@ -1564,7 +1565,7 @@ export class Runner {
   }
 
   // The thread a WhatsApp conversation's wakes go to in this DM: found by an id made from both, or started.
-  private inboundThread(conversationId: string, chat: string, title: string): string {
+  inboundThread(conversationId: string, chat: string, title: string): string {
     const id = `wa-${createHash('sha256').update(`${conversationId}\n${chat}`).digest('hex').slice(0, 32)}`
     if (!this.deps.db.message(id)) {
       const m: Message = { id, conversationId, author: { kind: 'system' }, text: title, at: Date.now() }
@@ -1679,8 +1680,8 @@ export class Runner {
     return this.deps.db.waitingQuestion(conversationId, threadId ?? null)
   }
 
-  private post(conversationId: string, threadId: string | undefined, text: string, run?: Run): Message {
-    const m: Message = { id: randomUUID(), conversationId, author: { kind: 'system' }, text, at: Date.now(), run, ...(threadId ? { threadId } : {}) }
+  private post(conversationId: string, threadId: string | undefined, text: string, run?: Run, meta?: Pick<Message, 'whatsapp'>): Message {
+    const m: Message = { id: randomUUID(), conversationId, author: { kind: 'system' }, text, at: Date.now(), run, ...(threadId ? { threadId } : {}), ...meta }
     this.deps.db.saveMessage(m)
     this.deps.emit({ type: 'message', message: m })
     return m

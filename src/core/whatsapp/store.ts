@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { ALL_CHATS, clampSettings, tidyName, type WhatsAppKind, type WhatsAppAccess, type WhatsAppChat, type WhatsAppLevel, type WhatsAppMediaKind, type WhatsAppMessage, type WhatsAppSendMode, type WhatsAppSettings } from '../../shared/whatsapp'
+import { IgnoreStore } from './ignore-store'
 import { REACTION_PREFIX } from './tools'
 
 const KEEP_MS = 90 * 24 * 3_600_000 // messages older than this are dropped when the app starts
@@ -77,13 +78,15 @@ const NEW_MESSAGE_COLUMNS: [string, string][] = [
   ['edited', 'INTEGER NOT NULL DEFAULT 0'],
   ['deleted', 'INTEGER NOT NULL DEFAULT 0'],
   ['sender', 'TEXT'], // a group message: the author's display name
-  ['participant', 'TEXT'] // a group message: the author's id
+  ['participant', 'TEXT'], // a group message: the author's id
+  ['ignored_by', 'TEXT'] // the id of the ignore rule that caught it: it did not wake an agent (ignore-store.ts)
 ]
 
 const likeEscape = (v: string): string => v.replace(/[\\%_]/g, (c) => `\\${c}`)
 
 export class WhatsAppStore {
   private db: DatabaseSync
+  readonly ignores: IgnoreStore // the number's ignore rules, and the messages they caught
   private expired: string[] = [] // files of the messages the start-up prune dropped, until the service deletes them
 
   constructor(dir: string) {
@@ -109,6 +112,7 @@ export class WhatsAppStore {
       const number = have('numbers')
       if (!number.has('kind')) this.db.exec("ALTER TABLE numbers ADD COLUMN kind TEXT NOT NULL DEFAULT 'qr'")
       if (!number.has('cloud')) this.db.exec('ALTER TABLE numbers ADD COLUMN cloud TEXT')
+      this.ignores = new IgnoreStore(this.db)
       this.expired = this.prune()
       this.db.prepare('DELETE FROM events WHERE at < ?').run(Date.now() - EVENTS_KEEP_MS)
     } catch (e) {
@@ -194,7 +198,7 @@ export class WhatsAppStore {
     this.db.exec('BEGIN')
     try {
       const files = this.all('SELECT file FROM messages WHERE number_id = ? AND file IS NOT NULL', id).map((r) => text(r['file']))
-      for (const table of ['chats', 'access', 'messages', 'events']) this.run(`DELETE FROM ${table} WHERE number_id = ?`, id)
+      for (const table of ['chats', 'access', 'messages', 'events', 'ignore_rules']) this.run(`DELETE FROM ${table} WHERE number_id = ?`, id)
       this.run('DELETE FROM numbers WHERE id = ?', id)
       this.db.exec('COMMIT')
       return files
@@ -369,7 +373,8 @@ export class WhatsAppStore {
       ...(r['file_name'] ? { fileName: text(r['file_name']) } : {}),
       ...(r['quoted_id'] ? { quoted: { id: text(r['quoted_id']), text: text(r['quoted_text']) } } : {}),
       ...(r['edited'] === 1 ? { edited: true } : {}),
-      ...(r['deleted'] === 1 ? { deleted: true } : {})
+      ...(r['deleted'] === 1 ? { deleted: true } : {}),
+      ...(r['ignored_by'] ? { ignored: true } : {})
     }
   }
 

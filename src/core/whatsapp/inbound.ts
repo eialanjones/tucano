@@ -7,6 +7,7 @@
 // in index.ts lends the host (store, numbers, screen refresh).
 import { L } from '../../shared/lang'
 import { accessFor, answererOf, isGroupChat, MEDIA_IN_MAX, type WhatsAppAccess, type WhatsAppChat, type WhatsAppMessage } from '../../shared/whatsapp'
+import { firstMatch, type WhatsAppIgnoreRule } from '../../shared/whatsapp-ignore'
 import { MAX_AUDIO_BASE64 } from '../transcribe'
 import type { Runtime } from './agent'
 import { toWav, type WhatsAppMedia } from './media'
@@ -152,6 +153,7 @@ export interface ArrivalsHost {
   transcribe?: (wav: Buffer) => Promise<string | undefined> // undefined: dictation isn't set up
   withPause(numberId: string, c: WhatsAppChat): WhatsAppChat
   wake(agentId: string, inbound: Inbound): void
+  ignored(numberId: string, chat: string, agentIds: string[]): void // an ignore rule kept a message from waking these agents
   changed(): void
   fail(e: unknown): void
 }
@@ -218,12 +220,52 @@ export class Arrivals {
     if (!targets.length) return
     const wake = (text: string): void => {
       if (!this.h.live(numberId)) return
+      // An ignore rule keeps the message from waking anyone: it stays stored, marked, and takes none of the hour's wakes.
+      // Here, not before, so an audio is matched on the words it said.
+      // A message that mentions the number or answers one of its messages always reaches the agent: no rule keeps it.
+      const rule = m.mentionsMe || m.quotedMine ? undefined : firstMatch(store.ignores.rules(numberId), m.chat, text)
+      if (rule) return this.setAside(numberId, m.chat, msg.id, rule, targets)
       const called = { mentioned: !!m.mentionsMe, replied: !!m.quotedMine }
       for (const agentId of targets) this.wakes.debounce(numberId, m.chat, agentId, { ...msg, text }, called)
     }
     // An audio wakes the agent with its words, so the wake waits for them (a file that fails to come never blocks it for long).
     if (filing) void filing.then((text) => wake(text ?? msg.text)).catch((e: unknown) => this.h.fail(e))
     else wake(msg.text)
+  }
+
+  private setAside(numberId: string, chat: string, id: string, rule: WhatsAppIgnoreRule, agentIds: string[]): void {
+    const ignores = this.h.store().ignores
+    ignores.markIgnored(numberId, chat, id, rule.id)
+    ignores.hit(rule.id, Date.now())
+    this.h.changed()
+    this.h.ignored(numberId, chat, agentIds)
+  }
+
+  // Ignored messages handed to the agent that answers there, after all (the person's choice, from the list). The same
+  // checks as a burst that fires, but no age limit: 'nobody' when no agent answers there, 'paused' when a person took over.
+  // Only the ids still marked ignored are used; the others are skipped, and 'none' when no marked one is left.
+  deliverIgnored(numberId: string, chat: string, ids: readonly string[]): 'sent' | 'nobody' | 'paused' | 'none' {
+    const store = this.h.store()
+    const n = store.number(numberId)
+    const c = store.chat(numberId, chat)
+    if (!n || !c) return 'nobody'
+    const agentId = answererOf(this.liveAccess(numberId), chat)
+    const a = agentId ? accessFor(this.liveAccess(numberId), agentId, chat) : undefined
+    if (!agentId || a?.level !== 'reply') return 'nobody'
+    if ((this.h.rt(numberId).paused.get(chat) ?? 0) > Date.now()) return 'paused'
+    const marked = new Set(store.ignores.ignored(numberId, { chat }).map((x) => x.id))
+    const chosen = ids.filter((id) => marked.has(id)).slice(0, WAKE_MAX_MESSAGES)
+    if (!chosen.length) return 'none'
+    const messages = chosen
+      .map((id) => store.message(numberId, chat, id))
+      .filter((m): m is StoredMessage => !!m && !m.fromMe)
+      .sort((x, y) => x.at - y.at)
+    if (!messages.length) return 'none'
+    const group = isGroupChat(chat) ? { group: { mentioned: false, replied: false } } : {}
+    store.ignores.unmark(numberId, chat, chosen) // the agent's lines don't carry the "ignored" mark
+    this.h.wake(agentId, { numberId: n.id, numberName: n.name, chat: this.h.withPause(n.id, c), messages, send: a.send, ...group })
+    this.h.changed()
+    return 'sent'
   }
 
   // A person answered from the phone (or fixed or took back an answer there): the agents leave that conversation

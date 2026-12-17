@@ -5,10 +5,13 @@ import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { ALL_CHATS, accessFor, dayStart, isGroupChat, judgeSend, MAX_TEXT, phoneChat, phoneDigits, tidyName, windowOpen, type SendVerdict, type WhatsAppChat, type WhatsAppNumber, type WhatsAppTemplate } from '../../shared/whatsapp'
 import { fill, preview } from './cloud'
+import { IgnoreTools } from './ignore-tools'
+import type { Ignores } from './ignore'
 import { describePlan, Extras, notConnected, type Plan, type Spec, type TemplatePick } from './extras'
 import type { WhatsAppMedia } from './media'
 import type { CloudNumber } from './cloud-number'
 import { jidPhone, Unconfirmed, type QrDriver, type QrStatus } from './qr'
+import type { WhatsAppIgnoreRule } from '../../shared/whatsapp-ignore'
 import type { NumberRow, WhatsAppStore } from './store'
 import { chatKey, fold, linesOf, listOf, neverSends, OutsideError, pick, pollOf, READ_DEFAULT, READ_MAX, refusalText, snippet, stamp, str } from './tools'
 
@@ -61,6 +64,8 @@ export interface Host {
   media: WhatsAppMedia // the files of messages
   artifact(id: string): { path: string; name: string } | undefined // a file of a conversation, by id
   speech(data: Buffer): Promise<string | undefined> // an audio's words, when dictation and ffmpeg are there
+  ignores: Ignores // the number's ignore rules (whatsapp_ignore)
+  ruled(agentId: string, numberId: string, chatName: string, rule: WhatsAppIgnoreRule): void // an agent made a rule: its person reads a line about it
   templates(n: NumberRow, fresh?: boolean): Promise<WhatsAppTemplate[]> // a cloud number's approved templates (`fresh`: asked of Meta now)
 }
 
@@ -74,9 +79,11 @@ export const generic = (): string => L('core.whatsapp.agent.somethingWentWrongWi
 
 export class AgentTools {
   private extras: Extras
+  private ignoring: IgnoreTools
 
   constructor(private h: Host) {
     this.extras = new Extras(h, { pickNumber: (agentId: string, query: string) => this.pickNumber(agentId, query), usable: (n: NumberRow, agentId: string) => this.usable(n, agentId) })
+    this.ignoring = new IgnoreTools(h, { pickNumber: (agentId, query) => this.pickNumber(agentId, query), usable: (n, agentId) => this.usable(n, agentId) }, h.ignores)
   }
 
   // Asks the phone for a conversation's earlier messages (the screen's button).
@@ -248,7 +255,9 @@ export class AgentTools {
       whatsapp_send: L('core.whatsapp.agent.sendOnWhatsapp'),
       whatsapp_media: L('core.whatsapp.agent.seeAWhatsappFile'),
       whatsapp_react: L('core.whatsapp.agent.reactOnWhatsapp'),
-      whatsapp_edit: L('core.whatsapp.agent.fixOnWhatsapp')
+      whatsapp_edit: L('core.whatsapp.agent.fixOnWhatsapp'),
+      whatsapp_ignore: L('core.whatsapp.ignore.stepIgnore'),
+      whatsapp_ignored: L('core.whatsapp.ignore.stepIgnored')
     }
     const label = labels[name] ?? L('core.whatsapp.agent.seeWhatsappConversations')
     const a = args && typeof args === 'object' ? args : {}
@@ -262,6 +271,8 @@ export class AgentTools {
       if (name === 'whatsapp_media') return from(await this.extras.media(agent.id, a, label, scope))
       if (name === 'whatsapp_react') return from(await this.extras.react(agent.id, a, label, scope, ctx?.hold))
       if (name === 'whatsapp_edit') return from(await this.extras.correct(agent.id, a, label, scope, ctx?.hold))
+      if (name === 'whatsapp_ignore') return from(this.ignoring.ignore(agent, a, label, scope, ctx?.hold))
+      if (name === 'whatsapp_ignored') return from(this.ignoring.ignored(agent.id, a, label, scope))
       return { text: L('core.whatsapp.agent.thatWhatsappToolDoesntExist'), isError: true, step: { label, detail: name } }
     } catch (e) {
       if (!(e instanceof UserError)) this.h.fail(e)

@@ -2,6 +2,8 @@
 // conversation. What is shared by the core, the window and the tests lives here: the shapes
 // and the rules that decide a send (who may, how many a day, whether it asks first).
 
+import type { WhatsAppIgnoreRule } from './whatsapp-ignore'
+
 // 'qr': a WhatsApp already on a phone, linked as one more device. 'cloud': a number on Meta's official
 // WhatsApp Cloud API (a business talking to its customers: Meta's own rules, templates, a webhook).
 export type WhatsAppKind = 'qr' | 'cloud'
@@ -55,6 +57,7 @@ export interface WhatsAppMessage {
   quoted?: { id: string; text: string } // the message this one answers
   edited?: boolean
   deleted?: boolean
+  ignored?: boolean // an ignore rule caught it: it did not wake an agent (src/shared/whatsapp-ignore.ts)
 }
 
 export type WhatsAppMediaKind = 'image' | 'audio' | 'video' | 'document' | 'sticker'
@@ -94,6 +97,7 @@ export interface WhatsAppNumber {
   settings: WhatsAppSettings
   access: WhatsAppAccess[]
   chats: WhatsAppChat[] // only the ones in `access`, for their names
+  ignore: WhatsAppIgnoreRule[] // the number's ignore rules, newest first (src/shared/whatsapp-ignore.ts)
   sentToday: number
   newToday: number
   createdAt: number

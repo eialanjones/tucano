@@ -100,6 +100,8 @@ import { hermesPreview, hermesRoot, hermesTeam, readHermes } from './hermes-impo
 import { extractZip, zipFromBuffer, zipFromFile } from './zip'
 import { Telegram } from './telegram'
 import { chatKey, lineOf, tidyName, WhatsApp, type Inbound } from './whatsapp'
+import { DmNotes } from './whatsapp/dm-notes'
+import { ignorePrefill } from '../shared/whatsapp-ignore'
 import { AgentVoices } from './agent-voices'
 import { VOICE_PROVIDERS } from '../shared/agent-voice'
 import { toWav } from './whatsapp/media'
@@ -1977,8 +1979,17 @@ const wakeAgent = (agentId: string, inbound: Inbound): void => {
   // Each line carries the message's short id, what it answers and its label ([imagem], an audio's words).
   const lines = messages.map((m) => safe(lineOf(m, chat.name, hm(m.at)))).join('\n')
   const task = L('core.index.messagesArrivedOnWhatsapp', { safe: safe(inbound.numberName), numberId: inbound.numberId, safe2: safe(name), id: chat.id, lines, send: inbound.send })
-  void runner.runInbound(agent, conv, note, task, chatKey(inbound.numberId, chat.id), `WhatsApp · ${inbound.numberName} · ${chat.name}`).catch((e: unknown) => console.error('[whatsapp]', e))
+  const meta = { whatsapp: { kind: 'wake' as const, numberId: inbound.numberId, chat: chat.id, chatName: name, ids: messages.map((m) => m.id), prefill: ignorePrefill(last.text) } }
+  void runner.runInbound(agent, conv, note, task, chatKey(inbound.numberId, chat.id), `WhatsApp · ${inbound.numberName} · ${chat.name}`, meta).catch((e: unknown) => console.error('[whatsapp]', e))
 }
+
+// The lines about ignored WhatsApp messages in an agent's DM (src/core/whatsapp/dm-notes.ts): saved and shown, never a run.
+const waNotes = new DmNotes({
+  db,
+  emit: (message) => emit({ type: 'message', message }),
+  dm: (agentId) => dmWith(agentId, db.ownerId()),
+  thread: (conversationId, chat, title) => runner.inboundThread(conversationId, chat, title)
+})
 
 // One audio at a time goes through dictation: several numbers receiving at once must not start several whisper runs.
 let transcribing: Promise<unknown> = Promise.resolve()
@@ -2020,6 +2031,8 @@ const whatsapp = new WhatsApp({
     return run
   },
   wake: wakeAgent,
+  ignored: (note) => waNotes.ignoredToday(note),
+  ruled: (note) => waNotes.ruled(note),
   log: (text) => console.log(`[whatsapp] ${text}`),
   // Meta's official API: keys sealed with the app's secrets; Meta calls this server's https address, or the relay.
   secrets,
@@ -4279,6 +4292,35 @@ const api: Handlers = {
     const updated = await whatsapp.setAccess(id, access)
     record(ctx, 'whatsapp.updated', id, { name: updated.name, access: true })
     return updated
+  },
+  // Ignore rules for a number's messages (src/core/whatsapp/ignore.ts). The lines in the agents' DMs they came from are marked too.
+  whatsappIgnoreAdd: async ({ id, chat, text, mode, noteId }, ctx) => {
+    must(ctx.person, { kind: 'admin' })
+    const { number, rule } = whatsapp.ignoreAdd(id, { chat, text, mode, by: { kind: 'person', id: ctx.person.id } })
+    if (noteId) waNotes.ruleMadeFrom(noteId, id, rule.id)
+    record(ctx, 'whatsapp.updated', id, { name: number.name, ignore: true })
+    return number
+  },
+  whatsappIgnoreSet: async ({ id, ruleId, on }, ctx) => {
+    must(ctx.person, { kind: 'admin' })
+    const number = whatsapp.ignoreSet(id, ruleId, on)
+    record(ctx, 'whatsapp.updated', id, { name: number.name, ignore: true })
+    return number
+  },
+  whatsappIgnoreRemove: async ({ id, ruleId, noteId }, ctx) => {
+    must(ctx.person, { kind: 'admin' })
+    const number = whatsapp.ignoreRemove(id, ruleId)
+    if (noteId) waNotes.ruleUndone(noteId, id, ruleId)
+    record(ctx, 'whatsapp.updated', id, { name: number.name, ignore: true })
+    return number
+  },
+  whatsappIgnored: async ({ id, ruleId, chat }, ctx) => {
+    must(ctx.person, { kind: 'admin' })
+    return whatsapp.ignored(id, { ruleId, chat })
+  },
+  whatsappIgnoredDeliver: async ({ id, chat, ids }, ctx) => {
+    must(ctx.person, { kind: 'admin' })
+    await whatsapp.ignoredDeliver(id, chat, ids)
   },
   whatsappHistory: ({ id, chat }, ctx) => {
     must(ctx.person, { kind: 'admin' })

@@ -117,6 +117,7 @@ import { canEditChannel,
 } from '../store'
 import { askWay } from './OrgSectors'
 import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, MessageDraft, uploadsOf, useAttachments, useFileDrop, VideoNoteLine, type Attached } from './Attachments'
+import { WaNoteLine } from './WhatsAppNoteLine'
 import { runStep } from '../board'
 import { ResultCard } from './ResultCard'
 import { RequestRelay } from './RequestRelay'
@@ -980,6 +981,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
 
   if (message.author.kind === 'system') {
     if (message.stop) return <StopNote message={message} />
+    if (message.whatsapp) return <WaNoteLine message={message} plain={<><Icon name="spark" size={13} /><SystemText text={message.text} /><span className="muted">{time(message.at)}</span></>} />
     // Among people, Leve says it as a quiet line in the middle: no reason, no clock.
     if (among)
       return (

@@ -8,7 +8,7 @@ import { MAX_TEXT, POLL_OPTIONS_MAX, tidyName, type SendRefusal, type WhatsAppMe
 import type { ToolDef } from '../gateway'
 import { shortId } from './store'
 
-export const WHATSAPP_TOOL_NAMES: ReadonlySet<string> = new Set(['whatsapp_chats', 'whatsapp_read', 'whatsapp_send', 'whatsapp_media', 'whatsapp_react', 'whatsapp_edit'])
+export const WHATSAPP_TOOL_NAMES: ReadonlySet<string> = new Set(['whatsapp_chats', 'whatsapp_read', 'whatsapp_send', 'whatsapp_media', 'whatsapp_react', 'whatsapp_edit', 'whatsapp_ignore', 'whatsapp_ignored'])
 
 export const READ_DEFAULT = 30
 export const READ_MAX = 100
@@ -231,10 +231,11 @@ export function lineOf(m: WhatsAppMessage, chatName: string, when: string): stri
   const who = m.fromMe ? (m.agentId ? L('core.whatsapp.tools.agent') : L('core.whatsapp.tools.me')) : authorOf(m, chatName) ?? tidyName(chatName)
   if (m.id.startsWith(REACTION_PREFIX)) return `[${when}] ${who}: ${m.text}`
   const body = m.deleted ? L('core.whatsapp.tools.messageDeleted') : m.text
+  const ignored = m.ignored ? `${L('core.whatsapp.ignore.markIgnored')} ` : '' // an ignore rule kept it from waking anyone
   const edited = m.edited && !m.deleted ? L('core.whatsapp.tools.edited') : ''
   const quoted = m.quoted && !m.deleted ? m.quoted : undefined
   const quote = quoted ? `\n    ↪ ${L('core.whatsapp.tools.replyingTo')} ${quoted.text ? `"${snippet(quoted.text, 80)}"` : L('core.whatsapp.tools.olderMessage')}` : ''
-  return `[${when}] (#${shortId(m.id)}) ${who}: ${body}${edited}${quote}`
+  return `[${when}] (#${shortId(m.id)}) ${ignored}${who}: ${body}${edited}${quote}`
 }
 
 // The messages as lines an agent reads.

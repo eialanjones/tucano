@@ -15,6 +15,7 @@ import type { BackupSummary, RestorePreview, WikiChange, WikiGitSetup, WikiGitSt
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
 import type { AppProvider, CatalogCategory, CatalogView, OwnAppGuide } from './connector-catalog'
 import type { VoiceChoice, VoiceOption } from './agent-voice'
+import type { IgnoreMode, WhatsAppIgnored } from './whatsapp-ignore'
 import type { WhatsAppAccess, WhatsAppChat, WhatsAppNumber, WhatsAppNumberInput, WhatsAppSettings, WhatsAppState, WhatsAppTemplate } from './whatsapp'
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from './harness-keys'
 import type { VideoUpload, VideoStatus } from './video'
@@ -284,6 +285,12 @@ export interface Api {
   whatsappHistory(p: { id: string; chat: string }): Promise<void> // asks the phone for a conversation's earlier messages; they arrive on their own
   whatsappTemplates(p: { id: string; fresh?: boolean }): Promise<WhatsAppTemplate[]> // a cloud number's approved templates, from Meta
   whatsappSubscribe(p: { id: string }): Promise<WhatsAppNumber> // tells Meta again where to send a cloud number's webhooks
+  // Ignore rules (src/shared/whatsapp-ignore.ts). `noteId`: the DM line "Ignorar parecidas" was pressed on (it gets struck through).
+  whatsappIgnoreAdd(p: { id: string; chat: string; text: string; mode: IgnoreMode; noteId?: string }): Promise<WhatsAppNumber>
+  whatsappIgnoreSet(p: { id: string; ruleId: string; on: boolean }): Promise<WhatsAppNumber>
+  whatsappIgnoreRemove(p: { id: string; ruleId: string; noteId?: string }): Promise<WhatsAppNumber> // `noteId`: the agent's 'rule' line Desfazer was pressed on
+  whatsappIgnored(p: { id: string; ruleId?: string; chat?: string }): Promise<WhatsAppIgnored[]> // newest first, at most 200
+  whatsappIgnoredDeliver(p: { id: string; chat: string; ids: string[] }): Promise<void> // wakes the agent that answers there with these ignored messages, now
   whatsappReplaceKeys(p: { id: string; token?: string; appSecret?: string }): Promise<WhatsAppNumber> // a cloud number's new access token and/or app secret, checked with Meta first
   // The voice each agent speaks with (the watch reads its replies aloud): from the connected ElevenLabs (src/core/agent-voices.ts).
   callsVoices(p: { q?: string }): Promise<VoiceOption[]>

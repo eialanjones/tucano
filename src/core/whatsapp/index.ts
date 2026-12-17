@@ -24,6 +24,7 @@ import {
   NAME_MAX,
   oneAnswerer,
   phoneDigits,
+  tidyName,
   type WhatsAppAccess,
   type WhatsAppChat,
   type WhatsAppNumber,
@@ -33,6 +34,7 @@ import {
   type WhatsAppState,
   type WhatsAppTemplate
 } from '../../shared/whatsapp'
+import type { IgnoreBy, IgnoreMode, WhatsAppIgnored, WhatsAppIgnoreRule } from '../../shared/whatsapp-ignore'
 import type { Cipher, Secrets } from '../secrets'
 import { migrateForkData } from './migrate-fork'
 import type { RelayLink, RelayLinkOptions } from '../hook-relay'
@@ -43,6 +45,8 @@ import { jidPhone, keep, isPn } from './wire'
 import type { ToolDef } from '../gateway'
 import { PACE, QrDriver, type LinkFactory, type Pace, type QrStatus } from './qr'
 import { WhatsAppStore, type CloudRow, type NumberRow } from './store'
+import { Ignores } from './ignore'
+import { ignoreToolDefs } from './ignore-tools'
 import { AgentTools, type Runtime, type ToolCtx, type ToolOutcome } from './agent'
 import { fold, tools as toolDefs } from './tools'
 import { syncGroups } from './groups'
@@ -66,6 +70,10 @@ export interface WhatsAppDeps {
   agents(): { id: string; name: string; archived?: boolean }[]
   changed(): void // a number's state changed: the screen reads again
   wake(agentId: string, inbound: Inbound): void
+  // An ignore rule kept messages from waking these agents (core/index.ts keeps the day's count in their DM).
+  ignored?(note: { numberId: string; numberName: string; chat: string; chatName: string; agentIds: string[] }): void
+  // An agent made an ignore rule (whatsapp_ignore): its person reads a line about it, with Ajustar and Desfazer.
+  ruled?(note: { agentId: string; numberId: string; chatName: string; rule: WhatsAppIgnoreRule }): void
   artifact(id: string): { path: string; name: string } | undefined // a file of a conversation: where it is on disk
   transcribe?: (wav: Buffer) => Promise<string | undefined> // the words of a 16 kHz WAV; undefined: dictation isn't set up
   log?(text: string): void
@@ -110,6 +118,7 @@ export class WhatsApp {
   private media: WhatsAppMedia // the files of messages
   private arrivals: Arrivals // what comes in: stored, filed, and turned into wakes
   private agent: AgentTools
+  private ignores: Ignores
   private hook?: CloudHook // the address Meta calls, made with the first cloud number
   private graph: cloud.Graph
   private badSignatures = new Map<string, number>() // cloud number → POSTs for it in a row that its app secret didn't sign
@@ -128,9 +137,11 @@ export class WhatsApp {
       ...(transcribe ? { transcribe } : {}),
       withPause: (id, c) => this.withPause(id, c),
       wake: (agentId, inbound) => this.deps.wake(agentId, inbound),
+      ignored: (numberId, chat, agentIds) => this.ignoredNote(numberId, chat, agentIds),
       changed: () => this.changed(),
       fail: (e) => this.fail(e)
     })
+    this.ignores = new Ignores({ store: () => this.store, need: (id) => this.need(id), view: (id) => this.numberView(id), changed: () => this.changed(), arrivals: this.arrivals })
     this.agent = new AgentTools({
       store: () => this.store,
       rt: (id) => this.rt(id),
@@ -141,6 +152,8 @@ export class WhatsApp {
       media: this.media,
       artifact: (id) => this.deps.artifact(id),
       speech: (data) => this.arrivals.speech(data),
+      ignores: this.ignores,
+      ruled: (agentId, numberId, chatName, rule) => this.deps.ruled?.({ agentId, numberId, chatName, rule }),
       templates: (n, fresh) => this.templates(n.id, fresh)
     })
     const secrets = deps.secrets
@@ -361,6 +374,7 @@ export class WhatsApp {
       ...(r.view.pairingCode ? { pairingCode: r.view.pairingCode } : {}),
       settings: n.settings,
       access,
+      ignore: this.store.ignores.rules(n.id),
       chats,
       sentToday: this.store.sentToday(n.id, since),
       newToday: this.store.newToday(n.id, since),
@@ -686,6 +700,39 @@ export class WhatsApp {
     return this.numberView(id)
   }
 
+  // ---------- ignoring messages (ignore.ts) ----------
+
+  ignoreAdd(id: string, input: { chat: string; text: string; mode: IgnoreMode; by: IgnoreBy }): { number: WhatsAppNumber; rule: WhatsAppIgnoreRule } {
+    return this.ignores.add(id, input)
+  }
+
+  ignoreSet(id: string, ruleId: string, on: boolean): WhatsAppNumber {
+    return this.ignores.set(id, ruleId, on)
+  }
+
+  ignoreRemove(id: string, ruleId: string): WhatsAppNumber {
+    return this.ignores.remove(id, ruleId)
+  }
+
+  ignored(id: string, q: { ruleId?: string | undefined; chat?: string | undefined }): WhatsAppIgnored[] {
+    return this.ignores.list(id, q)
+  }
+
+  ignoredDeliver(id: string, chat: string, ids: string[]): void {
+    this.ignores.deliver(id, chat, ids)
+  }
+
+  private ignoredNote(numberId: string, chat: string, agentIds: string[]): void {
+    try {
+      const n = this.store.number(numberId)
+      if (!n) return
+      const chatName = tidyName((this.store.chat(numberId, chat) ?? this.stub(chat)).name)
+      this.deps.ignored?.({ numberId, numberName: n.name, chat, chatName, agentIds })
+    } catch (e) {
+      this.fail(e)
+    }
+  }
+
   agentGone(agentId: string): void {
     try {
       this.store.dropAgent(agentId)
@@ -824,7 +871,7 @@ export class WhatsApp {
   }
 
   tools(): ToolDef[] {
-    return toolDefs()
+    return [...toolDefs(), ...ignoreToolDefs()]
   }
 
   call(agent: { id: string; name: string }, name: string, args: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolOutcome> {

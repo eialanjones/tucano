@@ -23495,3 +23495,77 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
 .asked-here > .handed-card {
   align-self: stretch;
 }
+
+/* ---------- WhatsApp: ignored messages ---------- */
+.wa-ign-ev { position: relative; }
+.wa-ign-ev__text { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.wa-ign-ev__act { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 999px; border: 1px solid transparent; background: transparent; color: var(--text-3); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.wa-ign-ev__act span { display: none; }
+.wa-ign-ev:hover .wa-ign-ev__act, .wa-ign-ev.is-open .wa-ign-ev__act, .wa-ign-ev__act:focus-visible { padding: 3px 9px; background: var(--panel); border-color: var(--border-strong); color: var(--text-2); }
+.wa-ign-ev:hover .wa-ign-ev__act span, .wa-ign-ev.is-open .wa-ign-ev__act span, .wa-ign-ev__act:focus-visible span { display: inline; }
+.wa-ign-ev__act:hover { color: var(--text); border-color: var(--text-3); }
+.wa-ign-ev.is-gone .wa-ign-ev__text { text-decoration: line-through; opacity: 0.55; }
+.wa-ign-pop { position: absolute; right: 16px; top: calc(100% + 4px); z-index: 20; width: min(380px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow-lg); padding: 16px; color: var(--text); animation: wa-ign-in 0.14s ease-out; }
+.wa-ign-pop h3 { font-size: 14px; margin: 0 0 12px; }
+@keyframes wa-ign-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+.wa-ign-note-wrap { max-width: var(--chat-w); margin: 2px auto 10px; padding: 0 24px 0 70px; box-sizing: border-box; }
+.wa-ign-note, .wa-ign-day { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.wa-ign-note { padding: 7px 12px; border-radius: 10px; background: var(--hover); color: var(--text-2); }
+.wa-ign-day { max-width: var(--chat-w); margin: 0 auto; box-sizing: border-box; padding: 6px 24px 6px 70px; color: var(--text-3); }
+.wa-ign-note .icon, .wa-ign-day .icon { flex: none; color: var(--text-3); }
+.wa-ign-lnk { background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
+.wa-ign-lnk:disabled { opacity: 0.5; cursor: default; }
+.wa-ign-lnk--plain { color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; }
+.wa-ign-day__err { color: var(--danger); }
+
+.wa-ign-form { display: flex; flex-direction: column; gap: 12px; }
+.wa-ign-form.is-inline { display: grid; grid-template-columns: 1fr 260px; gap: 12px; }
+.wa-ign-form.is-inline .wa-ign-span { grid-column: 1 / -1; }
+.wa-ign-lbl { font-size: 12px; color: var(--text-2); margin-bottom: 5px; display: block; }
+.wa-ign-input { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 13px; }
+.wa-ign-input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.wa-ign-seg { display: flex; width: 100%; }
+.wa-ign-seg button { flex: 1; }
+.wa-ign-hit { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; line-height: 1.45; padding: 9px 11px; border-radius: 9px; background: var(--hover); color: var(--text-2); }
+.wa-ign-hit .icon { flex: none; margin-top: 2px; }
+.wa-ign-hit.is-ok { background: var(--ok-soft); color: var(--text); }
+.wa-ign-hit.is-wide { background: var(--warn-soft); color: var(--text); }
+.wa-ign-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.wa-ign-foot__note { font-size: 12px; max-width: 190px; line-height: 1.35; }
+.wa-ign-foot__btns { gap: 8px; }
+
+.wa-ign-rules { border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.wa-ign-rule { display: flex; align-items: center; gap: 12px; padding: 11px 14px; }
+.wa-ign-rule + .wa-ign-rule { border-top: 1px solid var(--border); }
+.wa-ign-rule.is-off .wa-ign-rule__q { opacity: 0.5; }
+.wa-ign-rule__q { flex: 1; min-width: 0; }
+.wa-ign-rule__kind { font-size: 12px; color: var(--text-3); margin-right: 6px; }
+.wa-ign-rule__text { font-family: var(--mono); font-size: 12.5px; background: var(--hover); padding: 2px 7px; border-radius: 6px; overflow-wrap: anywhere; }
+.wa-ign-rule__meta { font-size: 12px; color: var(--text-3); margin-top: 5px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.wa-ign-by { display: inline-flex; align-items: center; gap: 5px; }
+.wa-ign-count { background: none; border: 0; padding: 0; font: inherit; font-size: 12px; color: var(--text-2); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.wa-ign-count:hover { color: var(--text); }
+.wa-ign-add { padding: 14px; background: var(--hover); }
+.wa-ign-rule + .wa-ign-add, .wa-ign-empty + .wa-ign-add { border-top: 1px solid var(--border); }
+.wa-ign-empty { text-align: center; padding: 22px 14px; }
+.wa-ign-empty p { margin: 3px 0; }
+.wa-ign-empty .btn { margin-top: 8px; }
+.wa-ign-tip { display: flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--text-2); margin: 12px 0 0; }
+.wa-ign-tip .icon { flex: none; }
+
+.wa-ign-modal { width: min(640px, calc(100vw - 32px)); }
+.wa-ign-keep { margin: 0 0 10px; }
+.wa-ign-filter { margin-bottom: 12px; max-width: 100%; flex-wrap: wrap; }
+.wa-ign-log { border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; max-height: min(60vh, 520px); overflow-y: auto; }
+.wa-ign-skel { height: 56px; border-radius: var(--radius-lg); background: var(--hover); animation: fade-pulse var(--dur-loop) var(--ease-in-out) infinite; }
+.wa-ign-log .wa-ign-skel { border-radius: 0; }
+.wa-ign-log .wa-ign-skel + .wa-ign-skel { margin-top: 1px; }
+.wa-ign-item { display: flex; gap: 12px; padding: 12px 14px; align-items: flex-start; }
+.wa-ign-item + .wa-ign-item { border-top: 1px solid var(--border); }
+.wa-ign-item__body { flex: 1; min-width: 0; }
+.wa-ign-item__head { font-size: 12px; color: var(--text-3); display: flex; gap: 8px; flex-wrap: wrap; }
+.wa-ign-item__text { font-size: 13.5px; margin-top: 3px; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
+.wa-ign-item__why { font-size: 12px; color: var(--text-3); margin-top: 5px; }
+.wa-ign-item__why code { font-family: var(--mono); font-size: 11.5px; background: var(--hover); padding: 1px 5px; border-radius: 5px; }
+@media (max-width: 560px) { .wa-ign-form.is-inline { grid-template-columns: 1fr; } }
