@@ -12884,7 +12884,7 @@
   "ui.personTask.noteForName": "Uma nota para {name}",
   "ui.personTask.whatYouDid": "O que você fez ou o que mudou",
   "ui.personTask.takeBack": "Pegar de volta",
-  "ui.personTask.takenBack": "A tarefa voltou para você. Escolha quem faz.",
+  "ui.personTask.takenBack": "Pronto. A tarefa está com você.",
   "ui.personTask.couldntTakeBack": "Não consegui pegar de volta. Tente de novo.",
   "ui.personTask.passOn": "Passar para outro",
   "ui.personTask.choose": "Escolha quem faz",
