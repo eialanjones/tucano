@@ -109,15 +109,15 @@ const GITHUB = 'github'
 const nodeCommandMs = (args: Record<string, unknown>): number => (Math.min(600, Math.max(1, Number(args['timeout_seconds']) || 120)) + 30) * 1000
 const OPEN_PR = 'open_pr'
 
-const MAX_CONCURRENT = 4
+const MAX_CONCURRENT = 8
 // Connector tools wait behind tool search, and loading one costs a model call (1.5–2 s). The ones an
 // agent called lately are listed loaded, so its usual lookups don't pay that: at most this many.
 export const PRELOAD_TOOLS = 12
 export const PRELOAD_DAYS = 14
 // Replies to something the person just did (a message, an approval, a retry) go ahead of routines,
-// hand-offs and follow-ups, and may run past MAX_CONCURRENT up to this: four routines running
+// hand-offs and follow-ups, and may run past MAX_CONCURRENT up to this: long routines filling it
 // mustn't keep a reply to the person waiting for minutes.
-export const MAX_CONCURRENT_URGENT = 6
+export const MAX_CONCURRENT_URGENT = 10
 const MAX_TURN_IMAGES = 6 // attached images a reply sees as images; older ones only by name
 const mimeOf = (name: string): string => ({ png: 'image/png', gif: 'image/gif', webp: 'image/webp' })[name.split('.').pop()!.toLowerCase()] ?? 'image/jpeg'
 const MAX_MENTIONS = 3

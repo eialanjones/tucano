@@ -4493,14 +4493,15 @@ export function SettingsPage(): ReactNode {
               >
                 <Select
                   aria-label={L('ui.pages.concurrentRepliesPerConversation')}
-                  value={String(settings.repliesAtOnce ?? 6)}
+                  value={String(settings.repliesAtOnce ?? 10)}
                   onChange={(v) => { if (v) updateSettings({ repliesAtOnce: Number(v) }) }}
                   options={[
                     { value: '1', label: L('ui.pages.oneAtATime') },
                     { value: '2', label: L('ui.pages.upTo2') },
                     { value: '3', label: L('ui.pages.upTo3') },
                     { value: '4', label: L('ui.pages.upTo4') },
-                    { value: '6', label: L('ui.pages.upTo6AppMaximum') }
+                    { value: '6', label: L('ui.pages.upTo6') },
+                    { value: '10', label: L('ui.pages.upTo10AppMaximum') }
                   ]}
                   placeholder={L('ui.pages.pick')}
                 />
