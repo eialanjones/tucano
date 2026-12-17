@@ -631,6 +631,7 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
   const archived = !!existing?.archived
   // Agents are the admins': a member sees the page, changes nothing.
   const admin = useStore(amAdmin)
+  const compactCan = useStore((s) => s.compactOutput[draft.computerKind === 'mac' ? 'mac' : 'linux'])
   const name = draft.name || L('ui.pages.agent')
 
   // Opened from Aprovações' "always allow" link: those rules open and come into view.
@@ -1218,6 +1219,13 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
                 else shareComputer(id, agentsWith(id, draft.id, on))
               }}
             />
+          )}
+          {!isNew && pane('ferramentas') && draft.computer && (
+            <Section title={L('ui.pages.commandOutput')}>
+              <Row label={L('ui.pages.summarizeCommandOutput')} sub={compactCan ? L('ui.pages.summarizeCommandOutputHint') : L('ui.pages.notAvailableOnThisComputer')}>
+                <Toggle label={L('ui.pages.summarizeCommandOutput')} on={!!draft.compactOutput && compactCan} disabled={!compactCan} onChange={(v) => patch({ compactOutput: v }, true)} />
+              </Row>
+            </Section>
           )}
           {!isNew && pane('ferramentas') && draft.computer && (
             <Section title={L('ui.pages.vaultKeys')} help={L('ui.pages.keysNameMayUseInItsCommands', { name })}>

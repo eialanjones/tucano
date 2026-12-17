@@ -9,6 +9,8 @@ Na página do agente, aba **Ferramentas** › **Computador**:
 
 Com computador, o agente cria arquivos, roda comandos e sobe sites e apps pra você ver.
 
+Em **Saída de comandos** você pode ligar **Resumir saída de comandos**: o agente vê só o que importa (erros, contagens) e gasta menos do limite das contas. Ele pode pedir a saída inteira quando precisar. Só aparece disponível onde o RTK está instalado.
+
 ## Serviços
 Um site ou app que o agente sobe aparece com a **porta** e o estado (**no ar** ou **parado**): **Abrir** mostra ao lado, **Parar** derruba. **Parar serviços** para todos. Se um serviço parou, peça pro agente subir de novo.
 

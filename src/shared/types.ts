@@ -110,6 +110,7 @@ export interface Agent {
   computerKind?: ComputerKind // 'linux' (default): an isolated container; 'mac': this Mac, as the user (spec §23)
   web?: boolean // searches the web and reads pages with the CLI's own tools (spec §16); on unless false
   browser?: boolean // drives a browser of its own: opens, clicks, types (spec §24); off unless true
+  compactOutput?: boolean // its computer's commands answer in summary (RTK) to spend fewer tokens; it asks for the whole output with `rtk bypass`; off unless true
   apps?: AgentApp[] // the person's own apps it may use (Notes, Mail…), each to read or to read and change
   askRequester?: ActionKind[] // kinds of action whose ok the person who asked gives themselves; the rest (and paying, always) waits for whoever looks after the agent
   autoApprove?: string[] // "connectorId:tool" sensitive tools approved for good ("sempre permitir"), never high-risk ones

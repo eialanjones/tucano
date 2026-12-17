@@ -48,6 +48,7 @@ export interface Snapshot {
   platform: Os
   packaged: boolean // installed app, not `npm run dev` (opening at login only works there)
   isolatedComputers: boolean // agents can have an isolated Linux computer: Docker is there (not inside a server's container)
+  compactOutput?: { linux: boolean; mac: boolean } // where summarizing command output can work here: RTK is installed (for the container's kind, and for this machine's)
   demoServer?: { command: string; args: string[] } // the bundled demo connector, when available
   people: Person[] // everyone with access now (no keys)
   former?: Pick<Person, 'id' | 'name'>[] // those who left: their names, for what they wrote before

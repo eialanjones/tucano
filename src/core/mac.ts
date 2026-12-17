@@ -9,9 +9,10 @@ import { copyFileSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writ
 import { leakedError, maskShown, type ShownKey } from './vault'
 import { connect } from 'node:net'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, normalize } from 'node:path'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { L } from '../shared/lang'
+import { compactCommand, rtkPath } from './compact-output'
 import { workspacePorts } from './ports'
 import type { CoreEvent } from '../shared/rpc'
 import type { Agent, Artifact, ComputerInfo, Service } from '../shared/types'
@@ -381,7 +382,11 @@ export class MacComputer {
         const command = String(args['command'] ?? '').trim()
         if (!command) return { result: textResult(L('core.mac.missingTheCommand'), true) }
         const t = Math.min(600, Math.max(1, Number(args['timeout_seconds']) || 120))
-        const r = await run(command, { cwd, env: { ...(await this.env()), ...ctx.env }, timeoutSeconds: t, signal: ctx.signal })
+        const rtk = agent.compactOutput ? rtkPath() : undefined
+        const base = { ...(await this.env()), ...ctx.env }
+        // The rtk binary's folder goes first on PATH so the rewritten command finds it.
+        if (rtk) base.PATH = [dirname(rtk), base.PATH].filter(Boolean).join(delimiter)
+        const r = await run(rtk ? await compactCommand(command) : command, { cwd, env: base, timeoutSeconds: t, signal: ctx.signal })
         return { result: textResult(formatExec(r, t), r.code !== 0) }
       }
       case 'read_file':

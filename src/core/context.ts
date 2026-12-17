@@ -9,6 +9,7 @@ import { MENTION } from '../shared/mention-text'
 import { ACCESS_REQUEST, CODE_SPANS, describeSchedule, REQUEST_ACCOUNT, PROJECTS_DIR, proposalsOf, CONTINUE_IN_DM, type Agent, type AgentApp, type Conversation, type Memory, type Message, type Person, type Routine, type Settings, type Skill } from '../shared/types'
 import type { ToolDef } from './gateway'
 import { describeQuestions, hasOpenSteps, isNextSteps, questionsOf } from '../shared/questions'
+import { compactAvailable } from './compact-output'
 import { osOf, shellCommand, systemName } from './platform'
 import { kindLabel, levelOf, policyOf, type ActionKind, type Autonomy } from '../shared/actions'
 
@@ -121,6 +122,7 @@ export function systemPrompt(opts: PromptOpts): string {
       ]
         .filter(Boolean)
         .join('\n'),
+    hasComputer && !computerOff && agent.compactOutput && compactAvailable(macFolder ? 'mac' : 'linux') && L('core.context.commandOutputComesSummarized'),
     opts.github && githubSection(me, opts.github, hasComputer ? (macFolder ? 'mac' : computerOff ? undefined : 'linux') : undefined),
     browser && browserSection(me, browserLogins ?? [], browserProfile),
     apps?.length && appsSection(me, apps),

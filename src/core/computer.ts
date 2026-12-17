@@ -11,6 +11,7 @@ import { basename, dirname, extname, join, posix, sep } from 'node:path'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { L } from '../shared/lang'
 import { DESCRIPTION_HINT } from './step-text'
+import { compactCommand, rtkForContainers } from './compact-output'
 import type { CoreEvent } from '../shared/rpc'
 import { MAX_FILE_BYTES, PROJECTS_DIR, type Agent, type Artifact, type ArtifactKind, type ComputerInfo, type LentFolder, type Service } from '../shared/types'
 import type { Db } from './db'
@@ -443,6 +444,7 @@ export class Computers {
   private prefix: string
   private legacy: string
   private adopted = new Set<string>()
+  private rtkIn = new Set<string>() // agents whose container has the rtk binary in it right now
   readonly mac: MacComputer // agents whose computer is this Mac (spec §23)
 
   constructor(private deps: ComputerDeps) {
@@ -543,6 +545,18 @@ export class Computers {
     if (commit.code === 0) await docker(['rm', '-f', old], { timeoutMs: 60_000 })
   }
 
+  // The rtk binary is inside this agent's container (copied once each time the container starts): then its
+  // commands can be rewritten to answer in summary. False when there is no binary for containers or the copy failed.
+  private async rtkReady(agentId: string): Promise<boolean> {
+    const host = rtkForContainers()
+    if (!host) return false
+    if (this.rtkIn.has(agentId)) return true
+    const copied = await docker(['cp', host, `${this.name(agentId)}:/usr/local/bin/rtk`], { timeoutMs: 30_000 })
+    if (copied.code !== 0) return false
+    this.rtkIn.add(agentId)
+    return true
+  }
+
   private async doEnsure(agentId: string): Promise<void> {
     await this.adopt(agentId)
     const name = this.name(agentId)
@@ -568,6 +582,7 @@ export class Computers {
       if (this.infos.get(agentId)?.state !== 'running') this.set(agentId, { state: 'running', services: await this.serviceStatus(agentId) })
       return
     }
+    this.rtkIn.delete(agentId) // a container that isn't running starts (or is made) again: rtk gets copied in again
     const problem = dockerProblem(state.stderr, state.late)
     if (problem) {
       this.set(agentId, { state: 'no_docker', detail: problem })
@@ -668,6 +683,7 @@ export class Computers {
 
   // The container only, whatever the agent's computer is now (used when it moves to the Mac or turns off).
   async stopLinux(agentId: string): Promise<void> {
+    this.rtkIn.delete(agentId)
     await docker(['stop', '-t', '5', this.name(agentId)], { timeoutMs: 60_000 })
     this.ports.delete(agentId)
     this.set(agentId, { state: 'stopped', services: await this.serviceStatus(agentId) })
@@ -681,6 +697,7 @@ export class Computers {
 
   // Everything goes: the container, what was installed, and /work.
   async erase(agentId: string): Promise<void> {
+    this.rtkIn.delete(agentId)
     const mac = this.onMac(agentId)
     if (mac) return this.mac.erase(agentId).then(() => this.mac.refresh(mac))
     // What a service wrote as root since the last command would stop the folder from going.
@@ -990,8 +1007,9 @@ export class Computers {
     }
     switch (name) {
       case 'bash': {
-        const command = String(args['command'] ?? '').trim()
+        let command = String(args['command'] ?? '').trim()
         if (!command) return { result: textResult(L('core.computer.missingTheCommand'), true) }
+        if (agent.compactOutput && (await this.rtkReady(agent.id))) command = await compactCommand(command)
         const t = Math.min(600, Math.max(1, Number(args['timeout_seconds']) || 120))
         const r = await this.exec(agent.id, command, { timeoutSeconds: t, signal: ctx.signal, ...(ctx.env ? { env: ctx.env } : {}) })
         return { result: textResult(formatExec(r, t), r.code !== 0) }

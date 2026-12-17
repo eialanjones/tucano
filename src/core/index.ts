@@ -115,6 +115,7 @@ import { VideoLocal } from './video-local'
 import { VideoService, videoUploads } from './video'
 import { videoCall } from './video-tool'
 import { VIDEO_SECRET } from '../shared/video'
+import { compactAvailable } from './compact-output'
 import { checkFolder, Computers, dockerMissing, folderName, lentWhereTheyAre, noDocker, type Shooter } from './computer'
 import { Memories } from './memory'
 import { Titles } from './titles'
@@ -3464,6 +3465,7 @@ const api: Handlers = {
       // On a desktop it's always offered (the page says when Docker is missing); a server without Docker,
       // inside a container, can't have one, so it isn't.
       isolatedComputers: !serverMode || onPath('docker'),
+      compactOutput: { linux: compactAvailable('linux'), mac: compactAvailable('mac') },
       demoServer: existsSync(demoPath) ? { command: 'node', args: [demoPath] } : undefined
     }, { server: serverMode })
     return { ...snap, messages: snap.messages.map(briefSteps) }
@@ -3569,6 +3571,7 @@ const api: Handlers = {
     clean.actionRules = cleanRules(clean.actionRules)
     if (!isAutonomy(clean.autonomy)) delete clean.autonomy
     if (typeof clean.outsideGuard !== 'boolean') delete clean.outsideGuard
+    if (clean.compactOutput !== true) delete clean.compactOutput
     if (clean.proactive !== false) delete clean.proactive // on unless turned off
     if (clean.oneAtATime !== true) delete clean.oneAtATime // as many at once unless turned on
     if (clean.createsTasks !== true) delete clean.createsTasks // it only suggests tasks unless turned on
