@@ -4,6 +4,85 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
+> **Em português:**
+> - **Novo:** a conversa com um agente virou um chat corrido. Uma pergunta não some mais numa thread, cada pedido vira uma resposta só, e o que o agente fez no caminho fica embaixo, em "Trabalhou por 34s".
+> - **Novo:** pedido de acesso honesto. O agente não pede um nível que não lhe daria nenhuma ferramenta, e o cartão diz o que ele vai poder fazer, com três escolhas: "Perguntar a cada uso", "Liberar sempre" e "Agora não".
+> - **Novo:** delegação que dá pra acompanhar. Quem recebe um pedido pode dizer que não consegue e por quê, e isso aparece como "Não conseguiu". A DM de quem está trabalhando mostra uma faixa só, as Execuções dizem "a pedido de" e o cartão do agente tem "O que ele fez".
+> - **Novo:** Conectores em três abas: por serviço, por agente e Marketplace. O acesso de cada agente a um conector muda ali mesmo.
+> - **Novo:** o WhatsApp funciona em qualquer workspace, não só no padrão. Cada workspace tem os próprios números.
+> - **Melhorado:** os níveis de acesso viraram uma etiqueta colorida com um menu curto que explica cada escolha. A janela do conector ganhou abas (Agentes, Ferramentas, Configurações), e o passo a passo do app próprio do Google e do Slack vai um passo de cada vez.
+> - **Melhorado:** quem pediu algo a outro agente pode cancelar o pedido na conversa ou no Quadro.
+> - **Corrigido:** um pedido antigo a outro agente não volta mais a ser enviado numa conversa nova.
+> - **Corrigido:** o Antigravity tenta de novo uma vez quando termina sem resposta e sem ter usado ferramentas.
+> - **Corrigido:** quando o grupo do GitLab não libera o MCP, o conector explica o que fazer e para de tentar sozinho.
+> - **Corrigido:** o Tuca recusa tirar o time inteiro de uma skill para todos, como a página do agente já fazia.
+
+### Added
+
+- **A DM with an agent reads as a chat.** DMs no longer have a threads option: what used to go into a thread (a delegating reply, what came back, old threads) shows in the conversation, in order. A reply woken by an approval or by handed work coming back continues the same answer, and the earlier replies fold into it: their steps, what they wrote on the way and a colleague's line go under the answer as "Trabalhou por 34s". While a reply works, the live line says what it's doing, or "Esperando você" when it waits on an approval. An empty DM shows the agent's face. (#884)
+- **Access requests that give something.** An agent can't ask for a level that would give it no tool: it's told why before anyone is asked (reading gives nothing on a service whose tools all change things). The card says what the level lets the agent do and offers "Perguntar a cada uso" (every change on that connector waits for a yes, except the one just approved), "Liberar sempre" and "Agora não". Each later use gets the same plain card. (#884)
+- **Delegation you can follow.** An agent handed work can say it can't do it and why; the request ends as "Não conseguiu · reason" instead of a green done. The doer's DM shows one strip while it works, Execuções says who asked for each run, and an agent's card links to "O que {name} fez". (#884)
+- **Connectors in three tabs: by service, by agent and Marketplace.** By service shows each connector with the agents that use it, and its window lists every agent's access to change in place. By agent shows each agent with its services. Marketplace has the search, the categories, the popular services first and Import MCP and Add custom. A Tucano with nothing added starts on Marketplace. (#882)
+- **WhatsApp in any workspace.** It used to work only in the default workspace. Each workspace now keeps its own numbers, conversations, QR sessions and Meta keys; a copied workspace doesn't bring them along. (#904)
+- **Cancel request.** Whoever asked another agent for something, or an admin, can cancel the request from the conversation or the Board. It stops the work, keeps queued work from starting and cancels the requests that came from it. (#857)
+
+### Changed
+
+- **Access levels as a pill.** The current level is a colored pill with a short menu where each choice says what it means. It replaces the row of three buttons on connectors, the Mac's apps and lent folders, the action rules, WhatsApp and documents. The connector window has a head and three tabs (Agents, Tools, Settings), and the own-app setup for Google and Slack goes one step at a time. (#883)
+
+### Fixed
+
+- **An old request to a colleague no longer comes back.** In a DM or a channel without threads, an unrelated turn could see an older delegation among its open requests and send it again. Open requests now follow the agent, the conversation and where they started; the agent's other open requests there are listed apart. (#857)
+- **Antigravity tries once more after an empty answer.** A turn that ended successfully with no text and no tool call used to be saved as an empty reply; it now runs once more. A turn that used a tool is never run again. (#870)
+- **GitLab's group setting.** When gitlab.com refuses MCP because no group allows it, the connector says to ask a top-level group owner to allow MCP access, stops retrying on its own and keeps Reconnect. (#886)
+- **The Tuca refuses taking the whole team off a skill for all,** as the agent page already did, instead of answering "Nada mudaria" or dropping the change without a word. (#829)
+
+## [0.6.1] - 2026-12-16
+
+> **Em português:**
+> - **Melhorado:** voltar pra um Tucano num servidor ficou bem mais leve, no navegador e no app do computador. Antes, cada volta depois do sono, de trocar de rede ou de uma atualização baixava o app e o workspace inteiros de novo, sem compressão: minutos de tela preta numa conexão lenta. Agora o app fica guardado, o resto vai comprimido, e no lugar da tela preta aparece o Tuca trabalhando com "Carregando seu Tucano".
+> - **Corrigido:** uma página que nunca recebia o workspace (conexão morta depois do sono, resposta perdida) recomeça sozinha em vez de ficar em branco.
+> - **Corrigido:** no Linux, cada notificação travava o app por alguns segundos em alguns sistemas (COSMIC). Agora usa um ícone pequeno e sai na hora.
+> - **Corrigido:** o Antigravity num servidor com o agy 1.5.30 entrava, mas falhava em toda conversa com "authentication failed".
+> - **Corrigido:** cancelar um pedido delegado fecha a pergunta que era dele, e ela sai de "Pra você". Perguntas de outros assuntos na mesma conversa continuam lá.
+> - **Corrigido:** uma resposta do Pi que deu certo depois de uma nova tentativa não termina mais como erro.
+> - **Corrigido:** perguntas pendentes antigas aparecem completas pro MCP do Tucano.
+
+### Changed
+
+- **Coming back to a Tucano on a server is much lighter**, in a browser and in the desktop app. Every return after a sleep, a network change or a server update reloads the page, and it used to download the app's 4.2 MB script and styles again and the whole workspace (11.7 MB on a large team), all uncompressed: minutes of a black window on a slow connection. The built files are now kept by the browser for good (their names change with each version), the rest answer "unchanged", text goes compressed (brotli or gzip), and the event stream that carries the workspace goes gzip to pages (the phone apps read it as before). While it waits, the page shows an opening screen in place of the blank window: the Tuca at work, a progress bar and "Carregando seu Tucano", and after 8 s a word that it's taking longer than usual. The server's page has it before the app's script arrives, and the app keeps the same screen until the workspace comes, so nothing flashes between the two. (#877)
+
+### Fixed
+
+- **A page whose first state never came starts over instead of staying blank.** If the request for the workspace failed, hung (a dead connection after a sleep, now cut at 20 s) or its answer was lost, the page waited until someone reloaded it by hand. (#877)
+- **Linux notifications no longer freeze the app.** They used the 1024 px app icon, sent as about 4 MB of raw pixels with every notification; on some notification servers (COSMIC) each one blocked the app for about 9 s. They now use the 64 px tray icon. (#872)
+- **Antigravity on a server with agy 1.5.30.** Its new login files (`antigravity-oauth-token-unified` and `-session`) weren't linked into each turn's home, so sign-in worked but every turn failed with "authentication failed or timed out". They are linked now, and agents still can't read them. (#859)
+- **Cancelling a delegated request closes its own question.** It used to end every waiting question by that agent in a shared thread and leave the question open, so the card stayed in For you and couldn't be removed. Now only the request's question ends, it closes with it and leaves For you. (#867)
+- **Pi turns recovered by an automatic retry end well.** A turn whose retry delivered a reply ended as an error; Pi's retry result now clears it, or shows the final error when retries run out. (#842)
+- **Older pending questions over MCP.** `get_state` now includes the question and partial answers of cards stored the older way. (#871)
+
+## [0.6.0] - 2026-12-15
+
+> **Em português:**
+> - **Novo:** a Loja, na barra lateral. Agentes e times prontos, de graça, que você revisa antes de adicionar: quem entra, as rotinas, o canal e o que precisa ligar. Começa com o Otto, que confere a segurança das dependências dos seus repositórios e abre o pull request da correção. Agentes novos chegam pela Loja, sem precisar atualizar o app.
+> - **Novo:** publique os seus agentes e times na Loja. Eles passam por revisão antes de aparecer, com o seu nome e as suas redes, e você acompanha tudo em Loja › Minhas.
+> - **Novo:** a conta do Tucano, opcional, só pra publicar. Entra com um código por e-mail, sem senha, e mostra os seus Tucanos. Nada dos seus agentes, conversas ou chaves vai pra ela.
+> - **Novo:** o GitLab na loja de conectores.
+> - **Melhorado:** as contas de assinatura conectadas podem ser renomeadas e mostram quais agentes usam cada uma.
+
+### Added
+
+- **The Loja, a store of ready-made agents and teams.** In the sidebar, after Operação, and in Leve from "Alguém novo": free official and community items, one kind at a time, each with a page that says how the work goes, what has to be connected and what stays with you; a team's member can be taken alone. Nothing is created before a review that shows who comes in (an agent whose @ is taken gets another, never touching the one that exists), the routines and the channel, and which services are already connected. "Já ligar as rotinas" is on by default for official items and off for community items. A service that isn't connected yet doesn't hold anything back: the agent remembers what it needs, and the day a connector for it is added the access comes in by itself. A service that needs no sign-in comes in as an ordinary connector. An official item's agent that comes with a computer uses yours, as you (no Docker); a community item's gets an isolated Linux one. It starts with Otto (dependency security on GitHub or GitLab with cve.now: opens the fix as a pull request, never merges). New items, official ones included, come from tucano.sh's catalog with no app update; an item this version can't read is left out on its own, and the last catalog stays available offline. With people in a Tucano, only admins see it. (#873)
+- **Publishing in the Loja.** "Publicar na Loja" picks agents from your Tucano, writes the page, shows it as it will look and asks you to agree to the Loja's rules before it goes to review; keys and passwords are caught before anything leaves. Loja › Minhas shows each publication's status and versions, sends a new version (also brought up to date from the agent as it is now) and takes an item out. Your name and handles on X, LinkedIn, Instagram, YouTube, GitHub and TikTok show by your items; only handles are kept. (#873)
+- **An optional Tucano account.** Configurações › Geral › Conta do Tucano signs in with an email code, no password; nothing needs it except publishing. When a Tucano's owner signs in, that Tucano is linked to the account and the card lists the account's Tucanos, each of which can be taken out (which signs it out there). Linking sends only a random id made for it (never the usage telemetry id), the Tucano's name, platform and version: no agents, conversations, memories or keys. Someone else on a team's server signs in for themselves, and a copied workspace never carries the session or the link. (#873)
+- **GitLab in the connector store.** GitLab's own MCP server (free on every tier): the sign-in registers Tucano by itself and asks only for the `mcp` scope, and agents read files, create branches, commit and open merge requests. On gitlab.com a group owner has to allow MCP access in the top-level group's settings once. (#873)
+
+### Changed
+
+- **Connected subscription accounts can be renamed** in Configurações › Modelos › Contas, and each one shows which agents use it. (#874)
+
 ## [0.5.0] - 2026-12-14
 
 > **Em português:**

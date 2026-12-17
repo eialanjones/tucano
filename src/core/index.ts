@@ -20,7 +20,7 @@ import { errorFor, errorKind, UserError } from '../shared/errors'
 import type { Api, CoreEvent, Method, Params, Request, Wire } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, type Step, type EpicChange, type GoalChange, type Quota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, type Account, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, routineCap, type Settings, type Task, type TracesView, isTeam, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource, wikiAccess } from '../shared/types'
-import { agentOwner, channelEditError, shareComputer as shareComputerFor, cleanName, dmOwner, hashSecret, Hub, MAX_NAME, mayEditChannel, nameLongError, nameTakenError, People, routineDetail, stripInvisible, type Purged } from './people'
+import { agentOwner, channelEditError, shareComputer as shareComputerFor, cleanName, dmOwner, hashSecret, Hub, MAX_NAME, mayEditChannel, nameLongError, nameTakenError, People, routineDetail, stripInvisible, type Purged, personHandles } from './people'
 import { restricted, seesAgent } from '../shared/access'
 import { assertAgentVisible, assertChannelVisible, assertReplyVisible, grantOwnChannel, membersFor, restrictedIds, agentsFor } from './access-policy'
 import { adminError, admit, admitComputer, can, isAdmin, must, ownerError } from './policy-people'
@@ -89,6 +89,10 @@ import { Docs } from './docs'
 import { DocsBrain } from './docs-brain'
 import { mayApprove } from '../shared/doc-access'
 import { backup, backupIfDue, exportTeam, importTeam } from './team'
+import { addFromStore, giveAwaited, reviewFromStore, toBring, turnRoutinesOn, type StoreGuard } from './store'
+import { Account as TucanoAccount } from './account'
+import { OnlineStore } from './store-online'
+import { storeItem } from '../shared/store'
 import { cancelRestore, finishRestore, markRestoreReady, stageRestore, writeBackup } from './restore'
 import { applyForeignTeam, readForeignZip } from './agent-import'
 import { hermesPreview, hermesRoot, hermesTeam, readHermes } from './hermes-import'
@@ -110,7 +114,7 @@ import { VideoLocal } from './video-local'
 import { VideoService, videoUploads } from './video'
 import { videoCall } from './video-tool'
 import { VIDEO_SECRET } from '../shared/video'
-import { checkFolder, Computers, folderName, lentWhereTheyAre, type Shooter } from './computer'
+import { checkFolder, Computers, dockerMissing, folderName, lentWhereTheyAre, noDocker, type Shooter } from './computer'
 import { Memories } from './memory'
 import { Titles } from './titles'
 import { shortTitle } from '../shared/titles'
@@ -138,6 +142,7 @@ import { relayBase } from './hook-relay'
 import { Runner } from './runs'
 import { AppChannel } from './app-channel/channel'
 import { agentFromDraft, availableModels, freeHandle, tucaAgent, tucaHello, tucaUpToDate, tucaWelcome } from './tuca'
+import { freeChannelName as freeName } from '../shared/free-names'
 import { guideIndex, readGuide } from './guide'
 import { McpDoor, type McpCaller, type McpHttpOut, type RunLine } from './mcp'
 import { startMcpHttp } from './mcp-http'
@@ -1209,7 +1214,7 @@ process.parentPort.on('message', (e) => {
     routines.stop()
     attention.stop()
     telegram?.stop()
-    void whatsapp?.stop()
+    void whatsapp.stop()
     hooks.close()
     outsideHooks.stop()
     runner.stopAll()
@@ -1259,7 +1264,7 @@ process.parentPort.on('message', (e) => {
   if (r?.type === 'whatsapp-webhook') {
     const q = e.data as { method?: unknown; query?: unknown; body?: unknown; signature?: unknown }
     const req = { method: typeof q.method === 'string' ? q.method : 'GET', query: typeof q.query === 'string' ? q.query : '', body: Buffer.from(typeof q.body === 'string' ? q.body : '', 'base64'), ...(typeof q.signature === 'string' ? { signature: q.signature } : {}) }
-    void (whatsapp ? whatsapp.webhook(req) : Promise.resolve({ status: 404, body: '' }))
+    void whatsapp.webhook(req)
       .catch((err: unknown) => (console.error('[whatsapp]', err), { status: 200, body: 'ok' }))
       .then((data) => toMain({ type: 'whatsapp-webhook-result', id: r.id, data }))
     return
@@ -1508,6 +1513,23 @@ const video = new VideoService({
   voice: dictation,
   listenIn: () => (settings().voice?.detect ? undefined : settings().language)
 })
+const online = !fake || !!process.env['TUCANO_STORE_URL']
+// The Tucano account, optional (account.ts): publishing in the Loja, and the owner's sign-in links this Tucano.
+const tucanoAccount = new TucanoAccount({
+  db, cipher, fetch: online ? fetch : undefined, server: serverMode, version: appVersion,
+  workspace: () => (serverMode || !defaultWorkspace ? workspaceLabel(db.getSettings(DEFAULTS)) : '')
+})
+const onlineStore = new OnlineStore({
+  db, account: tucanoAccount, online,
+  install: () => feedback.existingInstallId(),
+  changed: (items) => emit({ type: 'store_catalog', items })
+})
+onlineStore.start()
+
+// A refresh during a review must never swap in a different set of instructions or permissions.
+function checkStoreVersion(item: string, version?: number): void {
+  if (version !== undefined && version !== (storeItem(item)?.version ?? 0)) throw new Error(L('core.store.changed'))
+}
 // The person's own apps, through agent-desktop (none on a server: no screen there).
 // Off a Mac it needs the installed apps to know each one's program.
 const desktopApps = new DesktopApps(undefined, {
@@ -1568,6 +1590,8 @@ const connectors = new ConnectorManager({
   builtinRoot: join(dataDir, 'connectors'),
   runtime: process.env['TUCANO_RUNTIME'] || process.execPath
 })
+// A connector comes to exist: the store's agents that were waiting for one like it get its access.
+connectors.onAdded(() => giveAwaitedAccess())
 const oauthCallback = async (url: URL): Promise<string> => {
   const code = url.searchParams.get('code')
   const state = url.searchParams.get('state') ?? ''
@@ -1942,38 +1966,37 @@ async function audioWords(data: Buffer): Promise<string | undefined> {
   return (await run)?.replace(/\s+/g, ' ').trim() || undefined
 }
 
-// The team's WhatsApp numbers: the default workspace only. With the test engines nothing links on its own (start is skipped).
-const whatsapp = defaultWorkspace
-  ? new WhatsApp({
-      dir: dataDir,
-      cipher,
-      agents: () => db.agents().map((a) => ({ id: a.id, name: a.name, ...(a.archived ? { archived: true } : {}) })),
-      changed: () => emit({ type: 'whatsapp' }),
-      artifact: (id) => {
-        const a = db.artifact(id)
-        return a ? { path: join(dataDir, 'artifacts', a.id, a.name), name: a.name } : undefined
-      },
-      // What an audio says, through the same dictation as the microphone button; undefined when it isn't set up.
-      transcribe: (wav) => {
-        const run = transcribing.then(async () => {
-          const status = await dictation()
-          if (!status.ready) return undefined
-          const voice = settings().voice
-          return transcriber.transcribe(`whatsapp-${randomUUID()}`, wav.toString('base64'), status, voice?.detect ? undefined : settings().language)
-        })
-        transcribing = run.catch(() => undefined)
-        return run
-      },
-      wake: wakeAgent,
-      log: (text) => console.log(`[whatsapp] ${text}`),
-      // Meta's official API: keys sealed with the app's secrets; Meta calls this server's https address, or the relay.
-      secrets,
-      ...(serverMode && publicUrl?.startsWith('https://') ? { server: publicUrl } : {}),
-      relay: relayBase(),
-      // A message an agent sent that Meta couldn't deliver: the owner hears why, in the agent's DM.
-      failed: (agentId, text) => attention.notice({ type: 'failed', origin: 'outside', title: `WhatsApp · ${db.agent(agentId)?.name ?? ''}`, body: text, conversationId: dmWith(agentId, db.ownerId()), to: [db.ownerId()], agentId })
+// The team's WhatsApp numbers, in every workspace: each keeps its own (whatsapp.db, the links' sessions and the
+// keys in its own data folder and secrets). With the test engines nothing links on its own (start is skipped).
+const whatsapp = new WhatsApp({
+  dir: dataDir,
+  cipher,
+  agents: () => db.agents().map((a) => ({ id: a.id, name: a.name, ...(a.archived ? { archived: true } : {}) })),
+  changed: () => emit({ type: 'whatsapp' }),
+  artifact: (id) => {
+    const a = db.artifact(id)
+    return a ? { path: join(dataDir, 'artifacts', a.id, a.name), name: a.name } : undefined
+  },
+  // What an audio says, through the same dictation as the microphone button; undefined when it isn't set up.
+  transcribe: (wav) => {
+    const run = transcribing.then(async () => {
+      const status = await dictation()
+      if (!status.ready) return undefined
+      const voice = settings().voice
+      return transcriber.transcribe(`whatsapp-${randomUUID()}`, wav.toString('base64'), status, voice?.detect ? undefined : settings().language)
     })
-  : undefined
+    transcribing = run.catch(() => undefined)
+    return run
+  },
+  wake: wakeAgent,
+  log: (text) => console.log(`[whatsapp] ${text}`),
+  // Meta's official API: keys sealed with the app's secrets; Meta calls this server's https address, or the relay.
+  secrets,
+  ...(serverMode && publicUrl?.startsWith('https://') ? { server: publicUrl } : {}),
+  relay: relayBase(),
+  // A message an agent sent that Meta couldn't deliver: the owner hears why, in the agent's DM.
+  failed: (agentId, text) => attention.notice({ type: 'failed', origin: 'outside', title: `WhatsApp · ${db.agent(agentId)?.name ?? ''}`, body: text, conversationId: dmWith(agentId, db.ownerId()), to: [db.ownerId()], agentId })
+})
 
 // Replies to the app's contacts (docs/app-channel.md): their own pool, API key and connector slot. The server
 // checks each request's signature; what happens to a reply goes back to it as app-event messages.
@@ -2042,7 +2065,7 @@ const runner = new Runner({
   },
   browser,
   ...(serverMode ? {} : { apps: desktopApps }),
-  ...(whatsapp ? { whatsapp } : {}),
+  whatsapp,
   routines,
   skills,
   wiki,
@@ -2232,7 +2255,7 @@ void ready.then(async () => {
     // a server that doesn't know its token, never this workspace's data.
     hooks.listen(runtimePorts.webhook, '127.0.0.1')
     void telegram?.start()
-    void whatsapp?.start().catch((e: unknown) => console.error('[whatsapp]', e))
+    void whatsapp.start().catch((e: unknown) => console.error('[whatsapp]', e))
   }
   // The addresses from outside its people turned on: each one's line to the relay (none: nothing to do).
   void outsideHooks.sync()
@@ -2261,6 +2284,7 @@ void ready.then(async () => {
   // Connectors and computers start programs: they're found on the login shell's PATH.
   await pathReady
   connectors.connectAll()
+  giveAwaitedAccess() // a connector that came while the app was closed (a restored copy)
   returnChannelFolders()
   for (const a of db.agents()) if (a.computer && !a.archived) void computers.refresh(a)
   await enginesReady
@@ -2316,15 +2340,10 @@ function emitConversations(ids?: string[]): void {
   for (const c of db.conversations()) if (!ids || ids.includes(c.id)) emit({ type: 'conversation', conversation: c })
 }
 
-// Whether a channel has this #name already (another one than `except`).
-const takenBy = (name: string, except?: string): boolean => db.conversations().some((c) => c.kind === 'channel' && c.name === name && c.id !== except)
+// The #names the channels have (but `except`'s own).
+const channelNames = (except?: string): string[] => db.conversations().filter((c) => c.kind === 'channel' && c.id !== except).map((c) => c.name)
 // A #name no channel has: the one asked, or it with a number.
-function freeChannelName(name: string, except?: string): string {
-  if (!name) return name
-  let free = name
-  for (let n = 2; takenBy(free, except); n++) free = `${name.slice(0, 56)}-${n}`
-  return free
-}
+const freeChannelName = (name: string, except?: string): string => freeName(name, channelNames(except))
 // The #name a person asked for by hand. Taken by a channel they see: that is said. Taken only by closed channels
 // they aren't in: it gets a number without a word (that those exist is not theirs to know).
 function askedChannelName(ctx: Ctx, name: string, except?: string): string {
@@ -2371,6 +2390,34 @@ function worksWith(s: Settings): (id: string) => boolean {
 function readyModel(s: Settings, first?: string): string | undefined {
   const works = worksWith(s)
   return [first, 'sonnet', 'gpt-5.6-luna', s.routerModel, s.memoryModel, availableModels(s, allListed())[0]?.id].find((id): id is string => !!id && id !== 'jev' && works(id))
+}
+
+// What an agent made without anyone picking starts with: a model that runs here, and the install's limit.
+const newAgentDefaults = (): { modelId: string; limit: number } => ({ modelId: readyModel(settings()) ?? 'sonnet', limit: settings().defaultLimit })
+
+// In a Tucano with people an agent's @ may not read as a person's, nor its name, as in saveAgent: what the
+// store's review and its add both go by.
+const storeGuard = (): StoreGuard => ({
+  taken: db.teamMode() ? [...db.people(), ...db.removedPeople()].flatMap((p) => Object.values(personHandles(p))).filter(Boolean) : [],
+  refuse: (a) => people.agentNameError(a)
+})
+// Why a Linux computer can't run here now, or nothing: a server without Docker never offers one (the agent
+// page leaves it out, see isolatedComputers); elsewhere, what Docker says about itself.
+const linuxProblem = async (): Promise<string | undefined> => (serverMode && !onPath('docker') ? dockerMissing(true) : computers.linuxProblem())
+// For a store item whose agent comes with a computer: Docker installed but closed doesn't keep it off. The
+// computer arrives on and starts the first time it's used with Docker open; until then its card says to open it.
+const storeComputerProblem = async (): Promise<string | undefined> => {
+  const problem = await linuxProblem()
+  return problem === noDocker() ? undefined : problem
+}
+
+// The store's agents that were waiting for a service get its access now that a connector for it is here
+// (src/core/store.ts). No one did it: the activity says so with no person, as the app's own doing.
+function giveAwaitedAccess(): void {
+  for (const g of giveAwaited(db)) {
+    emit({ type: 'agent', agent: db.agent(g.agent)! })
+    record(undefined, 'agent.updated', g.agent, { name: g.name, access: g.connectors.join(', ') })
+  }
 }
 
 // `person`: whose builder screen it is: each person has their own DM with him. `hello`: his first message in a
@@ -2662,11 +2709,12 @@ function applyOne(ctx: Ctx, messageId: string, index: number, batch = false, aut
     if (!agent || agent.archived) throw new Error(L('core.index.thatAgentNoLongerExists'))
     // A skill is checked before the agent fields: a missing one refuses the card whole, instead of
     // leaving the fields applied and the skill not.
+    const everyone = db.agents().filter(isTeam).map((a) => a.id)
     for (const sc of p.skills ?? []) {
       const k = db.skill(sc.skillId)
       if (!k) throw new Error(L('core.index.thatSkillNoLongerExists'))
       // Checked again here: another card may have taken the others off since this one was proposed.
-      if (!sc.on && lastFollower(k, agent.id)) throw new Error(lastFollowerError(agent.name, k.name))
+      if (!sc.on && lastFollower(k, agent.id, everyone)) throw new Error(lastFollowerError(agent.name, k.name))
     }
     const channelIds = db.conversations().filter((c) => c.kind === 'channel' && c.members.includes(agent.id)).map((c) => c.id)
     const prior = Object.fromEntries(Object.keys(p.changes).map((k) => [k, agent[k as keyof AgentChanges]])) as AgentChanges
@@ -2676,7 +2724,6 @@ function applyOne(ctx: Ctx, messageId: string, index: number, batch = false, aut
     // A new @handle: what calls the old one (routine requests, instructions) calls the new one.
     const mentions = p.changes.handle && p.changes.handle !== agent.handle ? renameMentions(ctx, agent.handle, p.changes.handle, p.changes.instructions !== undefined ? agent.id : undefined) : undefined
     if (p.skills?.length) {
-      const everyone = db.agents().filter(isTeam).map((a) => a.id)
       const skillPriors: Record<string, { before: string[]; after: string[] }> = {}
       for (const sc of p.skills) {
         const k = db.skill(sc.skillId)!
@@ -3206,11 +3253,6 @@ const record = (ctx: Ctx | undefined, kind: string, target?: string, detail?: Re
   void db.addActivity({ ...(ctx ? { personId: ctx.person.id } : {}), kind, ...(target ? { target } : {}), ...(all ? { detail: all } : {}) })
   if (ctx?.via) emit({ type: 'inbox' }) // its line in the person's inbox ("Claude Code criou…") changed
 }
-const whatsappElsewhere = (): string => L('core.index.whatsappBelongsToTheDefault')
-const needWhatsApp = (): WhatsApp => {
-  if (!whatsapp) throw new UserError(whatsappElsewhere())
-  return whatsapp
-}
 // A routine's rules: the team's are the admins'; a person's, theirs (and the admins').
 const mayRoutine = (ctx: Ctx, r: Pick<Routine, 'scope' | 'owner'> | undefined): void => must(ctx.person, { kind: 'routine', routine: r ?? { scope: 'channel' } })
 // A routine this person may change (as saveRoutine and runRoutine check it), recorded in the activity.
@@ -3401,6 +3443,7 @@ const api: Handlers = {
   // from the whole messages first, and runSteps brings the details when someone opens them.
   snapshot: (_, ctx) => {
     const snap = people.snapshotFor(ctx.person, {
+      storeCatalog: onlineStore.items,
       webhookPort: runtimePorts.webhook,
       defaultWorkspace,
       settings: settings(),
@@ -3471,6 +3514,7 @@ const api: Handlers = {
   },
 
   stopRun: ({ messageId }, ctx) => (reachMessage(ctx, messageId), runner.stop(messageId)),
+  cancelRequest: ({ id }, ctx) => runner.cancelRequest(id, ctx.person),
 
   followAccept: ({ messageId, agentId }, ctx) => (reachMessage(ctx, messageId), bg(runner.followAccept(messageId, agentId, ctx.person.id), 'followAccept')),
 
@@ -3591,12 +3635,13 @@ const api: Handlers = {
       specializer.stop(id)
       runner.forgetSessions({ agentId: id })
       if (agent.browser) bg(browser.close(id), 'archiveAgent')
-      whatsapp?.agentGone(id) // its numbers and conversations go back to nobody
+      whatsapp.agentGone(id) // its numbers and conversations go back to nobody
     }
     db.saveAgent({ ...agent, archived })
     refreshRestricted()
     emit({ type: 'agent', agent: db.agent(id)! })
     emitConversations()
+    if (!archived) giveAwaitedAccess() // a connector that came while it was put away
   },
   suggestSpecialtyTopics: ({ area, role, instructions }) => specializer.suggest(area, role ?? '', instructions ?? ''),
   draftAgentFromJob: ({ job }) => specializer.draft(job, db.agents().filter((a) => !a.deleted).map((a) => a.name)),
@@ -4156,21 +4201,21 @@ const api: Handlers = {
   // WhatsApp numbers (admins only). Another workspace or the test engines have none.
   whatsappState: async (_, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    return whatsapp ? whatsapp.state() : { numbers: [] }
+    return whatsapp.state()
   },
   whatsappAdd: async ({ number }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    const added = await needWhatsApp().add(number)
+    const added = await whatsapp.add(number)
     record(ctx, 'whatsapp.created', added.id, { name: added.name })
     return added
   },
   whatsappUpdate: async ({ id, ...patch }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    return needWhatsApp().update(id, patch)
+    return whatsapp.update(id, patch)
   },
   whatsappRemove: async ({ id }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    const wa = needWhatsApp()
+    const wa = whatsapp
     const name = (await wa.state()).numbers.find((n) => n.id === id)?.name
     const out = await wa.remove(id)
     record(ctx, 'whatsapp.removed', id, { name })
@@ -4178,37 +4223,37 @@ const api: Handlers = {
   },
   whatsappConnect: ({ id, phone }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    return needWhatsApp().connect(id, phone)
+    return whatsapp.connect(id, phone)
   },
   whatsappDisconnect: ({ id }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    return needWhatsApp().disconnect(id)
+    return whatsapp.disconnect(id)
   },
   whatsappChats: ({ id, q }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    return needWhatsApp().chats(id, q)
+    return whatsapp.chats(id, q)
   },
   whatsappSetAccess: async ({ id, access }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    const updated = await needWhatsApp().setAccess(id, access)
+    const updated = await whatsapp.setAccess(id, access)
     record(ctx, 'whatsapp.updated', id, { name: updated.name, access: true })
     return updated
   },
   whatsappHistory: ({ id, chat }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    return needWhatsApp().history(id, chat)
+    return whatsapp.history(id, chat)
   },
   whatsappTemplates: ({ id, fresh }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    return needWhatsApp().templates(id, fresh === true)
+    return whatsapp.templates(id, fresh === true)
   },
   whatsappSubscribe: ({ id }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    return needWhatsApp().subscribe(id)
+    return whatsapp.subscribe(id)
   },
   whatsappReplaceKeys: async ({ id, token, appSecret }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    const updated = await needWhatsApp().replaceKeys(id, { token, appSecret })
+    const updated = await whatsapp.replaceKeys(id, { token, appSecret })
     record(ctx, 'whatsapp.updated', id, { name: updated.name, keys: true })
     return updated
   },
@@ -4239,6 +4284,62 @@ const api: Handlers = {
     for (const k of db.skills()) emit({ type: 'skill', skill: k })
     for (const r2 of db.routines()) emit({ type: 'routine', routine: r2 })
     return r
+  },
+  // The store (src/shared/store.ts). Its review asks what an item would become here, and the add makes
+  // exactly that: the item's agents, their channel and their routines (off).
+  // The Tucano account (account.ts): optional, and the owner's sign-in links this Tucano to it.
+  accountState: (_, ctx) => tucanoAccount.state(ctx.person.id),
+  accountSignedIn: (_, ctx) => tucanoAccount.signedIn(ctx.person.id),
+  accountCode: ({ email, lang }) => tucanoAccount.code(email, lang),
+  accountEnter: ({ email, code, lang, name }, ctx) => tucanoAccount.enter(ctx.person.id, email, code, lang, name),
+  accountLeave: (_, ctx) => tucanoAccount.leave(ctx.person.id),
+  accountProfile: ({ name, links }, ctx) => tucanoAccount.profile(ctx.person.id, name, links),
+  accountUnlink: ({ id }, ctx) => tucanoAccount.unlink(ctx.person.id, id),
+  storeMine: (_, ctx) => onlineStore.mine(ctx.person.id),
+  storeFreshen: () => onlineStore.freshen(),
+  storePublish: ({ submission }, ctx) => onlineStore.publish(ctx.person.id, submission),
+  storeWithdraw: ({ slug }, ctx) => onlineStore.withdraw(ctx.person.id, slug),
+  storeReport: ({ slug, reason }) => onlineStore.report(slug, reason),
+  reviewFromStore: async ({ item, version }) => {
+    const computerProblem = storeItem(item)?.agents.some((a) => a.computer) ? await storeComputerProblem() : undefined
+    checkStoreVersion(item, version)
+    return reviewFromStore(db, { item, ...storeGuard(), computerProblem })
+  },
+  // With the review's switch (`routinesOn`), the routines of the agents that wait for nothing are then turned
+  // on the way the person would on the Routines page: by saveRoutine itself, with all it checks.
+  // A service that a no-sign-in connector serves gets that connector first, added the way the person adds one
+  // (addCatalogConnector), so it is an ordinary connector afterwards. A computer the item's agent comes with is
+  // started as saveAgent starts one turned on by hand, when this machine can run it.
+  addFromStore: async ({ item, version, handles, routinesOn }, ctx) => {
+    checkStoreVersion(item, version)
+    const guard = storeGuard()
+    const picked = handles ? { handles } : {}
+    const brought: string[] = []
+    for (const entry of toBring(db, { item, ...picked, ...guard })) {
+      await api.addCatalogConnector({ id: entry.id }, ctx)
+      brought.push(entry.name)
+    }
+    const coming = storeItem(item)?.agents.filter((a) => !handles || storeItem(item)?.kind !== 'team' || handles.includes(a.handle)) ?? []
+    const computerProblem = coming.some((a) => a.computer) ? await storeComputerProblem() : undefined
+    checkStoreVersion(item, version)
+    const { ready, ...made } = addFromStore(db, { item, ...picked, by: ctx.person.id, ...newAgentDefaults(), ...guard, routinesOn: routinesOn === true, ...(computerProblem ? { computerProblem } : {}) })
+    const added = { ...made, brought }
+    for (const id of added.agents) {
+      const agent = db.agent(id)!
+      emit({ type: 'agent', agent })
+      record(ctx, 'agent.created', id, { name: agent.name })
+    }
+    emitConversations(added.conversations)
+    if (added.channel) record(ctx, 'channel.created', added.conversation, { name: added.channel })
+    for (const id of added.routines) {
+      const routine = db.routine(id)!
+      emit({ type: 'routine', routine })
+      record(ctx, 'routine.created', id, routineDetail(db, routine))
+    }
+    for (const id of added.computers) void computers.ensure(id).catch(() => {}) // as saveAgent does: the card says how it goes
+    const on = turnRoutinesOn(db, ready, (r) => void api.saveRoutine({ routine: { id: r.id, name: r.name, agentId: r.agentId, conversationId: r.conversationId, prompt: r.prompt, schedule: r.schedule, enabled: true } }, ctx))
+    onlineStore.installed(item)
+    return { ...added, on }
   },
   importAgents: ({ path, data }, ctx) => {
     record(ctx, 'team.imported')
@@ -4636,7 +4737,7 @@ const api: Handlers = {
     record(ctx, 'computer.shared', connectorId, { agents: agentIds.length })
   },
   // The agent's person, admins, and whoever covers for that person now.
-  decideApproval: ({ id, decision, reason, always }, ctx) => {
+  decideApproval: ({ id, decision, reason, always, askEach }, ctx) => {
     const a = db.approval(id)
     if (!a) return
     if (!people.canSeeApproval(ctx.person, a)) throw new Error(L('core.index.thatRequestNoLongerExists'))
@@ -4650,7 +4751,7 @@ const api: Handlers = {
     if (a.connectorId === COFRE && decision === 'approved') throw new UserError(L('core.index.pasteTheKeyInTheCardOrGive'))
     // Asked to connect their account: saying yes connects nothing. The card connects it, and that settles the request.
     if (a.tool === CONNECT_ACCOUNT && decision === 'approved') throw new UserError(L('core.index.connectYourAccountInTheCard'))
-    bg(runner.decide(id, decision, reason?.trim() || undefined, always && keeps, ctx.person.id), 'decideApproval')
+    bg(runner.decide(id, decision, reason?.trim() || undefined, always && keeps, ctx.person.id, askEach === true), 'decideApproval')
     usageAction(ctx.person.id, 'approval', a.conversationId ? placeOf(a.conversationId) : 'other')
   },
 
@@ -5770,7 +5871,7 @@ const mcpDoor = new McpDoor({
     memory.suggest(agentId, text)
     record(ctx, 'memory.proposed', agentId)
   },
-  newAgent: () => ({ modelId: readyModel(settings()) ?? 'sonnet', limit: settings().defaultLimit }),
+  newAgent: newAgentDefaults,
   models: () => availableModels(settings(), allListed()),
   freeHandle,
   creation: (keyId, idem) => db.mcpCreation(keyId, idem),
@@ -5837,7 +5938,7 @@ process.parentPort.on('message', (e) => {
 
 process.on('exit', () => {
   for (const e of Object.values(engineImpls)) e.dispose?.() // the Claude Code processes kept open between replies
-  void whatsapp?.stop() // each number's link program is told to shut down (and its input closes with this process anyway)
+  void whatsapp.stop() // each number's link program is told to shut down (and its input closes with this process anyway)
   db.close()
 })
 // The app stops the core with SIGTERM, which by default skips the 'exit' handlers

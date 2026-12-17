@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { GATEWAY_NAME } from './claude'
-import { lastLines, num, parseJson, runCli, type Parser } from './cli'
+import { lastLines, num, parseJson, retryOnRefusal, runCli, type Parser } from './cli'
 import type { Engine, EngineEvent, Turn, Usage } from './types'
 import { osOf } from '../platform'
 import type { Os } from '../../shared/types'
@@ -76,12 +76,15 @@ function usageOf(u: Raw): Usage {
   return { inputTokens: cached > input ? input + cached : input, cacheReadTokens: cached, outputTokens: num(u['output_tokens']) + num(u['thinking_tokens']) }
 }
 
+export const antigravityEmptyResponse = (message: string): boolean => message === L('core.engines.antigravity.antigravityEndedWithoutA', { status: 'SUCCESS', hasStatus: true })
+
 export function antigravityParser(): Parser {
   let text = ''
   let lastStep = -1 // the agent_response step the text came from
   let sent = 0 // tokens of the model calls so far, for the running total
   let cached = 0
   let finished = false
+  let acted = false // a tool ran: the turn may have done things, so an empty answer is not run again
 
   return {
     line(line) {
@@ -107,6 +110,7 @@ export function antigravityParser(): Parser {
             out.push({ type: 'progress', tokens: sent, cacheRead: cached })
           }
         } else if (step['step_type'] === 'tool' && step['state'] === 'DONE') {
+          acted = true
           // A web search or page read shows once it ran: a denied one ends in ERROR.
           const action = WEB_TOOLS[String(step['tool_name'])]
           if (action) {
@@ -125,6 +129,12 @@ export function antigravityParser(): Parser {
           return out
         }
         if (!text && typeof r['response'] === 'string') text = r['response']
+        // Nothing said and nothing done: an empty run, worth one more try (the engine retries on this message).
+        // After a tool ran, running the turn again could do it twice; it ends as it is.
+        if (!text.trim() && !acted) {
+          out.push({ type: 'error', message: L('core.engines.antigravity.antigravityEndedWithoutA', { status: 'SUCCESS', hasStatus: true }) })
+          return out
+        }
         out.push({ type: 'done', text, usage: usageOf(obj(r['usage'])) })
       }
       return out
@@ -190,7 +200,7 @@ const imagesLeftOut = (): string =>
 const permPath = (p: string): string => p.replace(/\\/g, '/')
 
 export function antigravitySettings(turn: Pick<Turn, 'mcpUrl' | 'web'>, home?: string): Record<string, unknown> {
-  const cli = home ? permPath(join(home, '.gemini', 'antigravity-cli')) : undefined
+  const tokenDenies = home ? ANTIGRAVITY_TOKENS.map((rel) => `read_file(${permPath(join(home, rel))})`) : []
   const readable = home ? [join(home, '.gemini', 'antigravity', 'brain'), join(home, '.gemini', 'antigravity-cli', 'brain'), join(home, '.gemini', 'antigravity-cli', 'mcp')].map(permPath) : []
   const config = home ? permPath(join(home, '.gemini', 'config')) : undefined
   const library = home ? permPath(join(home, 'Library')) : undefined
@@ -207,7 +217,7 @@ export function antigravitySettings(turn: Pick<Turn, 'mcpUrl' | 'web'>, home?: s
       deny: [
         'command(*)',
         'unsandboxed(*)',
-        ...(home ? [`read_file(${cli}/antigravity-oauth-token)`, `read_file(${config})`, `read_file(${library})`] : ['read_file(*)']),
+        ...(home ? [...tokenDenies, `read_file(${config})`, `read_file(${library})`] : ['read_file(*)']),
         'write_file(*)',
         'execute_url(*)',
         ...(turn.web ? [] : ['read_url(*)'])
@@ -229,7 +239,25 @@ export interface AntigravityTurnDirs {
 }
 
 // Where agy keeps its login in a home it can't reach a keychain from.
-export const ANTIGRAVITY_TOKEN = join('.gemini', 'antigravity-cli', 'antigravity-oauth-token')
+// agy up to 1.5.29 wrote `antigravity-oauth-token`; 1.5.30 switched fresh logins
+// to `antigravity-oauth-token-unified` (beside `antigravity-oauth-token-unified-session`).
+export const ANTIGRAVITY_TOKENS = [
+  join('.gemini', 'antigravity-cli', 'antigravity-oauth-token'),
+  join('.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified'),
+  join('.gemini', 'antigravity-cli', 'antigravity-oauth-token-unified-session')
+] as const
+
+function linkAntigravityTokens(fromHome: string, toHome: string): void {
+  for (const rel of ANTIGRAVITY_TOKENS) {
+    const src = join(fromHome, rel)
+    if (!existsSync(src)) continue
+    try {
+      symlinkSync(src, join(toHome, rel))
+    } catch {
+      // without it the CLI says it isn't signed in, and the turn shows that
+    }
+  }
+}
 
 // A folder for one turn: a home with the settings, the gateway and the way to the
 // person's login (or to the account's, `turn.account`: its home), and a workspace with the
@@ -245,11 +273,7 @@ export function antigravityTurnDirs(appDir: string, turn: Pick<Turn, 'system' | 
   mkdirSync(workspace, { recursive: true })
   if (turn.account) {
     // The account's login, a file; no keychain, or agy would use the person's own login there.
-    try {
-      symlinkSync(join(turn.account, ANTIGRAVITY_TOKEN), join(home, ANTIGRAVITY_TOKEN))
-    } catch {
-      // without it the CLI says it isn't signed in, and the turn shows that
-    }
+    linkAntigravityTokens(turn.account, home)
   } else if (os === 'mac') {
     mkdirSync(join(home, 'Library'), { recursive: true })
     try {
@@ -257,14 +281,10 @@ export function antigravityTurnDirs(appDir: string, turn: Pick<Turn, 'system' | 
     } catch {
       // without it the CLI says it isn't signed in, and the turn shows that
     }
-  } else if (existsSync(join(realHome, ANTIGRAVITY_TOKEN))) {
+  } else {
     // Linux with no Secret Service (a server, a container): agy kept the person's login in a file
-    // of their home, which a turn's own home doesn't have. Checked with agy 1.5.22 on Tucano Pro.
-    try {
-      symlinkSync(join(realHome, ANTIGRAVITY_TOKEN), join(home, ANTIGRAVITY_TOKEN))
-    } catch {
-      // without it the CLI says it isn't signed in, and the turn shows that
-    }
+    // of their home, which a turn's own home doesn't have. Checked with agy 1.5.22/1.5.30 on servers.
+    linkAntigravityTokens(realHome, home)
   }
   writeFileSync(join(cli, 'settings.json'), JSON.stringify(antigravitySettings(turn, home), null, 2))
   writeFileSync(join(config, 'mcp_config.json'), JSON.stringify({ mcpServers: turn.mcpUrl ? { [GATEWAY_NAME]: { url: turn.mcpUrl } } : {} }, null, 2))
@@ -329,7 +349,9 @@ export function antigravityEngine(bin: () => string | undefined, appDir: string,
       // A key or proxy may live in the person's shell, which an app opened from Finder doesn't get.
       const env: NodeJS.ProcessEnv = { ...process.env, ...(await shellEnv()), ...antigravityHomeEnv(dirs.home) }
       try {
-        yield* runCli({ bin: path, args: antigravityArgs(antigravityModel(turn.model)), stdin: antigravityInput(antigravityPrompt(turn)), cwd: dirs.workspace, signal: turn.signal, parser: antigravityParser(), env })
+        const run = (): AsyncIterable<EngineEvent> =>
+          runCli({ bin: path, args: antigravityArgs(antigravityModel(turn.model)), stdin: antigravityInput(antigravityPrompt(turn)), cwd: dirs.workspace, signal: turn.signal, parser: antigravityParser(), env })
+        yield* retryOnRefusal(run(), antigravityEmptyResponse, run, turn.signal)
       } finally {
         // The keychain is a link: only the link goes.
         try {

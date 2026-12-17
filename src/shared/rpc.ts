@@ -21,9 +21,14 @@ import type { VideoUpload, VideoStatus } from './video'
 import type { Epic, Goal, GoalsState, GoalState, Guard, Measure, Reading } from './goals'
 import type { DispatchState, TucaLeave, Schedule, Task, TaskInput, Os, Account, AccountEngine, AccountHold, ActivityEntry, Delegation, Device, Inbox, Agent, BrowserInput, BrowserSessions, Approval, Artifact, ImageUpload, FileUpload, BrowserView, ComputerInfo, Connector, ConnectorInput, ConnectorScope, ConnectorTool, HarnessMcp, Conversation, EngineId, Invite, Memory, Person, PersonAccess, Role, MemoryScope, Message, Step, Routine, RoutineInput, Report, Settings, SetupState, LoginKey, LoginScreen, LocalSkill, Skill, SkillInput, SkillVersion, Trigger, UsageReport, LocalInfo, VoiceModelId, VoiceStatus, ProposalsResult, AgentApp } from './types'
 import type { WatchAnswerResult, WatchDecideResult, WatchReply, WatchSkillBody, WatchSkillDecideResult, WatchReplyPage, WatchSkillUndoResult, WatchSpeech, WatchState, WatchUsage } from './watch'
+import type { AccountState } from './account'
+import type { SocialLinks } from './social'
+import type { StoreAccount, StoreEntry, StoreLang, StorePublication, StoreSubmission } from './store-data'
+import type { StoreAdded, StoreReview } from './store-plan'
 import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, VaultLoginInput, VaultUse } from './vault'
 
 export interface Snapshot {
+  storeCatalog?: StoreEntry[]
   webhookPort?: number
   defaultWorkspace?: boolean
   settings: Settings
@@ -72,6 +77,7 @@ export interface Api {
   stopRun(p: { messageId: string }): void
   followAccept(p: { messageId: string; agentId: string }): void // the person says yes to a follow offer: that agent answers their message, as if called with @
   followDecline(p: { messageId: string }): void // no to a follow offer, or to an agent that followed on its own: it stops and does not follow this person here for a while
+  cancelRequest(p: { id: string }): void // whoever asked for a request (or an admin) stops it, and what it set off
   retryRun(p: { messageId: string; note?: string }): void // note: a direction for the new try
   continueRun(p: { messageId: string }): void // a reply paused at its budget goes on
   continueJob(p: { messageId: string }): void // the note where a job stopped on its brakes: its work goes on (src/core/jobs.ts)
@@ -205,7 +211,7 @@ export interface Api {
   importHarnessMcp(p: { key: string }): Promise<string> // adds one as a connector; its secrets never pass through the screen
   updateTool(p: { connectorId: string; name: string; patch: Partial<Pick<ConnectorTool, 'cls' | 'enabled' | 'highRisk'>> }): void
   shareComputer(p: { connectorId: string; agentIds: string[] }): void // a computer lent to this server: exactly these agents may use it (its person or an admin)
-  decideApproval(p: { id: string; decision: 'approved' | 'refused'; reason?: string; always?: boolean }): void // always: the agent may use that tool without asking again
+  decideApproval(p: { id: string; decision: 'approved' | 'refused'; reason?: string; always?: boolean; askEach?: boolean }): void // always: the agent may use that tool without asking again; askEach: an access given asking before each use
   miniAppCall(p: { appId: string; name: string; args: Record<string, unknown>; confirmed?: boolean }): Promise<MiniAppCallResult> // a mini-app's call; one that writes only once confirmed in the window
   miniAppData(p: { appId: string; op: MiniAppDataOp }): Promise<MiniAppCallResult> // what a mini-app keeps of its own: its records and its summary line
   pinMiniApp(p: { id: string; pinned: boolean }): void // in my sidebar, or out of it
@@ -282,6 +288,21 @@ export interface Api {
   callsSetVoice(p: { agentId: string; voice: VoiceChoice | null }): void
   exportTeam(): string // the team as Markdown
   importTeam(p: { text: string }): string // what was added; throws if it isn't a team file
+  // The Tucano account (core/account.ts): optional; the owner's sign-in links this Tucano to it.
+  accountState(): Promise<AccountState | null>
+  accountSignedIn(): boolean // whether this person has a session here: asks tucano.sh nothing
+  accountCode(p: { email: string; lang: StoreLang }): Promise<void>
+  accountEnter(p: { email: string; code: string; lang: StoreLang; name?: string }): Promise<StoreAccount>
+  accountLeave(): Promise<void>
+  accountProfile(p: { name?: string; links: SocialLinks }): Promise<StoreAccount> // the name and handles shown on what they publish
+  accountUnlink(p: { id: string }): Promise<AccountState | null> // takes a Tucano out of the account (signs it out there)
+  storeMine(): Promise<StorePublication[]>
+  storeFreshen(): Promise<void> // the catalog again, when the last ask is over 10 minutes old
+  storePublish(p: { submission: StoreSubmission }): Promise<{ slug: string; version: number; status: 'pending' }>
+  storeWithdraw(p: { slug: string }): Promise<void>
+  storeReport(p: { slug: string; reason: string }): Promise<void>
+  reviewFromStore(p: { item: string; version?: number }): Promise<StoreReview> // what a store item would become here, for its review: nothing is made
+  addFromStore(p: { item: string; version?: number; handles?: string[]; routinesOn?: boolean }): Promise<StoreAdded> // a store item's agents, channel and routines, made here (handles: a team's, the ones to bring; routinesOn: the review's switch, off when left out)
   importAgents(p: { path?: string; data?: string }): string // agents from another app's .zip (a path on this computer, or base64); what was added
   // Hermes Agent's folder, read where it is (no path: $HERMES_HOME or ~/.hermes): what would come in,
   // adding nothing. Throws, in the person's words, when the folder isn't Hermes's or has nothing to bring.
@@ -490,6 +511,7 @@ export type CoreEvent =
   | { type: 'agent'; agent: Agent }
   | { type: 'agent_removed'; id: string } // one just made and taken back with Desfazer before it did anything
   | { type: 'conversation'; conversation: Conversation }
+  | { type: 'store_catalog'; items: StoreEntry[] }
   | { type: 'settings'; settings: Settings }
   | { type: 'connector'; connector: Connector }
   | { type: 'connector_removed'; id: string }
@@ -519,7 +541,7 @@ export type CoreEvent =
   | { type: 'invites' } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves', 'whatsapp', 'invites'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves', 'whatsapp', 'invites', 'store_catalog'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true
