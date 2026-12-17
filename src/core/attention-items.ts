@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import { localMinutes, type AttentionItem, type AttentionPrefs, type NoticeInput, type NoticeRow, type NoticeType, type Origin } from '../shared/attention'
 import { L } from '../shared/lang'
+import { cameBack } from '../shared/board-work'
 import { goalAlerts, tasksOfGoal, type GoalAlert } from '../shared/goals'
 import { ENGINES, delegating, type DispatchState, type Person, type Settings, type Task } from '../shared/types'
 import { PACE_MIN_USED, PACE_OVER, QUOTA_ENGINES, loginsOf, paceOf } from '../shared/accounts'
@@ -132,15 +133,23 @@ function suggestions(db: Db, tasks: Task[]): Keyed[] {
 // What other people (or agents on their behalf) gave this person to do: told once, and closed when it is done or passed on.
 // The key is the one the assignment's own notice uses (human-tasks assignTo), so the two are one row.
 function assignedToMe(db: Db, person: Person): Keyed[] {
-  return db.assignedTo(person.id).map((t) => ({
-    key: `task_for_me:${t.id}:${assignedWhen(t)}`,
-    type: 'task_for_me' as const,
-    origin: 'board' as const,
-    ...assignmentWords(db, t, person),
-    meta: { taskId: t.id },
-    ref: t.id,
-    at: assignedWhen(t)
-  }))
+  const out: Keyed[] = []
+  for (const t of db.assignedTo(person.id)) {
+    const key = `task_for_me:${t.id}:${assignedWhen(t)}`
+    const base = { key, type: 'task_for_me' as const, meta: { taskId: t.id }, ref: t.id, at: assignedWhen(t) }
+    if (cameBack(t)) {
+      // One row for a task that came back to its owner, in the words of who gave up; myTaskCant tells it with this same key.
+      const name = t.progress!.about!
+      const text = t.progress!.text
+      const prefix = L('core.humanTasks.nameCouldNotWhy', { name, why: '' })
+      out.push({ ...base, origin: 'person', title: L('core.humanTasks.nameCouldNotOneline', { name, oneLine: oneLine(t.title, 80) }), body: text.startsWith(prefix) ? text.slice(prefix.length) : text })
+      continue
+    }
+    // Held by its own owner with no notice ever told (they took it back, or made it for themself): no one asked them, so no row.
+    if (t.personId === t.owner && !db.noticeByKey(person.id, key)) continue
+    out.push({ ...base, origin: 'board', ...assignmentWords(db, t, person) })
+  }
+  return out
 }
 
 // A task whose agent waits on someone outside the team, and one that stopped waiting (it waited WAIT_MAX_ROUNDS times on
@@ -308,7 +317,8 @@ export function attentionItems(deps: ItemsDeps, personId: string): AttentionItem
   // A task both stuck and waiting outside is one row: the stuck one, which asks for the choice.
   const stuckTasks = new Set(keyed.map((k) => STUCK_WAIT.exec(k.key)?.[1]).filter(Boolean))
   for (const k of keyed) {
-    if (seen.has(k.key)) continue
+    // A task given to them is open work: it leaves by being done or handed on, never by being seen.
+    if (seen.has(k.key) && k.type !== 'task_for_me') continue
     const outside = OUTSIDE_WAIT.exec(k.key)?.[1]
     if (outside && stuckTasks.has(outside)) continue
     const r = row.get(k.key)

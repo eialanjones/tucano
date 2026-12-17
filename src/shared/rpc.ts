@@ -127,6 +127,8 @@ export interface Api {
   myTaskDone(p: { taskId: string; note?: string }): void // the person a task was given to (personId) marks it done, with an optional note for who asked
   myTaskCant(p: { taskId: string; reason: string }): void // they can't do it now: it goes back to the board's owner with the reason
   myTaskPass(p: { taskId: string; personId: string }): void // they pass it to another person
+  takeTask(p: { taskId: string }): void // the board's owner takes back a task another person holds: it is theirs again, in A fazer
+  myTaskMove(p: { taskId: string; state: 'todo' | 'doing' }): void // they move it themself between A fazer and Fazendo (or reopen it)
   extendWait(p: { taskId: string }): void // the person gives a task that stopped checking (progress.stuckAt) one more day on the clock
   returnTask(p: { taskId: string }): void // the person puts work an agent started by itself back in A fazer (an epic's task stays)
   askDelivery(p: { taskId: string }): void // the person asks the agent to hand it in

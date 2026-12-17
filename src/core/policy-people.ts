@@ -128,6 +128,8 @@ export const NEEDS: Record<Method, Need> = {
   myTaskDone: 'anyone',
   myTaskCant: 'anyone',
   myTaskPass: 'anyone',
+  myTaskMove: 'anyone',
+  takeTask: 'anyone', // only the board's owner: takeTask checks it
   extendWait: 'anyone',
   returnTask: 'anyone',
   askDelivery: 'anyone',

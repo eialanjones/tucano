@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import { restricted, seesAgent } from '../shared/access'
-import { MAX_PROGRESS_TEXT, MAX_WAITING_ON } from '../shared/board-work'
+import { cameBack, MAX_PROGRESS_TEXT, MAX_WAITING_ON } from '../shared/board-work'
 import type { NoticeInput } from '../shared/attention'
 import type { CoreEvent } from '../shared/rpc'
 import { MAX_AGENT_TASKS, MAX_TASK_NOTES, MAX_TASK_RESULT, type Agent, type Person, type Routine, type Task } from '../shared/types'
@@ -124,7 +124,7 @@ export function assignTo(deps: AssignDeps, task: Task, personId: string, by: { n
   }
   const person = db.people().find((p) => p.id === personId)
   if (!person) throw new UserError(L('core.humanTasks.thatPersonIsNoLongerHere'))
-  const { progress: _g, ...clean } = withoutAgentWork(task)
+  const { progress: _g, state: _st, ...clean } = withoutAgentWork(task) // whoever gets it starts it themself
   // A person hands it on: the agent that first made it is no longer who asked, so the assignee is not told it was.
   const { createdBy: _c, ...unasked } = clean
   const base: Task = by.agentId === null ? unasked : clean
@@ -146,7 +146,8 @@ export function assignTo(deps: AssignDeps, task: Task, personId: string, by: { n
 }
 
 // The open requests an agent has made to people, on this board.
-const openRequests = (db: Db, ownerId: string, agentId: string): Task[] => db.tasks(ownerId).filter((t) => !!t.personId && t.createdBy === agentId && t.state !== 'done')
+// A task that came back to the owner no longer counts against the agent's cap.
+const openRequests = (db: Db, ownerId: string, agentId: string): Task[] => db.tasks(ownerId).filter((t) => !!t.personId && t.createdBy === agentId && t.state !== 'done' && !cameBack(t))
 
 // `andamento_tarefa` with depende_de: pessoa. The agent hands the human part to a team person and waits, with no clock:
 // the task it holds is blocked by the new one and wakes (releaseDependents) when the person marks it done.
@@ -244,30 +245,64 @@ export function myTaskDone(deps: DeliveryDeps, taskId: string, personId: string,
   emitBoard(deps, saved, personId)
 }
 
-// "Não consigo agora": it goes back to the board's owner, unassigned, with the reason on its card, and the owner is told.
-// An agent waiting on it is told why and keeps waiting: the owner decides who does it next.
+// A fazer and Fazendo, moved by the person who holds it; from Feito it opens again (what waited on it was already told).
+export function myTaskMove(deps: DeliveryDeps, taskId: string, personId: string, state: unknown): void {
+  const { db } = deps
+  const t = db.task(taskId)
+  if (!t || t.personId !== personId || (state !== 'todo' && state !== 'doing')) throw gone()
+  const { state: _s, doneAt: _d, acceptedAt: _a, acceptedBy: _b, result, ...rest } = t
+  // `assignedAt` stays: a new one is a new notice key, and whoever reopened it would be told of their own click.
+  db.saveTask({ ...rest, ...(result && t.state !== 'done' ? { result } : {}), ...(state === 'doing' ? { state } : {}) })
+  emitBoard(deps, t, personId)
+}
+
+// "Pegar de volta": the board's owner takes a task another person holds (and has not finished). It is theirs again, in A fazer,
+// with no notice (they asked for it) and none of the old holder's pass-on or came-back note.
+export function takeTask(deps: DeliveryDeps, taskId: string, ownerId: string, now = Date.now()): void {
+  const { db } = deps
+  const t = db.task(taskId)
+  if (!t || t.owner !== ownerId || !t.personId || t.personId === ownerId || t.state === 'done') throw gone()
+  const { progress: _g, state: _st, ...clean } = withoutAgentWork(t)
+  db.saveTask({ ...clean, personId: ownerId, assignedAt: now })
+  closeTaskNotices(db, t, now)
+  showWaitOnOwner(db, t, now) // silent: the owner took it themself, so no agent is told
+  emitBoard(deps, t, t.personId)
+}
+
+// The agents waiting on this task (blocked by it, started) now read that the wait is with its owner. Returns them saved.
+function showWaitOnOwner(db: Db, t: Task, now: number): Task[] {
+  const owner = ownerNameOf(db, t)
+  const waitingOn = L('core.humanTasks.ownerDecideWhoDoesTitle', { owner, title: t.title }).slice(0, MAX_WAITING_ON)
+  return db.tasks(t.owner).filter((dep) => dep.blockedBy === t.id && dep.state === 'doing' && !!dep.workMessageId).map((dep) => {
+    const next: Task = { ...dep, progress: { ...dep.progress, text: dep.progress?.text ?? '', waitingOn, about: owner.slice(0, MAX_ABOUT), at: now } }
+    db.saveTask(next)
+    return next
+  })
+}
+
+// "Não consigo agora": it goes back to the board's owner (in A fazer, with the reason on its card) and the owner is told once.
+// The owner giving up their own task leaves it with no one. An agent waiting on it is told why and keeps waiting: the owner decides who does it next.
 export function myTaskCant(deps: DeliveryDeps, taskId: string, personId: string, reason: unknown, now = Date.now()): void {
   const { db } = deps
   const t = mineOpen(db, taskId, personId)
   const why = cleanTaskText(reason, MAX_REASON).replace(/\s+/g, ' ')
   if (!why) throw new UserError(L('core.humanTasks.sayWhySoWhoeverAskedKnows'))
   const name = db.person(personId)?.name ?? L('core.humanTasks.person')
-  const { personId: _p, assignedAt: _a, ...rest } = t
-  db.saveTask({ ...rest, progress: { text: L('core.humanTasks.nameCouldNotWhy', { name, why }), at: now } })
+  const toOwner = t.owner !== personId
+  const { personId: _p, assignedAt: _a, state: _s, ...rest } = t
+  // `about` marks it as came-back (cameBack) and keeps who gave up, for the owner's row.
+  db.saveTask({ ...rest, ...(toOwner ? { personId: t.owner, assignedAt: now } : {}), progress: { text: L('core.humanTasks.nameCouldNotWhy', { name, why }), at: now, ...(toOwner ? { about: name.slice(0, MAX_ABOUT) } : {}) } })
   closeTaskNotices(db, t, now, personId)
-  if (t.owner !== personId) deps.notice?.({ type: 'task_waiting', origin: 'person', title: L('core.humanTasks.nameCouldNotOneline', { name, oneLine: oneLine(t.title, 80) }), body: why, to: [t.owner], key: `cant:${t.id}:${now}`, meta: { taskId: t.id } })
+  // One row and one push: the task is the owner's now, so this is the row attention-items lists for it (same key as its new assignedAt).
+  if (toOwner) deps.notice?.({ type: 'task_for_me', origin: 'person', title: L('core.humanTasks.nameCouldNotOneline', { name, oneLine: oneLine(t.title, 80) }), body: why, to: [t.owner], key: `task_for_me:${t.id}:${now}`, meta: { taskId: t.id } })
   const owner = ownerNameOf(db, t)
-  const waitingOn = L('core.humanTasks.ownerDecideWhoDoesTitle', { owner, title: t.title }).slice(0, MAX_WAITING_ON)
-  for (const dep of db.tasks(t.owner)) {
-    if (dep.blockedBy !== t.id || dep.state !== 'doing' || !dep.workMessageId) continue
-    // The agent's card now shows the wait is with the owner, not with the person who could not.
-    const next: Task = { ...dep, progress: { ...dep.progress, text: dep.progress?.text ?? '', waitingOn, about: owner.slice(0, MAX_ABOUT), at: now } }
-    db.saveTask(next)
+  // The agents' cards now show the wait is with the owner, not with the person who could not.
+  for (const next of showWaitOnOwner(db, t, now)) {
     const body = L('core.humanTasks.nameCouldNotDoTitleNowAnd', { name, title: t.title, fence: fence(why), owner })
     try {
       tellAuthor(deps, next, body, 'board', { kind: 'other', body: why })
     } catch (e) {
-      console.error('[human-tasks]', dep.id, e)
+      console.error('[human-tasks]', next.id, e)
     }
   }
   emitBoard(deps, t, personId)
@@ -303,6 +338,7 @@ export function sweepHumanTasks(deps: AssignDeps, now = Date.now()): void {
     if (!t.personId) continue
     const at = assignedWhen(t)
     const key = `task_for_me:${t.id}:${at}`
+    if (t.personId === t.owner && !db.noticeByKey(t.owner, key)) continue // the owner took it or made it for themself: no one asked, so no reminder
     const person = db.people().find((p) => p.id === t.personId)
     if (!person) continue
     if (now - at >= 24 * HOUR && !told.has(`${key}:24h`)) {

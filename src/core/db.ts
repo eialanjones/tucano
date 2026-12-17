@@ -4008,8 +4008,9 @@ export class Db {
 
   // Every open task given to this person, from any board (their own included, when the board's owner asked them: a
   // request an agent made to the owner). What is theirs to do: the reminders, their "Comigo" and the notices read it.
-  assignedTo(personId: string): Task[] {
-    return (this.db.prepare("SELECT * FROM tasks WHERE person_id = ? AND (state IS NULL OR state <> 'done') ORDER BY assigned_at, created_at").all(personId) as Row[]).map((r) => this.toTask(r))
+  // `doneSince`: also what they finished since then, for the board's Feito.
+  assignedTo(personId: string, doneSince = Number.MAX_SAFE_INTEGER): Task[] {
+    return (this.db.prepare("SELECT * FROM tasks WHERE person_id = ? AND (state IS NULL OR state <> 'done' OR done_at >= ?) ORDER BY assigned_at, created_at").all(personId, doneSince) as Row[]).map((r) => this.toTask(r))
   }
 
   // Every open task given to a person, on any board: what the reminders sweep reads.

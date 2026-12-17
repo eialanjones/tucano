@@ -144,7 +144,7 @@ export interface State {
   delegations: Delegation[] // work handed down the tree (src/shared/org.ts): open, or ended in the last day
   leaves: TucaLeave[] // what I let the Tuca do himself (src/core/tuca-leave.ts)
   tasks: Task[] | null // my to-dos on the board (Quadro), in order; null until the board first asks
-  forMe: Task[] | null // what is given to me (personId = me, from any board, mine included, not done): my "Comigo" lane; null until first loaded
+  forMe: Task[] | null // what is given to me (personId = me, from any board, mine included; what is done today too): my "Comigo" lane; null until first loaded
   forMeError: boolean // the last read of the tasks failed (the lane says so and offers a retry)
   goals: GoalsState | null // my goals, their epics, notes and readings (components/epics); null until the board first asks
   followOffers: Record<string, { agentId: string; conversationId: string; at: number }> // my message id → the agent that may have been meant ("Era pra Nina?"); gone after a minute, and not kept
@@ -554,7 +554,7 @@ export async function loadTasks(): Promise<void> {
   // Other people's boards stay out of my own list; my own board's ones stay in it, and the board hides them.
   const you = getState().you
   const given = (t: Task): boolean => !!you && t.owner !== you && t.personId === you
-  const forMe = all.filter((t) => !!you && t.personId === you && t.state !== 'done')
+  const forMe = all.filter((t) => !!you && t.personId === you)
   set((s) => ({ ...s, tasks: all.filter((t) => !given(t)), forMe, forMeError: false }))
 }
 

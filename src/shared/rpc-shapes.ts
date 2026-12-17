@@ -65,6 +65,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   myTaskDone: { taskId: 's', note: 's?' },
   myTaskCant: { taskId: 's', reason: 's' },
   myTaskPass: { taskId: 's', personId: 's' },
+  takeTask: { taskId: 's' },
+  myTaskMove: { taskId: 's', state: 's' },
   extendWait: { taskId: 's' },
   returnTask: { taskId: 's' },
   askDelivery: { taskId: 's' },

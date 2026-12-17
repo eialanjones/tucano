@@ -178,7 +178,7 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
     open(n)
   }
   // "Dispensar o que não é decisão": what only asks to look leaves at once, with "Desfazer" on the toast.
-  const lookOnly = needs.filter((n) => !DECISION_TYPES.includes(n.type) && !/^wait:[^:]+:stuck:/.test(n.id)).length
+  const lookOnly = needs.filter((n) => !DECISION_TYPES.includes(n.type) && n.type !== 'task_for_me' && !/^wait:[^:]+:stuck:/.test(n.id)).length
   const dismissAll = (): void => {
     if (busy) return
     setBusy('all')
