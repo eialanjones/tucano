@@ -3173,7 +3173,7 @@ ${note}`,
             if (about.error) return textResult(about.error, true)
             const spot = about.task ? taskPlace(db, about.task) : undefined
             // A channel's thread works for whoever wrote there last: if that is someone else, the task couldn't be handed in there.
-            const reachable = !!spot && sees.canSeeConversation(requester, spot.conversation) && spot.conversation.members.includes(to.id) && !(fromDm && spot.conversation.kind !== 'dm' && spot.conversation.id !== conv.id && !saidChannel(spot.conversation)) && requesterOf(db, spot.conversation, db.recentMessages(spot.conversation.id, 50, spot.threadId), spot.threadId).id === requester.id
+            const reachable = !!spot && sees.canSeeConversation(requester, spot.conversation) && spot.conversation.members.includes(to.id) && !(fromDm && spot.conversation.kind !== 'dm' && spot.conversation.id !== conv.id && !saidChannel(spot.conversation)) && requesterOf(db, spot.conversation, [db.message(spot.threadId), ...db.recentMessages(spot.conversation.id, 50, spot.threadId)].filter((m): m is Message => !!m), spot.threadId).id === requester.id
             const at = reachable && (typedTask || !wanted) ? spot : undefined
             if (typedTask && about.task && !at) return textResult(L('core.runs.thatTasksThreadCantBeReachedFromHere'), true)
             thread = at?.threadId
