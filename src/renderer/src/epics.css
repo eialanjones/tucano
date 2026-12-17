@@ -495,3 +495,28 @@
 .bd-card .ep-rv { min-height: 32px; box-sizing: border-box; }
 .bd-card .ep-hand span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bd-card .bd-acts { min-height: 30px; align-items: flex-start; }
+
+/* ---------- a person's task: card, panel and the filter by who does it (PersonTask.tsx) ---------- */
+.bd-who { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0 2px; }
+.bd .bd-who button { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border-radius: 20px; font-size: 13px; font-weight: 500; color: var(--text-2); box-shadow: inset 0 0 0 1px var(--bd-line); transition: background 0.15s, color 0.15s; }
+.bd .bd-who button:has(.bd-pav) { padding-left: 6px; }
+.bd .bd-who button:hover { background: var(--hover); color: var(--text); }
+.bd .bd-who button[aria-pressed='true'] { background: var(--text); color: var(--bg); box-shadow: none; }
+.bd-who button > span:last-child { font-size: 12px; opacity: 0.65; font-variant-numeric: tabular-nums; }
+.bd-who button:focus-visible, .bd-pt-steps button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bd-card.bd-pt.mine { box-shadow: inset 0 0 0 1.5px var(--bd-vio-line), var(--bd-shadow1); }
+.bd-card.bd-pt.mine .bd-c-top .nm { color: color-mix(in srgb, var(--bd-vio) 62%, var(--text)); font-weight: 600; }
+.bd-pt-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 18px 0; padding: 4px; border-radius: 13px; background: var(--bd-bg2); }
+.bd .bd-pt-steps button { height: 36px; justify-content: center; text-align: center; border-radius: 10px; font-size: 13px; font-weight: 500; color: var(--text-3); }
+.bd .bd-pt-steps button:not(:disabled):hover { color: var(--text); }
+.bd .bd-pt-steps button[aria-pressed='true'] { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: var(--bd-shadow1); }
+.bd-pt-steps button:disabled { cursor: default; }
+.bd-pt-read { display: flex; flex-direction: column; gap: 12px; }
+.bd-pt-read h3 { margin: 0; font-size: 19px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.bd-pt-read .bd-my-notes p { margin-bottom: 9px; font-size: 14px; overflow-wrap: anywhere; }
+.bd-pt-wait { padding: 9px 12px; border-radius: 10px; background: var(--bd-warn-card); color: var(--bd-warn-ink); font-size: 13px; }
+.bd-side-foot.bd-pt-foot { flex-direction: column; align-items: stretch; gap: 12px; }
+.bd-pt-more { gap: 6px 16px; }
+.bd-pt-more .danger { color: var(--danger); margin-left: auto; }
+.bd .bd-pt-open { text-align: left; }
+.bd .bd-pt-open:hover { text-decoration: underline; text-underline-offset: 3px; }

@@ -102,7 +102,7 @@ export function SideToggle({ side, suggestions }: { side: BoardSideState; sugges
   )
 }
 
-export function BoardSide({ side, suggestions, agents, team }: { side: BoardSideState; suggestions: Task[]; agents: Map<string, Agent>; team: boolean }): ReactNode {
+export function BoardSide({ side, suggestions, agents, team, onOpen }: { side: BoardSideState; suggestions: Task[]; agents: Map<string, Agent>; team: boolean; onOpen: (id: string) => void }): ReactNode {
   const forMe = useStore((s) => s.forMe)
   const mine = openMine(forMe).length
   return (
@@ -118,7 +118,7 @@ export function BoardSide({ side, suggestions, agents, team }: { side: BoardSide
           {(team || mine > 0) && (
             <section className="bd-aside-sec" aria-labelledby="bd-aside-h-mine">
               <h3 id="bd-aside-h-mine">{L('ui.boardSide.mine')}<span>· {mine}</span></h3>
-              <MyLane />
+              <MyLane onOpen={onOpen} />
             </section>
           )}
           <section className="bd-aside-sec" aria-labelledby="bd-aside-h-sug">

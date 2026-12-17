@@ -14,6 +14,10 @@ export const ASK_WAIT_MS = 15 * 60 * 1000
 export const askPending = (t: Pick<Task, 'askedAt' | 'state'>, now: number, answeredAt?: number): boolean =>
   t.state === 'doing' && t.askedAt !== undefined && now - t.askedAt < ASK_WAIT_MS && !(answeredAt !== undefined && answeredAt > t.askedAt)
 
+// A task the person it was given to could not do: it came back to the board's owner, who now holds it. `progress.about`
+// is who gave up (a pass-on note has none, and an agent's wait always has a `kind`).
+export const cameBack = (t: Pick<Task, 'owner' | 'personId' | 'state' | 'progress'>): boolean => !!t.personId && t.personId === t.owner && t.state !== 'done' && !!t.progress?.about && !t.progress.kind
+
 // The longest a task may wait on the clock: past it, the wait is a forgotten task, not a wait.
 export const MAX_CLOCK_MS = 14 * 24 * 60 * 60 * 1000
 
