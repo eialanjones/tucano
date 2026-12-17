@@ -23482,3 +23482,16 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
 .conversation .delegation-actions > .link {
   color: var(--text-3);
 }
+
+/* Where a request was asked from: the same card the one asked reads, at the width of what hangs under a reply. */
+.conversation .handed-card {
+  width: 100%;
+  max-width: var(--hang);
+}
+.conversation .msg__body > .handed-card,
+.activity__what > .handed-card {
+  margin-top: var(--hang-gap);
+}
+.asked-here > .handed-card {
+  align-self: stretch;
+}

@@ -12861,5 +12861,7 @@
   "ui.attention.needsYou.dismissing": "Dispensando…",
   "ui.attention.needsYou.nDismissed": "{n} {n, plural, one {aviso dispensado} other {avisos dispensados}}.",
   "ui.attention.needsYou.undo": "Desfazer",
-  "ui.attention.needsYou.iCouldntBringThemBack": "Não consegui trazer de volta. Tente de novo."
+  "ui.attention.needsYou.iCouldntBringThemBack": "Não consegui trazer de volta. Tente de novo.",
+  "ui.handedCard.doneWhen": "Pronto quando:",
+  "ui.handedCard.askedAt": "Pedido em {clock}"
 }

@@ -151,6 +151,7 @@ import { BoardEvent, BoardRow, isBoardRow } from './BoardRows'
 import { FollowChip, FollowMessageBits, type FollowChipState } from './FollowBits'
 import { addressedPerson, followCandidate, hasMention } from '../../../shared/continuation'
 import { DelegationActions } from './DelegationActions'
+import { HandedCard } from './HandedCard'
 import { toolName } from '../../../shared/tool-aliases'
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
@@ -2612,6 +2613,14 @@ function HandedChip({ at, asked, from }: { at: DelegationRef; asked?: boolean; f
           : d.blocked
             ? { tone: 'is-bad', text: `${L('ui.conversation.couldntDoIt')} · ${d.blocked}` }
             : { tone: 'is-warn', text: L('ui.conversation.didNotFinish') }
+  // Where it was asked from: the same card the one asked reads (HandedCard), with what was asked behind a click.
+  if (asked && d)
+    return (
+      <>
+        <HandedCard d={d} state={state} {...(channel.kind !== 'dm' ? { where: channel.name } : {})} />
+        {approval && <ApprovalCard approval={approval} compact />}
+      </>
+    )
   const pill = (
     <div className="memory-chip delegation-chip">
       {to ? <AgentAvatar agent={to} size={16} still /> : <Icon name="users" size={13} />}

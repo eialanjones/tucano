@@ -12861,5 +12861,7 @@
   "ui.attention.needsYou.dismissing": "Dismissing…",
   "ui.attention.needsYou.nDismissed": "{n} {n, plural, one {notice dismissed} other {notices dismissed}}.",
   "ui.attention.needsYou.undo": "Undo",
-  "ui.attention.needsYou.iCouldntBringThemBack": "I couldn't bring them back. Try again."
+  "ui.attention.needsYou.iCouldntBringThemBack": "I couldn't bring them back. Try again.",
+  "ui.handedCard.doneWhen": "Done when:",
+  "ui.handedCard.askedAt": "Asked {clock}"
 }
