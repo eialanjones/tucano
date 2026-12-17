@@ -2,7 +2,7 @@
 // one a reply goes to next when the accounts are balanced.
 import { L, locale } from '../../../shared/lang'
 import { useState, type ReactNode } from 'react'
-import { budgetOf, canEnter, canFreeze, checkKey, forecastOf, KEEP_UNDER, leftOf, loginsOf, PACE_MIN_USED, PACE_OVER, paceOf, pickLogin, shortWindowsOf, SWITCH_MIN, usedOf, type Login } from '../../../shared/accounts'
+import { budgetOf, canEnter, canFreeze, checkKey, forecastOf, KEEP_UNDER, leftOf, loginsOf, PACE_MIN_USED, PACE_OVER, paceOf, pickLogin, RUN_RATE, shortWindowsOf, SWITCH_MIN, usedOf, type Login } from '../../../shared/accounts'
 import type { AccountEngine, AccountHold } from '../../../shared/types'
 import type { EngineId } from '../store'
 import { amAdmin, checkAccount, setAccountHold, useStore } from '../store'
@@ -125,17 +125,18 @@ export function loadNoteOf(l: Login, logins: Login[], now: number): LoadNote | n
   if (l.hold || !l.windows?.length || leftOf(l, now) <= 0) return null
   const running = l.load?.running ?? 0
   const short = shortWindowsOf(l).filter((w) => w.resetsAt > now).sort((a, b) => a.minutes - b.minutes)[0]
+  // Another login could really take the next reply; without one, this one goes on taking them.
+  const room = logins.some((x) => x.id !== l.id && x.hold !== 'frozen' && x.windows?.length && leftOf(x, now) > 0 && canEnter(x, now) && 1 - usedOf(budgetOf(x)!, now) >= SWITCH_MIN)
   if (running > 0) {
     // The next reply is what the pick forecasts (one more), as for the login in use.
     if (forecastOf(l, now, 1) >= KEEP_UNDER) {
-      const room = logins.some((x) => x.id !== l.id && x.hold !== 'frozen' && x.windows?.length && leftOf(x, now) > 0 && canEnter(x, now) && 1 - usedOf(budgetOf(x)!, now) >= SWITCH_MIN)
       return { kind: 'busy', running, tail: room ? 'elsewhere' : undefined }
     }
     const toReset = short ? (short.resetsAt - now) / 60_000 : 0
-    const holds = !!short && usedOf(short, now) + (l.load?.perMinute ?? 0) * toReset < 1
+    const holds = !!short && usedOf(short, now) + Math.max(l.load?.perMinute ?? 0, running * RUN_RATE) * toReset < 1
     return { kind: 'busy', running, tail: holds ? 'lasts' : undefined }
   }
-  if (short && forecastOf(l, now, 1) >= KEEP_UNDER) return { kind: 'resting', until: short.resetsAt }
+  if (room && short && forecastOf(l, now, 1) >= KEEP_UNDER) return { kind: 'resting', until: short.resetsAt }
   return null
 }
 
