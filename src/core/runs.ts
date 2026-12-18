@@ -96,7 +96,7 @@ import type { Requester } from '../shared/doc-access'
 import { canContinue, WORKLESS_LABELS } from '../shared/run-progress'
 import { countAsk, jobTurn, MAX_CHIMES, newJob, resumeJob, stopNote, withoutGoal, type Job } from './jobs'
 import { passes } from '../shared/errors'
-import { APP_GUIDE, CREATE_APP, EDIT_APP_DATA, editMiniAppData, makeMiniApp, MINI_APP_GUIDE, MINI_APP_TOOL_NAMES, READ_APP, readMiniApp, UPDATE_APP } from './mini-apps'
+import { APP_GUIDE, CREATE_APP, EDIT_APP_DATA, editMiniAppData, makeMiniApp, MINI_APP_GUIDE, MINI_APP_TOOL_NAMES, READ_APP, READ_APP_DATA, readMiniApp, readMiniAppData, UPDATE_APP } from './mini-apps'
 
 // How long the use an access was approved for may still go without its own card (Runner.passOnce).
 const PASS_ONCE_MS = 10 * 60_000
@@ -2914,7 +2914,7 @@ ${note}`,
       ...(origin !== 'person' ? [ACIONAR_PESSOA] : []),
       ...(boss ? [CANT_DO] : []),
       // A mini-app runs under the reply, in the full view and in Leve (the phone doesn't show one yet).
-      ...(makesApps ? [APP_GUIDE, CREATE_APP, ...(myApps.length ? [UPDATE_APP.tool(myApps), READ_APP.tool(myApps), EDIT_APP_DATA.tool(myApps)] : [])] : []),
+      ...(makesApps ? [APP_GUIDE, CREATE_APP, ...(myApps.length ? [UPDATE_APP.tool(myApps), READ_APP.tool(myApps), READ_APP_DATA.tool(myApps), EDIT_APP_DATA.tool(myApps)] : [])] : []),
       ...(accessTool ? [accessTool] : []),
       ...(keyTool ? [keyTool] : []),
       ...(saveTool ? [saveTool] : []),
@@ -3274,6 +3274,11 @@ ${note}`,
 
         if (name === READ_APP.name && makesApps) {
           const out = readMiniApp({ db, dataDir: this.deps.dataDir!, agent, conversationId: conv.id }, args)
+          return 'error' in out ? textResult(out.error, true) : textResult(out.text)
+        }
+
+        if (name === READ_APP_DATA.name && makesApps) {
+          const out = readMiniAppData({ db, agent, conversationId: conv.id }, args)
           return 'error' in out ? textResult(out.error, true) : textResult(out.text)
         }
 

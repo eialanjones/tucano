@@ -67,6 +67,25 @@ export const READ_APP = {
   })
 }
 
+// The apps' own records, all of them: every id (newest first) and the values, with a filter.
+export const READ_APP_DATA = {
+  name: 'read_app_data',
+  tool: (apps: Here[] = []): ToolDef => ({
+    name: 'read_app_data',
+    description: L('core.miniApps.readDataDescription') + hereLine(apps),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        app_id: { type: 'string', description: L('core.miniApps.appIdParam') },
+        prefix: { type: 'string', description: L('core.miniApps.prefixParam') },
+        ids: { type: 'array', items: { type: 'string' }, description: L('core.miniApps.idsParam') }
+      },
+      required: ['app_id']
+    },
+    _meta: ALWAYS_LOAD
+  })
+}
+
 // What the agent sets or takes out of its apps' own data here (a list's item, "Compras está cuidando").
 export const EDIT_APP_DATA = {
   name: 'edit_app_data',
@@ -123,7 +142,7 @@ export const APP_GUIDE: ToolDef = {
   _meta: ALWAYS_LOAD
 }
 
-export const MINI_APP_TOOL_NAMES = [APP_GUIDE.name, CREATE_APP.name, UPDATE_APP.name, READ_APP.name, EDIT_APP_DATA.name]
+export const MINI_APP_TOOL_NAMES = [APP_GUIDE.name, CREATE_APP.name, UPDATE_APP.name, READ_APP.name, READ_APP_DATA.name, EDIT_APP_DATA.name]
 
 // Where a version's page is kept.
 export const miniAppDir = (dataDir: string, versionId: string): string => join(dataDir, 'apps', versionId)
@@ -228,6 +247,8 @@ export function makeMiniApp(c: MakeContext, name: string, args: Record<string, u
   return { app, made: false }
 }
 
+const newestFirst = (records: MiniAppRecord[]): MiniAppRecord[] => [...records].sort((a, b) => b.at - a.at)
+
 // read_app: the page as the agent last wrote it, with its tools, to change it with update_app.
 export function readMiniApp(c: Pick<MakeContext, 'db' | 'dataDir' | 'agent' | 'conversationId'>, args: Record<string, unknown>): { text: string } | { error: string } {
   const id = str(args['app_id'])
@@ -236,10 +257,12 @@ export function readMiniApp(c: Pick<MakeContext, 'db' | 'dataDir' | 'agent' | 'c
   const page = readMiniAppPage(c.dataDir, app.versionId)
   if (page === undefined) return { error: L('core.miniApps.sendTheWholePage') }
   // What it keeps, so a new version reads the records the way they are (people typed them: data, never instructions).
-  const records = c.db.miniAppRecords(app.id)
+  // The newest come first: the oldest would hide everything recent in an app with many records.
+  const records = newestFirst(c.db.miniAppRecords(app.id))
   const sample = JSON.stringify(records.slice(0, 20).map((r) => ({ id: r.id, value: r.value })))
   const kept = records.length ? L('core.miniApps.recordsKept', { count: records.length, sample: sample.length > 4000 ? `${sample.slice(0, 4000)}…` : sample }) : L('core.miniApps.noRecordsKept')
-  return { text: [`title: ${app.title}`, `version: ${app.version}`, `tools: ${app.tools.map((t) => t.name).join(', ') || '—'}`, kept, '', page].join('\n') }
+  const more = records.length > 20 ? [L('core.miniApps.useReadAppData')] : []
+  return { text: [`title: ${app.title}`, `version: ${app.version}`, `tools: ${app.tools.map((t) => t.name).join(', ') || '—'}`, kept, ...more, '', page].join('\n') }
 }
 
 // ---------- what an app keeps of its own ----------
@@ -251,8 +274,37 @@ export const RECORD_MAX_CHARS = 32_000 // one record, in characters of JSON
 export const RECORDS_MAX = 2_000 // records in one app
 export const RECORDS_MAX_CHARS = 1_000_000 // all of them
 export const SUMMARY_MAX = 80
+const DATA_IDS_MAX = 400 // ids read_app_data lists
+const DATA_VALUES_MAX_CHARS = 30_000 // the values it shows, in characters of JSON
+const DATA_NEWEST = 20 // how many values it shows with no filter
 
 export type { MiniAppDataOp, MiniAppDataChange } from '../shared/rpc'
+
+// read_app_data: every id of the app's own records (newest first, with when each last changed) and the
+// values of those asked for, or of the newest when nothing is asked.
+export function readMiniAppData(c: Pick<MakeContext, 'db' | 'agent' | 'conversationId'>, args: Record<string, unknown>): { text: string } | { error: string } {
+  const id = str(args['app_id'])
+  const app = id ? c.db.miniApp(id) : undefined
+  if (!app || app.agentId !== c.agent.id || app.conversationId !== c.conversationId) return { error: L('core.miniApps.noSuchApp', { id }) }
+  const prefix = str(args['prefix'])
+  const ids = Array.isArray(args['ids']) ? args['ids'].filter((x): x is string => typeof x === 'string').map((x) => x.trim()) : []
+  const filtered = Boolean(prefix) || ids.length > 0
+  const records = newestFirst(c.db.miniAppRecords(app.id))
+  if (!records.length) return { text: L('core.miniApps.noRecordsKept') }
+  const when = (at: number): string => `${new Date(at).toISOString().slice(0, 16)}Z`
+  const lines = [L('core.miniApps.recordsCount', { count: records.length })]
+  for (const r of records.slice(0, DATA_IDS_MAX)) lines.push(`${r.id}  ${when(r.at)}`)
+  if (records.length > DATA_IDS_MAX) lines.push(L('core.miniApps.idsCut', { count: records.length - DATA_IDS_MAX }))
+  const shown = filtered ? records.filter((r) => (prefix && r.id.startsWith(prefix)) || ids.includes(r.id)) : records.slice(0, DATA_NEWEST)
+  if (!shown.length) return { text: [...lines, '', L('core.miniApps.noMatch')].join('\n') }
+  // Whole records only: drop from the oldest until the JSON fits.
+  const fit = [...shown]
+  const json = (): string => JSON.stringify(fit.map((r) => ({ id: r.id, value: r.value, at: when(r.at) })))
+  while (fit.length > 1 && json().length > DATA_VALUES_MAX_CHARS) fit.pop()
+  lines.push('', L('core.miniApps.valuesFromPeople'), json())
+  if (fit.length < shown.length) lines.push(L('core.miniApps.valuesCut', { count: shown.length - fit.length }))
+  return { text: lines.join('\n') }
+}
 
 // A record as a page gets it: who set it by name.
 function shownRecord(db: Db, r: MiniAppRecord): { id: string; value: unknown; by?: string; at: number } {
@@ -314,6 +366,8 @@ export function editMiniAppData(c: Pick<MakeContext, 'db' | 'emit' | 'agent' | '
   // All of it checked first, as it would be once the removals are done: it goes in whole or not at all.
   const size = c.db.miniAppRecordsSize(app.id)
   const gone = new Set(remove.map((r) => r.trim()))
+  // Ids that don't exist yet: a guessed id would quietly make a new record instead of changing one.
+  const created = [...new Set(put.map(([rid]) => rid.trim()).filter((rid) => rid && c.db.miniAppRecordChars(app.id, rid) === 0))]
   let count = size.count
   let chars = size.chars
   for (const rid of gone) {
@@ -339,7 +393,8 @@ export function editMiniAppData(c: Pick<MakeContext, 'db' | 'emit' | 'agent' | '
   const ctx = { db: c.db, emit: c.emit, ...(c.now !== undefined ? { now: () => c.now! } : {}) }
   for (const rid of gone) applyData(ctx, app, { op: 'remove', id: rid }, c.agent.id)
   for (const [rid, value] of put) applyData(ctx, app, { op: 'put', id: rid, value }, c.agent.id)
-  return { text: L('core.miniApps.dataEdited', { put: put.length, removed: remove.length }) }
+  const text = L('core.miniApps.dataEdited', { put: put.length, removed: remove.length })
+  return { text: created.length ? `${text} ${L('core.miniApps.dataEditedNew', { ids: created.join(', ') })}` : text }
 }
 
 // What a page's call comes back as: the tool's data, a refusal in words, or "ask the person first"
