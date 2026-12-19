@@ -979,6 +979,9 @@ export interface Settings {
   // does on its own uses it; 'focus' = every reply of the harness goes to it while it has anything left. At most one
   // focus per harness. Written only by the setAccountHold RPC, so it is not in the settings patch rules.
   accountHolds?: Record<string, AccountHold>
+  // Logins whose sign-in ran out (the CLI can't renew it), by checkKey: since when. Set and cleared only by the core
+  // (src/core/relogin.ts); the screens tag them "needs reconnecting" and the work treats them as frozen (src/shared/relogin.ts).
+  accountRelogin?: Record<string, number>
   primaryAccounts?: Partial<Record<AccountEngine, string>> // the primary login of a harness with accounts (its id, or unset: the usual login); the reply goes there first
   surveys?: boolean // the owner sees the small surveys in the sidebar's foot (core/feedback.ts); unset: on
   // Anonymous usage data to the people who make Tucano (core/usage-telemetry.ts, docs/telemetry.md): the

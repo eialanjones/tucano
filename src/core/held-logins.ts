@@ -4,6 +4,7 @@
 // anything was said moves the job on to the next login instead of failing it.
 // Not for the reply runner (an unset account there deliberately means the usual login), nor for account checks.
 import { SIDE_WAIT_MS, USUAL_LOGIN, hasQuota, heldLogin, loginsOf, pickSideLogin } from '../shared/accounts'
+import { signedOut } from '../shared/errors'
 import { L } from '../shared/lang'
 import type { CodexQuota, EngineId, Quota, Settings } from '../shared/types'
 import { ENGINES } from '../shared/types'
@@ -22,6 +23,7 @@ export interface HeldOptions {
   loads?: AccountLoads // counts the job on its login, so replies see it as busy
   onQuota?: (quota: Quota | CodexQuota, accountId?: string) => void // a reading of the login the job ran on (undefined: the usual one)
   onSpent?: (accountId?: string) => void // the login hit its limit
+  onSignedOut?: (engine: EngineId, accountId?: string) => void // the login's sign-in ran out: a person signs in again (src/core/relogin.ts)
   now?: () => number
 }
 
@@ -37,10 +39,11 @@ const errorOnly = (message: string): AsyncIterable<EngineEvent> =>
     yield { type: 'error', message } as EngineEvent
   })()
 
-// Passes the events through, handing each reading of the login's windows to `onQuota`.
-async function* tapQuota(events: AsyncIterable<EngineEvent>, onQuota: NonNullable<HeldOptions['onQuota']>, accountId: string | undefined): AsyncGenerator<EngineEvent> {
+// Passes the events through, handing each reading of the login's windows to `onQuota` and a failed sign-in to `onSignedOut`.
+async function* tapQuota(events: AsyncIterable<EngineEvent>, opts: HeldOptions, engine: EngineId, accountId: string | undefined): AsyncGenerator<EngineEvent> {
   for await (const ev of events) {
-    if (ev.type === 'quota') onQuota(ev.quota, accountId)
+    if (ev.type === 'quota') opts.onQuota?.(ev.quota, accountId)
+    if (ev.type === 'error' && signedOut(ev.message) && !outOfQuota(ev.message)) opts.onSignedOut?.(engine, accountId)
     yield ev
   }
 }
@@ -50,7 +53,7 @@ export const withHeldLogins = (engines: Record<EngineId, Engine>, settings: () =
   const heavy = opts.heavy ?? false
   // A heavy job's wait for room, per harness: since when, and the last refusal. A wait whose last refusal is old is over.
   const waitingSince = new Map<EngineId, { since: number; last: number }>()
-  const tapped = (events: AsyncIterable<EngineEvent>, accountId: string | undefined): AsyncIterable<EngineEvent> => (opts.onQuota ? tapQuota(events, opts.onQuota, accountId) : events)
+  const tapped = (events: AsyncIterable<EngineEvent>, engine: EngineId, accountId: string | undefined): AsyncIterable<EngineEvent> => (opts.onQuota || opts.onSignedOut ? tapQuota(events, opts, engine, accountId) : events)
 
   async function* balanced(engine: Engine, turn: Turn): AsyncGenerator<EngineEvent> {
     const tried = new Set<string>()
@@ -79,11 +82,12 @@ export const withHeldLogins = (engines: Record<EngineId, Engine>, settings: () =
       let said = false
       let held = '' // text kept back while it may be the limit phrase the CLI writes just before its error
       let hitLimit: string | undefined
+      let out = false // the login's sign-in ran out, not its limit
       try {
         for await (const ev of engine.run(run)) {
           if (ev.type === 'text' && !said) {
             const next = held + ev.delta
-            if (next.length <= SHORT_TEXT && outOfQuota(next)) {
+            if (next.length <= SHORT_TEXT && (outOfQuota(next) || signedOut(next))) {
               held = next
               continue
             }
@@ -92,8 +96,9 @@ export const withHeldLogins = (engines: Record<EngineId, Engine>, settings: () =
             yield { type: 'text', delta: next }
             continue
           }
-          if (ev.type === 'error' && !said && !turn.signal.aborted && outOfQuota(ev.message)) {
+          if (ev.type === 'error' && !said && !turn.signal.aborted && (outOfQuota(ev.message) || signedOut(ev.message))) {
             hitLimit = ev.message
+            out = !outOfQuota(ev.message)
             break
           }
           if (ev.type === 'quota') opts.onQuota?.(ev.quota, accountId)
@@ -107,17 +112,19 @@ export const withHeldLogins = (engines: Record<EngineId, Engine>, settings: () =
         if (held && !hitLimit) yield { type: 'text', delta: held }
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e)
-        if (said || turn.signal.aborted || !outOfQuota(message)) {
+        if (said || turn.signal.aborted || !(outOfQuota(message) || signedOut(message))) {
           if (held) yield { type: 'text', delta: held }
           throw e
         }
         hitLimit = message
+        out = !outOfQuota(message)
       } finally {
         release?.()
       }
       if (hitLimit === undefined) return
       lastError = hitLimit
-      if (engine.id === 'claude') opts.onSpent?.(accountId)
+      if (out) opts.onSignedOut?.(engine.id, accountId)
+      else if (engine.id === 'claude') opts.onSpent?.(accountId)
     }
   }
 
@@ -129,8 +136,8 @@ export const withHeldLogins = (engines: Record<EngineId, Engine>, settings: () =
         const s = settings()
         if (s.accountUse === 'balance' && hasQuota(engine.id) && loginsOf(s, engine.id).length > 1) return balanced(engine, turn)
         const held = heldLogin(s, engine.id, USUAL_LOGIN, { now: clock() })
-        if (held?.id === USUAL_LOGIN) return tapped(engine.run(turn), undefined)
-        if (held?.account) return tapped(engine.run({ ...turn, account: accountDir(dataDir, held.account.id) }), held.id)
+        if (held?.id === USUAL_LOGIN) return tapped(engine.run(turn), engine.id, undefined)
+        if (held?.account) return tapped(engine.run({ ...turn, account: accountDir(dataDir, held.account.id) }), engine.id, held.id)
         return errorOnly(L('core.heldLogins.everyAccountIsFrozen', { label: ENGINES[engine.id].label }))
       })
     ])

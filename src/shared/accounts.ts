@@ -24,6 +24,7 @@ export interface Login {
   at?: number // when the windows were read
   hold?: AccountHold // the admin's hold on it (settings.accountHolds); unset: none
   load?: AccountLoad // what it is doing now (settings.accountLoad); unset: nothing known, as if idle
+  relogin?: true // its sign-in ran out: a person has to sign in again (settings.accountRelogin, src/shared/relogin.ts)
 }
 
 export const USUAL_LOGIN = ''
@@ -98,7 +99,7 @@ export type QuotaEngine = (typeof QUOTA_ENGINES)[number]
 export const hasQuota = (engine: EngineId): engine is QuotaEngine => (QUOTA_ENGINES as readonly EngineId[]).includes(engine)
 
 // A frozen login stays in the list: the usage screen shows it; pickLogin and the others leave it out.
-export function loginsOf(settings: Pick<Settings, 'engines' | 'accounts' | 'quota' | 'codexQuota' | 'accountQuota' | 'accountHolds' | 'accountLoad'>, engine: EngineId): Login[] {
+export function loginsOf(settings: Pick<Settings, 'engines' | 'accounts' | 'quota' | 'codexQuota' | 'accountQuota' | 'accountHolds' | 'accountLoad'> & Partial<Pick<Settings, 'accountRelogin'>>, engine: EngineId): Login[] {
   if (!hasQuota(engine)) return []
   const usualQuota = engine === 'claude' ? settings.quota : settings.codexQuota
   const hold = (id: string): { hold?: AccountHold } => {
@@ -109,12 +110,13 @@ export function loginsOf(settings: Pick<Settings, 'engines' | 'accounts' | 'quot
     const l = settings.accountLoad?.[checkKey(engine, id)]
     return l ? { load: l } : {}
   }
-  const usual = { windows: quotaWindows(usualQuota), at: usualQuota?.at, ...hold(USUAL_LOGIN), ...load(USUAL_LOGIN) }
+  const relogin = (id: string): { relogin?: true } => (settings.accountRelogin?.[checkKey(engine, id)] !== undefined ? { relogin: true } : {})
+  const usual = { windows: quotaWindows(usualQuota), at: usualQuota?.at, ...hold(USUAL_LOGIN), ...load(USUAL_LOGIN), ...relogin(USUAL_LOGIN) }
   return [
     ...(settings.engines[engine]?.loggedIn ? [{ id: USUAL_LOGIN, ...usual }] : []),
     ...(settings.accounts ?? [])
       .filter((a) => a.engine === engine && a.loggedIn)
-      .map((a) => ({ id: a.id, account: a, windows: quotaWindows(settings.accountQuota?.[a.id]), at: settings.accountQuota?.[a.id]?.at, ...hold(a.id), ...load(a.id) }))
+      .map((a) => ({ id: a.id, account: a, windows: quotaWindows(settings.accountQuota?.[a.id]), at: settings.accountQuota?.[a.id]?.at, ...hold(a.id), ...load(a.id), ...relogin(a.id) }))
   ]
 }
 

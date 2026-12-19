@@ -162,9 +162,11 @@ const status = (codes: string): string =>
 const AUTH = new RegExp(
   `${status(
     "401"
-  )}|\\b401 Unauthorized|authentication_error|invalid[ _-]?(x-)?api[ _-]?key|run \`?\\/login|not (logged|signed) in|log ?in again|oauth token has expired|token (has )?expired|invalid authentication credentials|no authentication information|authentication token validation failed|\\bunauthorized\\b`,
+  )}|\\b401 Unauthorized|authentication_error|invalid[ _-]?(x-)?api[ _-]?key|run \`?\\/login|not (logged|signed) in|log ?in again|oauth token has expired|token (has )?expired|invalid authentication credentials|no authentication information|authentication token validation failed|\\bunauthorized\\b|failed to authenticate|cannot be renewed|sign ?in again|claude auth login|setup-token`,
   "i"
 );
+// The login itself is gone (expired, revoked, signed out): only a person signing in again brings it back.
+export const signedOut = (raw: string): boolean => AUTH.test(raw);
 // The plan ran out. The engines share it: a reserve model takes over on the same words.
 export const OUT_OF_QUOTA = new RegExp(
   `usage limit|hit your (?:[\\w-]+ ){0,2}limit|limit reached|limit_reached|quota|resource_exhausted|rate.?limit|too many requests|${status(

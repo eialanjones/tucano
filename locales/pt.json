@@ -13020,5 +13020,16 @@
   "ui.whatsAppNoteLine.thisNumberIsNoLongerHere": "Este número não está mais aqui.",
   "ui.whatsAppNoteLine.tryAgain": "Tentar de novo",
   "ui.whatsAppNoteLine.undo": "Desfazer",
-  "ui.whatsAppNoteLine.undoneNoticesWithComeBack": "Desfeito. Avisos com “{text}” voltam a chegar em {agent}."
+  "ui.whatsAppNoteLine.undoneNoticesWithComeBack": "Desfeito. Avisos com “{text}” voltam a chegar em {agent}.",
+  "shared.primaryLogin.nameNeedsSignIn": "{name} precisa entrar de novo",
+  "core.runs.fromNeedsSignInGoing": "{from} saiu da conta e precisa entrar de novo; segue no {to}",
+  "core.runs.wasAccountNeedsSignIn": "A conta {was} saiu e precisa entrar de novo; segue na conta {nameOf}",
+  "ui.usageAccounts.needsReconnecting": "Precisa reconectar",
+  "ui.usageAccounts.whyReconnect": "O login desta conta venceu. Entre de novo para o time voltar a usá-la.",
+  "ui.usageAccounts.reconnect": "Reconectar",
+  "ui.usageAccounts.reconnectName": "Reconectar {name}",
+  "ui.usageAccounts.runToReconnect": "Rode no terminal: {command}",
+  "ui.usageAccounts.othersAnswerUntilReconnected": "O time usa as outras contas até você entrar de novo.",
+  "ui.usageAccounts.nobodyAnswersUntilReconnected": "Nenhuma outra conta pode responder. Entre de novo para o time voltar.",
+  "core.tucaHelp.needsReconnecting": "precisa reconectar (o login venceu; entre de novo em Uso e limites)"
 }

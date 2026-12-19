@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react'
 import { budgetOf, canEnter, canFreeze, checkKey, forecastOf, KEEP_UNDER, leftOf, loginsOf, PACE_MIN_USED, PACE_OVER, paceOf, pickLogin, RUN_RATE, shortWindowsOf, SWITCH_MIN, usedOf, type Login } from '../../../shared/accounts'
 import type { AccountEngine, AccountHold } from '../../../shared/types'
 import type { EngineId } from '../store'
-import { amAdmin, checkAccount, setAccountHold, useStore } from '../store'
+import { amAdmin, checkAccount, loginAccount, loginEngine, setAccountHold, useStore } from '../store'
 import { Ring, windowLabel } from './Usage'
 import { Icon } from './ui'
 
@@ -149,6 +149,32 @@ function LoadLine({ note }: { note: LoadNote }): ReactNode {
   return <span className="usage-account__load muted small">{tail ? `${text} · ${tail}` : text}</span>
 }
 
+// A login whose sign-in ran out: the team leaves it until someone signs in again. The admin's button opens the sign-in.
+function Reconnect({ login, engine, logins }: { login: Login; engine: EngineId; logins: Login[] }): ReactNode {
+  const admin = useStore(amAdmin)
+  const [busy, setBusy] = useState(false)
+  const [command, setCommand] = useState<string | null>(null)
+  const others = logins.some((l) => l.id !== login.id && !l.relogin && l.hold !== 'frozen')
+  const open = (): void => {
+    setBusy(true)
+    void (login.id ? loginAccount(login.id) : loginEngine(engine))
+      .then((r) => setCommand(r.opened ? null : r.command))
+      .finally(() => setBusy(false))
+  }
+  return (
+    <div className="usage-account__hold">
+      {admin && (
+        <button type="button" className="btn btn--sm" disabled={busy} aria-label={L('ui.usageAccounts.reconnectName', { name: nameOf(login) })} onClick={open}>
+          {L('ui.usageAccounts.reconnect')}
+        </button>
+      )}
+      <span className="muted small">
+        {command ? L('ui.usageAccounts.runToReconnect', { command }) : others ? L('ui.usageAccounts.othersAnswerUntilReconnected') : L('ui.usageAccounts.nobodyAnswersUntilReconnected')}
+      </span>
+    </div>
+  )
+}
+
 // Puts an account in focus (the team uses only it while it lasts) or freezes it (the team leaves it alone), and
 // takes either off. An admin's to change; the line that says what a hold does is for everyone.
 function Hold({ login, engine, logins, out }: { login: Login; engine: EngineId; logins: Login[]; out: boolean }): ReactNode {
@@ -225,23 +251,24 @@ export function AccountsQuota({ engine }: { engine: EngineId }): ReactNode {
           const note = load?.kind === 'resting' && next === l.id ? null : load
           const at = l.at ? new Date(l.at).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : ''
           return (
-            <div key={l.id} className={`usage-account${l.hold ? ` is-${l.hold}` : ''}`} data-login={l.id || 'usual'}>
+            <div key={l.id} className={`usage-account${l.relogin ? ' is-relogin' : l.hold ? ` is-${l.hold}` : ''}`} data-login={l.id || 'usual'}>
               <div className="usage-account__who">
                 <div className="usage-account__head">
                   <strong className="usage-account__name">{nameOf(l)}</strong>
-                  {l.hold === 'focus' && <span className="usage-account__chip is-focus">{L('ui.usageAccounts.inFocus')}</span>}
-                  {l.hold === 'frozen' && <span className="usage-account__chip is-frozen">{L('ui.usageAccounts.frozen')}</span>}
-                  {out ? (
+                  {l.relogin && <span className="usage-account__chip is-relogin" title={L('ui.usageAccounts.whyReconnect')}>{L('ui.usageAccounts.needsReconnecting')}</span>}
+                  {!l.relogin && l.hold === 'focus' && <span className="usage-account__chip is-focus">{L('ui.usageAccounts.inFocus')}</span>}
+                  {!l.relogin && l.hold === 'frozen' && <span className="usage-account__chip is-frozen">{L('ui.usageAccounts.frozen')}</span>}
+                  {l.relogin ? null : out ? (
                     <span className="usage-account__chip is-out">{L('ui.usageAccounts.usedUpForNow')}</span>
                   ) : (
                     next === l.id && !l.hold && <span className="usage-account__chip is-next" title={L('ui.usageAccounts.oneWithTheMostToSpendBefore')}>{L('ui.usageAccounts.nextInLine')}</span>
                   )}
-                  {balancing && !l.hold && !l.windows?.length && !check && <span className="usage-account__chip">{L('ui.usageAccounts.waitingForItsCheck')}</span>}
+                  {balancing && !l.hold && !l.relogin && !l.windows?.length && !check && <span className="usage-account__chip">{L('ui.usageAccounts.waitingForItsCheck')}</span>}
                   {stale && <span className="usage-account__chip">{L('ui.usageAccounts.couldntRefresh')}</span>}
                   {at && <span className="muted small">{L('ui.usageAccounts.atAt', { at })}</span>}
                   {note && <LoadLine note={note} />}
                 </div>
-                <Hold login={l} engine={engine} logins={logins} out={out} />
+                {l.relogin ? <Reconnect login={l} engine={engine} logins={logins} /> : <Hold login={l} engine={engine} logins={logins} out={out} />}
               </div>
               {l.windows?.length ? (
                 <div className="usage-account__rings">

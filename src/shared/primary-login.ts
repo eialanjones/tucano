@@ -27,12 +27,14 @@ export interface Login {
   account?: Account // undefined: the usual login
   ready: boolean // signed in and not frozen
   frozen?: true // the admin froze it: nothing the app does on its own uses it
+  relogin?: true // its sign-in ran out: held like a frozen one until a person signs in again (src/shared/relogin.ts)
 }
 
 // Every login of a harness, the focus one first, then the primary (when one is set): the usual login, then its accounts in order.
 // A frozen login is listed (so the reason shows) but never ready.
-export function loginsInOrder(settings: Pick<Settings, 'engines' | 'accounts' | 'primaryAccounts' | 'accountHolds'>, engine: EngineId): Login[] {
-  const held = (id: string, signedIn: boolean): Pick<Login, 'ready' | 'frozen'> => (settings.accountHolds?.[checkKey(engine, id)] === 'frozen' ? { ready: false, frozen: true } : { ready: signedIn })
+export function loginsInOrder(settings: Pick<Settings, 'engines' | 'accounts' | 'primaryAccounts' | 'accountHolds'> & Partial<Pick<Settings, 'accountRelogin'>>, engine: EngineId): Login[] {
+  const marked = (id: string): Pick<Login, 'relogin'> => (settings.accountRelogin?.[checkKey(engine, id)] !== undefined ? { relogin: true } : {})
+  const held = (id: string, signedIn: boolean): Pick<Login, 'ready' | 'frozen' | 'relogin'> => (settings.accountHolds?.[checkKey(engine, id)] === 'frozen' ? { ready: false, frozen: true, ...marked(id) } : { ready: signedIn, ...marked(id) })
   const usual: Login = { id: USUAL_LOGIN, ...held(USUAL_LOGIN, !!settings.engines[engine]?.loggedIn) }
   const accounts: Login[] = (settings.accounts ?? []).filter((a) => a.engine === engine).map((account) => ({ id: account.id, account, ...held(account.id, !!account.loggedIn) }))
   const list = [usual, ...accounts]
@@ -81,6 +83,7 @@ export function nextLogin(logins: Login[], opts: { engine: EngineId; spent: Spen
 export function noLoginLeft(logins: Login[], opts: { engine: EngineId; label: string; spent: Spent; now: number }): string {
   const name = (login: Login): string => login.account?.name ?? L('shared.primaryLogin.usualLogin')
   const parts = logins.map((login) => {
+    if (login.relogin) return L('shared.primaryLogin.nameNeedsSignIn', { name: name(login) })
     if (login.frozen) return L('shared.primaryLogin.nameIsFrozen', { name: name(login) })
     const until = opts.spent.of(opts.engine, login.id)
     if (until > opts.now) return L('shared.primaryLogin.nameUntilValue', { name: name(login), value: new Date(until).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) })

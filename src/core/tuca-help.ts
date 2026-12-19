@@ -96,6 +96,7 @@ export function workspaceState(area: unknown, x: StateInput): string {
   }
   // A hold the admin put on a login, in plain words ('' for none).
   const holdOf = (e: keyof typeof ENGINES, id: string): string => {
+    if (s.accountRelogin?.[checkKey(e, id)] !== undefined) return ` · ${L('core.tucaHelp.needsReconnecting')}`
     const h = s.accountHolds?.[checkKey(e, id)]
     return h ? ` · ${h === 'frozen' ? L('core.tucaHelp.frozen') : L('core.tucaHelp.inFocus')}` : ''
   }

@@ -16,7 +16,7 @@ import type { MessagePortMain } from 'electron'
 import { L, inLang, isLang, lang, langOf, locale, setLang, type Lang } from '../shared/lang'
 import { isPersonPicture } from '../shared/person-picture'
 import { validateWorkspacePicture } from '../shared/workspace-picture'
-import { errorFor, errorKind, UserError } from '../shared/errors'
+import { errorFor, errorKind, signedOut, UserError } from '../shared/errors'
 import type { Api, CoreEvent, Method, Params, Request, Wire } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, type Step, type EpicChange, type GoalChange, type Quota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, type Account, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, routineCap, type Settings, type Task, type TracesView, isTeam, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource, wikiAccess } from '../shared/types'
@@ -41,6 +41,8 @@ import { hermesAppDir, hermesEngine } from './engines/hermes'
 import { endpointEngine, type EndpointTarget } from './engines/endpoint'
 import { copilotAppDir, copilotEngine } from './engines/copilot'
 import { withHeldLogins } from './held-logins'
+import { Relogin } from './relogin'
+import { reloginHolds, RELOGIN_CHECK_MS } from '../shared/relogin'
 import { accountDir, accountStatus, adoptLoginShellPath, detectEngines } from './engines/detect'
 import { detectEngine, EngineCheck, type EngineFindings } from './engine-check'
 import { refreshModelLists } from './model-refresh'
@@ -421,11 +423,17 @@ const loginTerminal = new LoginTerminal({
     return e === 'codex' ? codexEnv(codexHome, engines.codex.path) : e === 'cline' ? { ...process.env, ...clineLoginEnv(clineLogin) } : { ...process.env, DISABLE_AUTOUPDATER: '1' }
   },
   signedIn: async (e, account) => {
-    if (!account) return (await engineCheck.recheck(e)).engines[e].loggedIn
+    if (!account) {
+      const inNow = (await engineCheck.recheck(e)).engines[e].loggedIn
+      if (inNow) recheckRelogin(e, USUAL_LOGIN)
+      return inNow
+    }
     await checkAccounts(account)
     engineCheck.setAccounts(Object.fromEntries(accountLogins))
     emit({ type: 'settings', settings: settings() })
-    return accountLogins.get(account)?.loggedIn === true
+    const inNow = accountLogins.get(account)?.loggedIn === true
+    if (inNow) recheckRelogin(e, account)
+    return inNow
   },
   models: (e, account) => (account ? undefined : listed[e])
 })
@@ -550,7 +558,7 @@ const settings = (): Settings => {
   setLang(s.language)
   const stored = classifierSettings(s)
   const classifiers = classifierList(stored)
-  return {
+  const view: Settings = {
     ...s,
     classifiers,
     classifierJobs: classifierJobsOf(stored),
@@ -565,6 +573,9 @@ const settings = (): Settings => {
     ...(s.accountUse === 'balance' ? accountLoadView() : {}),
     ...telemetryView(s)
   }
+  // A login that has to be signed into again is held like a frozen one while another can answer (src/shared/relogin.ts).
+  const holds = reloginHolds(view)
+  return holds === view.accountHolds || !holds ? view : { ...view, accountHolds: holds }
 }
 // What the logins are doing, for the screens and the pick; nothing when no login is busy.
 function accountLoadView(): Pick<Settings, 'accountLoad'> {
@@ -581,6 +592,8 @@ function telemetryView(s: Omit<Settings, 'engines'>): Pick<Settings, 'telemetryO
 // the CLI's own status when the harnesses are, and every few seconds after a sign-in.
 const accountLogins = new Map<string, { loggedIn: boolean; detail?: string }>(Object.entries(engineCheck.current.accounts ?? {}))
 const savedAccounts = (): Account[] => (db.getSettings(DEFAULTS).accounts ?? []).map(({ id, engine, name }) => ({ id, engine, name }))
+// Logins whose sign-in ran out: marked when a reply, a side job or a check fails on it, cleared when it answers again.
+const relogin = new Relogin({ stored: () => db.getSettings(DEFAULTS), usualIsLogin: (engine) => { const r = engines[engine]?.route; return !r || r === 'plan' }, save: (accountRelogin) => db.setSettings({ accountRelogin }), accounts: savedAccounts, changed: () => emit({ type: 'settings', settings: settings() }) })
 // `only`: that account; `engine`: that harness's accounts.
 async function checkAccounts(only?: string, engine?: EngineId): Promise<void> {
   await Promise.all(
@@ -655,6 +668,7 @@ function moved(id: EngineId): Parameters<typeof relocating>[1] {
 function storeQuota(accountId: string | undefined, quota: Quota | CodexQuota): void {
   const engine: EngineId | undefined = !accountId ? ('windows' in quota ? 'codex' : 'claude') : savedAccounts().find((a) => a.id === accountId)?.engine
   if (engine) loads.read(engine, accountId ?? '', quota)
+  if (engine) relogin.clear(engine, accountId) // it answered: signed in
   if (!accountId) db.setSettings('windows' in quota ? { codexQuota: quota } : { quota })
   else if (savedAccounts().some((a) => a.id === accountId)) db.setSettings({ accountQuota: { ...(settings().accountQuota ?? {}), [accountId]: quota } })
   emit({ type: 'settings', settings: settings() })
@@ -706,6 +720,9 @@ async function runCheck(engine: 'claude' | 'codex', id: string): Promise<void> {
     } else if (r.error && outOfQuota(r.error)) {
       storeSpent(id || undefined) // out for now is an answer too
       accountChecks.delete(key)
+    } else if (r.error && signedOut(r.error)) {
+      relogin.mark('claude', id || undefined) // signed out is an answer too: the screen tags it, the work leaves it
+      accountChecks.delete(key)
     } else {
       failed()
     }
@@ -734,6 +751,24 @@ function checkLogin(engine: 'claude' | 'codex', id: string): Promise<void> {
   checkChain = run.catch(() => {})
   return run
 }
+// A marked login someone is signing into again: read now, and every 30 seconds for 10 minutes while the sign-in
+// happens in a terminal the app doesn't watch, until it answers (the mark comes off) or the time is up.
+const reloginWatch = new Map<string, NodeJS.Timeout>()
+function recheckRelogin(engine: EngineId, id: string): void {
+  if ((engine !== 'claude' && engine !== 'codex') || !relogin.marked(engine, id)) return
+  const key = checkKey(engine, id)
+  // At most once a minute: the terminal asks whether it is signed in every few seconds.
+  const read = (): void => void (Date.now() - (lastCheck.get(key) ?? 0) >= 60_000 && checkLogin(engine, id).catch(() => {}))
+  read()
+  if (reloginWatch.has(key)) return
+  const until = Date.now() + 10 * 60_000
+  const timer = setInterval(() => {
+    if (!relogin.marked(engine, id) || Date.now() > until) return void (clearInterval(timer), reloginWatch.delete(key))
+    read()
+  }, 30_000)
+  timer.unref()
+  reloginWatch.set(key, timer)
+}
 // Automatic checks (not `force`) only run when the agents may run (not paused, out of quiet hours). Each
 // login without windows, or whose reading is older than BALANCE_STALE_MS (1 hour; STALE_MS, 6 hours, for a
 // frozen one or outside balancing), is checked at most every 10 minutes, and one whose check failed waits 6 hours.
@@ -745,9 +780,12 @@ function checkLogins(force = false): void {
   for (const engine of ['claude', 'codex'] as const) {
     const s = settings()
     const logins = loginsOf(s, engine)
+    // A login waiting for a new sign-in is read every RELOGIN_CHECK_MS: signed in again elsewhere, it comes back by itself.
+    for (const l of logins.filter((x) => x.relogin && !force)) if (Date.now() - (lastCheck.get(checkKey(engine, l.id)) ?? 0) >= RELOGIN_CHECK_MS) void checkLogin(engine, l.id).catch(() => {})
     if (logins.length < 2 && !force) continue
     for (const l of logins) {
       if (!force && l.id === '' && s.engines[engine]?.route !== 'plan') continue
+      if (!force && l.relogin) continue // read above, on its own clock
       if (!force && l.hold === 'frozen') continue // nothing automatic touches a frozen login; a manual refresh still reads it
       if (!force && s.accountUse !== 'balance' && l.hold !== 'focus') continue // outside balancing only the focus is kept read, to come back when its limit resets
       const key = checkKey(engine, l.id)
@@ -1634,7 +1672,7 @@ people.accountOf = (id, personId) => connectors.accountStatus(id, personId)
 
 // Side jobs name no login: with a hold on the harness they follow it (the runner's own engines don't: there an unset account is the usual login).
 // While balancing they pick their own login: heavy work (memory, the wiki's own reading) waits for room that replies don't need, light work (titles, documents, what a person asks for) takes any login with something left.
-const heldOpts = { loads, onQuota: (q: Quota | CodexQuota, id?: string): void => storeQuota(id, q), onSpent: storeSpent }
+const heldOpts = { loads, onQuota: (q: Quota | CodexQuota, id?: string): void => storeQuota(id, q), onSpent: storeSpent, onSignedOut: (engine: EngineId, id?: string): void => relogin.mark(engine, id) }
 const sideEngines = withHeldLogins(engineImpls, settings, dataDir, { ...heldOpts, heavy: true })
 const lightEngines = withHeldLogins(engineImpls, settings, dataDir, heldOpts)
 const memory = new Memories({ db, engines: operationEngines(sideEngines, { operation: 'memory' }), nowEngines: operationEngines(lightEngines, { operation: 'memory' }), settings: () => enginesReady.then(settings), emit, workDir: join(dataDir, 'agents') })
@@ -2135,6 +2173,7 @@ const runner = new Runner({
   onLoad: loadChanged,
   accountsNow: settings,
   onSpent: storeSpent,
+  onSignedOut: (engine, id) => relogin.mark(engine, id),
   // The focus shows as out at once, and the next replies don't try it first again: Claude's is marked, Codex's is read (free).
   onFocusOut: (engine, id) => {
     if (engine === 'codex') void checkLogin('codex', id ?? '').catch(() => {})
@@ -2205,7 +2244,7 @@ void enginesReady.then(() => {
 })
 // While balancing, readings are kept fresh: every 10 minutes, the ones older than an hour (BALANCE_STALE_MS) are read again.
 // A focus login is kept read in 'order' too, so it takes the replies back once its limit resets.
-setInterval(() => { const s = settings(); if (s.accountUse === 'balance' || Object.values(s.accountHolds ?? {}).includes('focus')) checkLogins() }, 10 * 60_000).unref()
+setInterval(() => { const s = settings(); if (s.accountUse === 'balance' || Object.values(s.accountHolds ?? {}).includes('focus') || Object.keys(s.accountRelogin ?? {}).length) checkLogins() }, 10 * 60_000).unref()
 
 if (defaultWorkspace) telegram = new Telegram({
   secrets,
@@ -5729,6 +5768,7 @@ const api: Handlers = {
     if (shown) return { opened: true, command: ENGINES[engine].login, screen: shown }
     // The sign-in happens in a terminal: check again until it lands, wherever the person is. A harness
     // that already lists models is getting one more provider: it lands as a model that wasn't there.
+    recheckRelogin(engine, USUAL_LOGIN)
     const had = new Set(engines[engine].loggedIn ? (listed[engine] ?? []) : [])
     watchEngine(engine, (s) => s.loggedIn && (!had.size || (listed[engine] ?? []).some((m) => !had.has(m))))
     return openLogin(engine, engine === 'codex' ? { HOME: codexHome, CODEX_HOME: join(codexHome, '.codex'), ...asdfEnv(engines.codex.path) } : engine === 'cline' ? clineLoginEnv(clineLogin) : {})
@@ -5775,6 +5815,7 @@ const api: Handlers = {
     if (shown) return { opened: true, command: ENGINES[a.engine].login, screen: shown }
     const dir = accountDir(dataDir, a.id)
     watchAccount(a.id)
+    recheckRelogin(a.engine, a.id)
     return openLogin(a.engine, a.engine === 'claude' ? { CLAUDE_CONFIG_DIR: dir } : a.engine === 'antigravity' ? { HOME: dir } : { HOME: dir, CODEX_HOME: join(dir, '.codex'), ...asdfEnv(engines.codex.path) })
   },
   // Reads that login's windows now, whatever the last check said.
@@ -5820,7 +5861,8 @@ const api: Handlers = {
     delete quotas[id]
     const { [id]: _gone, ...planQuotas } = db.getSettings(DEFAULTS).accountQuotas ?? {}
     const { [id]: _hold, ...holds } = db.getSettings(DEFAULTS).accountHolds ?? {}
-    db.setSettings({ accounts: savedAccounts().filter((a) => a.id !== id), accountQuota: quotas, accountQuotas: planQuotas, accountHolds: holds })
+    const { [id]: _relogin, ...marked } = db.getSettings(DEFAULTS).accountRelogin ?? {}
+    db.setSettings({ accounts: savedAccounts().filter((a) => a.id !== id), accountQuota: quotas, accountQuotas: planQuotas, accountHolds: holds, accountRelogin: marked })
     accountLogins.delete(id)
     accountChecks.delete(id)
     lastCheck.delete(id)

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { L, locale } from '../shared/lang'
 import { monthlyCeiling } from '../shared/limits'
-import { friendly, toolLabel, UserError } from '../shared/errors'
+import { friendly, signedOut, toolLabel, UserError } from '../shared/errors'
 import { NODE_APPROVED, NODE_BASH } from './node-server'
 import { approvalKind } from './watch'
 import type { NoticeInput, Origin } from '../shared/attention'
@@ -409,6 +409,7 @@ export interface RunnerDeps {
   onBusy?: (busy: boolean) => void // some reply is running (the Mac shouldn't sleep) or none is
   onQuota?: (q: Quota, accountId?: string) => void // the subscription's windows, as the CLI reports them; accountId unset: the usual login's
   onSpent?: (accountId?: string) => void // a Claude login just hit its limit; accountId unset: the usual login
+  onSignedOut?: (engine: EngineId, accountId?: string) => void // a login's sign-in ran out (src/core/relogin.ts); accountId unset: the usual login
   onFocusOut?: (engine: EngineId, accountId?: string) => void // the login in focus just hit its limit: its reading is behind
   loads?: AccountLoads // what each login is doing now: a balanced reply is counted on its login while it runs
   onLoad?: () => void // a reply took a login or let it go (the screens show the load)
@@ -1770,6 +1771,10 @@ export class Runner {
         const account = login.account && this.deps.dataDir ? accountDir(this.deps.dataDir, login.account.id) : undefined
         r = await during({ operation: 'router', sessionId: trigger, conversationId: conv.id }, () => route({ ...input, engine: engines[model.engine], model: model.id, cwd, account }))
         if (r.usage) db.addReceipt({ ...r.usage, model: model.id, ms: r.ms, messageId: note.id, agentId: 'router', engine: model.engine, at: Date.now() })
+        if ('error' in r && signedOut(r.error) && !outOfQuota(r.error)) {
+          this.deps.onSignedOut?.(model.engine, login.id || undefined)
+          continue // the next login picks; this one waits for a new sign-in
+        }
         if (!('error' in r) || !outOfQuota(r.error)) break
         this.spent.mark(model.engine, login.id, Date.now())
       }
@@ -1822,6 +1827,10 @@ export class Runner {
       if (result.usage) this.deps.db.addReceipt({ ...result.usage, model: model.id, ms: result.ms, messageId, agentId: 'router', engine: model.engine, at: Date.now() })
       ms += result.ms
       last = { result: { ...result, ms }, account, spent: !!last }
+      if (result.error && signedOut(result.error) && !outOfQuota(result.error)) {
+        this.deps.onSignedOut?.(model.engine, account?.id)
+        continue
+      }
       if (!result.error || !outOfQuota(result.error)) break
     }
     return last
@@ -2074,7 +2083,7 @@ export class Runner {
   }
 
   // An agent changing login between replies or in the middle of one: one line, to measure how often it happens.
-  private logSwitch(agent: Agent, logins: Login[], from: string | undefined, to: string, reason: 'limit' | 'forecast' | 'urgency'): void {
+  private logSwitch(agent: Agent, logins: Login[], from: string | undefined, to: string, reason: 'limit' | 'forecast' | 'urgency' | 'signin'): void {
     if (from === undefined || from === to) return
     const name = (id: string): string => (id ? (logins.find((l) => l.id === id)?.account?.name ?? id) : 'usual')
     console.log(`[accounts] ${agent.handle}: ${name(from)} -> ${name(to)} (${reason})`)
@@ -5022,9 +5031,14 @@ ${note}`,
         const outNow = !app && !result && error && !control.reason && !acted && !questions && !approval && (!msg.text.trim() || outOfQuota(msg.text)) && outOfQuota(error)
         // Balancing, it ran out in the middle: tools already ran, so it isn't started over on another login (see below).
         const outMidway = balancing && !app && !result && !!error && !control.reason && acted && outOfQuota(error)
+        // The login's sign-in ran out before it did anything: it is marked (a person signs in again) and the same reply
+        // goes on to the next login, as when it runs out. Only on a login of the app's, never on an agent's own API key.
+        const signedOutNow = !app && !result && !!error && !control.reason && !acted && !questions && !approval && (!msg.text.trim() || signedOut(msg.text)) && signedOut(error) && !outOfQuota(error) && hasQuota(engineId)
+        if (signedOutNow) this.deps.onSignedOut?.(engineId, account?.id)
         if ((outNow || outMidway) && settings.accountHolds?.[checkKey(engineId, account?.id ?? USUAL_LOGIN)] === 'focus') this.deps.onFocusOut?.(engineId, account?.id)
-        if (outNow && chain && !onReserve) {
-          this.spent.mark(engineId, account?.id ?? USUAL_LOGIN, Date.now())
+        if ((outNow || signedOutNow) && chain && !onReserve) {
+          if (outNow) this.spent.mark(engineId, account?.id ?? USUAL_LOGIN, Date.now())
+          else tried.add(account?.id ?? USUAL_LOGIN)
           const next = nextLogin(chain, { engine: engineId, spent: this.spent, now: Date.now(), tried })
           if (next) {
             tried.add(next.id)
@@ -5036,10 +5050,10 @@ ${note}`,
             input = whole
             const wasId = account?.id ?? USUAL_LOGIN
             account = next.account
-            this.logSwitch(agent, loginsOf(settings, engineId), wasId, next.id, 'limit')
+            this.logSwitch(agent, loginsOf(settings, engineId), wasId, next.id, outNow ? 'limit' : 'signin')
             markAccount()
             const to = `${engineLabel}${account ? ` (${account.name})` : ''}`
-            addSteps({ id: randomUUID(), label: L('core.runs.switchedAccount'), detail: L('core.runs.fromIsOutOfQuotaForNowGoing', { from, to }), status: 'done' })
+            addSteps({ id: randomUUID(), label: L('core.runs.switchedAccount'), detail: outNow ? L('core.runs.fromIsOutOfQuotaForNowGoing', { from, to }) : L('core.runs.fromNeedsSignInGoing', { from, to }), status: 'done' })
             error = null
             thrown = undefined
             progress = { tokens: 0, cacheRead: 0 }
@@ -5055,7 +5069,7 @@ ${note}`,
           this.deps.onSpent?.(account?.id)
         }
         // Balancing: another login of the same harness takes the reply on the same model first. Each login once.
-        if (balancing && !onReserve && quotaOut) {
+        if (balancing && !onReserve && (quotaOut || signedOutNow)) {
           failed.add(account?.id ?? USUAL_LOGIN)
           const now = Date.now()
           // The windows as they are now: the ones this reply started with may be minutes old, and the login that just failed is marked spent.
@@ -5072,13 +5086,13 @@ ${note}`,
             input = whole
             account = next.account
             this.lastLogin.set(agent.id, next.id)
-            this.logSwitch(agent, fresh, wasId, next.id, 'limit')
+            this.logSwitch(agent, fresh, wasId, next.id, quotaOut ? 'limit' : 'signin')
             markAccount()
             lease(next.id)
             addSteps({
               id: randomUUID(),
               label: L('core.runs.movedToAnotherAccount'),
-              detail: L('core.runs.wasAccountIsOutOfQuotaFor', { was, nameOf: nameOf(account) }),
+              detail: quotaOut ? L('core.runs.wasAccountIsOutOfQuotaFor', { was, nameOf: nameOf(account) }) : L('core.runs.wasAccountNeedsSignIn', { was, nameOf: nameOf(account) }),
               status: 'done'
             })
             error = null

@@ -13020,5 +13020,16 @@
   "ui.whatsAppNoteLine.thisNumberIsNoLongerHere": "This number is no longer here.",
   "ui.whatsAppNoteLine.tryAgain": "Try again",
   "ui.whatsAppNoteLine.undo": "Undo",
-  "ui.whatsAppNoteLine.undoneNoticesWithComeBack": "Undone. Notices with “{text}” reach {agent} again."
+  "ui.whatsAppNoteLine.undoneNoticesWithComeBack": "Undone. Notices with “{text}” reach {agent} again.",
+  "shared.primaryLogin.nameNeedsSignIn": "{name} needs a new sign-in",
+  "core.runs.fromNeedsSignInGoing": "{from} was signed out and needs a new sign-in; going on with {to}",
+  "core.runs.wasAccountNeedsSignIn": "The {was} account was signed out and needs a new sign-in; going on with the {nameOf} account",
+  "ui.usageAccounts.needsReconnecting": "Needs reconnecting",
+  "ui.usageAccounts.whyReconnect": "This account's sign-in ran out. Sign in again for the team to use it.",
+  "ui.usageAccounts.reconnect": "Reconnect",
+  "ui.usageAccounts.reconnectName": "Reconnect {name}",
+  "ui.usageAccounts.runToReconnect": "Run in a terminal: {command}",
+  "ui.usageAccounts.othersAnswerUntilReconnected": "The team uses the other accounts until you sign in again.",
+  "ui.usageAccounts.nobodyAnswersUntilReconnected": "No other account can answer. Sign in again to get the team going.",
+  "core.tucaHelp.needsReconnecting": "needs reconnecting (its sign-in ran out; sign in again in Usage and limits)"
 }

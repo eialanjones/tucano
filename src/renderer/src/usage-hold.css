@@ -46,6 +46,13 @@
   color: var(--text-2);
   background: var(--hover);
 }
+.usage-account__chip.is-relogin {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.usage-account.is-relogin .usage-account__rings {
+  opacity: 0.45;
+}
 @media (prefers-reduced-motion: reduce) {
   .usage-account,
   .usage-account__rings {
