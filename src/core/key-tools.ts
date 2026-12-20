@@ -5,10 +5,12 @@
 //    so it is read here and never put on a step, a card, a log or an error: it waits encrypted in the Cofre
 //    (vault.holdLogin) until an admin decides, and is saved as a team key only then.
 import { randomUUID } from 'node:crypto'
+import { readFileSync, rmSync } from 'node:fs'
 import { L } from '../shared/lang'
 import { COFRE_CHAVE, GUARDAR_CHAVE, keyNameError, type VaultKey } from '../shared/vault'
 import type { Agent, Approval, Person } from '../shared/types'
 import type { Db } from './db'
+import { downloaded } from './downloads'
 import { teamMember } from './delegations'
 import type { ToolDef } from './gateway'
 import { drawerAsker, MAX_PENDING_SAVES } from './login-tools'
@@ -100,11 +102,12 @@ export function keyHelpText(h: KeyHelp, keyName: string): string {
 // The reason on the card, with what the agent says it tried first (so the person sees it before pasting).
 export const withTried = (why: string, tried: string): string => `${why}${why ? ' ' : ''}${L('core.keyTools.beforeAskingTried', { tried: tried.trim().slice(0, MAX_TRIED) })}`
 
-export function guardarChaveTool(me: string): ToolDef {
+// `withFile`: the agent has a browser, so the value may come from a file it downloaded (`arquivo`), read by the app.
+export function guardarChaveTool(me: string, withFile = false): ToolDef {
   return {
     name: GUARDAR_CHAVE,
     get description() {
-      return L('core.keyTools.savesANewKeyToTheCofre', { me })
+      return L('core.keyTools.savesANewKeyToTheCofre', { me }) + (withFile ? ` ${L('core.keyTools.orFromAFileYourBrowserDownloaded')}` : '')
     },
     get inputSchema() {
       return {
@@ -112,22 +115,49 @@ export function guardarChaveTool(me: string): ToolDef {
         properties: {
           nome: { type: 'string', description: L('core.keyTools.keysNameAsAnEnvironmentVariableLike') },
           valor: { type: 'string', description: L('core.keyTools.keysValue') },
+          ...(withFile ? { arquivo: { type: 'string', description: L('core.keyTools.aFileYourBrowserDownloadedInstead') } } : {}),
           com: { type: 'array', items: { type: 'string' }, description: L('core.keyTools.namesOrHandlesOfColleaguesWhoAlso') },
           motivo: { type: 'string', description: L('core.keyTools.whatItIsForAndWhereItWasCreated') }
         },
-        required: ['nome', 'valor', 'motivo']
+        required: withFile ? ['nome', 'motivo'] : ['nome', 'valor', 'motivo']
       }
     }
   }
 }
 
+// A key file the agent's browser downloaded, read by the app (its contents never go to the agent): only a plain
+// file right in that folder (downloaded() refuses paths, links and hidden files), small, and text.
+export function readKeyFile(folder: string, name: string): { error: string } | { value: string; path: string } {
+  const file = downloaded(folder, name, MAX_VALUE)
+  if ('error' in file) return { error: file.error === 'too-big' ? L('core.keyTools.thatFileIsTooBigForAKey', { name }) : L('core.keyTools.iCouldntFindThatFileInYourDownloads', { name }) }
+  let value: string
+  try {
+    value = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file.path))
+  } catch {
+    return { error: L('core.keyTools.thatFileIsntText', { name }) }
+  }
+  if (value.includes('\0')) return { error: L('core.keyTools.thatFileIsntText', { name }) }
+  return { value: value.replace(/^\uFEFF/, ''), path: file.path }
+}
+
 // What the agent sent, checked. The value is kept as typed (save() trims it); it never appears in an error.
-export function readKeySave(args: Record<string, unknown>): { error: string } | { name: string; value: string; why: string; com: string[] } {
+// `downloads`: the folder an `arquivo` is read from (only when the agent has a browser).
+export function readKeySave(args: Record<string, unknown>, downloads?: string): { error: string } | { name: string; value: string; why: string; com: string[]; file?: { name: string; path: string } } {
   const name = typeof args['nome'] === 'string' ? args['nome'].trim() : ''
   const bad = keyNameError(name)
   if (bad) return { error: bad }
-  const value = typeof args['valor'] === 'string' ? args['valor'] : ''
-  if (!value.trim()) return { error: L('core.keyTools.theValueIsMissing') }
+  const fileName = downloads && typeof args['arquivo'] === 'string' ? args['arquivo'].trim() : ''
+  const typed = typeof args['valor'] === 'string' ? args['valor'] : ''
+  if (fileName && typed.trim()) return { error: L('core.keyTools.giveEitherValorOrArquivo') }
+  let file: { name: string; path: string } | undefined
+  let value = typed
+  if (fileName) {
+    const read = readKeyFile(downloads!, fileName)
+    if ('error' in read) return read
+    value = read.value
+    file = { name: fileName, path: read.path }
+  }
+  if (!value.trim()) return { error: downloads && !fileName ? L('core.keyTools.giveValorOrArquivo') : L('core.keyTools.theValueIsMissing') }
   if (value.length > MAX_VALUE) return { error: L('core.keyTools.theValueIsTooLong') }
   const v: string = value.trim() // what save() keeps
   if ([v].some((x) => isOpRef(x))) return { error: L('core.keyTools.thatValuePointsTo1passwordAPerson') }
@@ -137,7 +167,7 @@ export function readKeySave(args: Record<string, unknown>): { error: string } | 
   // Anywhere else the agent wrote, the value would end up on a card or in a log.
   if (v.length >= 6 && [name, raw, ...com].some((t) => t.includes(v))) return { error: L('core.keyTools.dontPutTheValueInTheNameThe') }
   if (com.length > MAX_COM) return { error: L('core.keyTools.tooManyColleaguesInComMax', { max: MAX_COM }) }
-  return { name, value, why: raw.trim().slice(0, MAX_WHY), com }
+  return { name, value, why: raw.trim().slice(0, MAX_WHY), com, ...(file ? { file } : {}) }
 }
 
 type Preparer = { db: Pick<Db, 'vaultKeys' | 'approvals' | 'createApproval'>; vault: Pick<Vault, 'usable' | 'holdLogin' | 'takeHeld'> }
@@ -150,12 +180,13 @@ type Asking = {
   behalf?: string
   ttlMs: number
   args: Record<string, unknown>
+  downloads?: string // the agent's browser downloads, for a value given as `arquivo`
 }
 
 // Checks the request and, when it holds, keeps the value encrypted in the Cofre and creates the card. It always asks
 // (a key can open production), whatever the agent's autonomy; nothing is saved here. Never overwrites a team key.
-export async function prepareKeySave(d: Preparer, a: Asking): Promise<{ error: string } | { approval: Approval; names: string[]; why: string }> {
-  const read = readKeySave(a.args)
+export async function prepareKeySave(d: Preparer, a: Asking): Promise<{ error: string } | { approval: Approval; names: string[]; why: string; file?: string }> {
+  const read = readKeySave(a.args, a.downloads)
   if ('error' in read) return read
   const { name, value, why } = read
   if (d.vault.usable(a.agent.id, a.requester.id).some((k) => k.name === name)) return { error: L('core.runs.youAlreadyHaveNomeInTheCofre', { keyName: name }) }
@@ -179,7 +210,8 @@ export async function prepareKeySave(d: Preparer, a: Asking): Promise<{ error: s
   const id = randomUUID()
   await d.vault.holdLogin(id, { username: name, password: value })
   // The card says only the name and who gets it; `comIds` is what the settlement goes by (names can repeat).
-  const what = { nome: name, com: names, comIds: ids }
+  // A value read from a file says which (a downloaded file's name, never its contents), for whoever decides.
+  const what = { nome: name, com: names, comIds: ids, ...(read.file ? { arquivo: read.file.name } : {}) }
   const approval: Approval = {
     id,
     hash: approvalHash(COFRE_CHAVE, GUARDAR_CHAVE, what),
@@ -204,7 +236,9 @@ export async function prepareKeySave(d: Preparer, a: Asking): Promise<{ error: s
     await d.vault.takeHeld(id)
     throw e
   }
-  return { approval, names, why }
+  // Held encrypted now: the plain copy leaves the downloads, so a key never sits there in the clear.
+  if (read.file) rmSync(read.file.path, { force: true })
+  return { approval, names, why, ...(read.file ? { file: read.file.name } : {}) }
 }
 
 type Settler = { db: Pick<Db, 'agent' | 'vaultKeys' | 'teamMode' | 'person' | 'addActivity'>; vault: Pick<Vault, 'save'> }

@@ -465,6 +465,11 @@ export class Browser {
     return downloadsFolder(this.deps.dataDir, lane)
   }
 
+  // The downloads folder of the profile this work uses (as call() picks it): where guardar_chave reads a key file.
+  downloadsFor(agentId: string, person?: string): string {
+    return this.downloads(this.lane(agentId, person))
+  }
+
   // ---------- where a profile is signed in ----------
 
   // A site this profile signed in to: listed for its person (the team's, for the admins) until signed out.

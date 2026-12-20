@@ -3677,6 +3677,11 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
               <span className="muted">{approval.connectorId === COFRE_LOGIN ? L('ui.conversation.user') : approval.connectorId === COFRE_CHAVE ? L('ui.conversation.whoWillUseIt') : L('ui.conversation.target')}</span> {targetMeta}
             </span>
           )}
+          {approval.connectorId === COFRE_CHAVE && typeof approval.args['arquivo'] === 'string' && (
+            <span>
+              <span className="muted">{L('ui.conversation.fromTheDownloadedFile')}</span> {approval.args['arquivo']}
+            </span>
+          )}
         </p>
       )}
       {runner && (

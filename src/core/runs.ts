@@ -397,7 +397,7 @@ export interface RunnerDeps {
   vault?: Pick<Vault, 'usable' | 'pick' | 'open' | 'mask' | 'maskAll' | 'warm' | 'loginSites' | 'saveLogin' | 'save' | 'holdLogin' | 'takeHeld'> // the Cofre's keys, for bash and start_service, and its logins (src/core/vault.ts)
   traceText?: (reply: Pick<Message, 'conversationId' | 'at'>) => boolean // Settings › Traces: whether this reply's text goes with its trace
   turnEnded?: (t: TurnReport) => void // each reply that ended, for the usage data (src/core/usage-telemetry.ts): numbers only
-  browser?: Pick<Browser, 'call' | 'approved'> & Partial<Pick<Browser, 'loginSites'>> // without it, no agent has a browser
+  browser?: Pick<Browser, 'call' | 'approved'> & Partial<Pick<Browser, 'loginSites' | 'downloadsFor'>> // without it, no agent has a browser
   apps?: Pick<DesktopApps, 'call' | 'approved'> // without it, no agent uses the person's apps
   whatsapp?: Pick<WhatsApp, 'has' | 'tools' | 'call' | 'approved' | 'always' | 'what'> // without it, no agent has WhatsApp
   routines?: Pick<Routines, 'schedule' | 'cancel' | 'forAgent' | 'remove' | 'save' | 'mayChange'> // without it, agents can't schedule
@@ -2780,7 +2780,7 @@ export class Runner {
     // salvar_login: an agent with its own browser saves a new login it made or was given (not the Tuca).
     const saveTool: ToolDef | undefined = this.deps.gateway && browser && this.deps.vault && !isTuca ? salvarLoginTool(settings.workspaceName) : undefined
     // guardar_chave: an agent with a computer saves a new key it created or was given: always a card, never by itself.
-    const saveKeyTool: ToolDef | undefined = this.deps.gateway && asksKeys && !isTuca ? guardarChaveTool(settings.workspaceName) : undefined
+    const saveKeyTool: ToolDef | undefined = this.deps.gateway && asksKeys && !isTuca ? guardarChaveTool(settings.workspaceName, !!browser?.downloadsFor) : undefined
     // request_account: the person this reply is for hasn't connected their own account on a connector this agent is
     // granted (their DM). It asks in a card of the chat, where they connect it; nothing is said yes to: the
     // request is settled when the account connects (accountConnected), and the work goes on then.
@@ -4485,7 +4485,7 @@ ${note}`,
 
         if (name === GUARDAR_CHAVE && saveKeyTool) {
           if (questions || approval) return textResult(L('core.runs.thereIsAlreadyARequestWaiting'), true)
-          const asked = await prepareKeySave({ db, vault: this.deps.vault! }, { agent, requester, team: agentsFor(db, requester, db.agents()), conversationId: conv.id, messageId: msg.id, ttlMs: settings.approvalTtlHours * 3_600_000, args, ...(behalf ? { behalf } : {}) })
+          const asked = await prepareKeySave({ db, vault: this.deps.vault! }, { agent, requester, team: agentsFor(db, requester, db.agents()), conversationId: conv.id, messageId: msg.id, ttlMs: settings.approvalTtlHours * 3_600_000, args, ...(behalf ? { behalf } : {}), ...(browser?.downloadsFor ? { downloads: browser.downloadsFor(agent.id, profileOf) } : {}) })
           if ('error' in asked) return textResult(asked.error, true)
           approval = asked.approval
           emit({ type: 'approval', approval })
@@ -4493,7 +4493,7 @@ ${note}`,
           const keyName = String(approval.args['nome'])
           addSteps({ id: randomUUID(), label: L('core.runs.askedToSaveAKey'), detail: keyName, approvalId: approval.id, status: 'done' })
           notifyApproval(L('core.runs.nameWantsToSaveAKey', { name: agent.name }), `${keyName}${asked.why ? `: ${asked.why}` : ''}`, approval)
-          return textResult(L('core.runs.approvalRequestCreatedThe5', { pt: okFrom(approval).pt, en: okFrom(approval).en }))
+          return textResult(L('core.runs.approvalRequestCreatedThe5', { pt: okFrom(approval).pt, en: okFrom(approval).en }) + (asked.file ? ` ${L('core.keyTools.theFileLeftYourDownloads', { name: asked.file })}` : ''))
         }
 
         if (name === REQUEST_ACCOUNT && accountTool && accountOf) {

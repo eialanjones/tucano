@@ -13031,5 +13031,14 @@
   "ui.usageAccounts.runToReconnect": "Run in a terminal: {command}",
   "ui.usageAccounts.othersAnswerUntilReconnected": "The team uses the other accounts until you sign in again.",
   "ui.usageAccounts.nobodyAnswersUntilReconnected": "No other account can answer. Sign in again to get the team going.",
-  "core.tucaHelp.needsReconnecting": "needs reconnecting (its sign-in ran out; sign in again in Usage and limits)"
+  "core.tucaHelp.needsReconnecting": "needs reconnecting (its sign-in ran out; sign in again in Usage and limits)",
+  "core.keyTools.orFromAFileYourBrowserDownloaded": "If the key came in a file your browser downloaded (a service account JSON, for example), pass arquivo with the name as browser_downloads shows it, instead of valor: the app reads the file, you never see its contents, and the copy leaves your downloads.",
+  "core.keyTools.aFileYourBrowserDownloadedInstead": "Instead of valor: the name of a file your browser downloaded, as browser_downloads shows it. The app reads its contents and keeps them as the key's value.",
+  "core.keyTools.giveEitherValorOrArquivo": "Pass valor or arquivo, not both.",
+  "core.keyTools.iCouldntFindThatFileInYourDownloads": "I couldn't find \"{name}\" among your downloads. Use the exact name browser_downloads shows.",
+  "core.keyTools.thatFileIsTooBigForAKey": "\"{name}\" is too big to be a key.",
+  "core.keyTools.thatFileIsntText": "\"{name}\" isn't a text file, so it can't be a key.",
+  "core.keyTools.theFileLeftYourDownloads": "The contents of {name} are held encrypted until the approval, and the file left your downloads. If the request is refused or expires, the value is discarded: download it again to try once more.",
+  "ui.conversation.fromTheDownloadedFile": "From the downloaded file:",
+  "core.keyTools.giveValorOrArquivo": "The value is missing: pass valor, or arquivo with the name of a file your browser downloaded."
 }

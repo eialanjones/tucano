@@ -13031,5 +13031,14 @@
   "ui.usageAccounts.runToReconnect": "Rode no terminal: {command}",
   "ui.usageAccounts.othersAnswerUntilReconnected": "O time usa as outras contas até você entrar de novo.",
   "ui.usageAccounts.nobodyAnswersUntilReconnected": "Nenhuma outra conta pode responder. Entre de novo para o time voltar.",
-  "core.tucaHelp.needsReconnecting": "precisa reconectar (o login venceu; entre de novo em Uso e limites)"
+  "core.tucaHelp.needsReconnecting": "precisa reconectar (o login venceu; entre de novo em Uso e limites)",
+  "core.keyTools.orFromAFileYourBrowserDownloaded": "Se a chave veio num arquivo que o seu navegador baixou (um JSON de conta de serviço, por exemplo), passe arquivo com o nome como browser_downloads mostra, em vez de valor: o app lê o arquivo, você nunca vê o conteúdo, e a cópia sai dos seus downloads.",
+  "core.keyTools.aFileYourBrowserDownloadedInstead": "Em vez de valor: o nome de um arquivo que o seu navegador baixou, como browser_downloads mostra. O app lê o conteúdo e guarda como o valor da chave.",
+  "core.keyTools.giveEitherValorOrArquivo": "Passe valor ou arquivo, não os dois.",
+  "core.keyTools.iCouldntFindThatFileInYourDownloads": "Não achei \"{name}\" entre os seus downloads. Use o nome exato que browser_downloads mostra.",
+  "core.keyTools.thatFileIsTooBigForAKey": "\"{name}\" é grande demais pra ser uma chave.",
+  "core.keyTools.thatFileIsntText": "\"{name}\" não é um arquivo de texto, então não serve como chave.",
+  "core.keyTools.theFileLeftYourDownloads": "O conteúdo de {name} ficou guardado cifrado esperando a aprovação, e o arquivo saiu dos seus downloads. Se o pedido for recusado ou expirar, o valor é descartado: baixe de novo pra tentar outra vez.",
+  "ui.conversation.fromTheDownloadedFile": "Do arquivo baixado:",
+  "core.keyTools.giveValorOrArquivo": "Falta o valor: passe valor, ou arquivo com o nome de um arquivo que o seu navegador baixou."
 }
