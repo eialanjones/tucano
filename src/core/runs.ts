@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { L, locale } from '../shared/lang'
 import { monthlyCeiling } from '../shared/limits'
 import { friendly, signedOut, toolLabel, UserError } from '../shared/errors'
-import { NODE_APPROVED, NODE_BASH } from './node-server'
+import { NODE_APPROVED, NODE_BASH, NODE_TOOLS } from './node-server'
 import { approvalKind } from './watch'
 import type { NoticeInput, Origin } from '../shared/attention'
 import { originOf } from './origin'
@@ -87,6 +87,9 @@ import { covers, restricted, sharedAccess } from '../shared/access'
 import { kindLabel, requesterDecides, actionMode, actionVerb, COMPUTADOR, gate, policyOf, shellActions, shellClass, toolActions, verdict, type ActionKind, type Policy, type Verdict } from '../shared/actions'
 import { awaitDone, idleSleepSeconds, isStatusTool, pendingOf, pollTool } from './waits'
 import { callError, contentText, errorReason } from './connectors'
+import { runScript } from './script/sandbox'
+import { newScriptVia, rawText, RODAR_SCRIPT, readScriptArgs, repeatedInScript, saveDue, scriptCallFailed, scriptFailure, scriptRefusedMessage, scriptRepeatedMessage, scriptStoppedMessage, scriptSummary, scriptText, scriptToolName, scriptTooBigMessage, toScriptCallResult, type ScriptVia } from './script/tool'
+import { scriptLabel, SCRIPT_MAX_RESULT_BYTES, SCRIPT_TOOL } from '../shared/script'
 import { commandStep, describedAs, execSummary, keyArg, maskSecrets, resultSummary } from './step-text'
 import { during, inReplyTool, traceReply, tracing, type ReplyText, type ReplyTrace, type SpanRef } from './telemetry'
 import { askMessage, askTask, followMessage, followTask, fromPlace, byCode, wantsDm, inPlace, placeOf, CANCEL_DELEGATION, ORIENTAR_PEDIDO, channelNamed, codeOf, DELEGATION_TOOL_NAMES, DELEGATION_TOOLS, MAX_DELEGATIONS_PER_REPLY, MAX_OPEN_DELEGATIONS, parseAsk, DELEGATE, ANSWER_DELEGATION, returnTask, teamMember, teammateNote, teamSection, type AskContext, type Returned } from './delegations'
@@ -1291,8 +1294,15 @@ export class Runner {
       c.flush?.() // the words streamed so far go first: this full message carries them too
       const steps = [...(c.msg.run?.steps ?? [])]
       // Before the step that's running now (the thinking one, or the call in flight): it came after them.
-      const last = steps[steps.length - 1]
-      steps.splice(last?.status === 'running' && last.kind !== 'steer' ? steps.length - 1 : steps.length, 0, {
+      // A script's calls are rows inside the script's row: the steer goes before the script, not before one of them.
+      let at = steps.length
+      for (let i = steps.length - 1; i >= 0; i--) {
+        const s = steps[i]!
+        if (s.parent) continue
+        if (s.status === 'running' && s.kind !== 'steer') at = i
+        break
+      }
+      steps.splice(at, 0, {
         id,
         kind: 'steer',
         label: note.agent ? L('core.runs.steerFromWho', { who: note.who }) : L('core.runs.steer'), // their words are the row's content; a person is obvious here, an agent is named
@@ -2690,7 +2700,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_ACCOUNT, CONTINUE_IN_DM, CANT_DO.name, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES])
+    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_ACCOUNT, CONTINUE_IN_DM, CANT_DO.name, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES, SCRIPT_TOOL])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     const policy: Policy = policyOf(agent, settings)
@@ -2755,6 +2765,10 @@ export class Runner {
             }
           }
         : undefined
+    // rodar_script: for an agent granted at least a read on a connector. Decided by the grants, not by whether the
+    // connector is up now: a tool list that flickers ends a kept session. A script reads; it never writes.
+    // Not in an app's reply: that one reaches only its contact's connector, under its own guards.
+    const scriptTool: ToolDef | undefined = this.deps.gateway && !opts.clarify && !app && (this.deps.connectors?.list() ?? []).some((c) => !notYours(c) && ['read', 'read_write'].includes(agent.grants[c.id] ?? 'none')) ? RODAR_SCRIPT : undefined
     // request_key: a key (for its computer's commands) or a site's login (for its browser) it doesn't have,
     // asked for in a card of the chat, where a person pastes it into the Cofre without it passing through here.
     const asksKeys = !!computers && !!this.deps.vault
@@ -2925,6 +2939,7 @@ ${note}`,
       // A mini-app runs under the reply, in the full view and in Leve (the phone doesn't show one yet).
       ...(makesApps ? [APP_GUIDE, CREATE_APP, ...(myApps.length ? [UPDATE_APP.tool(myApps), READ_APP.tool(myApps), READ_APP_DATA.tool(myApps), EDIT_APP_DATA.tool(myApps)] : [])] : []),
       ...(accessTool ? [accessTool] : []),
+      ...(scriptTool ? [scriptTool] : []),
       ...(keyTool ? [keyTool] : []),
       ...(saveTool ? [saveTool] : []),
       ...(saveKeyTool ? [saveKeyTool] : []),
@@ -3045,13 +3060,70 @@ ${note}`,
         ? L('core.runs.itAsksBecauseInThisReply')
         : ''
 
-    const runTool = async (name: string, args: Record<string, unknown>): Promise<CallToolResult> => {
+    // Scripts (rodar_script) running in this reply, and whether the reply is over: a call that comes back late
+    // from a script that was stopped must not write to the message.
+    const scripts = new Set<{ ctl: AbortController; stepId: string }>()
+    let ended = false
+    // Why a script may not call this, if it may not: only what a connector offers and judges a plain read now.
+    // Everything else (the agent's own tools, writes, a runner like Composio's, a computer) is called directly.
+    const scriptRefusal = (name: string, args: Record<string, unknown>): string | undefined => {
+      const hit = exposed.get(name)
+      if (!hit) return scriptRefusedMessage(name)
+      const current = db.tools(hit.connector.id).find((t) => t.name === hit.tool.name)
+      const grant = grantNow(hit.connector.id)
+      if (!current || !allowed(current, grant, forReaders(hit.connector.url, current.name)) || (db.connector(hit.connector.id)?.scope === 'person') !== !!hit.account) return L('core.runs.toolNotAllowedRightNowName', { name })
+      const callArgs = withoutContext(args, REASON_PARAM)
+      if (perCallTool(hit.connector.url, current.name) || (linksAccounts(hit.connector.url, current.name) && !checksLinks(hit.connector.url, current.name, callArgs)) || NODE_TOOLS.has(current.name) || current.name === NODE_APPROVED) return scriptRefusedMessage(name)
+      return checksLinks(hit.connector.url, current.name, callArgs) || callClass(current, hit.connector.url, callArgs) === 'read' ? undefined : scriptRefusedMessage(name)
+    }
+
+    const runTool = async (name: string, args: Record<string, unknown>, via?: ScriptVia): Promise<CallToolResult> => {
         if (opts.clarify) {
           if (name !== EXPLICAR_PERGUNTA.name) return textResult(L('core.runs.inThisReplyOnlyExplicarPergunta'), true)
           const done = explainQuestion(this.askHost(), opts.clarify, args, agent)
           if ('error' in done) return textResult(done.error, true)
           addSteps({ id: randomUUID(), label: args['encerrar'] === true ? L('core.runs.closedTheQuestion') : L('core.runs.explainedTheQuestion'), status: 'done' })
           return textResult(done.ok)
+        }
+        // rodar_script: its row, then the script runs; its calls are rows under this one (runTool with `via`).
+        if (name === SCRIPT_TOOL && scriptTool && !via) {
+          const read = readScriptArgs(args)
+          if ('error' in read) return textResult(read.error, true)
+          const ctl = new AbortController()
+          const live = { ctl, stepId: randomUUID() }
+          const stop = (): void => ctl.abort()
+          if (control.ctl.signal.aborted) ctl.abort()
+          else control.ctl.signal.addEventListener('abort', stop, { once: true })
+          scripts.add(live)
+          addSteps({ id: live.stepId, label: scriptLabel(), tool: SCRIPT_TOOL, ...(read.what ? { what: read.what } : {}), input: maskSecrets(read.code), status: 'running' })
+          const own = newScriptVia(live.stepId, ctl.signal)
+          let outcome: Awaited<ReturnType<typeof runScript>>
+          try {
+            outcome = await runScript({ code: read.code, signal: ctl.signal, call: (n, a) => callTool(scriptToolName(n, (k) => exposed.has(k)), a, own).then(toScriptCallResult, scriptCallFailed) }, MAX_RESULT_BYTES)
+          } finally {
+            ctl.abort() // nothing it left running starts another call
+            control.ctl.signal.removeEventListener('abort', stop)
+            scripts.delete(live)
+          }
+          const text = textResult(scriptText(outcome), !outcome.ok)
+          if (ended) return text
+          // A call still running when the script ended (it timed out, was stopped) stays no longer.
+          const closed: Step['status'] = outcome.ok ? 'done' : 'error'
+          msg.run = {
+            ...msg.run!,
+            steps: andThink(
+              msg.run!.steps.map((s) =>
+                s.id === live.stepId
+                  ? { ...s, status: closed, ms: outcome.ms, ...(outcome.ok ? { output: scriptSummary(outcome) } : { error: scriptFailure(outcome) }) }
+                  : s.parent === live.stepId && s.status === 'running'
+                    ? { ...s, status: 'error', error: L('core.runs.stoppedBeforeFinishing') }
+                    : s
+              )
+            )
+          }
+          stepStarted = Date.now()
+          save()
+          return text
         }
         if (name === ASK_USER.name) {
           const parsed = parseQuestions(args)
@@ -4645,6 +4717,8 @@ ${note}`,
           if (pass && pass > Date.now()) this.passOnce.delete(askKey)
           else judgedNow = { run: false, why: 'rule', kinds: judgedNow.kinds }
         }
+        // A script never opens a card: what would ask is called directly, outside the script.
+        if (!judgedNow.run && via) return textResult(scriptRefusedMessage(name), true)
         if (!judgedNow.run && !app) {
           if (question || approval) return textResult(L('core.runs.thereIsAlreadyARequestWaiting'), true)
           approval = {
@@ -4678,24 +4752,27 @@ ${note}`,
           )
         }
 
+        if (via && (ended || via.signal.aborted)) return textResult(scriptStoppedMessage(), true) // stopped while this one was being judged
         const t0 = Date.now()
         // The rule that let a change through rides beside its name, not in it: what it did reads first.
         const unasked = cls === 'read' ? undefined : judgedNow.why === 'always' ? ('always' as const) : cls === 'sensitive' || judgedNow.why === 'rule' ? ('autonomy' as const) : undefined
-        const step: Step = { id: randomUUID(), label: cls === 'read' ? L('core.runs.lookedUp') : L('core.runs.ran'), detail, tool: current.name, ...(unasked ? { unasked } : {}), ...(current.name === NODE_BASH && describedAs(callArgs) ? { what: describedAs(callArgs) } : {}), ...(hit.account ? { account: hit.account } : {}), status: 'running' }
+        const step: Step = { id: randomUUID(), label: cls === 'read' ? L('core.runs.lookedUp') : L('core.runs.ran'), detail, tool: current.name, ...(unasked ? { unasked } : {}), ...(current.name === NODE_BASH && describedAs(callArgs) ? { what: describedAs(callArgs) } : {}), ...(hit.account ? { account: hit.account } : {}), status: 'running', ...(via ? { parent: via.stepId } : {}) }
         // What it asked (the SQL, the path) shows while it runs; what came back, when it's done.
         const input = keyArg(callArgs)
-        if (input) step.input = input
+        if (input && !via) step.input = input // a script's calls carry no input: the script's own row has the code
         flush()
         msg.run = { ...msg.run!, steps: [...closeThinking('done', THOUGHT()), step] }
-        save()
+        if (!via || saveDue(via)) save()
         // A failure keeps its reason on the step: a bare ✗ leaves nobody knowing why.
         const finish = (status: 'done' | 'error', why?: string, output?: string): void => {
+          // A call that comes back after its script or the reply ended finds its row closed: it writes nothing.
+          if (via && (ended || !msg.run?.steps.some((s) => s.id === step.id && s.status === 'running'))) return
           const error = why && maskSecrets(why)
           if (error) console.warn(`[connector] ${detail} failed: ${error}`)
           const reason = error ? { error: error.length > STEP_ERROR_MAX ? `${error.slice(0, STEP_ERROR_MAX)}…` : error } : output ? { output } : {}
           msg.run = { ...msg.run!, steps: andThink(msg.run!.steps.map((s) => (s.id === step.id ? { ...s, status, ms: Date.now() - t0, ...reason } : s))) }
           stepStarted = Date.now()
-          save()
+          if (!via || saveDue(via)) save() // the script's close saves the last state
         }
         try {
           // A command on a node runs up to the time it asked for (as on this computer, at most 600 s): the call waits that, and a little more.
@@ -4705,6 +4782,20 @@ ${note}`,
           if (agent.kind === 'tuca' && !readPrivate) {
             readPrivate = true
             msg.run = { ...msg.run!, readService: true }
+          }
+          // A script gets the answer as it came, whole: no 40 KB cut (it would break the JSON it parses), no waiting.
+          if (via) {
+            if (first.isError) {
+              finish('error', errorReason(first))
+              return textResult(errorReason(first), true)
+            }
+            const raw = rawText(first)
+            if (Buffer.byteLength(raw, 'utf8') > SCRIPT_MAX_RESULT_BYTES) {
+              finish('error', scriptTooBigMessage())
+              return textResult(scriptTooBigMessage(), true)
+            }
+            finish('done', undefined, resultSummary(raw.slice(0, MAX_RESULT_BYTES)))
+            return textResult(raw)
           }
           // A query still running: the app waits for it here, with the connector's own status tool, instead
           // of the agent sleeping and asking again. Not a status tool the agent called itself (asking whether a
@@ -4757,19 +4848,25 @@ ${note}`,
         }
       }
 
-    const tools: Session = {
-      tools: toolDefs,
-      call: async (name, args) => {
+    // One way in for the model's calls and a script's (`via`): a script's skip what only makes sense for the
+    // model (steers, notes, the failure and repeat brakes: its own counters stand in) and never halt the reply.
+    const callTool = async (name: string, args: Record<string, unknown>, via?: ScriptVia): Promise<CallToolResult> => {
         if (app && !exposed.has(name)) return textResult(L('core.runs.toolNotAvailableHereName', { name }), true)
+        if (via) {
+          if (control.reason || via.signal.aborted || ended) return textResult(scriptStoppedMessage(), true)
+          const refused = scriptRefusal(name, args)
+          if (refused) return textResult(refused, true)
+          if (repeatedInScript(via, name, args)) return textResult(scriptRepeatedMessage(), true)
+        }
         if (overBudget) {
-          if (++refusedOver > OVER_CALLS_GRACE) halt('budget')
+          if (!via && ++refusedOver > OVER_CALLS_GRACE) halt('budget')
           return textResult(
             L('core.runs.youReachedThisReplysSpending', { tokenCount: tokenCount(budget), workspaceName: settings.workspaceName }),
             true
           )
         }
         // Only reads: paging a history is reading, and many writes in a row (filing 80 issues) are the work.
-        const count = exposed.get(name)?.tool.cls === 'read' ? (callsOf.get(name) ?? 0) + 1 : 0
+        const count = !via && exposed.get(name)?.tool.cls === 'read' ? (callsOf.get(name) ?? 0) + 1 : 0
         if (count) callsOf.set(name, count)
         if (count > SAME_TOOL_STOP) {
           if (++failing >= ERRORS_STOP) halt('errors')
@@ -4783,9 +4880,22 @@ ${note}`,
         const def = toolDefs.find((t) => t.name === name)
         const lacking = def ? missingArgs(def, args) : undefined
         if (lacking) {
+          if (via) return lacking // back to the script as an error: nothing counts against the reply
           addSteps({ id: randomUUID(), label: L('core.runs.callMissingAParameter'), detail: name, status: 'error', tool: name, error: resultText(lacking).split('\n')[0] })
           if (++failing >= ERRORS_STOP) halt('errors')
           return lacking
+        }
+        // A script's call: the same connector path, traced like the model's, with none of the model's wrappers.
+        if (via) {
+          const span = replyTrace?.tool(name)
+          try {
+            const r = await inReplyTool({ sessionId: jobId, conversationId: conv.id }, () => runTool(name, args, via))
+            span?.end({ ok: !r.isError })
+            return r
+          } catch (e) {
+            span?.end({ ok: false })
+            throw e
+          }
         }
         inFlight++
         acted = true
@@ -4830,8 +4940,8 @@ ${note}`,
           inFlight--
           sign()
         }
-      }
     }
+    const tools: Session = { tools: toolDefs, call: (name, args) => callTool(name, args) }
 
     let progress = { tokens: 0, cacheRead: 0 }
     let carried = progress // what it spent on the logins it ran out of in the middle: each one's CLI counts from zero
@@ -5183,6 +5293,13 @@ ${note}`,
     } finally {
       traced.lease?.() // the reply stops spending its login here; the rest is bookkeeping
       clearInterval(stall)
+      // A script still running stops with the reply, and its calls close: nothing of theirs writes after this.
+      ended = true
+      if (scripts.size) {
+        const live = new Set([...scripts].map((x) => x.stepId))
+        for (const x of scripts) x.ctl.abort()
+        msg.run = { ...msg.run!, steps: msg.run!.steps.map((s) => (s.parent && live.has(s.parent) && s.status === 'running' ? { ...s, status: 'error' as const, error: L('core.runs.stoppedWithTheReply') } : s)) }
+      }
       flush()
       session?.close()
       unhold?.()

@@ -220,7 +220,7 @@ export function endpointEngine(target: () => Promise<EndpointTarget | undefined>
             let out: string
             try {
               const args = call.args.trim() ? (JSON.parse(call.args) as Record<string, unknown>) : {}
-              out = client ? textOf(await client.callTool({ name: names.get(call.name) ?? call.name, arguments: args })) : L('core.engines.endpoint.thereAreNoToolsInThisTurn')
+              out = client ? textOf(await client.callTool({ name: names.get(call.name) ?? call.name, arguments: args }, undefined, { timeout: 900_000, resetTimeoutOnProgress: true })) : L('core.engines.endpoint.thereAreNoToolsInThisTurn')
             } catch (e) {
               out = `Error: ${e instanceof SyntaxError ? L('core.engines.endpoint.argumentsAreNotValidJson') : e instanceof Error ? e.message : String(e)}`
             }

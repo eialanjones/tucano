@@ -194,7 +194,7 @@ export function hermesHome(appDir: string, turn: Pick<Turn, 'system' | 'mcpUrl' 
     memory: { memory_enabled: false, user_profile_enabled: false },
     skills: { auto_load: [], project_discovery: false },
     auxiliary: { background_review: { enabled: false }, title_generation: { enabled: false } },
-    ...(turn.mcpUrl ? { mcp_servers: { [GATEWAY_NAME]: { url: turn.mcpUrl } } } : {}),
+    ...(turn.mcpUrl ? { mcp_servers: { [GATEWAY_NAME]: { url: turn.mcpUrl, timeout: 900 } } } : {}),
     ...userHermesProviders(userHome)
   }
   writeFileSync(join(home, 'config.yaml'), JSON.stringify(config, null, 2))

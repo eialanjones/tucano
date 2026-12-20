@@ -7,6 +7,7 @@ import { L } from '../../shared/lang'
 import { isTeam, type Agent, type Delegation, type Inbox, type Message, type Run, type Task } from '../../shared/types'
 import { canContinue } from '../../shared/run-progress'
 import { doingNowText } from '../../shared/step-view'
+import { SCRIPT_TOOL, scriptLabel } from '../../shared/script'
 import { isNextSteps, questionsOf } from '../../shared/questions'
 import { shortTitle } from '../../shared/titles'
 import { mineIn } from './components/waiting'
@@ -264,7 +265,13 @@ function order(a: BoardCard, b: BoardCard): number {
 }
 
 // The steps of a card, across its replies: what it did, in order.
-export const stepsOf = (c: BoardCard): (Run['steps'][number] & { replyId: string })[] => c.replies.flatMap((r) => (r.run?.steps ?? []).map((s) => ({ ...s, replyId: r.id })))
+// A script is one line, named by what it does; its calls stay inside it.
+export const stepsOf = (c: BoardCard): (Run['steps'][number] & { replyId: string })[] =>
+  c.replies.flatMap((r) => {
+    const steps = r.run?.steps ?? []
+    const scripts = new Set(steps.filter((s) => s.tool === SCRIPT_TOOL && s.id).map((s) => s.id))
+    return steps.filter((s) => !(s.parent && scripts.has(s.parent))).map((s) => ({ ...s, ...(s.tool === SCRIPT_TOOL ? { label: s.what || scriptLabel() } : {}), replyId: r.id }))
+  })
 
 // What it cost: the time from the ask to the end (or now), and the tokens of every reply.
 export function costOf(c: BoardCard, now = Date.now()): { ms: number; tokens: number } {

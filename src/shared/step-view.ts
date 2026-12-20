@@ -5,6 +5,7 @@
 // line of its own between the actions. Old runs, saved with all of that, read the same way.
 import { L } from './lang'
 import { WORKLESS_LABELS } from './run-progress'
+import { SCRIPT_TOOL, scriptLabel } from './script'
 import type { Step, StepStatus } from './types'
 
 // The row every reply ended with: the reply is right under it.
@@ -52,6 +53,10 @@ export type StepView =
       unasked?: 'always' | 'autonomy' // a change made without asking, and the rule that let it
       decision?: Decision // the approval this step waited on
       status: StepStatus
+      // A script (rodar_script): the calls it made, as rows of their own, and how many it made before the
+      // reads that failed and worked on a retry were folded into one.
+      children?: StepRowView[]
+      calls?: number
     }
 
 export type StepRowView = Extract<StepView, { kind: 'step' }>
@@ -88,7 +93,8 @@ export function programOf(command: string | undefined): string | undefined {
 const connectorOf = (s: Step): string | undefined => (s.tool && s.detail && s.detail.includes(' · ') ? s.detail.split(' · ')[0] : undefined)
 
 function rowOf(s: Step): StepRowView {
-  let label = s.label
+  // A script is named by what it does; closeThinking may have rewritten its label ("Parado").
+  let label = isScript(s) ? s.what || scriptLabel() : s.label
   let unasked = s.unasked
   for (const [re, why] of UNASKED)
     if (re.test(label)) {
@@ -102,8 +108,31 @@ function rowOf(s: Step): StepRowView {
   return { kind: 'step', id: s.id, step: s, label, ...(tag ? { tag } : {}), retried: 0, ...(unasked ? { unasked } : {}), status: s.status }
 }
 
-// The steps of a run as the screen reads them, in order.
+const isScript = (s: Step): boolean => s.tool === SCRIPT_TOOL
+
+// The steps of a run as the screen reads them, in order. A script's calls (Step.parent) are grouped under
+// its row first, so the retry merge below only ever looks at rows of the same parent: a call that failed
+// in a script never folds into one outside it, and the other way round. A call whose script isn't in the
+// list (a truncated run) stays a row of its own.
 export function stepViews(steps: Step[]): StepView[] {
+  const scripts = new Set(steps.filter((s) => isScript(s) && s.id).map((s) => s.id))
+  const calls = new Map<string, Step[]>()
+  const top: Step[] = []
+  for (const s of steps) {
+    if (s.parent && scripts.has(s.parent)) calls.set(s.parent, [...(calls.get(s.parent) ?? []), s])
+    else top.push(s)
+  }
+  const out = viewsOf(top)
+  for (const v of out)
+    if (v.kind === 'step' && isScript(v.step)) {
+      const own = calls.get(v.step.id) ?? []
+      v.children = viewsOf(own).filter((c): c is StepRowView => c.kind === 'step')
+      v.calls = own.length
+    }
+  return out
+}
+
+function viewsOf(steps: Step[]): StepView[] {
   const out: StepView[] = []
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i]!
@@ -137,12 +166,12 @@ export function stepViews(steps: Step[]): StepView[] {
     }
     // A call that failed and then worked on the same tool (a command: the same program): the agent got
     // past it, so it's one row.
-    if (row.status === 'done' && s.tool) {
+    if (row.status === 'done' && s.tool && !isScript(s)) {
       const tool = baseTool(s.tool)
       const command = isCommand(s)
       for (let j = out.length - 1; j >= 0; j--) {
         const v = out[j]!
-        if (v.kind !== 'step' || v.status !== 'error' || !v.step.tool || baseTool(v.step.tool) !== tool || (command && v.tag !== row.tag)) continue
+        if (v.kind !== 'step' || v.status !== 'error' || !v.step.tool || isScript(v.step) || baseTool(v.step.tool) !== tool || (command && v.tag !== row.tag)) continue
         row.retried += 1 + v.retried
         out.splice(j, 1)
       }
@@ -192,7 +221,11 @@ export function stepsSummary(views: StepView[]): string {
       programs.add((r.tag ?? '').split(' ')[0] ?? '')
     } else if (connectorOf(s) && (s.label === 'Consultou' || s.label === 'Looked up')) reads.set(connectorOf(s)!, (reads.get(connectorOf(s)!) ?? 0) + 1)
     else if (connectorOf(s)) writes.set(connectorOf(s)!, (writes.get(connectorOf(s)!) ?? 0) + 1)
-    else others.set(r.label, (others.get(r.label) ?? 0) + 1)
+    else {
+      // A script is one thing it did, counted under its plain name whatever sentence the agent wrote.
+      const name = isScript(s) ? scriptLabel() : r.label
+      others.set(name, (others.get(name) ?? 0) + 1)
+    }
   }
   const parts: string[] = []
   for (const [c, n] of writes) parts.push(L('shared.stepView.nActionsInC', { n, c }))
@@ -212,6 +245,11 @@ export function stepsSummary(views: StepView[]): string {
 export function doingNow(steps: Step[]): StepRowView | undefined {
   const s = [...steps].reverse().find((x) => x.status === 'running' && x.kind !== 'steer')
   if (!s || WORKLESS_LABELS.includes(s.label) || REPLIED.includes(s.label)) return undefined
+  // A call inside a running script reads as a lookup: "Consultando Linear · list_issues".
+  if (s.parent && steps.some((x) => x.id === s.parent && isScript(x))) {
+    const inner = L('shared.stepView.lookingUp', { what: s.detail || s.label })
+    return { ...rowOf(s), label: inner, tag: undefined }
+  }
   return rowOf(s)
 }
 

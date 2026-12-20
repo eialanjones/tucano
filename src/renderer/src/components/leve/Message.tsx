@@ -11,6 +11,7 @@ import { goalProposalLabel } from '../epics/GoalProposal'
 import { boardProposalLabel } from '../epics/BoardTidy'
 import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
+import { SCRIPT_TOOL, scriptLabel } from '../../../../shared/script'
 import { answerLabel, isAnswered, questionsOf } from '../../../../shared/questions'
 import { proposalsOf, type Agent, type Approval, type DelegationRef, type Message, type Step } from '../../../../shared/types'
 import { AnswersSummary } from '../Decisions'
@@ -25,7 +26,13 @@ import { AgentAvatar, Icon } from '../ui'
 import { clock, firstLine } from './leve-data'
 import { toolName } from '../../../../shared/tool-aliases'
 
-const shown = (steps: Step[]): Step[] => steps.filter((s) => s.kind !== 'steer' && s.label.trim())
+// A script's calls stay inside its one line (a call whose script isn't in the list is a line of its own).
+const shown = (steps: Step[]): Step[] => {
+  const scripts = new Set(steps.filter((s) => s.tool === SCRIPT_TOOL && s.id).map((s) => s.id))
+  return steps
+    .filter((s) => s.kind !== 'steer' && s.label.trim() && !(s.parent && scripts.has(s.parent)))
+    .map((s) => (s.tool === SCRIPT_TOOL ? { ...s, label: s.what || scriptLabel() } : s))
+}
 
 // Every tool of the colleague's own browser is named browser_… (BROWSER_TOOL_NAMES, src/core/browser.ts).
 const BROWSER_TOOL = 'browser_'

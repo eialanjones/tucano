@@ -125,6 +125,7 @@ export function opencodeConfig(turn: Pick<Turn, 'system' | 'mcpUrl' | 'web'>, pr
     autoupdate: false,
     snapshot: false,
     mcp: turn.mcpUrl ? { [GATEWAY_NAME]: { type: 'remote', url: turn.mcpUrl, enabled: true } } : {},
+    experimental: { mcp_timeout: 900_000 }, // a tool call waits up to 15 min (the default is far shorter): computer commands, rodar_script
     tools: { '*': false, read: true, [`${GATEWAY_NAME}_*`]: true, webfetch: !!turn.web, websearch: !!turn.web },
     permission: { read: 'allow', external_directory: 'deny' },
     agent: { tucano: { mode: 'primary', prompt: turn.system } }

@@ -59,7 +59,7 @@ function percentile(values: number[], share: number): number | undefined {
 export function executionSteps(db: Db, messageId: string): ExecutionStep[] | undefined {
   const m = db.message(messageId)
   if (!m?.run || m.author.kind !== 'agent') return undefined
-  return m.run.steps.filter((s) => s.kind !== 'steer').map(({ id, label, detail, tool, status, ms, error }) => ({ id, label, detail, tool, status, ms, error }))
+  return m.run.steps.filter((s) => s.kind !== 'steer').map(({ id, label, detail, tool, status, ms, error, parent }) => ({ id, label, detail, tool, status, ms, error, parent }))
 }
 
 // Each tool's uses, p95 and error rate across these replies, slowest first.

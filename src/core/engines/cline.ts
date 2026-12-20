@@ -185,7 +185,7 @@ export function clineSettings(turn: Pick<Turn, 'web'>): Record<string, unknown> 
 }
 
 export function clineMcp(turn: Pick<Turn, 'mcpUrl'>): Record<string, unknown> {
-  return { mcpServers: turn.mcpUrl ? { [GATEWAY_NAME]: { type: 'streamableHttp', url: turn.mcpUrl } } : {} }
+  return { mcpServers: turn.mcpUrl ? { [GATEWAY_NAME]: { type: 'streamableHttp', url: turn.mcpUrl, timeout: 900 } } : {} }
 }
 
 // Where the app keeps Cline: its own login, and the turns' folders.

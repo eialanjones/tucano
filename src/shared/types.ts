@@ -256,6 +256,7 @@ export interface Step {
   ms?: number
   what?: string // what a command does, in the agent's words ("Listar os PRs abertos"): the row's name when it has one
   unasked?: 'always' | 'autonomy' // a change that ran without asking, and the rule that let it (always allowed, the agent's autonomy)
+  parent?: string // the script row this call belongs to (a call made inside a script; src/core/script)
   card?: true // only says a card on the reply exists (a question, a memory, a request): the screen leaves it to the card
   approvalId?: string // the approval this step asked, or decided
   // Not a tool call: something the person wrote. `steer` was handed to the reply while it ran,
@@ -1923,7 +1924,7 @@ export interface ExecutionRow {
 }
 
 // A step as Execuções shows it: what ran, how long and how it ended, without what the agent said or got back.
-export type ExecutionStep = Pick<Step, 'id' | 'label' | 'detail' | 'tool' | 'status' | 'ms' | 'error'>
+export type ExecutionStep = Pick<Step, 'id' | 'label' | 'detail' | 'tool' | 'status' | 'ms' | 'error' | 'parent'>
 
 // A tool over a week, in the Boletim. Only steps since tools were recorded count.
 export interface ToolStat {

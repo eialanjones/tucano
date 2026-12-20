@@ -26,6 +26,8 @@ import { MAX_IMAGES_PER_MESSAGE, asSaid, saidAt, type Run } from '../../../share
 import { CUT, WORKLESS_LABELS, canContinue } from '../../../shared/run-progress'
 import { countedOutput, doingNow, failedRows, lastSaid, recentRows, stepsSummary, stepViews, type StepRowView } from '../../../shared/step-view'
 import { localLinkFor } from './LocalLink'
+import { ScriptStepRow } from './ScriptStepRow'
+import { SCRIPT_TOOL } from '../../../shared/script'
 import remarkGfm from 'remark-gfm'
 import { KeepInWiki, WikiChip, WikiLink, wikiLinks } from './Wiki'
 import { WorkDrawer } from './WorkDrawer'
@@ -170,7 +172,9 @@ export function Details({ label, initiallyOpen = false, children }: { label: str
 
 // A tool's name as words: "create_issue" → "create issue", "getPullRequest" → "get pull request".
 export const toolWords = (name: string): string =>
-  name
+  name.replace(/^mcp__[^_]+__/, '') === SCRIPT_TOOL
+    ? L('ui.conversation.runSeveralLookups')
+    : name
     .replace(/^mcp__[^_]+__/, '')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/[_\-.]+/g, ' ')
@@ -1753,7 +1757,7 @@ const NoNewsLine = memo(function NoNewsLine({ line, focus, replies }: { line: Ex
 function NoNewsRun({ pair, open, onToggle, replies }: { pair: RoutineRunPair; open: boolean; onToggle: () => void; replies?: Map<string, Message[]> }): ReactNode {
   const { reply, ask } = pair
   const ok = !!reply.run?.noNews
-  const steps = reply.run?.steps.length ?? 0
+  const steps = reply.run?.steps.filter((st) => !st.parent).length ?? 0
   return (
     <>
       <button className={`no-news__run ${open ? 'is-open' : ''}`} aria-expanded={open} onClick={onToggle}>
@@ -2932,7 +2936,7 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
   const finished = views.filter((v) => v.kind === 'step' && v.status !== 'running').length
   // Nothing it did out there (a reply that only thought and answered): no line at all.
   if (!working && rows === 0) return <Thought message={message} working={false} />
-  const total = run.endedAt ? run.endedAt - message.at : run.steps.reduce((acc, st) => acc + (st.ms ?? 0), 0)
+  const total = run.endedAt ? run.endedAt - message.at : run.steps.filter((st) => !st.parent).reduce((acc, st) => acc + (st.ms ?? 0), 0)
   const failed = failedRows(views)
   const current = working ? doingNow(run.steps) : undefined
   const said = working && !blocked ? lastSaid(views) : undefined
@@ -3202,6 +3206,8 @@ function StepRow({ view, message }: { view: StepRowView; message: Message }): Re
   const [allInput, setAllInput] = useState(false)
   const [more, setMore] = useState(false)
   const [card, setCard] = useState(false)
+  // A script is one row; its calls and its code open from it.
+  if (view.children) return <ScriptStepRow view={view} renderRow={(v) => <StepRow key={v.id} view={v} message={message} />} />
   // A steer is not a prompt and not a tool: it is the person's direction for this reply, handed over
   // between two calls. In the chain it reads as a call of its own — the row a call gets — and what it
   // carries is their words, whole, two lines at a time and all of it on a click (runs.ts, `steerIn`).
