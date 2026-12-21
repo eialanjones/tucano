@@ -2848,7 +2848,18 @@ export class Runner {
     // rodar_script: for an agent granted at least a read on a connector. Decided by the grants, not by whether the
     // connector is up now: a tool list that flickers ends a kept session. A script reads; it never writes.
     // Not in an app's reply: that one reaches only its contact's connector, under its own guards.
-    const scriptTool: ToolDef | undefined = this.deps.gateway && !opts.clarify && !app && (this.deps.connectors?.list() ?? []).some((c) => !notYours(c) && ['read', 'read_write'].includes(agent.grants[c.id] ?? 'none')) ? RODAR_SCRIPT : undefined
+    // The agent's own tools a script may call too: plain reads of this app's data, each limited to what the
+    // person asking may see, with no side effect.
+    const scriptOwnReads = new Set<string>([
+      ...(seesBoard ? [VER_QUADRO.name] : []),
+      ...(canSearch ? [SEARCH_MEMORIES.name] : []),
+      ...(canSeekThreads ? [SEARCH_THREADS.name, READ_THREAD.name] : [])
+    ])
+    const scriptTool: ToolDef | undefined = this.deps.gateway && !opts.clarify && !app && (this.deps.connectors?.list() ?? []).some((c) => !notYours(c) && ['read', 'read_write'].includes(agent.grants[c.id] ?? 'none'))
+        ? scriptOwnReads.size
+          ? { ...RODAR_SCRIPT, description: `${RODAR_SCRIPT.description}\n${L('core.script.ownReadsToo', { names: [...scriptOwnReads].join(', ') })}` }
+          : RODAR_SCRIPT
+        : undefined
     // request_key: a key (for its computer's commands) or a site's login (for its browser) it doesn't have,
     // asked for in a card of the chat, where a person pastes it into the Cofre without it passing through here.
     const asksKeys = !!computers && !!this.deps.vault
@@ -3144,9 +3155,10 @@ ${note}`,
     // from a script that was stopped must not write to the message.
     const scripts = new Set<{ ctl: AbortController; stepId: string }>()
     let ended = false
-    // Why a script may not call this, if it may not: only what a connector offers and judges a plain read now.
-    // Everything else (the agent's own tools, writes, a runner like Composio's, a computer) is called directly.
+    // Why a script may not call this, if it may not: what a connector offers and judges a plain read now, and the
+    // own reads above. Everything else (other own tools, writes, a runner like Composio's, a computer) is called directly.
     const scriptRefusal = (name: string, args: Record<string, unknown>): string | undefined => {
+      if (scriptOwnReads.has(name)) return undefined
       const hit = exposed.get(name)
       if (!hit) return scriptRefusedMessage(name)
       const current = db.tools(hit.connector.id).find((t) => t.name === hit.tool.name)
@@ -3158,6 +3170,15 @@ ${note}`,
     }
 
     const runTool = async (name: string, args: Record<string, unknown>, via?: ScriptVia): Promise<CallToolResult> => {
+        // The row of an own read (scriptOwnReads). From a script: under the script's row, saved at most every
+        // SAVE_EVERY_MS like its other calls.
+        const looked = (step: Step): void => {
+          if (!via) return addSteps(step)
+          flush()
+          msg.run = { ...msg.run!, steps: [...closeThinking('done', THOUGHT()), { ...step, tool: name, work: 'look', parent: via.stepId }] }
+          stepStarted = Date.now()
+          if (saveDue(via)) save()
+        }
         if (opts.clarify) {
           if (name !== EXPLICAR_PERGUNTA.name) return textResult(L('core.runs.inThisReplyOnlyExplicarPergunta'), true)
           const done = explainQuestion(this.askHost(), opts.clarify, args, agent)
@@ -3179,7 +3200,7 @@ ${note}`,
           const own = newScriptVia(live.stepId, ctl.signal)
           let outcome: Awaited<ReturnType<typeof runScript>>
           try {
-            outcome = await runScript({ code: read.code, signal: ctl.signal, call: (n, a) => callTool(scriptToolName(n, (k) => exposed.has(k)), a, own).then(toScriptCallResult, scriptCallFailed) }, MAX_RESULT_BYTES)
+            outcome = await runScript({ code: read.code, signal: ctl.signal, call: (n, a) => callTool(scriptToolName(n, (k) => exposed.has(k) || scriptOwnReads.has(k)), a, own).then(toScriptCallResult, scriptCallFailed) }, MAX_RESULT_BYTES)
           } finally {
             ctl.abort() // nothing it left running starts another call
             control.ctl.signal.removeEventListener('abort', stop)
@@ -3646,7 +3667,8 @@ ${note}`,
         }
 
         if (name === VER_QUADRO.name && seesBoard) {
-          addSteps({ id: randomUUID(), label: L('core.runs.lookedAtTheBoard'), status: 'done' })
+          const which = [args['coluna'], args['de']].filter((v): v is string => typeof v === 'string' && !!v.trim()).join(' · ')
+          looked({ id: randomUUID(), label: L('core.runs.lookedAtTheBoard'), ...(which ? { detail: which } : {}), status: 'done' })
           // Who is busy right now, from the replies still running (this one aside): for the "who is free" part.
           const busy = (): Map<string, Busy> => {
             const out = new Map<string, Busy>()
@@ -3829,7 +3851,7 @@ ${note}`,
           const query = typeof args['query'] === 'string' ? args['query'].trim() : ''
           if (!query) return textResult(L('core.runs.missingWhatToSearchFor'), true)
           const found = memory!.search(agent, query, typeof args['limit'] === 'number' ? args['limit'] : 5, present, conv)
-          addSteps({ id: randomUUID(), label: L('core.runs.searchedMemory'), detail: `${query} · ${found.length === 1 ? L('core.runs.n1Found') : L('core.runs.foundcountFound', { foundCount: found.length })}`, status: 'done', work: 'look' })
+          looked({ id: randomUUID(), label: L('core.runs.searchedMemory'), detail: `${query} · ${found.length === 1 ? L('core.runs.n1Found') : L('core.runs.foundcountFound', { foundCount: found.length })}`, status: 'done', work: 'look' })
           if (!found.length) return textResult(L('core.runs.noMemoryWithBuscaTryOther', { query }))
           const about = (m: (typeof found)[number]): string => (m.scope !== agent.id ? L('core.runs.aboutTheUser', { workspaceName: settings.workspaceName, hasWorkspaceName: !!settings.workspaceName }) : L('core.runs.yourNote'))
           return textResult(found.map((m) => `- [${m.id}] ${m.text} (${about(m)}, ${new Date(m.confirmedAt).toLocaleDateString(locale())})`).join('\n'))
@@ -3930,7 +3952,7 @@ ${note}`,
           if (!query) return textResult(L('core.runs.missingWhatToSearchFor'), true)
           const convs = myConversations()
           const hits = searchThreads(db, convs.map((c) => c.id), query, msg.threadId, typeof args['limit'] === 'number' ? args['limit'] : 5, (m) => sees.visibleAt(requester, m))
-          addSteps({ id: randomUUID(), label: L('core.runs.searchedThreads'), detail: `${query} · ${hits.length === 1 ? L('core.runs.n1Found') : L('core.runs.hitscountFound', { hitsCount: hits.length })}`, status: 'done', work: 'look' })
+          looked({ id: randomUUID(), label: L('core.runs.searchedThreads'), detail: `${query} · ${hits.length === 1 ? L('core.runs.n1Found') : L('core.runs.hitscountFound', { hitsCount: hits.length })}`, status: 'done', work: 'look' })
           if (!hits.length) return textResult(L('core.runs.noThreadWithBuscaTryOther', { query }))
           const who = (m: Message): string => (m.author.kind === 'person' ? (named.find((p) => m.author.kind === 'person' && p.id === m.author.id)?.name ?? settings.workspaceName) : m.author.kind === 'agent' ? (db.agent(m.author.id)?.name ?? L('core.runs.agent2')) : L('core.runs.routine'))
           const lines = hits.map((h) => {
@@ -3957,7 +3979,7 @@ ${note}`,
           const replies = db.recentMessages(c.id, HISTORY_LIMIT + 1, root.id).filter((m) => m.id !== msg.id && sees.visibleAt(requester, m))
           const older = replies.length > HISTORY_LIMIT && root.threadSummary?.text.trim()
           const where = c.kind === 'dm' ? L('core.runs.dmWithWorkspacename', { workspaceName: settings.workspaceName }) : `#${c.name}`
-          addSteps({ id: randomUUID(), label: L('core.runs.readAThread'), detail: snip(root.text, 80), status: 'done', work: 'look' })
+          looked({ id: randomUUID(), label: L('core.runs.readAThread'), detail: snip(root.text, 80), status: 'done', work: 'look' })
           return textResult(
             [
               L('core.runs.threadInWhere', { where }),
