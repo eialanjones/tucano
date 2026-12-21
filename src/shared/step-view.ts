@@ -4,7 +4,7 @@
 // for, a call the agent got right on its next try as one row, and what it said about its work as a
 // line of its own between the actions. Old runs, saved with all of that, read the same way.
 import { L } from './lang'
-import { WORKLESS_LABELS } from './run-progress'
+import { isWorkless } from './run-progress'
 import { SCRIPT_TOOL, scriptLabel } from './script'
 import type { Step, StepStatus } from './types'
 
@@ -140,7 +140,7 @@ function viewsOf(steps: Step[]): StepView[] {
       out.push({ kind: 'step', id: s.id, step: s, label: s.label, retried: 0, status: s.status })
       continue
     }
-    if (WORKLESS_LABELS.includes(s.label)) {
+    if (isWorkless(s)) {
       // What it said while it thought is the one thing of that row worth reading.
       if (s.note?.trim()) out.push({ kind: 'say', id: s.id, text: plainText(s.note) })
       continue
@@ -219,7 +219,7 @@ export function stepsSummary(views: StepView[]): string {
     else if (isCommand(s)) {
       commands++
       programs.add((r.tag ?? '').split(' ')[0] ?? '')
-    } else if (connectorOf(s) && (s.label === 'Consultou' || s.label === 'Looked up')) reads.set(connectorOf(s)!, (reads.get(connectorOf(s)!) ?? 0) + 1)
+    } else if (connectorOf(s) && (s.work === 'look' || s.label === 'Consultou' || s.label === 'Looked up')) reads.set(connectorOf(s)!, (reads.get(connectorOf(s)!) ?? 0) + 1)
     else if (connectorOf(s)) writes.set(connectorOf(s)!, (writes.get(connectorOf(s)!) ?? 0) + 1)
     else {
       // A script is one thing it did, counted under its plain name whatever sentence the agent wrote.
@@ -244,7 +244,7 @@ export function stepsSummary(views: StepView[]): string {
 // nothing while the model is only thinking.
 export function doingNow(steps: Step[]): StepRowView | undefined {
   const s = [...steps].reverse().find((x) => x.status === 'running' && x.kind !== 'steer')
-  if (!s || WORKLESS_LABELS.includes(s.label) || REPLIED.includes(s.label)) return undefined
+  if (!s || isWorkless(s) || REPLIED.includes(s.label)) return undefined
   // A call inside a running script reads as a lookup: "Consultando Linear · list_issues".
   if (s.parent && steps.some((x) => x.id === s.parent && isScript(x))) {
     const inner = L('shared.stepView.lookingUp', { what: s.detail || s.label })

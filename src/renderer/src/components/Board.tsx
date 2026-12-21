@@ -407,7 +407,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       .replace(/\s+/g, ' ')
       .trim()
     if (!title) return false
-    const t = await save({ title: title.charAt(0).toUpperCase() + title.slice(1), ...(agentId ? { agentId } : {}), ...(personId ? { personId } : {}), ...(epic ? { epicId: epic.id } : {}) })
+    const t = await save({ title: title.charAt(0).toLocaleUpperCase(locale()) + title.slice(1), ...(agentId ? { agentId } : {}), ...(personId ? { personId } : {}), ...(epic ? { epicId: epic.id } : {}) })
     return !!t
   }
 
