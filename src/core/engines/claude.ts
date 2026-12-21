@@ -3,6 +3,7 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { lastLines, LiveCli, num, parseJson, runCli, type Parser } from './cli'
+import { lastCostState } from './claude-cost'
 import type { Engine, EngineEvent, Turn, TurnShape } from './types'
 import { L } from '../../shared/lang'
 
@@ -253,6 +254,7 @@ interface Kept {
   key: string // what it was started with: another turn may write to it only with the same
   timer?: NodeJS.Timeout
   usedAt: number
+  total: number // what Claude Code's count for this session stood at when this process last reported it (or at its start): its total_cost_usd counts the whole session, so a reply's own cost is the difference
 }
 
 export function claudeEngine(bin: () => string | undefined, provider: () => Promise<Provider> = async () => userProvider()): Engine {
@@ -273,6 +275,18 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
       leaving.set(id, gone)
     }
     k.cli.kill()
+  }
+  // Before a new process resumes a session: the last one to have it closes first (it writes the session's count on its
+  // way out, at most EXIT_MS), then the count it left is where the new process starts.
+  const startCount = async (id: string, resume: boolean): Promise<number> => {
+    if (!resume) return 0
+    const gone = leaving.get(id)
+    if (gone) {
+      let timer: NodeJS.Timeout | undefined
+      await Promise.race([gone, new Promise<void>((r) => (timer = setTimeout(r, EXIT_MS)))])
+      clearTimeout(timer)
+    }
+    return (await lastCostState(files.get(id))) ?? 0
   }
   // Waiting processes past the cap close, the longest waiting first.
   const trim = (): void => {
@@ -390,7 +404,14 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
       }
       if (k?.timer) clearTimeout(k.timer)
       if (!k) {
-        k = { cli: new LiveCli({ bin: path, args: claudeArgs(turn, p.apiKeyHelper), cwd: turn.cwd, env }), key, usedAt: Date.now() }
+        let total = await startCount(session.id, session.resume)
+        // Another turn got there during the wait: this one takes the session, as above, from the count that one leaves.
+        while (kept.get(session.id)) {
+          close(session.id)
+          total = await startCount(session.id, session.resume)
+        }
+        if (turn.signal.aborted) return // stopped while it waited
+        k = { cli: new LiveCli({ bin: path, args: claudeArgs(turn, p.apiKeyHelper), cwd: turn.cwd, env }), key, usedAt: Date.now(), total }
         kept.set(session.id, k)
       }
       const current = k
@@ -401,7 +422,18 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
           if (turn.signal.aborted) return
         }
         for await (const ev of current.cli.turn(claudeInput(turn), claudeParser(), turn.signal)) {
-          if (ev.type === 'done') ended = true
+          if (ev.type === 'done') {
+            ended = true
+            const total = ev.usage.apiCostUsd
+            if (typeof total === 'number') {
+              // A total below where this process started means Claude Code started the count over.
+              if (total < current.total) console.error('[claude] session cost went down:', session.id, current.total, '->', total)
+              const own = total >= current.total ? total - current.total : total
+              current.total = total
+              yield { ...ev, usage: { ...ev.usage, apiCostUsd: own } }
+              continue
+            }
+          }
           yield ev
         }
       } finally {
@@ -427,7 +459,9 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
       }
       if (k?.timer) clearTimeout(k.timer)
       if (!k) {
-        k = { cli: new LiveCli({ bin: path, args: claudeArgs({ ...shape, session: { id, resume: true } }, p.apiKeyHelper), cwd: shape.cwd, env: claudeEnv(p, shape.account, shape.mcpUrl) }), key, usedAt: Date.now() }
+        const total = await startCount(id, true)
+        if (kept.has(id) || !shapes.has(id)) return undefined // a turn got there during the wait (it compacts first instead), or the session went
+        k = { cli: new LiveCli({ bin: path, args: claudeArgs({ ...shape, session: { id, resume: true } }, p.apiKeyHelper), cwd: shape.cwd, env: claudeEnv(p, shape.account, shape.mcpUrl) }), key, usedAt: Date.now(), total }
         kept.set(id, k)
       }
       const current = k
@@ -475,10 +509,11 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
       }
       const shape = shapes.get(id)
       if (!path || !shape) return
-      void provider().then((found) => {
+      void provider().then(async (found) => {
         const p = forTurn(found, shape)
+        const total = await startCount(id, true)
         if (kept.has(id) || !shapes.has(id)) return // a turn or a release got there first
-        const k: Kept = { cli: new LiveCli({ bin: path, args: claudeArgs({ ...shape, session: { id, resume: true } }, p.apiKeyHelper), cwd: shape.cwd, env: claudeEnv(p, shape.account, shape.mcpUrl) }), key: keptKey(path, shape, id, p), usedAt: Date.now() }
+        const k: Kept = { cli: new LiveCli({ bin: path, args: claudeArgs({ ...shape, session: { id, resume: true } }, p.apiKeyHelper), cwd: shape.cwd, env: claudeEnv(p, shape.account, shape.mcpUrl) }), key: keptKey(path, shape, id, p), usedAt: Date.now(), total }
         kept.set(id, k)
         park(id, k)
       })
