@@ -28,6 +28,8 @@ Nos dois jeitos dá pra abrir uma thread numa mensagem com **Responder na thread
 
 ## Durante a resposta
 - Uma linha diz o que ele faz agora; um clique abre os passos. **Parar** interrompe; **Tentar de novo** refaz.
+- Escrever na thread onde ele faz um pedido seu entra no trabalho em andamento: ele lê na próxima ferramenta. Vídeo e pedido de outra pessoa ganham resposta própria.
+- Terminou sem escrever nada: segue sozinho uma vez pra responder.
 - Chegou no teto da resposta: ele pausa e, se estava avançando, segue sozinho (até 10 vezes). Depois pergunta: **Continuar** segue de onde parou.
 - Uma pergunta do agente: sua próxima mensagem ali é a resposta.
 - Os tokens, ao passar o mouse, abrem o recibo.

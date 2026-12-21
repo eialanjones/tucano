@@ -1045,9 +1045,10 @@ export class Runner {
     // the reply's next tool call, instead of a second reply of the same agent beside it that knows
     // nothing of what the first one is doing ("stop everything" answered by a new reply while the one
     // working went on). The message stays posted; if the reply ends before reading it, it gets its own.
+    // Only into work the same person asked for: that reply runs with its asker's accounts and logins.
     if (thread && !asked && pictures.length === 0 && docs.length === 0 && clips.length === 0 && body) {
       const into = responders.filter((a) => {
-        const running = this.runningReply(a.id, conv.id, thread)
+        const running = this.runningReply(a.id, conv.id, thread, writer.id)
         return !!running && this.steerIn(conv.id, thread, { who: writer.name, text: body, message: mine.id }, running)
       })
       if (into.length) {
@@ -1346,7 +1347,7 @@ export class Runner {
   private steerIn(conversationId: string, threadId: string | undefined, note: Omit<SteerNote, 'id'>, only?: string, by?: string, request?: string): boolean {
     let taken = false
     for (const c of this.controllers.values()) {
-      if (c.msg.conversationId !== conversationId || c.reason || (c.msg.threadId ?? undefined) !== (threadId ?? undefined)) continue
+      if (c.msg.conversationId !== conversationId || c.reason || c.msg.run?.contextTurn || (c.msg.threadId ?? undefined) !== (threadId ?? undefined)) continue
       if (only && c.msg.id !== only) continue
       if (by && !(c.msg.author.kind === 'agent' && c.msg.author.id === by)) continue
       if (request && c.msg.run?.handed !== request) continue
@@ -1402,12 +1403,15 @@ export class Runner {
     }
   }
 
-  // The reply an agent is writing right now in this conversation and thread, if any (the latest one).
-  private runningReply(agentId: string, conversationId: string, threadId: string | undefined): string | undefined {
+  // The reply an agent is writing right now in this conversation and thread to what that person wrote, if any (the
+  // latest one). Not the quiet turn that rewrites a question's context: nothing said there reaches anyone.
+  private runningReply(agentId: string, conversationId: string, threadId: string | undefined, askedBy: string): string | undefined {
     let found: string | undefined
     for (const c of this.controllers.values()) {
       const m = c.msg
       if (c.reason || m.author.kind !== 'agent' || m.author.id !== agentId || m.conversationId !== conversationId || (m.threadId ?? undefined) !== (threadId ?? undefined)) continue
+      const to = m.run?.replyTo ? this.deps.db.message(m.run.replyTo)?.author : undefined
+      if (m.run?.contextTurn || to?.kind !== 'person' || to.id !== askedBy) continue
       found = m.id
     }
     return found
@@ -1519,7 +1523,14 @@ export class Runner {
     const conv = db.conversation(msg.conversationId)
     if (!agent || !conv) return
     const said = note?.trim()
-    const task = said ? [msg.run.task, RETRY_NOTE(), said].filter(Boolean).join('\n\n') : undefined
+    // What was written into this reply while it ran goes with the new try: its steps start over, and what was
+    // read there is nowhere else in the prompt. One left unread already got a reply of its own (its row has a detail).
+    const asker = msg.run.replyTo ? db.message(msg.run.replyTo)?.author : undefined
+    const who = (asker?.kind === 'person' ? db.person(asker.id) : undefined)?.name ?? db.owner().name
+    const heard = (msg.run.steps ?? [])
+      .filter((s) => s.kind === 'steer' && s.status === 'done' && s.input && !s.detail)
+      .map((s) => `${s.label === L('core.runs.steer') ? L('core.runs.whoWroteThisWhileYouWere', { who }) : s.label}\n\n${s.input}`)
+    const task = said || heard.length ? [msg.run.task, ...heard, ...(said ? [RETRY_NOTE(), said] : [])].filter(Boolean).join('\n\n') : undefined
     void this.startReply(agent, conv, { depth: msg.run!.depth ?? 1, existing: msg, ...(task ? { task } : {}) }, { urgent: true, parallel: true })
   }
 
@@ -6083,7 +6094,13 @@ ${note}`,
     if (agent && conv && !agent.archived && (!handed || handed.state === 'open')) {
       // The same job goes on: the answer to an approval is part of the work that asked for it, not new work
       // (a new one left the first saying it was running forever).
-      const jobOn = msg?.run?.job && this.jobOf(msg.run.job)?.state !== 'stopped' ? msg.run.job : undefined
+      const known = this.jobOf(msg?.run?.job)
+      const jobOn = msg?.run?.job && known?.state !== 'stopped' ? msg.run.job : undefined
+      // Hours waiting for a person's yes are not the work going nowhere: the job's quiet brake counts from here.
+      if (jobOn && known) {
+        known.lastProgressAt = Date.now()
+        this.saveJob(known)
+      }
       void this.startReply(agent, conv, { depth: 1, task, work: msg?.run?.work, threadId: msg?.threadId, ...(msg ? { continues: msg.id } : {}), ...(behalf ? { for: [behalf.id] } : {}), ...(handed ? { handed: handed.id } : {}), origin: msg?.run?.origin, ...(jobOn ? { job: jobOn } : {}) }, { urgent: true })
     }
   }

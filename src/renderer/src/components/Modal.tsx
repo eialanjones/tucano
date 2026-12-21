@@ -17,8 +17,19 @@ function closeAnimated(shade: HTMLElement | null, done: () => void): void {
   shade.setAttribute('inert', '')
   const css = getComputedStyle(shade)
   const timing = { duration: parseFloat(css.getPropertyValue('--duration-quick')) || 150, easing: css.getPropertyValue('--ease-smooth-out').trim() || 'ease-out', fill: 'forwards' as const }
-  shade.firstElementChild?.animate({ transform: `scale(${css.getPropertyValue('--scale-large').trim() || 0.96})` }, timing)
-  shade.animate({ opacity: 0 }, timing).finished.then(done, done)
+  const card = shade.firstElementChild?.animate({ transform: `scale(${css.getPropertyValue('--scale-large').trim() || 0.96})` }, timing)
+  const fade = shade.animate({ opacity: 0 }, timing)
+  // Whoever opened it may keep it open (still saving, or another request next in line): then it comes back.
+  const end = (): void => {
+    done()
+    setTimeout(() => {
+      if (!shade.isConnected) return
+      fade.cancel()
+      card?.cancel()
+      shade.removeAttribute('inert')
+    }, 50)
+  }
+  fade.finished.then(end, end)
 }
 
 // `className`: a card of another size (the news after an update). `variant: 'form'`: a form
