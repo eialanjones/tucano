@@ -130,7 +130,8 @@ function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactN
   const legend = order.map((k) => (k === APP ? { key: k, name: L('ui.usage.behindTheScenes'), color: 'var(--text-3)' } : whoOf(k, agents)))
   const color = (k: string): string => legend.find((l) => l.key === k)?.color ?? 'var(--text-3)'
 
-  const delta = u.lastMonth ? Math.round(((u.total - u.lastMonth) / u.lastMonth) * 100) : undefined
+  // The big number counts every token, as the CLI does; limits weigh cache reads a tenth (countedTokens).
+  const delta = u.lastMonthRaw ? Math.round(((u.raw - u.lastMonthRaw) / u.lastMonthRaw) * 100) : undefined
   const shown = hover !== null ? days[hover] : undefined
 
   return (
@@ -139,7 +140,7 @@ function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactN
         <div>
           <span className="usage-eyebrow">{name}</span>
           <div className="usage-month__total">
-            <strong>{tokens(u.total)}</strong>
+            <strong>{tokens(u.raw)}</strong>
             <span>tokens</span>
           </div>
           <span className="muted small">
@@ -252,13 +253,13 @@ function CacheShare({ u }: { u: UsageReport }): ReactNode {
   }, [open])
   const rows = [
     { label: L('ui.usage.cacheReads'), hint: L('ui.usage.cacheReadsHint'), value: u.cacheRead },
-    { label: L('ui.usage.freshTokens'), hint: L('ui.usage.freshTokensHint'), value: Math.max(0, u.total - u.cacheRead) }
+    { label: L('ui.usage.freshTokens'), hint: L('ui.usage.freshTokensHint'), value: Math.max(0, u.raw - u.cacheRead) }
   ]
   return (
     <div ref={box} className="usage-cache" onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)}>
       <span className="usage-cache__line">
         <i className="usage-cache__dot" />
-        {L('ui.usage.cacheShare', { percent: percent(Math.min(1, u.cacheRead / u.total)) })}
+        {L('ui.usage.cacheShare', { percent: percent(Math.min(1, u.cacheRead / u.raw)) })}
         <button
           type="button"
           className="usage-cache__help"
@@ -289,7 +290,7 @@ function CacheShare({ u }: { u: UsageReport }): ReactNode {
           ))}
           <div className="usage-cache__row usage-cache__row--sum">
             <span>{L('ui.usage.costWeight')}</span>
-            <b>{tokens(u.weighted)}</b>
+            <b>{tokens(u.total)}</b>
           </div>
         </div>
       )}
@@ -561,7 +562,7 @@ function Backstage({ u }: { u: UsageReport }): ReactNode {
     <section className="read-group usage-card">
       <h2>{L('ui.usage.behindTheScenes')}</h2>
       <p className="muted small usage-card__lead">
-        {L('ui.usage.whatTheAppItselfSpendsOutside')}{u.total ? L('ui.usage.percentOfTheMonth', { percent: percent(total / u.total) }) : ''}.
+        {L('ui.usage.whatTheAppItselfSpendsOutside')}{u.raw ? L('ui.usage.percentOfTheMonth', { percent: percent(total / u.raw) }) : ''}.
       </p>
       <div className="usage-list">
         {rows.map((r) => (

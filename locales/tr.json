@@ -2481,8 +2481,6 @@
   "ui.conversation.itStoppedHalfwayTheAppClosed": "Yarıda kaldı: uygulama kapandı.",
   "ui.conversation.itWasDueAtTime": "Zamanı {time} idi",
   "ui.conversation.keep": "Sakla",
-  "ui.conversation.kept": "Saklandı",
-  "ui.conversation.keptLaterUpdated": "Saklandı (sonradan güncellendi)",
   "ui.conversation.lastSummarywindowMessages": "Son {summaryWindow} mesaj her zaman tam olarak gider; henüz özetlenecek bir şey yok.",
   "ui.conversation.late": "gecikti",
   "ui.conversation.lateWasDue": "gecikti · zamanı",
@@ -2587,7 +2585,6 @@
   "ui.conversation.runsOnYourComputer": "bilgisayarında çalışır",
   "ui.conversation.saveSummary": "Özeti kaydet",
   "ui.conversation.sayHowToGoOnWithoutStopping": "Yanıtı durdurmadan nasıl devam edeceğini söyle",
-  "ui.conversation.scheduled": "Zamanlandı:",
   "ui.conversation.see": "Gör",
   "ui.conversation.seeActivity": "Etkinliği gör",
   "ui.conversation.seeAll": "Tümünü gör",
@@ -8860,5 +8857,9 @@
   "ui.workspaces.settingsShortcut": "Ayarlar ({shortcut})",
   "ui.workspaces.showTheMissions": "Keşifleri göster",
   "ui.workspaces.unread": "Okunmamış",
-  "ui.workspaces.vault": "Kasa"
+  "ui.workspaces.vault": "Kasa",
+  "ui.conversation.forgotNMemories": "{n, plural, one {Anı unutuldu} other {# anı unutuldu}}",
+  "ui.conversation.keptNMemories": "{n, plural, one {Hafızaya kaydetti} other {# anı kaydetti}}",
+  "ui.conversation.laterUpdated": "Sonradan güncellendi",
+  "ui.conversation.scheduledNRoutines": "{n, plural, one {Bir rutin zamanladı} other {# rutin zamanladı}}"
 }

@@ -387,6 +387,7 @@ export interface Run {
   leave?: LeaveAsk // the Tuca's question on this reply asks leave to do something himself (do_it_myself): what for, and how it was answered
   proposal?: Proposal // what an agent proposed, from before a reply could hold several (read both with proposalsOf)
   proposals?: Proposal[] // what an agent proposed in this reply (changes to agents, routines, channels, teams), shown as a group of cards
+  postedFrom?: { conversationId: string; messageId: string } // a message an agent posted here from another conversation (post_in_channel): the reply it came from
   delegation?: DelegationRef // on the message that opens a piece of handed work in its agent's channel, on an answer given there in the asker's name, and on what brings its answer or its question back
   delegations?: DelegationRef[] // the work this reply handed to the agents below its author
   routineAsk?: string // a routine's run: the message the routine posted, which this reply answers
@@ -1198,6 +1199,9 @@ export const PENDING_WAIT_MINUTES = 5 // a connector result still running (a SQL
 export const CACHE_READ_WEIGHT = 0.1
 export const countedTokens = (u: { inputTokens: number; cacheReadTokens: number; outputTokens: number }): number =>
   Math.round((u.cacheReadTokens > u.inputTokens ? u.inputTokens + u.cacheReadTokens * CACHE_READ_WEIGHT : u.inputTokens - u.cacheReadTokens * (1 - CACHE_READ_WEIGHT)) + u.outputTokens)
+// Every token, as the CLI counts it, cache reads at full weight: the same rule for when they came apart.
+export const rawTokens = (u: { inputTokens: number; cacheReadTokens: number; outputTokens: number }): number =>
+  (u.cacheReadTokens > u.inputTokens ? u.inputTokens + u.cacheReadTokens : u.inputTokens) + u.outputTokens
 
 // `windows`: the install command for PowerShell, where the POSIX one doesn't run.
 export const ENGINES: Record<EngineId, { label: string; cli: string; login: string; install: string; min?: string; windows?: string; site: string }> = {
@@ -1927,13 +1931,14 @@ export interface SkillReport {
 export interface UsageReport {
   monthStart: number
   daysInMonth: number
-  total: number // raw tokens: input (cache reads included) plus output
-  cacheRead: number // cache reads within total
-  weighted: number // counted tokens (cache reads at CACHE_READ_WEIGHT): what agent limits count
+  total: number // counted tokens
+  raw: number // every token, cache reads at full weight
+  cacheRead: number // of raw, tokens re-read from the cache
   replies: number // agent replies with a receipt
   apiUsd: number // what the same usage would cost on the API, where the CLI tells
   avgMs: number // per agent reply
-  lastMonth?: number // raw tokens in the same stretch of last month; undefined before the first receipt then
+  lastMonth?: number // counted tokens in the same stretch of last month: phones from before `raw` still read it
+  lastMonthRaw?: number // raw tokens in the same stretch of last month; undefined before the first receipt then
   days: Record<string, number>[] // one per day so far, raw tokens by who
   who: { id: string; tokens: number; replies: number; avgMs: number }[] // raw tokens, biggest first
   models: { model: string; engine: EngineId; tokens: number }[] // raw tokens, biggest first

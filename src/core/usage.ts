@@ -1,12 +1,9 @@
-// Uso e limites: this month's receipts (raw tokens; the cache and the cost weight apart), by day, by who spent them and by model.
-import { countedTokens, type EngineId, type UsageReport } from '../shared/types'
+// Uso e limites: this month's receipts, by day, by who spent them and by model. `total` and `lastMonth` count what
+// limits do (countedTokens; phones from before `raw` read them); everything else counts every token, as the CLI does.
+import { countedTokens, rawTokens, type EngineId, type UsageReport } from '../shared/types'
 import { monthStart, type Db } from './db'
 
 const APP = new Set(['router', 'memory', 'accounts']) // the app's own turns, not replies
-// Everything a receipt moved: input (cache reads included, as engines report it) and output. A receipt whose cache
-// reads exceed its input counted them apart (as countedTokens reads it), so they are added.
-const raw = (r: { inputTokens: number; cacheReadTokens: number; outputTokens: number }): number =>
-  (r.cacheReadTokens > r.inputTokens ? r.inputTokens + r.cacheReadTokens : r.inputTokens) + r.outputTokens
 
 export function usage(db: Db, now = new Date()): UsageReport {
   const start = monthStart(now)
@@ -23,15 +20,15 @@ export function usage(db: Db, now = new Date()): UsageReport {
   const models = new Map<string, { model: string; engine: EngineId; tokens: number }>()
   const replies = new Set<string>()
   let total = 0
+  let raw = 0
   let cacheRead = 0
-  let weighted = 0
   let apiUsd = 0
   let ms = 0
   for (const r of month) {
-    const t = raw(r)
-    total += t
+    const t = rawTokens(r)
+    raw += t
+    total += countedTokens(r)
     cacheRead += r.cacheReadTokens
-    weighted += countedTokens(r)
     apiUsd += r.apiCostUsd ?? 0
     const day = days[new Date(r.at).getDate() - 1]
     if (day) day[r.agentId] = (day[r.agentId] ?? 0) + t
@@ -54,12 +51,13 @@ export function usage(db: Db, now = new Date()): UsageReport {
     monthStart: start,
     daysInMonth,
     total,
-    cacheRead,
-    weighted,
     replies: replies.size,
     apiUsd,
     avgMs: replies.size ? Math.round(ms / replies.size) : 0,
-    lastMonth: before.length ? before.filter((r) => r.at < lastUntil).reduce((acc, r) => acc + raw(r), 0) : undefined,
+    raw,
+    cacheRead,
+    lastMonth: before.length ? before.filter((r) => r.at < lastUntil).reduce((acc, r) => acc + countedTokens(r), 0) : undefined,
+    lastMonthRaw: before.length ? before.filter((r) => r.at < lastUntil).reduce((acc, r) => acc + rawTokens(r), 0) : undefined,
     days,
     who: [...who].map(([id, w]) => ({ id, tokens: w.tokens, replies: w.replies.size, avgMs: w.replies.size ? Math.round(w.ms / w.replies.size) : 0 })).sort((a, b) => b.tokens - a.tokens),
     models: [...models.values()].sort((a, b) => b.tokens - a.tokens)
