@@ -1508,6 +1508,21 @@ export class Runner {
     void this.resumePending()
   }
 
+  // At start: replies left interrupted by an earlier run of the app (never resumed, or resumed and lost) whose
+  // request was cancelled meanwhile end as stopped, instead of waiting forever for a "Try again".
+  stopCancelledLeftovers(): void {
+    for (const m of this.deps.db.messagesWithRun(['interrupted'])) if (m.author.kind === 'agent') this.stopIfCancelled(m)
+  }
+
+  // A reply whose request was cancelled, or whose job was stopped, has nothing to go on with: it ends as stopped.
+  // Returns whether it did.
+  private stopIfCancelled(msg: Message): boolean {
+    if (!msg.run) return false
+    if (this.requestWorkedOn(msg)?.state !== 'cancelled' && !(msg.run.job && this.jobOf(msg.run.job)?.state === 'stopped')) return false
+    this.update(msg, { run: { ...msg.run, status: 'stopped', cancelled: true, retryAt: undefined, endedAt: Date.now() } })
+    return true
+  }
+
   private async resumePending(): Promise<void> {
     if (this.paused || this.toResume.length === 0) return
     const settings = await this.deps.settings()
@@ -1517,6 +1532,7 @@ export class Runner {
     for (const id of ids) {
       const msg = db.message(id)
       if (msg?.author.kind !== 'agent' || msg.run?.status !== 'interrupted') continue
+      if (this.stopIfCancelled(msg)) continue
       // With something done, it goes on from there; with nothing, it just starts over.
       if (canContinue(msg.run)) await this.continue(id, 'restart')
       else this.retry(id)
@@ -2099,6 +2115,15 @@ export class Runner {
     console.log(`[accounts] ${agent.handle}: ${name(from)} -> ${name(to)} (${reason})`)
   }
 
+  // A reply still working with nothing running it is closed as failed. Returns the re-read message when it did.
+  private closeLeftWorking(id: string): Message | undefined {
+    const left = this.deps.db.message(id)
+    if (left?.run?.status !== 'working' || this.controllers.has(left.id)) return undefined
+    console.error('[runner] reply returned still working, closed as failed:', left.id)
+    this.update(left, { run: { ...left.run, status: 'failed', endedAt: Date.now(), steps: left.run.steps.map((x) => (x.status === 'running' ? { ...x, status: 'error' as const } : x)), error: L('core.runs.stoppedBeforeStarting') } })
+    return this.deps.db.message(left.id)
+  }
+
   private async executeReply(agent: Agent, conv: Conversation, opts: ReplyOpts & { reserved?: boolean }): Promise<Message | undefined> {
     const threadId = opts.existing ? opts.existing.threadId : opts.threadId
     const key = replyKey(agent.id, conv.id, threadId)
@@ -2111,6 +2136,8 @@ export class Runner {
     const queuedAt = Date.now()
     try {
       msg = await this.reply(agent, conv, rest, traced)
+      // A reply must never be left working with nothing running it (that is what kept three replies on "Pensando" for days).
+      if (msg) msg = this.closeLeftWorking(msg.id) ?? msg
       if (msg) {
         traced.reply?.end({ status: msg.run?.status ?? 'failed', usage: msg.run?.receipt, text: traced.reply && this.textOf(msg) })
         this.reportTurn(agent, rest, msg, traced.turn, queuedAt)
@@ -2121,6 +2148,8 @@ export class Runner {
       this.followups.end(key)
       this.followups.take(key) // taken even when the reply threw: a stale follow-up must not wait for the next one
       this.startWaiting(key)
+      const stuck = opts.existing?.id
+      if (stuck) this.closeLeftWorking(stuck)
       throw e
     } finally {
       traced.lease?.() // the reply no longer counts on its login, however it ended
@@ -2543,7 +2572,11 @@ export class Runner {
     // Docker was off last time: asked again now. Still off, the agent gets no computer tools and is told
     // why, so it says so in a sentence instead of spending a call on each tool to find out.
     let computerOff = computers ? await computers.unavailable?.(agent) : undefined
-    if (this.requestWorkedOn(msg)?.state === 'cancelled') return db.message(msg.id)
+    // The request it works on was cancelled meanwhile: it ends here as stopped, like the cancel does to a reply already running.
+    if (this.requestWorkedOn(msg)?.state === 'cancelled') {
+      save({ run: { ...msg.run!, status: 'stopped', cancelled: true, endedAt: Date.now(), steps: closeThinking('error', L('core.runs.stopped')) } })
+      return msg
+    }
     if (computerOff) computers = undefined
     // The Tuca's own computer is extra: without Docker he works without it, and doesn't bring it up.
     if (agent.kind === 'tuca') computerOff = undefined

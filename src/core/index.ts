@@ -2234,6 +2234,7 @@ async function warmTraceText(): Promise<void> {
   vaultWarm = true
 }
 void warmTraceText()
+runner.stopCancelledLeftovers() // replies of cancelled requests left interrupted by an earlier run
 // What the app cut when it closed goes on by itself once the agents' engines are found (see resumeInterrupted).
 if (interrupted.length) void enginesReady.then(() => runner.resumeInterrupted(interrupted))
 // Installs from before the Tuca get him at the first start after the introduction.

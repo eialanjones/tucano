@@ -2783,6 +2783,7 @@
   "core.runs.stopped": "Stopped",
   "core.runs.stopped2": "Stopped",
   "core.runs.stoppedAtTheTokenLimit": "Stopped at the token limit",
+  "core.runs.stoppedBeforeStarting": "I stopped before starting. Ask again if you still need it.",
   "core.runs.strictAsksForApprovalEach": "{strict} asks for approval each use, and a service keeps running on its own: use that key with bash.",
   "core.runs.suggestedATask": "Suggested a task",
   "core.runs.summary": "summary",

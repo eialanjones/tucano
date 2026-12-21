@@ -2783,6 +2783,7 @@
   "core.runs.stopped": "Parado",
   "core.runs.stopped2": "Parou",
   "core.runs.stoppedAtTheTokenLimit": "Parou no limite de tokens",
+  "core.runs.stoppedBeforeStarting": "Parei antes de começar. Peça de novo se ainda precisar.",
   "core.runs.strictAsksForApprovalEach": "{strict} pede aprovação a cada uso, e um serviço fica rodando sozinho: use essa chave com bash.",
   "core.runs.suggestedATask": "Sugeriu tarefa",
   "core.runs.summary": "resumo",
