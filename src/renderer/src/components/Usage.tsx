@@ -2,7 +2,7 @@
 // Claude and Codex subscriptions' windows, and where each agent will end the month.
 import { L, locale } from '../../../shared/lang'
 import { resetsIn, windowNow } from '../../../shared/quota-window'
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { amAdmin, ENGINES, isTeam, loadUsage, modelInfo, navigate, receipts, useStore, workingOn, type Agent, type EngineId, type EngineStatus, type UsageReport } from '../store'
 import { Executions, toExecutions } from './Executions'
 import { Sheet } from './Pages'
@@ -11,6 +11,7 @@ import { AgentAvatar, duration, Icon, shortTime, tokens, usd } from './ui'
 import { AccountsQuota, useManyLogins } from './UsageAccounts'
 
 const DAY = 86_400_000
+const COST_FIX_AT = Date.UTC(2026, 11, 21, 9, 28) // the server started recording each reply's own Claude cost (server/rodar-script 3d1b2b0)
 const APP = 'app' // the chart's one color for the app's own turns: router, memory, the Tuca
 const MODEL_COLORS = ['var(--accent)', 'var(--c-violet)', 'var(--c-teal)', 'var(--c-sky)', 'var(--text-3)']
 
@@ -153,6 +154,7 @@ function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactN
               </>
             )}
           </span>
+          {u.cacheRead > 0 && <CacheShare u={u} />}
         </div>
         <dl className="usage-facts">
           <div>
@@ -163,7 +165,7 @@ function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactN
             <dt>{L('ui.usage.averageTime')}</dt>
             <dd>{u.replies ? duration(u.avgMs) : '—'}</dd>
           </div>
-          {claude && <ApiCost usd={u.apiUsd} claude={claude} />}
+          {claude && <ApiCost usd={u.apiUsd} claude={claude} monthStart={u.monthStart} />}
         </dl>
       </div>
 
@@ -220,8 +222,83 @@ function Month({ u, claude }: { u: UsageReport; claude?: EngineStatus }): ReactN
   )
 }
 
+// How much of the total was the cache read back, with a card that splits the total.
+// Opens on hover, focus or click (touch); closes on Escape, leaving or a click outside.
+function CacheShare({ u }: { u: UsageReport }): ReactNode {
+  const [pinned, setPinned] = useState(false)
+  const [over, setOver] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+  const open = pinned || over
+  useEffect(() => {
+    if (!open) return
+    const out = (e: MouseEvent): void => {
+      if (!box.current?.contains(e.target as Node)) {
+        setPinned(false)
+        setOver(false)
+      }
+    }
+    const key = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        setPinned(false)
+        setOver(false)
+      }
+    }
+    document.addEventListener('mousedown', out)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('mousedown', out)
+      document.removeEventListener('keydown', key)
+    }
+  }, [open])
+  const rows = [
+    { label: L('ui.usage.cacheReads'), hint: L('ui.usage.cacheReadsHint'), value: u.cacheRead },
+    { label: L('ui.usage.freshTokens'), hint: L('ui.usage.freshTokensHint'), value: Math.max(0, u.total - u.cacheRead) }
+  ]
+  return (
+    <div ref={box} className="usage-cache" onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)}>
+      <span className="usage-cache__line">
+        <i className="usage-cache__dot" />
+        {L('ui.usage.cacheShare', { percent: percent(Math.min(1, u.cacheRead / u.total)) })}
+        <button
+          type="button"
+          className="usage-cache__help"
+          aria-label={L('ui.usage.totalDetails')}
+          aria-expanded={open}
+          aria-controls="usage-cache-card"
+          onClick={() => {
+            setOver(false)
+            setPinned((p) => !p)
+          }}
+          onFocus={(e) => e.currentTarget.matches(':focus-visible') && setOver(true)}
+          onBlur={() => setOver(false)}
+        >
+          ?
+        </button>
+      </span>
+      {open && (
+        <div id="usage-cache-card" className="usage-cache__card" role="tooltip">
+          <strong>{L('ui.usage.whereTheTotalComesFrom')}</strong>
+          {rows.map((r) => (
+            <div key={r.label} className="usage-cache__row">
+              <span>
+                {r.label}
+                <small>{r.hint}</small>
+              </span>
+              <b>{tokens(r.value)}</b>
+            </div>
+          ))}
+          <div className="usage-cache__row usage-cache__row--sum">
+            <span>{L('ui.usage.costWeight')}</span>
+            <b>{tokens(u.weighted)}</b>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // Only Claude Code reports a price; what it means depends on how it's logged in.
-function ApiCost({ usd: v, claude }: { usd: number; claude: EngineStatus }): ReactNode {
+function ApiCost({ usd: v, claude, monthStart }: { usd: number; claude: EngineStatus; monthStart: number }): ReactNode {
   const [label, hint] =
     claude.route === 'plan'
       ? [L('ui.usage.worthOnTheApi'), L('ui.usage.whatTheSameClaudeCodeUsage')]
@@ -233,6 +310,11 @@ function ApiCost({ usd: v, claude }: { usd: number; claude: EngineStatus }): Rea
       <dt>{label}</dt>
       <dd>{usd(v)}</dd>
       {claude.route === 'apikey' && <span className="usage-facts__note">{L('ui.usage.billedPerToken')}</span>}
+      {monthStart < COST_FIX_AT && v > 0 && (
+        <span className="usage-facts__note" title={L('ui.usage.costRanHighBeforeHint')}>
+          {L('ui.usage.costRanHighBefore')}
+        </span>
+      )}
     </div>
   )
 }

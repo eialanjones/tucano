@@ -1895,14 +1895,16 @@ export interface SkillReport {
 export interface UsageReport {
   monthStart: number
   daysInMonth: number
-  total: number // counted tokens
+  total: number // raw tokens: input (cache reads included) plus output
+  cacheRead: number // cache reads within total
+  weighted: number // counted tokens (cache reads at CACHE_READ_WEIGHT): what agent limits count
   replies: number // agent replies with a receipt
   apiUsd: number // what the same usage would cost on the API, where the CLI tells
   avgMs: number // per agent reply
-  lastMonth?: number // counted tokens in the same stretch of last month; undefined before the first receipt then
-  days: Record<string, number>[] // one per day so far, tokens by who
-  who: { id: string; tokens: number; replies: number; avgMs: number }[] // biggest first
-  models: { model: string; engine: EngineId; tokens: number }[] // biggest first
+  lastMonth?: number // raw tokens in the same stretch of last month; undefined before the first receipt then
+  days: Record<string, number>[] // one per day so far, raw tokens by who
+  who: { id: string; tokens: number; replies: number; avgMs: number }[] // raw tokens, biggest first
+  models: { model: string; engine: EngineId; tokens: number }[] // raw tokens, biggest first
 }
 
 // Uso e limites › Execuções: finished agent replies, one row each (src/core/executions.ts).

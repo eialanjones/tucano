@@ -7745,6 +7745,88 @@ kbd {
   color: var(--ok);
   background: var(--ok-soft);
 }
+.usage-cache {
+  position: relative;
+  display: inline-block;
+  margin-top: 6px;
+}
+.usage-cache__line {
+  display: inline-flex;
+  white-space: nowrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.usage-cache__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.usage-cache__help {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+.usage-cache__help:hover,
+.usage-cache__help:focus-visible,
+.usage-cache__help[aria-expanded='true'] {
+  color: var(--text);
+  border-color: var(--text-3);
+}
+.usage-cache__card {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: 0;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12.5px;
+  z-index: 3;
+  --rise: 2px;
+  animation: rise var(--dur-fast) var(--ease-out);
+}
+.usage-cache__card > strong {
+  font-size: 13px;
+}
+.usage-cache__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+.usage-cache__row small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.usage-cache__row b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.usage-cache__row--sum {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
 .usage-facts {
   display: flex;
   gap: 4px;
