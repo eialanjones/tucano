@@ -630,11 +630,13 @@ export type EpicProposal = { kind: 'epic'; for: string; epicId?: string; was?: s
 
 // Tidying one person's board (src/core/board-sight.ts): tasks done but still open, repeated, or no longer
 // needed, each with why. Only that person (`for`) applies it, by clicking, and may leave items out (`skipped`,
-// once applied). `before`: the tasks as they were, kept to undo it; `taskIds`: the ones it changed.
-export type BoardAction = 'done' | 'duplicate' | 'drop' | 'reassign'
+// once applied). A sector head's arrives applied (src/core/board-head.ts). `before`: the tasks as they were, kept to undo it; `taskIds`: the ones it changed.
+export type BoardAction = 'done' | 'duplicate' | 'drop' | 'reassign' | 'retitle' | 'wait' | 'note' // the last three: a sector head's (src/core/board-head.ts)
 // reassign: the task stays and passes to toAgentId (toAgentName, as it was named when proposed).
-export type BoardItem = { taskId: string; title: string; action: BoardAction; why: string; proof?: string; keepId?: string; keepTitle?: string; agentId?: string; toAgentId?: string; toAgentName?: string }
-export type BoardProposal = { kind: 'board'; for: string; items: BoardItem[]; skipped?: string[]; missed?: string[]; before?: Task[]; taskIds?: string[] } // missed: items left as they were, the task having changed or gone meanwhile
+export type BoardItem = { taskId: string; title: string; action: BoardAction; why: string; proof?: string; keepId?: string; keepTitle?: string; agentId?: string; toAgentId?: string; toAgentName?: string; newTitle?: string; beforeId?: string; beforeTitle?: string; note?: string }
+// How `missed` and `skipped` name an item: a head's edits may be several on one task.
+export const boardItemKey = (i: BoardItem): string => (i.action === 'retitle' || i.action === 'wait' || i.action === 'note' ? `${i.taskId}:${i.action}` : i.taskId)
+export type BoardProposal = { kind: 'board'; for: string; items: BoardItem[]; skipped?: string[]; missed?: string[]; before?: Task[]; after?: Task[]; taskIds?: string[] } // after: a head's card, each task as it was left. missed: items left as they were, the task having changed or gone meanwhile
 
 // The two as cards: with what every card carries (its state, what it made, how to take it back).
 export type GoalCard = Extract<Proposal, { kind: 'goal' }>

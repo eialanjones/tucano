@@ -43,6 +43,7 @@ import { epicBriefing, goalOfRoutine } from './goals'
 import { ANOTAR_NO_EPICO, GOAL_TOOL_NAMES, noteToEpic, recordMeasure, REGISTRAR_MEDIDA } from './goal-tools'
 import { checkerFor, servedAgents } from './dispatch'
 import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, taskRef, VER_QUADRO, type Busy } from './board-sight'
+import { ARRUMAR_QUADRO_HEAD, isHead, tidyAsHead } from './board-head'
 import { taskForRequest, taskPlace } from './task-thread'
 import { TREM_SAIU, BOARD_TRAIN_TOOL_NAMES } from './board-train'
 import { inServedTeam, leadsServed, MUDAR_RITMO, paceName, rhythmFrom } from './board-rhythm'
@@ -2811,6 +2812,8 @@ export class Runner {
     // board there could only guess (the owner chose this: the board is the team's working list, not a secret).
     const boardOwner: Person | undefined = (suggests || plans) ? (opts.routine ? (routinePerson(db, routineOf) ?? db.owner()) : requester) : undefined
     const seesBoard = !!boardOwner
+    // A sector head changes that board itself (src/core/board-head.ts), except in a reply woken from outside: there it still asks.
+    const headEdits = seesBoard && !!board && !opts.outside && !opts.webhook && !routineAsk?.routine?.event && isHead(db, agent.id)
     // Goals and epics for a team agent: it reads them (where the board is read) and proposes them on cards, or, with
     // "Cria e organiza direto no Quadro" on (`creates`), writes them, edits a task and deletes what is empty (src/core/goal-manage.ts).
     const managesGoals = suggests && !!board && !!boardOwner
@@ -3201,7 +3204,7 @@ ${note}`,
       ...(suggests ? [SUGERIR_TAREFA] : []),
       ...(creates ? [CRIAR_TAREFA] : []),
       ...(concludes ? [CONCLUIR_TAREFA] : []),
-      ...(seesBoard ? [VER_QUADRO, ...(proposes ? [ARRUMAR_QUADRO] : [])] : []),
+      ...(seesBoard ? [VER_QUADRO, ...(proposes ? [headEdits ? ARRUMAR_QUADRO_HEAD : ARRUMAR_QUADRO] : [])] : []),
       ...(pulls ? [COMECAR_TAREFA] : []),
       ...(callsTrain ? [TREM_SAIU] : []),
       ...(setsRhythm ? [MUDAR_RITMO] : []),
@@ -3838,7 +3841,7 @@ ${note}`,
             }
             return out
           }
-          const r = boardReport(db, boardOwner!.id, db.agent(agent.id) ?? agent, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), args, Date.now(), busy, settings.rhythm ? { ids: new Set(servedAgents(db, settings).map((a) => a.id)), rhythm: settings.rhythm } : undefined)
+          const r = boardReport(db, boardOwner!.id, db.agent(agent.id) ?? agent, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), args, Date.now(), busy, settings.rhythm ? { ids: new Set(servedAgents(db, settings).map((a) => a.id)), rhythm: settings.rhythm } : undefined, headEdits)
           return textResult(r.reply, r.error)
         }
         if (name === COMECAR_TAREFA.name && pulls) {
@@ -3915,6 +3918,19 @@ ${note}`,
           return textResult(
             L('core.runs.iMadeWhatOnNameSBoardThey', { hasChanged: !!changed, what, hasTasks: !!tasks, tasks, name: owner.name })
           )
+        }
+
+        // A sector head's tidying is done in this call: its card arrives applied, with Desfazer.
+        if (name === ARRUMAR_QUADRO.name && headEdits && proposes && isHead(db, agent.id)) {
+          msg.run = keepDecided(msg.run!, db.message(msg.id)?.run)
+          const list = proposalsOf(msg.run)
+          if (list.length >= MAX_PROPOSALS) return textResult(L('core.runs.thatsMaxproposalsProposals', { maxProposals: MAX_PROPOSALS }), true)
+          const r = tidyAsHead(board!, boardOwner!, db.agent(agent.id) ?? agent, args, agentsFor(db, boardOwner!, db.agents()).filter((a) => !a.archived && isTeam(a)))
+          if (!r.card) return textResult(r.reply, true)
+          msg.run = { ...msg.run!, proposals: [...list, { ...r.card, id: randomUUID(), undo: { until: Date.now() + UNDO_MS } } as Proposal] }
+          delete msg.run.proposal
+          addSteps({ id: randomUUID(), label: L('core.runs.tidiedTheBoard'), detail: L('core.runs.itemscountTasks', { itemsCount: r.count! }), status: 'done' })
+          return textResult(r.reply)
         }
 
         const goalCard = goalsAsCards && GOAL_PROPOSAL_TOOLS().some((t) => t.name === name)
@@ -5263,7 +5279,7 @@ ${note}`,
       suggests,
       creates,
       ...(managesGoals ? { goalTools: { direct: creates, reads: seesBoard } } : {}),
-      ...(seesBoard ? { boardTools: { tidy: proposes, pulls, works: keepsWork }, board: boardLine(db, boardOwner!.id, db.agent(agent.id) ?? agent, boardOwner!.name, Date.now(), inServedTeam(db.agents(), agent, settings.rhythmAgents ?? []) ? settings.rhythm : undefined) } : {}),
+      ...(seesBoard ? { boardTools: { tidy: proposes, direct: headEdits && proposes, pulls, works: keepsWork }, board: boardLine(db, boardOwner!.id, db.agent(agent.id) ?? agent, boardOwner!.name, Date.now(), inServedTeam(db.agents(), agent, settings.rhythmAgents ?? []) ? settings.rhythm : undefined) } : {}),
       epicBrief,
       openEpics: suggests ? db.epics(requester.id).filter((e) => e.state === 'open').slice(0, 15).map((e) => e.title) : undefined,
       skills: skills && mySkills,

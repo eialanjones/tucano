@@ -44,7 +44,7 @@ export type PromptOpts = {
   routines?: Routine[] // its own, when it can schedule
   suggests?: boolean // it has sugerir_tarefa: tasks it notices go to the person as suggestions
   creates?: boolean // it also has criar_tarefa: it may put a task straight on the person's list
-  boardTools?: { tidy: boolean; pulls: boolean; works: boolean } // it reads the person's board (ver_quadro); tidy: arrumar_quadro; pulls: comecar_tarefa; works: entregar_tarefa and andamento_tarefa on what it started
+  boardTools?: { tidy: boolean; direct?: boolean; pulls: boolean; works: boolean } // direct: a sector head, arrumar_quadro changes the board at once; it reads the person's board (ver_quadro); tidy: arrumar_quadro; pulls: comecar_tarefa; works: entregar_tarefa and andamento_tarefa on what it started
   goalTools?: { direct: boolean; reads: boolean } // it works with the person's goals and epics: direct (gravar_objetivo, gravar_epico, editar_tarefa, apagar_do_quadro) or by cards (propor_objetivo, propor_epico); reads: it has ver_objetivos
   board?: string // how the person's board stands, in a line (src/core/board-sight.ts boardLine, live)
   epicBrief?: string // the briefing of the epic whose task this thread works on (src/core/goals.ts, live)
@@ -144,12 +144,14 @@ export function systemPrompt(opts: PromptOpts): string {
         L('core.context.whenYouLearnSomethingThat2', { me }),
       routines &&
         L('core.context.whenMeAsksForSomethingLater', { me }),
-      suggests &&
+      suggests && !(creates && boardTools?.direct) &&
         L('core.context.workYouNoticeThatIsWorth', { me }),
-      creates &&
+      creates && !boardTools?.direct &&
         L('core.context.youCanAlsoPutATaskStraight', { me }),
       boardTools &&
-        L('core.context.toKnowWhatIsOnMeSBoardWhat', { me, hasTidy: !!boardTools.tidy, hasPulls: !!boardTools.pulls, hasWorks: !!boardTools.works }),
+        L('core.context.toKnowWhatIsOnMeSBoardWhat', { me, hasTidy: !!boardTools.tidy && !boardTools.direct, hasPulls: !!boardTools.pulls, hasWorks: !!boardTools.works }),
+      boardTools?.direct &&
+        L('core.context.youHeadChangeTheBoardYourself', { me, hasCreates: !!creates }),
       goalTools &&
         (goalTools.direct ? L('core.context.youLookAfterTheGoalsAndEpics', { me, hasReads: !!goalTools.reads }) : L('core.context.toTouchTheGoalsAndEpicsOn', { me, hasReads: !!goalTools.reads })),
       web &&

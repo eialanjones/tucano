@@ -29,7 +29,7 @@ import { DeliveryPanel } from './epics/DeliveryPanel'
 import { AcceptedCard, EpicExtras, EpicTag, ReviewCard, UnfinishedCard, WorkExtras } from './epics/EpicCards'
 import { ClockLine } from './epics/WorkStatus'
 import { QueuedCount, RhythmControl, RhythmPanel, useDispatch, useQueueOpen } from './epics/BoardRhythm'
-import { onClock, onHold, onTrain, queuedForReviewer, returnedWork } from '../../../shared/board-work'
+import { onClock, onHold, onTrain, queuedForReviewer, returnedWork, startsLater } from '../../../shared/board-work'
 import { HoldCol, releaseHolds, useSettledLive, type HoldItem } from './boardHold'
 import { HoldGlyph, ScrollHints, TrainCard, TrainGlyph, TrainStrip } from './BoardTrain'
 import { EpicHeader } from './epics/EpicHeader'
@@ -288,10 +288,10 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const held = (t: Task): boolean => !eb.live.has(t.id) && onHold(t, now)
   const prepared = (t: Task): boolean => !eb.live.has(t.id) && onTrain(t)
   const taskCol: Record<Col, Task[]> = {
-    todo: taskOf('todo'),
+    todo: taskOf('todo').filter((t) => !startsLater(t, allTasks, now)),
     doing: [...taskOf('own'), ...taskOf('repeated'), ...taskOf('working').filter((t) => !settled.has(t.id) && !prepared(t) && !held(t))],
-    // Work no one is on for a while (src/shared/board-work.ts onHold).
-    waiting: taskOf('working').filter((t) => !settled.has(t.id) && held(t)).sort((a, b) => (a.progress?.until ?? Infinity) - (b.progress?.until ?? Infinity)),
+    // Work no one is on for a while (src/shared/board-work.ts onHold), and what can't start yet (startsLater).
+    waiting: [...taskOf('working').filter((t) => !settled.has(t.id) && held(t)), ...taskOf('todo').filter((t) => startsLater(t, allTasks, now))].sort((a, b) => (a.progress?.until ?? Infinity) - (b.progress?.until ?? Infinity)),
     // Merged work that only waits for the release train: its own column, the agent is called when the train leaves.
     ready: taskOf('working').filter((t) => !settled.has(t.id) && prepared(t)),
     you: reviews,
@@ -449,7 +449,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       d.clone!.style.top = `${e.clientY - d.dy}px`
       const { who, col, el } = target(e.clientX, e.clientY)
       // Work an agent holds only moves between Fazendo and Preparado (it waits for the train, or it doesn't).
-      const dropOk = d.work ? col === 'ready' : d.train ? col === 'doing' : col === 'todo' || (col === 'doing' && !d.own && (!d.person || d.mine)) || (col === 'done' && (d.own || d.mine))
+      const dropOk = d.work ? col === 'ready' : d.train ? col === 'doing' : (col === 'todo' && !tasks.some((x) => x.id === d.id && startsLater(x, tasks, now))) || (col === 'doing' && !d.own && (!d.person || d.mine)) || (col === 'done' && (d.own || d.mine))
       setOver(who && !d.work && !d.train ? `who:${who}` : dropOk ? (col ?? null) : null)
       if (col === 'todo' && !who && !d.work && !d.train) {
         const others = [...(el?.closest('[data-col]')?.querySelectorAll<HTMLElement>('[data-card^="t:"]') ?? [])].filter((x) => x.dataset.card !== `t:${d.id}`)

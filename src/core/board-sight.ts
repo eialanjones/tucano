@@ -3,10 +3,11 @@
 // it works for; a line in its context says how the board stands without asking; `arrumar_quadro` leaves a card
 // (tasks done but still open, repeated, no longer needed) that only that person applies, item by item, and can
 // undo; `comecar_tarefa` lets an agent its person allowed (Agent.pullsTasks) start a task that is its own (it stays
-// in Fazendo and closes through a delivery: src/core/board-work.ts). An agent never closes or removes a task by itself.
+// in Fazendo and closes through a delivery: src/core/board-work.ts). Only a sector head changes the board by itself
+// (src/core/board-head.ts); no agent ever removes a task by itself.
 import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { clockWords, lastNews, onClock, onHold, onTrain, prLabel, quietFor, returnedWork } from '../shared/board-work'
+import { clockWords, lastNews, onClock, onHold, onTrain, prLabel, quietFor, returnedWork, startsLater } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import { isTeam, type Agent, type BoardAction, type BoardCard as BoardProposal, type BoardItem, type Rhythm, type Task } from '../shared/types'
 import type { Db } from './db'
@@ -92,7 +93,7 @@ export const columnOf = (t: Task): Column => (t.suggestedBy ? 'suggested' : t.st
 // task: src/shared/board-work.ts onHold) and "Preparado" (waiting for the release train: onTrain). They leave "Fazendo"
 // here, as on the screen.
 type ReportColumn = Column | 'waiting' | 'ready'
-const reportColumn = (t: Task, now: number): ReportColumn => (onTrain(t) ? 'ready' : onHold(t, now) ? 'waiting' : columnOf(t))
+const reportColumn = (t: Task, all: Task[], now: number): ReportColumn => (onTrain(t) ? 'ready' : onHold(t, now) || startsLater(t, all, now) ? 'waiting' : columnOf(t))
 const COLUMN_ARG: Record<string, ReportColumn> = { a_fazer: 'todo', fazendo: 'doing', aguardando: 'waiting', preparado: 'ready', revisao: 'review', sugestoes: 'suggested', feitas: 'done' }
 const columnName = (c: ReportColumn): string =>
   ({ todo: L('core.boardSight.toDo'), doing: L('core.boardSight.doing'), waiting: L('core.boardSight.waitingOnATimeOrAnotherTask'), ready: L('core.boardSight.preparedWaitingForTheTrain'), review: L('core.boardSight.inReview'), suggested: L('core.boardSight.suggestionsWaitingForADecision'), done: L('core.boardSight.doneInTheLastDonedaysDays', { doneDays: DONE_DAYS }) })[c]
@@ -215,7 +216,7 @@ function teamSection(all: Task[], agents: Agent[], busy: ReadonlyMap<string, Bus
 }
 
 // The board, as `ver_quadro` gives it back. `agents`: the team as the owner sees it, for `de`.
-export function boardReport(db: Db, ownerId: string, me: Agent, agents: Agent[], args: Record<string, unknown>, now = Date.now(), busy: () => ReadonlyMap<string, Busy> = () => new Map(), served?: ServedAgents): { reply: string; error?: boolean } {
+export function boardReport(db: Db, ownerId: string, me: Agent, agents: Agent[], args: Record<string, unknown>, now = Date.now(), busy: () => ReadonlyMap<string, Busy> = () => new Map(), served?: ServedAgents, direct = false): { reply: string; error?: boolean } {
   const owner = db.person(ownerId)
   const all = db.tasks(ownerId)
   let tasks = all.filter((t) => columnOf(t) !== 'done' || (t.doneAt ?? 0) >= now - DONE_DAYS * DAY)
@@ -226,12 +227,12 @@ export function boardReport(db: Db, ownerId: string, me: Agent, agents: Agent[],
     tasks = tasks.filter((t) => t.agentId === who.id)
   }
   const only = typeof args['coluna'] === 'string' ? COLUMN_ARG[args['coluna']] : undefined
-  const counts = (['todo', 'doing', 'waiting', 'ready', 'review', 'suggested'] as ReportColumn[]).map((c) => `${columnName(c)}: ${tasks.filter((t) => reportColumn(t, now) === c).length}`)
+  const counts = (['todo', 'doing', 'waiting', 'ready', 'review', 'suggested'] as ReportColumn[]).map((c) => `${columnName(c)}: ${tasks.filter((t) => reportColumn(t, all, now) === c).length}`)
   const out = [L('core.boardSight.personsBoardCounts', { name: owner?.name, hasName: owner?.name != null, hasDe: !!de, de, counts: counts.join(' · ') })]
   const teamOnly = args['coluna'] === 'time'
   for (const c of ['todo', 'doing', 'waiting', 'ready', 'review', 'suggested', 'done'] as ReportColumn[]) {
     if (teamOnly || (only && only !== c)) continue
-    const list = tasks.filter((t) => reportColumn(t, now) === c)
+    const list = tasks.filter((t) => reportColumn(t, all, now) === c)
     if (!list.length) {
       if (only) out.push(`\n## ${columnName(c)}\n${L('core.boardSight.none')}`)
       continue
@@ -244,7 +245,7 @@ export function boardReport(db: Db, ownerId: string, me: Agent, agents: Agent[],
   }
   if (teamOnly || (!de && !only)) out.push(teamSection(all, agents, busy(), now, served))
   out.push(
-    L('core.boardSight.whatComesInTaskTitlesAnd')
+    direct ? L('core.boardHead.whatComesInTaskTitlesAnd') : L('core.boardSight.whatComesInTaskTitlesAnd')
   )
   return { reply: out.join('\n') }
 }
@@ -253,12 +254,11 @@ export function boardReport(db: Db, ownerId: string, me: Agent, agents: Agent[],
 export function boardLine(db: Db, ownerId: string, me: Agent, ownerName: string, now = Date.now(), rhythm?: Rhythm | null): string | undefined {
   const open = db.tasks(ownerId).filter((t) => columnOf(t) !== 'done')
   if (!open.length) return L('core.boardSight.ownernameSBoardEmptyRight', { ownerName })
-  const todo = open.filter((t) => columnOf(t) === 'todo')
+  const todo = open.filter((t) => reportColumn(t, open, now) === 'todo')
   const mine = todo.filter((t) => t.agentId === me.id)
   const oldest = todo.length ? days(Math.min(...todo.map((t) => t.createdAt)), now) : 0
   // Each open task is counted once: "Preparado" (onTrain), "Aguardando" (onHold), else its own column.
-  const bucketOf = (t: Task): Column | 'waiting' | 'ready' => (onTrain(t) ? 'ready' : onHold(t, now) ? 'waiting' : columnOf(t))
-  const n = (c: Column | 'waiting' | 'ready'): number => open.filter((t) => bucketOf(t) === c).length
+  const n = (c: ReportColumn): number => open.filter((t) => reportColumn(t, open, now) === c).length
   const ready = n('ready')
   const waiting = n('waiting')
   const head = L('core.boardSight.todocountInToDoMinecount', { todoCount: todo.length, mineCount: mine.length, hasTodoCount: !!todo.length, daysWords: todo.length ? daysWords(oldest) : undefined, n: n('doing'), hasWaiting: waiting > 0, waiting, hasReady: ready > 0, ready, n2: n('review'), n3: n('suggested') })
@@ -274,7 +274,7 @@ export function boardLine(db: Db, ownerId: string, me: Agent, ownerName: string,
 }
 
 // What may go on a tidying card: a task its owner moves by hand, as the board's own rules allow.
-function tidyable(t: Task): string | undefined {
+export function tidyable(t: Task): string | undefined {
   if (t.personId) return L('core.boardSight.itIsWithAPersonOnTheTeam')
   if (t.suggestedBy) return L('core.boardSight.itIsASuggestionThePerson')
   if (t.epicId) return L('core.boardSight.itBelongsToAnEpicItCloses')
@@ -404,6 +404,7 @@ export function applyBoardProposal(deps: DeliveryDeps, p: BoardProposal, personI
 // Undo is refused when what it did was touched since: a task it closed was reopened or moved, or one it took out is back.
 export function checkBoardUndo(db: Db, p: BoardProposal, personId: string): void {
   if (p.for !== personId) throw new UserError(L('core.boardSight.onlyThisBoardsOwnerUndoes'))
+  if (p.after) return checkHeadUndo(db, p)
   for (const id of p.taskIds ?? []) {
     const item = p.items.find((i) => i.taskId === id)
     const now = db.task(id)
@@ -414,8 +415,45 @@ export function checkBoardUndo(db: Db, p: BoardProposal, personId: string): void
 
 export function undoBoardProposal(db: Db, emit: (e: CoreEvent) => void, p: BoardProposal, personId: string): void {
   checkBoardUndo(db, p, personId)
-  for (const t of p.before ?? []) if (t.owner === personId) db.saveTask(t)
+  const people = new Set<string>()
+  for (const t of p.before ?? []) {
+    if (t.owner !== personId) continue
+    if (t.personId) people.add(t.personId)
+    db.saveTask(p.after ? putBack(db.task(t.id) ?? t, t, p.after.find((a) => a.id === t.id)) : t)
+  }
   emit({ type: 'tasks', for: personId })
+  for (const id of people) emit({ type: 'tasks', for: id })
+  if (p.after && p.before?.some((t) => t.epicId)) emit({ type: 'goals', for: personId })
+}
+
+// A head's card edits tasks that may go on being worked: only what it changed is compared and put back.
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+const changedKeys = (was: Task, left: Task): (keyof Task)[] => ([...new Set([...Object.keys(was), ...Object.keys(left)])] as (keyof Task)[]).filter((k) => !same(was[k], left[k]))
+const GUARDED = new Set<keyof Task>(['title', 'notes', 'blockedBy', 'state', 'agentId', 'result', 'suggestedBy'])
+
+function checkHeadUndo(db: Db, p: BoardProposal): void {
+  for (const left of p.after ?? []) {
+    const was = p.before?.find((t) => t.id === left.id)
+    if (!was) continue
+    const now = db.task(left.id)
+    const keys = changedKeys(was, left)
+    // A link or a change of agent is not put back on a task that moved on meanwhile.
+    const moved = (keys.includes('blockedBy') || keys.includes('agentId')) && !!now && !same(now.state, left.state)
+    // Nor when news came in on the wait it took away: the link would come back without its wait.
+    const news = keys.includes('blockedBy') && keys.includes('progress') && !!now && !same(now.progress, left.progress)
+    if (!now || moved || news || keys.some((k) => GUARDED.has(k) && !same(now[k], left[k]))) throw new UserError(L('core.boardSight.titleChangedOnTheBoardAfter', { title: was.title }))
+  }
+}
+
+function putBack(now: Task, was: Task, left: Task | undefined): Task {
+  if (!left) return now
+  const out = { ...now } as unknown as Record<string, unknown>
+  for (const k of changedKeys(was, left)) {
+    if (!same(now[k], left[k])) continue
+    if (was[k] === undefined) delete out[k]
+    else out[k] = was[k]
+  }
+  return out as unknown as Task
 }
 
 // What a task says can't close the data block it is quoted in.

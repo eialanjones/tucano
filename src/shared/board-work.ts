@@ -96,6 +96,11 @@ export function onHold(t: Pick<Task, 'state' | 'progress' | 'blockedBy'>, now: n
   return p.until > now && (p.until - since > SHORT_WAIT_MS || now - since > SHORT_WAIT_MS)
 }
 
+// Not started and can't start yet: another open task comes first, or its time hasn't come. It shows in "Aguardando",
+// so "A fazer" holds only what can start now.
+export const startsLater = (t: Pick<Task, 'state' | 'progress' | 'blockedBy' | 'suggestedBy' | 'routineId'>, tasks: Pick<Task, 'id' | 'state'>[], now: number): boolean =>
+  !t.state && !t.suggestedBy && !t.routineId && (onClock(t, now) || (!!t.blockedBy && tasks.some((x) => x.id === t.blockedBy && x.state !== 'done')))
+
 // Back in "A fazer" after it was started (src/core/board-return.ts): its agent goes on from where it stopped, in the
 // same thread. Only that agent gets it.
 export const returnedWork = (t: Pick<Task, 'state' | 'workMessageId' | 'progress' | 'agentId' | 'personId'>): boolean =>
