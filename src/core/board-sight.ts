@@ -12,6 +12,7 @@ import { isTeam, type Agent, type BoardAction, type BoardCard as BoardProposal, 
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
 import { cleanTaskText } from './task-tools'
+import { paceName } from './board-rhythm'
 import { releaseDependents, type DeliveryDeps } from './delivery'
 
 export const MAX_BOARD_ITEMS = 40 // on one card: past that the person can't really check each one
@@ -206,7 +207,7 @@ function teamSection(all: Task[], agents: Agent[], busy: ReadonlyMap<string, Bus
     ? '\n' +
       (served.rhythm === 'stop'
         ? L('core.boardSight.appsTaskHandoutIsPausedAs')
-        : L('core.boardSight.appHandsTasksToAgentsByItself', { agents: agents.filter((a) => served.ids.has(a.id)).map((a) => a.name).join(', ') }))
+        : L('core.boardSight.appHandsTasksToAgentsByItself', { pace: paceName(served.rhythm), agents: agents.filter((a) => served.ids.has(a.id)).map((a) => a.name).join(', ') }))
     : ''
   if (!lines.length) return `\n## ${L('core.boardSight.team')}\n${L('core.boardSight.noOneOnTheTeamHasATaskOn')}`
   return `\n## ${L('core.boardSight.teamWhoCanTakeMore')}\n${lines.join('\n')}\n${L('core.boardSight.toHandWorkToSomeoneFreeAsk')}${dispatch}`
@@ -248,7 +249,7 @@ export function boardReport(db: Db, ownerId: string, me: Agent, agents: Agent[],
 }
 
 // The line an agent reads each reply, without asking: how the board stands, and how much of it is its own.
-export function boardLine(db: Db, ownerId: string, me: Agent, ownerName: string, now = Date.now()): string | undefined {
+export function boardLine(db: Db, ownerId: string, me: Agent, ownerName: string, now = Date.now(), rhythm?: Rhythm | null): string | undefined {
   const open = db.tasks(ownerId).filter((t) => columnOf(t) !== 'done')
   if (!open.length) return L('core.boardSight.ownernameSBoardEmptyRight', { ownerName })
   const todo = open.filter((t) => columnOf(t) === 'todo')
@@ -267,7 +268,8 @@ export function boardLine(db: Db, ownerId: string, me: Agent, ownerName: string,
   const own = ownDoing.length
     ? L('core.boardSight.yoursInFazendoDoingOwndoing2', { ownDoing: ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'sem notícia' : onTrain(t) ? (t.progress?.until !== undefined ? `em Preparado, com horário de reserva até ${clockWords(t.progress.until)}, o app chama você` : 'em Preparado, esperando o trem de release') : onClock(t, now) ? `no relógio até ${clockWords(t.progress!.until!)}, o app chama você` : t.progress?.waitingOn ? `esperando ${t.progress.waitingOn}` : t.progress ? 'com notícia' : 'em andamento'})`).join('; '), ownDoing2: ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'no news' : onTrain(t) ? (t.progress?.until !== undefined ? `on Prepared, with a reserve time until ${clockWords(t.progress.until)}, the app calls you` : 'on Prepared, waiting for the release train') : onClock(t, now) ? `on the clock until ${clockWords(t.progress!.until!)}, the app calls you` : t.progress?.waitingOn ? `waiting on ${t.progress.waitingOn}` : t.progress ? 'has news' : 'in progress'})`).join('; ') })
     : ''
-  return L('core.boardSight.ownernameSBoardHeadQuiet', { ownerName, head, quiet, own })
+  const fast = rhythm === 'fast' ? ` ${L('core.boardSight.thePaceIsFast')}` : ''
+  return L('core.boardSight.ownernameSBoardHeadQuiet', { ownerName, head, quiet, own }) + fast
 }
 
 // What may go on a tidying card: a task its owner moves by hand, as the board's own rules allow.

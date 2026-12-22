@@ -38,6 +38,11 @@ O que só espera uma hora ou outra tarefa vai pra **Aguardando** e volta sozinho
 
 Quando termina, o agente **entrega** com a prova (um PR, um link) e a tarefa vai pra **Precisa de você**: só você manda pra **Feito**, ou pede ajuste. Se não quiser que ela continue com o agente, **devolva pra A fazer**.
 
+## O ritmo do Quadro
+No topo do Quadro, **Parado**, **Normal** e **Acelerado** dizem como o app entrega as tarefas aos agentes escolhidos: no Normal, a próxima vem 20 minutos depois de terminar; no Acelerado, em até 1 minuto, com cobrança mais cedo do que está parado. No Acelerado, os agentes desse time leem isso a cada resposta e adiantam o que der.
+
+O chefe do time atendido (quem não responde a nenhum agente e tem alguém atendido abaixo dele) também muda entre Normal e Acelerado, quando trabalha para um administrador, e diz o motivo na conversa. **Parado** é só seu: nenhum agente para nem religa o Quadro.
+
 ## Repetir até ficar pronto
 Numa tarefa que já tem agente, use **Repetir até ficar pronto**: escolha **Todo dia** ou **Seg a sex**, a hora, e **Ligar rotina**. O agente trabalha nela nesse horário e a tarefa fica em **Fazendo**, mostrando como foi a última vez e quando roda de novo. Quando o agente termina, ou você usa **Concluir**, a tarefa vai pra **Feito** e a rotina some. **Parar de repetir** devolve a tarefa pra **A fazer**.
 

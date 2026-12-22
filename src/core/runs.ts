@@ -45,6 +45,7 @@ import { checkerFor, servedAgents } from './dispatch'
 import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, taskRef, VER_QUADRO, type Busy } from './board-sight'
 import { taskForRequest, taskPlace } from './task-thread'
 import { TREM_SAIU, BOARD_TRAIN_TOOL_NAMES } from './board-train'
+import { inServedTeam, leadsServed, MUDAR_RITMO, paceName, rhythmFrom } from './board-rhythm'
 import { trainLeftByAgent } from './train-prs'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startNow, startWork } from './board-work'
 import { applyGoalProposal, GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
@@ -416,6 +417,7 @@ export interface RunnerDeps {
   db: Db
   engines: Record<EngineId, Engine>
   settings: () => Promise<Settings> // resolves once engine detection is done
+  setRhythm?: (rhythm: 'normal' | 'fast') => void // the board's pace, changed by the head of the team it serves (src/core/board-rhythm.ts)
   emit: (e: CoreEvent) => void
   workDir: string // per-agent empty directories live here
   dataDir?: string // the app's data: images I attach are kept in its artifact store; without it, they're dropped
@@ -2755,6 +2757,8 @@ export class Runner {
     const goalsAsCards = plans || (managesGoals && !creates)
     // The release train (src/core/board-train.ts): a team agent that reads the board says when it left, and the prepared work's agents are called.
     const callsTrain = seesBoard && !!board && isTeam(agent)
+    // The board's pace (src/core/board-rhythm.ts): the head of the served team changes it, working for an admin, and never in a reply woken from outside.
+    const setsRhythm = seesBoard && !!this.deps.setRhythm && !!settings.rhythm && !opts.outside && !opts.webhook && !routineAsk?.routine?.event && isAdmin(boardOwner!) && leadsServed(db.agents(), agent, settings.rhythmAgents ?? [])
     // An agent the dispatcher serves (src/core/dispatch.ts) is handed its tasks by the app: it doesn't pull them.
     const dispatched = !!settings.rhythm && !!settings.rhythmAgents?.includes(agent.id)
     const pulls = seesBoard && agent.pullsTasks === true && isTeam(agent) && !dispatched
@@ -2854,7 +2858,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, POST_IN_CHANNEL.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_ACCOUNT, CONTINUE_IN_DM, CANT_DO.name, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES, SCRIPT_TOOL])
+    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, POST_IN_CHANNEL.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, MUDAR_RITMO.name, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_ACCOUNT, CONTINUE_IN_DM, CANT_DO.name, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES, SCRIPT_TOOL])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     const policy: Policy = policyOf(agent, settings)
@@ -3140,6 +3144,7 @@ ${note}`,
       ...(seesBoard ? [VER_QUADRO, ...(proposes ? [ARRUMAR_QUADRO] : [])] : []),
       ...(pulls ? [COMECAR_TAREFA] : []),
       ...(callsTrain ? [TREM_SAIU] : []),
+      ...(setsRhythm ? [MUDAR_RITMO] : []),
       ...(measuredGoal ? [REGISTRAR_MEDIDA] : []),
       ...(epicTask?.epicId ? [ANOTAR_NO_EPICO] : []),
       ...(delivers || keepsWork ? [ENTREGAR_TAREFA] : []),
@@ -3782,6 +3787,14 @@ ${note}`,
         if (name === TREM_SAIU.name && callsTrain) {
           const r = trainLeftByAgent(board!, boardOwner!.id, args)
           if (!r.error) addSteps({ id: randomUUID(), label: L('core.runs.calledTheTeamToCheckTheTrain'), status: 'done' })
+          return textResult(r.reply, r.error)
+        }
+        if (name === MUDAR_RITMO.name && setsRhythm) {
+          const r = rhythmFrom(args, (await this.deps.settings()).rhythm)
+          if (r.rhythm) {
+            this.deps.setRhythm!(r.rhythm)
+            addSteps({ id: randomUUID(), label: L('core.runs.changedTheBoardsPace'), detail: `${paceName(r.rhythm)} · ${r.reason}`, status: 'done' })
+          }
           return textResult(r.reply, r.error)
         }
         if (name === ANDAMENTO_TAREFA.name && keepsWork) {
@@ -5188,7 +5201,7 @@ ${note}`,
       suggests,
       creates,
       ...(managesGoals ? { goalTools: { direct: creates, reads: seesBoard } } : {}),
-      ...(seesBoard ? { boardTools: { tidy: proposes, pulls, works: keepsWork }, board: boardLine(db, boardOwner!.id, db.agent(agent.id) ?? agent, boardOwner!.name) } : {}),
+      ...(seesBoard ? { boardTools: { tidy: proposes, pulls, works: keepsWork }, board: boardLine(db, boardOwner!.id, db.agent(agent.id) ?? agent, boardOwner!.name, Date.now(), inServedTeam(db.agents(), agent, settings.rhythmAgents ?? []) ? settings.rhythm : undefined) } : {}),
       epicBrief,
       openEpics: suggests ? db.epics(requester.id).filter((e) => e.state === 'open').slice(0, 15).map((e) => e.title) : undefined,
       skills: skills && mySkills,

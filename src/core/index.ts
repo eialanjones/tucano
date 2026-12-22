@@ -2118,6 +2118,10 @@ const runner = new Runner({
   feedbackOn: () => feedback.on,
   engines: engineImpls,
   settings: () => enginesReady.then(settings),
+  setRhythm: (rhythm) => {
+    db.setSettings({ rhythm })
+    emit({ type: 'settings', settings: settings() })
+  },
   emit,
   workDir: join(dataDir, 'agents'),
   dataDir,
