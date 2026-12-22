@@ -31,7 +31,7 @@ O desenho é um mapa, não uma cerca: qualquer agente pode pedir a qualquer outr
 - Na conversa, o pedido aparece como **Passou ao chefe** ou **Pediu para** o setor.
 
 ## Limites
-Os de sempre (guia do Time): até 5 pedidos por resposta, 12 em aberto e 5 seguidos num mesmo trabalho. Ninguém pede de volta a quem já está esperando por ele.
+Os de sempre (guia do Time): até 5 pedidos por resposta, 15 em aberto (mais 3 para pedido que cita o código de uma tarefa P0 do Quadro) e 5 seguidos num mesmo trabalho. Ninguém pede de volta a quem já está esperando por ele.
 
 ## Exportar time
 **Exportar time** leva o nome e o que cada setor resolve.
