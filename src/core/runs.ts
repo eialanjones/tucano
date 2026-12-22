@@ -653,7 +653,9 @@ export function routedHistory(db: Pick<Db, 'message'>, windowed: Message[], anch
 export class Runner {
   // `solo`: the agent of a reply that goes one at a time (Agent.oneAtATime), held back while another of its replies runs.
   // `p0`: it works on a P0 request or a P0 task the board sent (request-priority.ts): ahead of the rest, behind the urgent ones.
-  private queue: { job: () => Promise<unknown>; urgent: boolean; p0?: boolean; solo?: string }[] = []
+  // `key`: the place its reply is for (replyKey), when something urgent may have to wait for it there (hurry).
+  private queue: { job: () => Promise<unknown>; urgent: boolean; p0?: boolean; solo?: string; key?: string }[] = []
+  private promptsDue = false // paused when the app opened: the prompts left waiting go when it is resumed (resumeQueued)
   private active = 0
   private soloRunning = new Set<string>() // agents that go one at a time, with a reply running now
   private routing = 0
@@ -794,6 +796,7 @@ export class Runner {
     if (!paused) this.pump() // resumed: any queued work that was blocked can go on
     if (!paused) this.deps.app?.pool.pump()
     if (!paused) this.resumeCut() // and what the app cut when it closed
+    if (!paused && this.promptsDue) void this.resumeQueued()
     if (!paused && this.requestsDue) void this.resumeRequests()
   }
 
@@ -1235,16 +1238,18 @@ export class Runner {
   // (db.ts, queuedMessages). Each one goes in the order I wrote them, after whatever runs there now.
   async resumeQueued(): Promise<void> {
     const { db } = this.deps
-    if (this.paused) return // they keep their mark, and go at the next start
+    this.promptsDue = this.paused
+    if (this.paused) return // they keep their mark, and go when the person resumes
+    const left = db.queuedMessages() // read before any wait: one written from now on is already on its way
     const cap = await this.repliesAtOnce()
-    for (const m of db.queuedMessages()) {
+    for (const m of left) {
       const conv = db.conversation(m.conversationId)
       const members = conv ? this.members(conv) : []
       if (!conv || !members.length || m.author.kind !== 'person') continue
       const named = mentioned(m.text, members).slice(0, MAX_MENTIONS)
       // With more than one person, a group's agents answer only when called, in the message's thread (send).
       const team = conv.kind === 'channel' && db.severalPeople()
-      const threadId = m.threadId ?? ((team && !conv.pair) || conv.threads ? m.id : undefined)
+      const threadId = m.threadId ?? ((team && !conv.pair) || conv.threads || (conv.kind === 'dm' && !conv.pair && (m.board || m.via)) ? m.id : undefined)
       if (team && !named.length) {
         // No @: only a message that goes on with an agent called lately is answered (the same rules as in send).
         const writer = db.person(m.author.id)
@@ -2093,6 +2098,7 @@ export class Runner {
       this.waitingMark(opts.replyTo)
       if (line) line.push(p)
       else this.parked.set(key, [p])
+      if (p.urgent) this.hurry(key)
     })
   }
 
@@ -2126,7 +2132,8 @@ export class Runner {
         this.clearWaiting(p.opts.replyTo)
         done(undefined)
       },
-      request ? isP0Delegation(this.deps.db, request) : isP0BoardWork(this.deps.db, p.opts.replyTo ? this.deps.db.message(p.opts.replyTo) : undefined)
+      request ? isP0Delegation(this.deps.db, request) : isP0BoardWork(this.deps.db, p.opts.replyTo ? this.deps.db.message(p.opts.replyTo) : undefined),
+      key
     )
   }
 
@@ -2141,10 +2148,19 @@ export class Runner {
   // reply of its runs, wherever that one is: what it waits behind says so (the prompt's waiting mark).
   // `conversationId`: an app channel conversation's job goes to the channel's own pool, apart from these slots.
   // `drop`: the job will never run (the app's pool was cleared or the stop cancelled it): its place is given back.
-  private enqueue(job: () => Promise<unknown>, urgent = false, agent?: Agent, conversationId?: string, drop?: () => void, p0 = false): void {
+  private enqueue(job: () => Promise<unknown>, urgent = false, agent?: Agent, conversationId?: string, drop?: () => void, p0 = false, key?: string): void {
     const app = this.deps.app
     if (app && conversationId && app.runFor(conversationId)) return app.pool.add(conversationId, job, drop)
-    this.queue.push({ job, urgent, p0, ...(agent?.oneAtATime ? { solo: agent.id } : {}) })
+    this.queue.push({ job, urgent, p0, ...(key ? { key } : {}), ...(agent?.oneAtATime ? { solo: agent.id } : {}) })
+    this.pump()
+  }
+
+  // Something urgent waits for the reply queued in that place: that reply goes first too, or the urgent one
+  // would sit behind the whole queue.
+  private hurry(key: string): void {
+    const held = this.queue.filter((q) => q.key === key && !q.urgent)
+    if (!held.length) return
+    for (const q of held) q.urgent = true
     this.pump()
   }
 
@@ -7131,8 +7147,10 @@ ${note}`,
       this.followups.reserve(key)
       this.enqueue(async () => this.execute(agent, conv, { depth: 1, threadId, task: returnTask(returned, open.map((d) => ({ ...place(d), parked: this.onApproval(d) })), me ?? (await this.deps.settings()).workspaceName, agent.kind === 'tuca'), reserved: true, continues: returned[0]!.d.originMessageId, ...(askers.length ? { for: askers } : {}), ...(jobId ? { job: jobId } : {}) }), true, agent, conv.id)
     }
-    if (this.followups.busy(key)) this.tells.set(key, go)
-    else go()
+    if (this.followups.busy(key)) {
+      this.tells.set(key, go)
+      this.hurry(key)
+    } else go()
   }
 
   // A question that went up and that a person answered right where it was left: the question whoever asked

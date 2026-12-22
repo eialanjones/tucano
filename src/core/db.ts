@@ -2512,6 +2512,13 @@ export class Db {
     return (this.db.prepare(`SELECT * FROM messages WHERE send_mode = 'queue' ORDER BY at`).all() as Row[]).map((r) => this.toMessage(r))
   }
 
+  // The same, only the ones written since then: read every minute by the dispatcher (dispatch.ts), so through
+  // messages_by_author and never by reading every message.
+  queuedSince(since: number): Message[] {
+    const find = this.db.prepare(`SELECT * FROM messages INDEXED BY messages_by_author WHERE author_id = ? AND at > ? AND send_mode = 'queue' ORDER BY at`)
+    return this.people().flatMap((p) => (find.all(p.id, since) as Row[]).map((r) => this.toMessage(r)))
+  }
+
   // Replies that failed on something that passes, whose time to try again has come (src/core/runs.ts).
   // Found through messages_retry: every minute, without reading every message.
   retriesDue(now: number): Message[] {

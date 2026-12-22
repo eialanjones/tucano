@@ -136,9 +136,10 @@ function handedWork(db: Db, roots: Set<string>, m: Message): boolean {
   return false
 }
 
-// The tasks the board sent a message about whose reply hasn't had its turn yet.
-const inLine = (db: Db, now: number): Set<string> =>
-  new Set(db.queuedMessages().flatMap((m) => (fromBoard(m) && m.board?.taskId && now - m.at < QUEUE_WAIT ? [m.board.taskId] : [])))
+// The tasks the board sent a message about whose reply hasn't had its turn yet: to the agent doing it, or (`review`) to
+// the one checking what was handed in.
+const inLine = (db: Db, now: number, review: boolean): Set<string> =>
+  new Set(db.queuedSince(now - QUEUE_WAIT).flatMap((m) => (fromBoard(m) && m.board?.taskId && (m.board.kind === 'review') === review ? [m.board.taskId] : [])))
 
 // Who is busy now. Busy: a reply to a task's work running, or failed and waiting to try again by itself (a reply to
 // conversation is not: see workRoots). A question or an approval left
@@ -153,7 +154,7 @@ interface BusyNow {
 function busyNow(db: Db, roots: Set<string>, now: number): BusyNow {
   const out: BusyNow = { working: new Set(), asked: new Set() }
   // Its reply waits its turn: that is not an agent that didn't answer, and asking again would only add to the queue.
-  for (const id of inLine(db, now)) {
+  for (const id of inLine(db, now, false)) {
     const t = db.task(id)
     if (t?.agentId && t.state === 'doing') out.working.add(t.agentId)
   }
@@ -428,7 +429,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     if (reviewer) {
       const held = everyTask.filter((t) => t.state === 'review' && t.reviewStage === 'agent' && checkers.some((c) => c.id === t.reviewerAgentId) && !!t.delivery?.requestId)
       const reviews = (mem.reviews ??= {})
-      const queued = inLine(db, now)
+      const queued = inLine(db, now, true)
       for (const id of Object.keys(reviews)) if (!held.some((t) => t.id === id)) delete reviews[id]
       for (const t of held) {
         if (queued.has(t.id)) continue // the reviewer's turn hasn't come yet
