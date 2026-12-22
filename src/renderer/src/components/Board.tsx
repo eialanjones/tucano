@@ -12,7 +12,7 @@ import { CONNECT_ACCOUNT, MAX_TASK_TITLE, type Approval, type Inbox, type Person
 import type { Epic } from '../../../shared/goals'
 import { bossOf, headsOf, sectorName, sectorOf } from '../../../shared/org'
 import { canContinue } from '../../../shared/run-progress'
-import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, taskKind, tasksOf, withoutRoutines, type BoardCard, type TaskKind, type BoardTask, type CrewMember } from '../board'
+import { boardCards, costOf, dayStart, liveStep, stepsOf, storyOf, taskKind, tasksOf, withoutRoutines, workingSince, type BoardCard, type TaskKind, type BoardTask, type CrewMember } from '../board'
 import { call } from '../rpc'
 import { amAdmin, answerDecision, initials, cancelQuestion, continueRun, isTeam, loadGoals, loadTasks, navigate, openThread, personName, retryRun, sendMessage, stopRun, submitDecisions, teamMode, toast, useStore, useWholeSteps, type Agent, type Conversation } from '../store'
 import { ApprovalCard, QuestionCard, ReplyText, StepsLoading } from './Conversation'
@@ -1171,13 +1171,13 @@ function CardView({ c, ctx, extra, focus, fresh, onOpen, onDecide, onCancel }: {
       c.family.length <= 1 && c.state === 'asked-up' ? L('ui.board.askedWaitingon2', { waitingOn: c.waitingOn })
       : c.family.length <= 1 && c.state === 'other' ? L('ui.board.waitingForWaitingon2', { waitingOn: c.waitingOn })
       : undefined
-    const since = c.family.flatMap((k) => k.replies.map((r) => r.at))
+    const since = workingSince(c.family)
     body = (
       <>
         <div className="bd-c-top">
           <Crew c={c} ctx={ctx} live={live} />
           <span className="nm">{crewLine(c, ctx)}</span>
-          <span className="time">{live && <Typing />}<Since at={since.length ? Math.min(...since) : c.at} /></span>
+          {since !== undefined && <span className="time"><Typing /><Since at={since} /></span>}
         </div>
         <div className="bd-c-title">{c.title}</div>
         {extra}
@@ -1260,6 +1260,7 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
   const question = q.state === 'question' && q.last ? ctx.inbox.questions.get(q.last.id) : undefined
   const qAgent = ctx.agents.get(q.agentId)
   const steps = stepsOf(c)
+  const since = workingSince(team?.family ?? [c])
   const briefIds = c.replies.filter((r) => r.run?.brief).map((r) => r.id)
   const whole = useWholeSteps(briefIds, showSteps && briefIds.length > 0)
   const cost = costOf(c)
@@ -1313,7 +1314,7 @@ function CardPanel({ c, ctx, onNav, onClose, onAgain }: { c: BoardCard; ctx: Ctx
         <h3>{c.title}</h3>
         <div className="bd-by">
           {by} · {where} · {ago(c.at)}
-          {working && c.replies[0] && <> · {L('ui.board.workingFor')} <Since at={c.replies[0].at} /></>}
+          {since !== undefined && <> · {L('ui.board.workingFor')} <Since at={since} /></>}
         </div>
 
         {approval && <div className="bd-box">{q !== c && <div className="bd-box-who">{L('ui.board.nameAsks', { name: qAgent?.name ?? '' })}</div>}<ApprovalCard approval={approval} /></div>}
