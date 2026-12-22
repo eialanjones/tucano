@@ -1,9 +1,10 @@
+// What goes first in the queue of replies: people, then P0, then the rest.
 // Which requests between agents are P0, and what that buys them: a few places past the most an agent may
 // have open (delegations.ts) and a turn ahead of the rest in the queue (runs.ts, pump).
 // P0 is a request that cites, by its code, a task of the board that isn't done and is marked P0 in its
 // title. The word "P0" written in the request counts for nothing.
 import { L } from '../shared/lang'
-import type { Delegation } from '../shared/types'
+import type { Delegation, Message } from '../shared/types'
 import { priorityOf } from './board-sight'
 import type { Db } from './db'
 import { MAX_OPEN_DELEGATIONS, P0_EXTRA_DELEGATIONS } from './delegations'
@@ -24,6 +25,15 @@ export function isP0Request(db: Db, ownerId: string, ...texts: (string | undefin
 // added to it since.
 export function isP0Delegation(db: Db, d: Delegation): boolean {
   return isP0Request(db, boardOf(db, d.requestedBy, d.from), d.text, db.message(d.rootId)?.text, ...askerMessages(db, d).map((m) => m.text))
+}
+
+// What the board sent by itself (a task to start, a clock that ran out, a nudge, a delivery to check): no person is
+// waiting for that answer, so it isn't urgent. What a person pressed on the board carries no such origin.
+export const fromBoard = (m: Message | undefined): boolean => m?.author.kind === 'person' && m.origin === 'board'
+
+export function isP0BoardWork(db: Db, m: Message | undefined): boolean {
+  const t = fromBoard(m) && m?.board?.taskId ? db.task(m.board.taskId) : undefined
+  return !!t && priorityOf(t) === 0 && t.state !== 'done'
 }
 
 // Why one more request can't be opened, with `open` already open; undefined when it can. `texts`: what the

@@ -95,7 +95,7 @@ import { scriptLabel, SCRIPT_MAX_RESULT_BYTES, SCRIPT_TOOL } from '../shared/scr
 import { commandStep, describedAs, execSummary, keyArg, maskSecrets, resultOutput, resultSummary } from './step-text'
 import { during, inReplyTool, traceReply, tracing, type ReplyText, type ReplyTrace, type SpanRef } from './telemetry'
 import { askMessage, askTask, followMessage, followTask, fromPlace, byCode, wantsDm, inPlace, placeOf, CANCEL_DELEGATION, ORIENTAR_PEDIDO, channelNamed, codeOf, DELEGATION_TOOL_NAMES, DELEGATION_TOOLS, MAX_DELEGATIONS_PER_REPLY, parseAsk, DELEGATE, ANSWER_DELEGATION, returnTask, teamMember, teammateNote, teamSection, type AskContext, type Returned } from './delegations'
-import { isP0Delegation, openLimitRefusal } from './request-priority'
+import { fromBoard, isP0BoardWork, isP0Delegation, openLimitRefusal } from './request-priority'
 import { absorbParked, askerMessages, unansweredAsk } from './request-followups'
 import { anyoneOf, askKind, channelsOf, entriesOf, headsOf, MAX_CHAIN, sectorName, sectorOf } from '../shared/org'
 import type { BoardNote, Delegation, DelegationRef } from '../shared/types'
@@ -652,7 +652,7 @@ export function routedHistory(db: Pick<Db, 'message'>, windowed: Message[], anch
 
 export class Runner {
   // `solo`: the agent of a reply that goes one at a time (Agent.oneAtATime), held back while another of its replies runs.
-  // `p0`: it works on a P0 request (request-priority.ts): ahead of the rest, behind the urgent ones.
+  // `p0`: it works on a P0 request or a P0 task the board sent (request-priority.ts): ahead of the rest, behind the urgent ones.
   private queue: { job: () => Promise<unknown>; urgent: boolean; p0?: boolean; solo?: string }[] = []
   private active = 0
   private soloRunning = new Set<string>() // agents that go one at a time, with a reply running now
@@ -1086,7 +1086,7 @@ export class Runner {
     const noteFor = (id: string): string | undefined => [onBehalf?.agent === id ? onBehalf.task : '', allowed?.agent === id ? allowed.task : ''].filter(Boolean).join('\n\n') || undefined
     const reply = (agent: Agent, opts: Partial<ReplyOpts> = {}): Promise<Message | undefined> =>
       this.startReply(agent, conv, { depth: 1, threadId: replyIn, replyTo: mine.id, origin: mine.origin === 'board' ? 'board' : 'person', ...(jobOn ? { job: jobOn } : {}), ...opts, ...(noteFor(agent.id) ? { task: noteFor(agent.id)! } : {}) }, // A queued prompt answers the message it was written for, never taking over an earlier one.
-      { urgent: true, parallel: true })
+      { urgent: !fromBoard(mine), parallel: true })
     // Several called by name answer one after another, in the order written: each answers my message
     // and reads what the ones before it answered (routedHistory), like a routed message.
     const answer = (): Promise<unknown> => {
@@ -1251,12 +1251,12 @@ export class Runner {
         const f = writer && !conv.pair ? this.followFor(conv, writer, m.threadId, m.text, m.at) : undefined
         const agent = f && members.find((a) => a.id === f.agentId)
         if (!f || !writer || !agent || this.mutedFollow(conv.id, m.threadId, writer.id)) continue
-        if (f.kind === 'question') this.runIn(conv.id, () => this.startReply(agent, conv, { depth: 1, ...(m.threadId ? { threadId: m.threadId } : {}), replyTo: m.id }, { urgent: true, parallel: true }), m, cap)
+        if (f.kind === 'question') this.runIn(conv.id, () => this.startReply(agent, conv, { depth: 1, ...(m.threadId ? { threadId: m.threadId } : {}), replyTo: m.id }, { urgent: !fromBoard(m), parallel: true }), m, cap)
         else this.followUp(conv, writer, m, f, threadId)
         continue
       }
       if (!named.length && conv.kind !== 'dm' && members.length > 1) this.runIn(conv.id, () => this.routeAndRun(conv, members, m.threadId, m.id, true), m, cap)
-      else for (const agent of named.length ? named : members) this.runIn(conv.id, () => this.startReply(agent, conv, { depth: 1, ...(threadId ? { threadId } : {}), replyTo: m.id }, { urgent: true, parallel: true }), m, cap)
+      else for (const agent of named.length ? named : members) this.runIn(conv.id, () => this.startReply(agent, conv, { depth: 1, ...(threadId ? { threadId } : {}), replyTo: m.id }, { urgent: !fromBoard(m), parallel: true }), m, cap)
     }
   }
 
@@ -1269,8 +1269,12 @@ export class Runner {
 
   // What holds a slot in a conversation: the replies running there (however they were started) and the
   // prompts on their way to one (the router picking, a reply waiting for the scheduler or its agent).
-  private inUse(conversationId: string): number {
-    return (this.convRuns.get(conversationId) ?? 0) + (this.convStarting.get(conversationId)?.length ?? 0)
+  // `prompt`: who is asking for one. What the board sent and still waits in the queue holds none against a
+  // person's message: it goes behind the urgent replies (fromBoard), and would keep that person waiting there too.
+  private inUse(conversationId: string, prompt?: Message): number {
+    const starting = this.convStarting.get(conversationId) ?? []
+    const counted = prompt && !fromBoard(prompt) ? starting.filter((id) => !fromBoard(this.deps.db.message(id))) : starting
+    return (this.convRuns.get(conversationId) ?? 0) + counted.length
   }
 
   // A prompt starts its reply now when its conversation has a free slot and nothing queued before it;
@@ -1278,7 +1282,8 @@ export class Runner {
   // elsewhere, or another agent's reply in another conversation, is none of its business.
   private runIn(conversationId: string, job: () => Promise<unknown>, prompt: Message, cap: number): void {
     const waiting = this.convWaiting.get(conversationId) ?? []
-    if (waiting.length === 0 && this.inUse(conversationId) < cap) return this.startIn(conversationId, job, prompt)
+    const behind = fromBoard(prompt) ? waiting.length > 0 : waiting.some((w) => !fromBoard(w.prompt))
+    if (!behind && this.inUse(conversationId, prompt) < cap) return this.startIn(conversationId, job, prompt)
     this.waitingMark(prompt.id)
     this.convWaiting.set(conversationId, [...waiting, { job, prompt, cap }])
   }
@@ -1311,8 +1316,10 @@ export class Runner {
   // A slot freed there: the prompts queued behind it go, as many as fit, in the order they came.
   private nextIn(conversationId: string): void {
     const waiting = this.convWaiting.get(conversationId)
-    while (waiting?.length && this.inUse(conversationId) < waiting[0]!.cap) {
-      const next = waiting.shift()!
+    while (waiting?.length) {
+      const at = waiting.findIndex((w) => this.inUse(conversationId, w.prompt) < w.cap)
+      if (at < 0) break
+      const next = waiting.splice(at, 1)[0]!
       this.startIn(conversationId, next.job, next.prompt)
     }
     if (!waiting?.length) this.convWaiting.delete(conversationId)
@@ -2119,7 +2126,7 @@ export class Runner {
         this.clearWaiting(p.opts.replyTo)
         done(undefined)
       },
-      !!request && isP0Delegation(this.deps.db, request)
+      request ? isP0Delegation(this.deps.db, request) : isP0BoardWork(this.deps.db, p.opts.replyTo ? this.deps.db.message(p.opts.replyTo) : undefined)
     )
   }
 

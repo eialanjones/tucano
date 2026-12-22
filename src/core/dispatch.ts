@@ -15,6 +15,7 @@ import { askReviewerAgain, escalateWork, nudgeWork, ownerName, reviewerSilent, s
 import { boardNote } from './board-message'
 import { dmWith } from './goals'
 import { raiseHandHint } from './raise-hand'
+import { fromBoard } from './request-priority'
 import { taskBody } from './task-tools'
 
 const MIN = 60_000
@@ -26,6 +27,7 @@ const MAX_ASKS = 4 // asks on one task, however it answers them, before the app 
 const REPLY_WINDOW = 6 * 60 * MIN // how far back the agents' last replies are read
 const NUDGE_AFTER: Record<'normal' | 'fast', number> = { fast: 2 * MIN, normal: 10 * MIN }
 const START_AFTER: Record<'normal' | 'fast', number> = { fast: 0, normal: 20 * MIN }
+const QUEUE_WAIT = 3 * 60 * MIN // a message of the board still in the queue of replies is waited for this long before it counts as unanswered
 const STALE_WAIT = 4 * 60 * MIN // a wait with no time to come back (written before volta_em was required) is nudged after this
 const META_KEY = 'dispatch'
 
@@ -134,6 +136,10 @@ function handedWork(db: Db, roots: Set<string>, m: Message): boolean {
   return false
 }
 
+// The tasks the board sent a message about whose reply hasn't had its turn yet.
+const inLine = (db: Db, now: number): Set<string> =>
+  new Set(db.queuedMessages().flatMap((m) => (fromBoard(m) && m.board?.taskId && now - m.at < QUEUE_WAIT ? [m.board.taskId] : [])))
+
 // Who is busy now. Busy: a reply to a task's work running, or failed and waiting to try again by itself (a reply to
 // conversation is not: see workRoots). A question or an approval left
 // open is not being busy: an agent waits days on some of them, and the app's own messages are never read as their answer
@@ -144,8 +150,13 @@ interface BusyNow {
   working: Set<string>
   asked: Set<string>
 }
-function busyNow(db: Db, roots: Set<string>): BusyNow {
+function busyNow(db: Db, roots: Set<string>, now: number): BusyNow {
   const out: BusyNow = { working: new Set(), asked: new Set() }
+  // Its reply waits its turn: that is not an agent that didn't answer, and asking again would only add to the queue.
+  for (const id of inLine(db, now)) {
+    const t = db.task(id)
+    if (t?.agentId && t.state === 'doing') out.working.add(t.agentId)
+  }
   for (const m of db.messagesWithRun(['working', 'waiting_approval', 'waiting_input', 'failed'])) {
     if (m.author.kind !== 'agent') continue
     const st = m.run?.status
@@ -340,7 +351,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     for (const id of Object.keys(mem.agents)) if (!served.some((a) => a.id === id)) delete mem.agents[id]
     if (!served.length) return void save(db, mem)
     const roots = workRoots(db, mem)
-    const busy = busyNow(db, roots)
+    const busy = busyNow(db, roots, now)
     const ends = lastEnds(db, now, roots)
     const people = db.people()
     const reviewerNow = reviewerOf(db, settings)
@@ -417,8 +428,10 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     if (reviewer) {
       const held = everyTask.filter((t) => t.state === 'review' && t.reviewStage === 'agent' && checkers.some((c) => c.id === t.reviewerAgentId) && !!t.delivery?.requestId)
       const reviews = (mem.reviews ??= {})
+      const queued = inLine(db, now)
       for (const id of Object.keys(reviews)) if (!held.some((t) => t.id === id)) delete reviews[id]
       for (const t of held) {
+        if (queued.has(t.id)) continue // the reviewer's turn hasn't come yet
         const req = db.message(t.delivery!.requestId!)
         const conv = req ? db.messageConversation(req.id) : undefined
         const answers = req && conv ? db.recentMessages(conv, 200).filter((m) => m.author.kind === 'agent' && m.author.id === t.reviewerAgentId && (m.run?.replyTo === req.id || m.threadId === req.id)) : []
@@ -474,7 +487,7 @@ export function dispatchState(db: Db, settings: Settings, ownerId: string, now =
   const served = servedAgents(db, settings)
   const mem = load(db)
   const roots = workRoots(db, mem)
-  const busy = busyNow(db, roots)
+  const busy = busyNow(db, roots, now)
   const ends = lastEnds(db, now, roots)
   const all = db.tasks(ownerId)
   const mine = agentsFor(db, owner, served)
