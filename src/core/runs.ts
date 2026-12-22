@@ -5702,8 +5702,8 @@ ${note}`,
           // come there, and it is the one the request ends with, carrying what they asked for. So with more
           // the asker added to the request meanwhile (delegate with continues).
           if (mine && this.parked.get(replyKey(agent.id, conv.id, msg.threadId))?.some((p) => (!p.opts.handed && p.opts.replyTo) || p.opts.handed === mine.id)) return
-          // The same when the reply to that addition isn't parked there (queued, or lost): see owedFollowUp.
-          if (mine && this.owedFollowUp(mine, this.lastOf(mine) ?? msg)) return
+          // The same when the reply to that addition isn't parked there (queued, already running, or lost): see owedFollowUp.
+          if (mine && this.owedFollowUp(mine, msg)) return
           // It handed parts of it on and they haven't all come back: it isn't done. It gets the turn again
           // when they do, and the reply it ends with then is the request's end.
           if (mine && db.delegationsFrom(agent.id, conv.id, msg.threadId).some((x) => x.state === 'open')) return
@@ -7375,7 +7375,15 @@ ${note}`,
       this.requestsDue = this.paused
       if (this.paused) return
       const { db } = this.deps
-      const open = db.openDelegations().map((d) => ({ d, p0: isP0Delegation(db, d) }))
+      const p0Of = (d: Delegation): boolean => {
+        try {
+          return isP0Delegation(db, d)
+        } catch (e) {
+          console.error('[runner] resumeRequests', d.id, e) // one that can't be read keeps no other from going back
+          return false
+        }
+      }
+      const open = db.openDelegations().map((d) => ({ d, p0: p0Of(d) }))
       for (const { d } of open.sort((a, b) => Number(b.p0) - Number(a.p0) || a.d.createdAt - b.d.createdAt)) {
         try {
           if (this.resumeRequest(d, workspaceName)) queued++

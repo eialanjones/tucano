@@ -2905,7 +2905,7 @@
   "core.runs.youAlreadyAskedForThisThe": "You already asked for this: the card for {me} to connect their {name} account is in this conversation, waiting. Do not ask again or explain how to connect: say in one sentence that connecting the account in the card is all it takes, and end. You go on by yourself when the account connects.",
   "core.runs.youAlreadyAskedInThisReply": "You already asked in this reply and the work has started: there is nothing more to do now. End with no text, without repeating or confirming any request.",
   "core.runs.youAlreadyCalledThePerson": "You already called the person in this reply. Write the rest in the reply.",
-  "core.runs.youAlreadyHaveMaxopendelegations": "You already have {maxOpenDelegations} open requests, the most allowed. Wait for one to come back, or cancel one with cancel_delegation.{canUseP0, select, true { A request about a P0 task of the board, with that task's code written in the request text, may use {p0Extra} extra places.} other {}}",
+  "core.runs.youAlreadyHaveMaxopendelegations": "You already have {maxOpenDelegations} open requests, the most allowed. Wait for one to come back, or cancel one with cancel_delegation.{canUseP0, select, true { A request about a P0 task of the board, with that task's code written in the request text, may still be opened: {p0Extra} left.} other {}}",
   "core.runs.youAlreadyHaveNomeInTheCofre": "You already have {keyName} in the Cofre: use it in bash with keys: [\"{keyName}\"].",
   "core.runs.youAlreadyHaveTheLoginFor": "You already have the login for {origin} in the Cofre: use browser_login on the sign-in page.",
   "core.runs.youAlreadyHaveTheLoginFor2": "You already have the login for {origin} in the Cofre: use browser_login.",

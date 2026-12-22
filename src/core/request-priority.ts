@@ -33,5 +33,5 @@ export function openLimitRefusal(db: Db, open: number, personId: string, fromId:
   const p0 = isP0Request(db, boardOf(db, personId, fromId), ...texts)
   const max = MAX_OPEN_DELEGATIONS + (p0 ? P0_EXTRA_DELEGATIONS : 0)
   if (open < max) return undefined
-  return L('core.runs.youAlreadyHaveMaxopendelegations', { maxOpenDelegations: max, canUseP0: !p0, p0Extra: P0_EXTRA_DELEGATIONS })
+  return L('core.runs.youAlreadyHaveMaxopendelegations', { maxOpenDelegations: open, canUseP0: open < MAX_OPEN_DELEGATIONS + P0_EXTRA_DELEGATIONS, p0Extra: MAX_OPEN_DELEGATIONS + P0_EXTRA_DELEGATIONS - open })
 }
