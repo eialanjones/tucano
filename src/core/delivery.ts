@@ -8,13 +8,14 @@ import { join } from 'node:path'
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import { MAX_EPIC_NOTE, MAX_REVIEW_ROUNDS, type Delivery } from '../shared/goals'
-import { askPending, MAX_PROGRESS_TEXT, onClock } from '../shared/board-work'
+import { askPending, carriedBack, MAX_PROGRESS_TEXT, onClock } from '../shared/board-work'
 import type { NoticeInput } from '../shared/attention'
 import { isTeam, MAX_TASK_RESULT, type Agent, type Artifact, type BoardNote, type Task } from '../shared/types'
 import { artifactKind } from './computer'
 import type { Db } from './db'
 import { addNote, dmWith, epicBriefing, settle, type GoalDeps } from './goals'
 import { raiseHandHint } from './raise-hand'
+import { holderBusy, liveWork, returnToDo, type Live } from './board-return'
 import { countWake } from './board-wait'
 import { cleanTaskText, taskBody } from './task-tools'
 import { boardNote, noteReviewOutcome, type NoteInput } from './board-message'
@@ -38,7 +39,7 @@ const taskGone = (): UserError => new UserError(L('core.delivery.thatTaskNoLonge
 const firstLine = (s: string): string => s.split('\n').find((l) => l.trim())?.trim() ?? ''
 // The task owner's name, for the line that tells an agent whom to call (raiseHandHint).
 export const ownerName = (db: Db, task: Task): string => db.person(task.owner)?.name ?? L('core.delivery.person')
-const oneLine = (s: string, max: number): string => {
+export const oneLine = (s: string, max: number): string => {
   const t = s.replace(/\s+/g, ' ').trim()
   return t.length > max ? `${t.slice(0, max - 1)}…` : t
 }
@@ -118,7 +119,7 @@ export function nudgeWork(deps: DeliveryDeps, task: Task, body: string, note: No
 
 // The last thing an agent said on a task, in its work thread (cut short, with the fence marks of the data block
 // stripped so it can't close it): `who` narrows it to one agent, none takes anyone's.
-function lastSaid(db: Db, conversationId: string, root: string, who?: string): string | undefined {
+export function lastSaid(db: Db, conversationId: string, root: string, who?: string): string | undefined {
   const last = [...db.recentMessages(conversationId, 200)].reverse().find((m) => m.author.kind === 'agent' && (!who || m.author.id === who) && (m.id === root || m.threadId === root || m.run?.replyTo === root) && m.text.trim())
   return last ? oneLine(last.text, 1_500).replace(/[<>]{3,}/g, ' ') : undefined
 }
@@ -141,7 +142,8 @@ function handover(db: Db, task: Task, root: string, conversationId: string, befo
 // 'train': the release train left (src/core/board-train.ts): the task was prepared, the agent checks it in production.
 // `train` carries what went up and who said so; the task leaves "Preparado" (its wait ends) as it does on the clock.
 export type ClockWake = 'time' | 'now' | 'close' | 'train'
-export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = Date.now(), train?: { what?: string; by: 'board' | 'person' }): Task {
+// `sweep`: what this same sweep read once (what is running) and the agents it already sent a message to.
+export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = Date.now(), train?: { what?: string; by: 'board' | 'person' }, sweep?: { live: Live; woken: Set<string> }): Task {
   const p = task.progress
   // The message goes out through the runner, which sends in the background: a failure there is logged by it and the
   // wake is lost, so the task shows as work in Fazendo again (and goes "quiet" after a day, like any other).
@@ -150,12 +152,20 @@ export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = 
   const counted = countWake(deps, task, now, why === 'time')
   if (counted.stuck) return counted.task
   // A train that left ends the wait whole: kind, about and rounds go too, so the agent's next word starts a fresh one.
-  const off: Task = why === 'train' ? { ...counted.task, progress: { text: counted.task.progress?.text ?? '', at: now } } : counted.task
+  const off: Task = why === 'train' ? { ...counted.task, progress: { ...carriedBack(p), text: counted.task.progress?.text ?? '', at: now } } : counted.task
   const keep = (t: Task): void => {
     deps.db.saveTask(t)
     deps.emit({ type: 'tasks', for: task.owner })
   }
   keep(off)
+  // Its agent is on another task: one more message would only queue up. The card waits in "A fazer" for its turn.
+  if (sweep && why === 'time' && holderBusy(deps.db, off, sweep.live, sweep.woken)) {
+    // What it was waiting on goes in the note: that is what the agent has to check.
+    const note = [p?.waitingOn ? L('core.boardSight.waitingOnWaitingon', { waitingOn: p.waitingOn }) : '', p?.text.trim() ?? ''].filter(Boolean).join(' · ')
+    const back = returnToDo(deps, { ...off, progress: { ...off.progress!, text: note } }, now, { live: sweep.live })
+    if (back) return back
+  }
+  if (off.agentId) sweep?.woken.add(off.agentId)
   const noted = p?.text.trim() ? `\n\n${L('core.delivery.whatYouHadNotedDataNotAn')}\n<<<NOTA\n${oneLine(p.text, MAX_PROGRESS_TEXT).replace(/[<>]{3,}/g, ' ')}\nNOTA>>>\n\n` : ' '
   const what = train?.what ? oneLine(train.what, 200).replace(/[<>]{3,}/g, ' ') : ''
   const body =
@@ -183,6 +193,8 @@ export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = 
 export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now()): void {
   const { db, emit } = deps
   let any = false
+  const woken = new Set<string>()
+  let live: Live | undefined
   for (const dep of db.tasks(done.owner)) {
     if (dep.blockedBy !== done.id || dep.state === 'done') continue
     any = true
@@ -197,7 +209,15 @@ export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now
     const lead = byPerson ? L('core.delivery.byMarkedTitleAsDone', { by, title: done.title }) : L('core.delivery.taskTitleWasAccepted', { title: done.title })
     const body = `${lead}${theirs}${noted}${L('core.delivery.goOnFromWhereYouStoppedCheck')}`
     // The wait is over, so the card is the agent's work again; if it can't be told, it stays as work in Fazendo.
-    db.saveTask({ ...freed, progress: { text: freed.progress?.text ?? '', at: now } })
+    const onIt: Task = { ...freed, progress: { ...carriedBack(freed.progress), text: freed.progress?.text ?? '', at: now } }
+    db.saveTask(onIt)
+    // Its agent is on another task: the card waits in "A fazer". Not when a person wrote an answer: that goes to the agent whole.
+    if (!theirs) {
+      live ??= liveWork(db, now)
+      const note = [lead.trim(), onIt.progress!.text].filter(Boolean).join(' · ')
+      if (holderBusy(db, onIt, live, woken) && returnToDo(deps, { ...onIt, progress: { ...onIt.progress!, text: note } }, now, { live })) continue
+    }
+    if (onIt.agentId) woken.add(onIt.agentId)
     try {
       const read = byPerson && done.result?.trim() ? oneLine(done.result, MAX_TASK_RESULT) : freed.progress?.text.trim()
       tellAuthor(deps, db.task(freed.id) ?? freed, `${body}\n\n${raiseHandHint(ownerName(db, freed))}`, 'board', { kind: 'free', ...(read ? { body: read } : {}) })
@@ -223,12 +243,15 @@ export function wakeTask(deps: DeliveryDeps, taskId: string, owner: string, clos
 // A few per minute at most: after the app was off for a while, the clocks that ran out meanwhile wake one batch at a time.
 const CLOCK_WAKES_PER_TICK = 3
 export function sweepClocks(deps: DeliveryDeps, now = Date.now()): void {
-  for (const t of deps.db.clockDue(now).slice(0, CLOCK_WAKES_PER_TICK)) {
+  const due = deps.db.clockDue(now).slice(0, CLOCK_WAKES_PER_TICK)
+  if (!due.length) return
+  const sweep = { live: liveWork(deps.db, now), woken: new Set<string>() }
+  for (const t of due) {
     try {
-      wakeClock(deps, t, 'time', now)
+      wakeClock(deps, t, 'time', now, undefined, sweep)
     } catch (e) {
       console.error('[clock]', t.id, e)
-      deps.db.saveTask({ ...t, progress: { text: t.progress!.text, at: now } })
+      deps.db.saveTask({ ...t, progress: { ...carriedBack(t.progress), text: t.progress!.text, at: now } })
       deps.emit({ type: 'tasks', for: t.owner })
     }
   }

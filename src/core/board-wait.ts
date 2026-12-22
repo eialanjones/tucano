@@ -5,7 +5,7 @@
 // task (blockedBy) has no clock: it is started or woken when the other is accepted (releaseDependents, in delivery.ts).
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { WAIT_MAX_ROUNDS, stuckWait } from '../shared/board-work'
+import { carriedBack, WAIT_MAX_ROUNDS, stuckWait } from '../shared/board-work'
 import type { NoticeInput } from '../shared/attention'
 import type { Task, WaitKind } from '../shared/types'
 import type { Db } from './db'
@@ -68,11 +68,13 @@ export function countWake(deps: Pick<DeliveryDeps, 'db' | 'emit' | 'notice'>, ta
   const p = task.progress
   if (!p) return { task, stuck: false }
   const rounds = (p.rounds ?? 0) + (counts ? 1 : 0)
-  const kept = { text: p.text, ...(p.waitingOn ? { waitingOn: p.waitingOn } : {}), ...(p.kind ? { kind: p.kind } : {}), ...(p.about ? { about: p.about } : {}), ...(p.kind || p.rounds ? { rounds } : {}) }
+  const since = p.since ?? (p.waitingOn || p.until !== undefined ? p.at : undefined)
+  const carried = { ...carriedBack(p), ...(since !== undefined ? { since } : {}) }
+  const kept = { ...carried, text: p.text, ...(p.waitingOn ? { waitingOn: p.waitingOn } : {}), ...(p.kind ? { kind: p.kind } : {}), ...(p.about ? { about: p.about } : {}), ...(p.kind || p.rounds ? { rounds } : {}) }
   const stuck = counts && !!p.kind && p.kind !== 'task' && rounds >= WAIT_MAX_ROUNDS
   // Woken, the task is work again: without its waitingOn, so the dispatcher counts it as held (activeWork) and nudges it.
   // The kind, about and rounds stay, so the agent's next report on the same wait carries the count on.
-  if (!stuck) return { task: { ...task, progress: { text: kept.text, ...(kept.kind ? { kind: kept.kind } : {}), ...(kept.about ? { about: kept.about } : {}), ...('rounds' in kept ? { rounds: kept.rounds } : {}), at: now } }, stuck: false }
+  if (!stuck) return { task: { ...task, progress: { ...carried, text: kept.text, ...(kept.kind ? { kind: kept.kind } : {}), ...(kept.about ? { about: kept.about } : {}), ...('rounds' in kept ? { rounds: kept.rounds } : {}), at: now } }, stuck: false }
   // A train wait keeps its PRs: they are what the release agent matches when the release goes up.
   const saved: Task = { ...task, progress: { ...kept, ...(p.kind === 'train' && p.prs?.length ? { prs: p.prs } : {}), at: now, stuckAt: now } }
   deps.db.saveTask(saved)
@@ -90,7 +92,7 @@ export function extendWait(deps: Pick<DeliveryDeps, 'db' | 'emit'>, taskId: stri
   if (t?.owner !== ownerId) throw new UserError(L('core.boardWait.thatTaskNoLongerExists'))
   if (!stuckWait(t) || !t.progress) throw new UserError(L('core.boardWait.thisTaskIsNotStoppedWaiting'))
   const { stuckAt, ...rest } = t.progress
-  deps.db.saveTask({ ...t, progress: { ...rest, until: now + DAY_MS, rounds: WAIT_MAX_ROUNDS - 2, at: now } })
+  deps.db.saveTask({ ...t, progress: { ...rest, since: rest.since ?? rest.at, until: now + DAY_MS, rounds: WAIT_MAX_ROUNDS - 2, at: now } })
   try {
     deps.db.noticeActed(ownerId, `wait:${t.id}:stuck:${stuckAt}`, now)
   } catch (e) {

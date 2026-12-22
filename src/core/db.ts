@@ -2544,6 +2544,15 @@ export class Db {
     return rows.map((r) => this.toMessage(r))
   }
 
+  // The replies the board counts as going on (src/core/board-return.ts), in one read: running, waiting on someone, about to
+  // try again, or cut short after `cutSince`. Older cut or failed ones stay out in SQL, so they are never parsed.
+  liveRuns(cutSince: number): Message[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM messages WHERE run IS NOT NULL AND author_kind = 'agent' AND (json_extract(run, '$.status') IN ('working', 'waiting_approval', 'waiting_input') OR (json_extract(run, '$.status') = 'failed' AND json_extract(run, '$.retryAt') IS NOT NULL) OR (json_extract(run, '$.status') = 'interrupted' AND COALESCE(json_extract(run, '$.endedAt'), at) >= ?)) ORDER BY at`)
+      .all(cutSince) as Row[]
+    return rows.map((r) => this.toMessage(r))
+  }
+
   // Questions that ended while the app was paused with agents still waiting on the same answer (src/core/ask-first.ts).
   messagesWithPendingFollowers(): Message[] {
     const rows = this.db.prepare(`SELECT * FROM messages WHERE run IS NOT NULL AND json_extract(run, '$.alsoEnded') IS NOT NULL ORDER BY at`).all() as Row[]

@@ -29,7 +29,7 @@ import { DeliveryPanel } from './epics/DeliveryPanel'
 import { AcceptedCard, EpicExtras, EpicTag, ReviewCard, UnfinishedCard, WorkExtras } from './epics/EpicCards'
 import { ClockLine } from './epics/WorkStatus'
 import { QueuedCount, RhythmControl, RhythmPanel, useDispatch, useQueueOpen } from './epics/BoardRhythm'
-import { onClock, onHold, onTrain, queuedForReviewer } from '../../../shared/board-work'
+import { onClock, onHold, onTrain, queuedForReviewer, returnedWork } from '../../../shared/board-work'
 import { HoldCol, releaseHolds, useSettledLive, type HoldItem } from './boardHold'
 import { HoldGlyph, ScrollHints, TrainCard, TrainGlyph, TrainStrip } from './BoardTrain'
 import { EpicHeader } from './epics/EpicHeader'
@@ -158,7 +158,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   )
   const byId = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards])
   // Epic work: the agent's card stands for its task while it is up; any other time the task stands for the card.
-  const eb = useMemo(() => epicBoard(allTasks, byId), [allTasks, byId])
+  const eb = useMemo(() => epicBoard(allTasks, byId, minute * 60_000), [allTasks, byId, minute])
   // A task swaps to its live card only after being live for a while (boardHold.ts); until then the task card stays, so a task never blinks between the two.
   const liveSettled = useSettledLive(eb.live)
   const { settled, holdBack } = useMemo(() => {
@@ -284,13 +284,16 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   // Epic work: every handed-in task goes to Revisão (mine on top, the ones with the reviewer below);
   // a started task shows itself only when its agent's card isn't up.
   const reviews = taskOf('review')
+  // A task whose card is live stays in Fazendo: someone is on it (epicBoard), even before the card takes its place.
+  const held = (t: Task): boolean => !eb.live.has(t.id) && onHold(t, now)
+  const prepared = (t: Task): boolean => !eb.live.has(t.id) && onTrain(t)
   const taskCol: Record<Col, Task[]> = {
     todo: taskOf('todo'),
-    doing: [...taskOf('own'), ...taskOf('repeated'), ...taskOf('working').filter((t) => !settled.has(t.id) && !onTrain(t) && !onHold(t, now))],
-    // Work that only waits for a time or for another task (src/shared/board-work.ts onHold): the app wakes its agent, nothing to press.
-    waiting: taskOf('working').filter((t) => !settled.has(t.id) && onHold(t, now)).sort((a, b) => (a.progress?.until ?? Infinity) - (b.progress?.until ?? Infinity)),
+    doing: [...taskOf('own'), ...taskOf('repeated'), ...taskOf('working').filter((t) => !settled.has(t.id) && !prepared(t) && !held(t))],
+    // Work no one is on for a while (src/shared/board-work.ts onHold).
+    waiting: taskOf('working').filter((t) => !settled.has(t.id) && held(t)).sort((a, b) => (a.progress?.until ?? Infinity) - (b.progress?.until ?? Infinity)),
     // Merged work that only waits for the release train: its own column, the agent is called when the train leaves.
-    ready: taskOf('working').filter((t) => !settled.has(t.id) && onTrain(t)),
+    ready: taskOf('working').filter((t) => !settled.has(t.id) && prepared(t)),
     you: reviews,
     done: taskOf('done').sort((a, b) => doneTime(b) - doneTime(a))
   }
@@ -695,6 +698,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
       <div key={t.id} data-card={`t:${t.id}`} tabIndex={0} className={`bd-card task ${focus === `t:${t.id}` ? 'focus' : ''}`} onPointerDown={(e) => onTaskDown(e, t)} onClick={() => !justDragged.current && openCard(`t:${t.id}`)} aria-label={t.title}>
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{a?.name ?? L('ui.board.noAgent')}</span><span className="time">{ago(t.createdAt)}</span></div>
         <div className="bd-c-title">{t.title}</div>
+        {returnedWork(t) && t.progress?.text && <div className="bd-back-note short" title={t.progress.text}><b>{L('ui.board.stoppedHere')}</b><span>{t.progress.text}</span></div>}
         {!t.agentId && !t.state && t.progress?.text && <div className="bd-back-note"><b>{L('ui.board.backToYou')}</b>{t.progress.text}</div>}
         <EpicExtras epic={epicOf} blocker={t.epicId ? blocker : undefined} showTag={!epic} />
         {blocker && !t.epicId && (
@@ -706,7 +710,7 @@ function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
         {onClock(t, now) && !(blocker && !t.epicId) && <ClockLine t={t} now={now} todo />}
         {t.createdBy && <div className="bd-made">{L('ui.board.createdByAnAgent', { name: agents.get(t.createdBy)?.name, hasName: agents.get(t.createdBy)?.name != null })}{t.fromRoutine ? L('ui.board.routineFromroutine', { fromRoutine: t.fromRoutine }) : ''}</div>}
         <div className="bd-c-foot">{t.dueAt ? <span>{L('ui.board.by')} {new Date(t.dueAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })}</span> : <span>{L('ui.board.you')}</span>}{conv?.kind === 'channel' && <Where conv={conv} />}</div>
-        {!blocker && !onClock(t, now) && <button className="bd-go" onClick={(e) => (t.epicId && e.stopPropagation(), void start(t, e.currentTarget))}>{L('ui.board.start')} <kbd>S</kbd></button>}
+        {!blocker && !onClock(t, now) && <button className="bd-go" onClick={(e) => (t.epicId && e.stopPropagation(), void start(t, e.currentTarget))}>{returnedWork(t) ? L('ui.board.continue') : L('ui.board.start')} <kbd>S</kbd></button>}
       </div>
     )
   }

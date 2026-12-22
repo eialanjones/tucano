@@ -1,11 +1,12 @@
 # Quadro (tarefas)
-> O que cada um está fazendo, em quatro colunas. Como criar uma tarefa pra um agente ou pra você, aceitar o que um agente sugere e deixar uma rotina cuidar de uma tarefa até ela ficar pronta.
+> O que cada um está fazendo, em cada coluna. Como criar uma tarefa pra um agente ou pra você, aceitar o que um agente sugere e deixar uma rotina cuidar de uma tarefa até ela ficar pronta.
 
 O Quadro mostra tarefas: algo que alguém quer pronto, com um dono, que é você ou um agente.
 
 ## As colunas
 - **A fazer**: o que você anotou e ainda não começou.
-- **Fazendo**: o que um agente está fazendo (anda sozinho) e o que você mesmo está fazendo.
+- **Fazendo**: o que um agente está fazendo agora (ou espera de até 1 hora) e o que você mesmo está fazendo.
+- **Aguardando**: espera de mais de 1 hora, sem horário, por outra tarefa ou por um colega, e a espera que travou.
 - **Precisa de você**: uma aprovação ou uma pergunta esperando a sua resposta.
 - **Feito**: o que ficou pronto hoje.
 
@@ -34,7 +35,9 @@ Quando um agente acha tarefas já feitas, repetidas, que perderam o sentido ou c
 
 Com **Começa as próprias tarefas do Quadro** ligado (na página do agente), ele pega sozinho uma tarefa dele em **A fazer**, uma de cada vez. A tarefa **continua em Fazendo**, com quem começou, há quanto tempo e o que ele disse sobre ela (inclusive se está esperando alguém). Se ficar mais de um dia sem notícia, aparece **sem notícia** e o agente não começa outra antes de entregar ou dizer onde parou.
 
-O que só espera uma hora ou outra tarefa vai pra **Aguardando** e volta sozinho. O que já foi mergeado e só espera o trem de release subir vai pra **Preparado** (o agente marca dizendo qual PR espera, como "web #718", ou você arrasta de **Fazendo**; o cartão mostra "Espera web #718"). O agente de release avisa depois de cada deploy de produção pronto, com as PRs que ele levou, e só os cartões cujas PRs subiram são chamados. Se isso não acontecer, aperte **O trem subiu** no topo da coluna e confirme: cada agente é chamado na hora pra conferir em produção e entregar. Se ninguém anunciar o trem, a tarefa fica em **Preparado** até o horário de reserva dela (se tiver um) ou até alguém apertar **O trem subiu**.
+O que espera pouco (até 1 hora no total) fica em **Fazendo**, com o horário. O que espera mais do que isso, não tem horário marcado, ou depende de outra tarefa ou de um colega vai pra **Aguardando** e volta sozinho. A hora conta desde o começo da espera, mesmo que o agente a renove.
+
+Se o agente parou sem entregar, o app pede a entrega uma vez; sem resultado, a tarefa volta pra **A fazer** com **Parou aqui: …**. O mesmo acontece quando a espera acaba e ele está em outra tarefa. O mesmo agente retoma depois, na mesma conversa (ou você aperta **Continuar**). Depois de 3 vezes sem entregar, vai pro revisor. O que já foi mergeado e só espera o trem de release subir vai pra **Preparado** (o agente marca dizendo qual PR espera, como "web #718", ou você arrasta de **Fazendo**; o cartão mostra "Espera web #718"). O agente de release avisa depois de cada deploy de produção pronto, com as PRs que ele levou, e só os cartões cujas PRs subiram são chamados. Se isso não acontecer, aperte **O trem subiu** no topo da coluna e confirme: cada agente é chamado na hora pra conferir em produção e entregar. Se ninguém anunciar o trem, a tarefa fica em **Preparado** até o horário de reserva dela (se tiver um) ou até alguém apertar **O trem subiu**.
 
 Quando termina, o agente **entrega** com a prova (um PR, um link) e a tarefa vai pra **Precisa de você**: só você manda pra **Feito**, ou pede ajuste. Se não quiser que ela continue com o agente, **devolva pra A fazer**.
 

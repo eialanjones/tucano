@@ -6,7 +6,7 @@
 // in Fazendo and closes through a delivery: src/core/board-work.ts). An agent never closes or removes a task by itself.
 import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { clockWords, lastNews, onClock, onHold, onTrain, prLabel, quietFor } from '../shared/board-work'
+import { clockWords, lastNews, onClock, onHold, onTrain, prLabel, quietFor, returnedWork } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import { isTeam, type Agent, type BoardAction, type BoardCard as BoardProposal, type BoardItem, type Rhythm, type Task } from '../shared/types'
 import type { Db } from './db'
@@ -145,6 +145,7 @@ function taskLine(db: Db, t: Task, all: Task[], now: number): string {
     onTrain(t) ? (t.progress?.until !== undefined ? L('core.boardSight.preparedTrainChecksAtClockwords', { clockWords: clockWords(t.progress.until) }) : L('core.boardSight.preparedWaitsForTheTrain')) : '',
     onTrain(t) ? (t.progress?.prs?.length ? L('core.boardSight.waitsForPrs', { prs: t.progress.prs.map(prLabel).join(', ') }) : L('core.boardSight.noPrRecorded')) : '',
     onClock(t, now) && !onTrain(t) ? (col === 'todo' ? L('core.boardSight.onTheClockUntilClockwords', { clockWords: clockWords(t.progress!.until!) }) : L('core.boardSight.onTheClockUntilClockwords2', { clockWords: clockWords(t.progress!.until!) })) : '',
+    returnedWork(t) && t.progress?.text ? L('core.boardSight.stoppedHere', { text: t.progress.text }) : '',
     ...(col === 'doing' ? [t.progress?.text ? L('core.boardSight.progressText', { text: t.progress.text }) : '', t.progress?.waitingOn ? L('core.boardSight.waitingOnWaitingon', { waitingOn: t.progress.waitingOn }) : '', quiet ? L('core.boardSight.noNewsDayswords', { daysWords: daysWords(days(lastNews(t), now)) }) : ''] : [])
   ].filter(Boolean)
   return `- [${taskRef(t)}] ${t.title} (${bits.join(', ')})`

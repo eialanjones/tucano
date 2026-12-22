@@ -355,7 +355,8 @@ export function carriedWork(prev: Task | undefined, state: TaskState | undefined
     ...(prev.workMessageId ? { workMessageId: prev.workMessageId } : {}),
     ...(prev.startedAt ? { startedAt: prev.startedAt } : {}),
     ...(prev.startedBy ? { startedBy: prev.startedBy } : {}),
-    ...(prev.progress ? { progress: prev.progress } : {}),
+    // Done, or reopened after it: it starts over, not where it came back from.
+    ...(prev.progress ? { progress: prev.state === 'done' || state === 'done' ? { ...prev.progress, back: undefined } : prev.progress } : {}),
     ...(prev.delivery ? { delivery: prev.delivery } : {}),
     ...(prev.reviewRound ? { reviewRound: prev.reviewRound } : {}),
     ...(prev.reviewNote ? { reviewNote: prev.reviewNote } : {}),

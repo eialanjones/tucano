@@ -5,11 +5,12 @@
 // it stopped, so a task that waits on someone isn't mistaken for a forgotten one.
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { activeWork, clockWords, MAX_PROGRESS_TEXT, MAX_WAITING_ON, onClock, onTrain, parseClock, prsWords, quietFor } from '../shared/board-work'
+import { activeWork, carriedBack, clockWords, MAX_PROGRESS_TEXT, MAX_WAITING_ON, onClock, onTrain, parseClock, prsWords, quietFor, returnedWork } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import type { Agent, Task, WaitKind, WorkProgress } from '../shared/types'
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
+import { backToDoing } from './board-return'
 import { columnOf, fenced, findTask, notFound, taskRef } from './board-sight'
 import { personStarted, whereItGoes } from './task-thread'
 import { cleanTaskText, taskBody } from './task-tools'
@@ -59,21 +60,30 @@ export function startWork(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ow
   const t = findTask(tasks, args['tarefa'])
   if (!t) return { reply: notFound(tasks, args['tarefa']), error: true }
   if (t.agentId !== agent.id) return { reply: L('core.boardWork.titleIsNotYoursItBelongs', { title: t.title, hasAgentId: !!t.agentId, name: t.agentId ? db.agent(t.agentId)?.name : undefined, hasName: t.agentId ? (db.agent(t.agentId)?.name != null) : undefined }), error: true }
-  if (columnOf(t) !== 'todo') return { reply: L('core.boardWork.titleIsNotInToDo', { title: t.title }), error: true }
+  // Whether this reply is in the task's own thread: there its root stays, or later messages would lose the task.
+  const root = t.workMessageId
+  const reply = root ? db.message(messageId) : undefined
+  const inThread = !!root && (messageId === root || reply?.threadId === root || reply?.run?.replyTo === root)
+  // Already going again: this very run resumed it (backToDoing).
+  const resumed = inThread && t.state === 'doing' && t.startedBy === agent.id && t.progress?.back !== undefined
+  if (!resumed && columnOf(t) !== 'todo') return { reply: L('core.boardWork.titleIsNotInToDo', { title: t.title }), error: true }
   if (onClock(t, now)) return { reply: L('core.boardWork.titleIsOnTheClockUntilClockwords', { title: t.title, clockWords: clockWords(t.progress!.until!) }), error: true }
-  const why = t.epicId ? L('core.boardWork.itBelongsToAnEpicThePerson') : t.routineId ? L('core.boardWork.routineAlreadyWorksOnIt') : t.blockedBy && tasks.some((x) => x.id === t.blockedBy) ? L('core.boardWork.itWaitsOnAnotherTask') : undefined
+  const again = resumed || returnedWork(t)
+  const why = t.epicId && !again ? L('core.boardWork.itBelongsToAnEpicThePerson') : t.routineId ? L('core.boardWork.routineAlreadyWorksOnIt') : t.blockedBy && tasks.some((x) => x.id === t.blockedBy) ? L('core.boardWork.itWaitsOnAnotherTask') : undefined
   if (why) return { reply: L('core.boardWork.cantStartTitleWhy', { title: t.title, why }), error: true }
   const held = startedBy(tasks, agent.id)
   // One start per reply: the work is tied to this reply's message, and two tasks can't share it.
-  const here = held.find((x) => x.workMessageId === messageId)
+  const here = held.find((x) => x.workMessageId === messageId && x.id !== t.id)
   if (here) return { reply: L('core.boardWork.youAlreadyStartedTitleIn', { title: here.title }), error: true }
   // Fed by the dispatcher (src/core/dispatch.ts): one task at a time, the app gives the next when this one is handed in or waits.
-  const active = served ? held.find((x) => activeWork(x, now)) : undefined
+  const active = served ? held.find((x) => x.id !== t.id && activeWork(x, now)) : undefined
   if (active) return { reply: L('core.boardWork.youAlreadyHaveATaskInProgress', { taskRef: taskRef(active), title: active.title }), error: true }
   const quiet = held.find((x) => quietFor(x, now) !== undefined)
   if (quiet) return { reply: L('core.boardWork.beforeStartingAnotherHand', { title: quiet.title }), error: true }
   // personOk: what it hands in waits for the person's ok in "Precisa de você": an agent never closes work by itself.
-  db.saveTask({ ...t, state: 'doing', startedAt: now, workMessageId: messageId, startedBy: agent.id, personOk: true, progress: undefined })
+  // Work that came back to "A fazer" is resumed with its history (delivery, review, reviewer), not started over.
+  if (again) db.saveTask({ ...backToDoing(db, emit, t, agent.id, now), workMessageId: inThread ? root : messageId, ...(t.reviewerAgentId ? {} : { personOk: true }) })
+  else db.saveTask({ ...t, state: 'doing', startedAt: now, workMessageId: messageId, startedBy: agent.id, personOk: true, progress: undefined })
   emit({ type: 'tasks', for: ownerId })
   return {
     task: t,
@@ -171,7 +181,9 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   // The rounds the clock already counted on this very wait carry on; another wait starts from zero.
   const prev = t.progress
   const sameWait = (k: WaitKind | undefined, a: string): boolean => !!k && prev?.kind === k && normAbout(prev.about) === normAbout(a)
-  const progressFor = (w: string, until: number | undefined, k: WaitKind | undefined = kind, a: string = about): WorkProgress => ({ text, ...(w ? { waitingOn: w } : {}), ...(until !== undefined ? { until } : {}), at: now, ...(k ? { kind: k, ...(a ? { about: a } : {}), rounds: sameWait(k, a) ? (prev?.rounds ?? 0) : 0 } : {}) })
+  // When this wait began: the same one renewed keeps its start, so it can't stay "short" for ever.
+  const sinceOf = (k: WaitKind | undefined, a: string): number => (sameWait(k, a) ? (prev?.since ?? prev?.at ?? now) : now)
+  const progressFor = (w: string, until: number | undefined, k: WaitKind | undefined = kind, a: string = about): WorkProgress => ({ ...carriedBack(prev), ...(w || until !== undefined || k ? { since: sinceOf(k, a) } : {}), text, ...(w ? { waitingOn: w } : {}), ...(until !== undefined ? { until } : {}), at: now, ...(k ? { kind: k, ...(a ? { about: a } : {}), rounds: sameWait(k, a) ? (prev?.rounds ?? 0) : 0 } : {}) })
   // Waiting on another task takes no clock: the app calls the agent when that one is accepted (volta_em would be a second clock).
   if (kind === 'task' && given(args['volta_em'])) return { reply: L('core.boardWork.waitingOnAnotherTaskTakes'), error: true }
   if (startGiven && kind === 'task') {
@@ -223,7 +235,7 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
     if (!fed.has(to.id) && until === undefined) return { reply: L('core.boardWork.nameIsNotFedTasksByTheApp', { name: to.name, clockWords: clockWords(now) }), error: true }
     // The work is another agent's: the task passes to them as it is. Its thread stays where it was, so the next word
     // the board sends on it (a clock, a nudge) goes to their DM with what this agent last said there.
-    db.saveTask({ ...t, agentId: to.id, startedBy: to.id, askedAt: undefined, ...(t.reviewerAgentId === to.id ? { reviewerAgentId: undefined } : {}), progress: waitingOn || until !== undefined ? { ...progressFor(waitingOn, until, 'teammate', to.name), rounds: 0 } : { text, at: now } })
+    db.saveTask({ ...t, agentId: to.id, startedBy: to.id, askedAt: undefined, ...(t.reviewerAgentId === to.id ? { reviewerAgentId: undefined } : {}), progress: waitingOn || until !== undefined ? { ...progressFor(waitingOn, until, 'teammate', to.name), rounds: 0 } : { ...carriedBack(prev), text, at: now } })
     emit({ type: 'tasks', for: ownerId })
     return { task: t, reply: L('core.boardWork.titlePassedToNameOnlyName', { title: t.title, name: to.name, until: until !== undefined, clockWords: (until !== undefined) ? clockWords(until) : undefined }) }
   }
@@ -237,7 +249,7 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   // too: it leaves only when its PRs go up, with another wait, or handed in.
   const blockedStill = !!t.blockedBy && db.task(t.blockedBy) !== undefined && db.task(t.blockedBy)!.state !== 'done'
   const keepsWait = !kind && !waits && !!prev && (blockedStill || (until !== undefined && !!prev.kind) || onTrain(t))
-  db.saveTask({ ...t, ...(kind && t.blockedBy ? { blockedBy: undefined } : {}), progress: keepsWait ? { text, at: now, ...(until !== undefined ? { until } : {}), ...(prev!.waitingOn ? { waitingOn: prev!.waitingOn } : {}), ...(prev!.kind ? { kind: prev!.kind } : {}), ...(prev!.about ? { about: prev!.about } : {}), ...(prev!.kind === 'train' && prev!.prs?.length ? { prs: prev!.prs } : {}), ...(prev!.rounds !== undefined ? { rounds: prev!.rounds } : {}) } : progressFor(waitingOn, until) })
+  db.saveTask({ ...t, ...(kind && t.blockedBy ? { blockedBy: undefined } : {}), progress: keepsWait ? { ...carriedBack(prev), since: prev!.since ?? prev!.at, ...(prev!.auto ? { auto: prev!.auto } : {}), text, at: now, ...(until !== undefined ? { until } : {}), ...(prev!.waitingOn ? { waitingOn: prev!.waitingOn } : {}), ...(prev!.kind ? { kind: prev!.kind } : {}), ...(prev!.about ? { about: prev!.about } : {}), ...(prev!.kind === 'train' && prev!.prs?.length ? { prs: prev!.prs } : {}), ...(prev!.rounds !== undefined ? { rounds: prev!.rounds } : {}) } : progressFor(waitingOn, until) })
   emit({ type: 'tasks', for: ownerId })
   if (kind === 'outside' && waitingOn && !sameWait(kind, about)) outsideNotice(db, notice, t, agent.name, about, waitingOn)
   if (dropped) return { task: t, reply: L('core.boardWork.notedAndTitleCameOffTheClock', { title: t.title }) }
@@ -281,10 +293,10 @@ export function setTrainWait(db: Db, emit: (e: CoreEvent) => void, taskId: strin
   const p = t.progress
   if (on) {
     if (onTrain(t)) return
-    db.saveTask({ ...t, ...(t.blockedBy ? { blockedBy: undefined } : {}), progress: { text: p?.text ?? '', waitingOn: L('core.boardWork.trainWaitingOn'), kind: 'train', rounds: 0, at: now, ...(p?.until !== undefined && p.until > now ? { until: p.until } : {}) } })
+    db.saveTask({ ...t, ...(t.blockedBy ? { blockedBy: undefined } : {}), progress: { text: p?.text ?? '', waitingOn: L('core.boardWork.trainWaitingOn'), kind: 'train', rounds: 0, at: now, since: now, ...carriedBack(p), ...(p?.until !== undefined && p.until > now ? { until: p.until } : {}) } })
   } else {
     if (!onTrain(t)) return
-    db.saveTask({ ...t, progress: { text: p?.text ?? '', at: now } })
+    db.saveTask({ ...t, progress: { ...carriedBack(p), text: p?.text ?? '', at: now } })
   }
   emit({ type: 'tasks', for: owner })
 }

@@ -494,7 +494,10 @@ export type WaitKind = 'task' | 'event' | 'teammate' | 'outside' | 'decision' | 
 // about; at WAIT_MAX_ROUNDS the app stops waking the agent, sets `stuckAt` and tells the person.
 // A pull request a prepared card waits for: the repo's short name ("web", "aluno") and its number.
 export type TrainPr = { repo: string; n: number }
-export type WorkProgress = { text: string; waitingOn?: string; prs?: TrainPr[]; until?: number; at: number; kind?: WaitKind; about?: string; rounds?: number; stuckAt?: number }
+// `since`: when this wait began, carried over while the same wait is renewed. `back`: the task was taken off "Fazendo" back
+// to "A fazer" (src/core/board-return.ts), and how many times it was for ending a turn without handing in. `auto`: the
+// app set the wait itself (an open request to a colleague, src/core/board-asks.ts).
+export type WorkProgress = { text: string; waitingOn?: string; prs?: TrainPr[]; until?: number; at: number; kind?: WaitKind; about?: string; rounds?: number; stuckAt?: number; since?: number; back?: number; auto?: true }
 // null clears a link or a request.
 export type TaskInput = Pick<Task, 'title'> &
   Partial<Pick<Task, 'id' | 'notes' | 'agentId' | 'conversationId' | 'dueAt' | 'position' | 'state'>> & {

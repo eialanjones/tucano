@@ -47,6 +47,7 @@ import { taskForRequest, taskPlace } from './task-thread'
 import { TREM_SAIU, BOARD_TRAIN_TOOL_NAMES } from './board-train'
 import { inServedTeam, leadsServed, MUDAR_RITMO, paceName, rhythmFrom } from './board-rhythm'
 import { trainLeftByAgent } from './train-prs'
+import { backToDoing } from './board-return'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startNow, startWork } from './board-work'
 import { applyGoalProposal, GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
 import { APAGAR_DO_QUADRO, EDITAR_TAREFA, editTask, GOAL_MANAGE_TOOL_NAMES, GRAVAR_EPICO, GRAVAR_OBJETIVO, removeFromBoard } from './goal-manage'
@@ -2769,7 +2770,9 @@ export class Runner {
     const boardOn = !!board && isTeam(agent)
     const plans = helps && !!board && conv.kind === 'dm' // the Tuca reads and proposes goals and epics for the person he works for, where only they see it
     const measuredGoal = boardOn && routineOf ? goalOfRoutine(db, routineOf) : undefined
-    const epicTask = boardOn && !routineOf ? workingTask(db, requester.id, { threadId: msg.threadId, replyTo }) : undefined
+    const threadTask = boardOn && !routineOf ? workingTask(db, requester.id, { threadId: msg.threadId, replyTo }) : undefined
+    // A card that came back to "A fazer" is work again as soon as its agent runs in its thread.
+    const epicTask = threadTask ? backToDoing(db, emit, threadTask, agent.id) : undefined
     const reviewing = boardOn && !routineOf ? reviewedTask(db, requester.id, agent.id, { threadId: msg.threadId, replyTo }) : undefined
     const delivers = !!epicTask && epicTask.state === 'doing' && epicTask.agentId === agent.id
     const epicBrief = epicTask ? epicBriefing(db, epicTask) : undefined

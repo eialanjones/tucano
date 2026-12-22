@@ -3,7 +3,7 @@
 // shared/goals.ts. Nothing here draws.
 import { L, locale } from '../../../../shared/lang'
 import { progressOf, type Epic, type Goal, type GoalFeedState, type GoalsState, type Reading } from '../../../../shared/goals'
-import { askPending } from '../../../../shared/board-work'
+import { askPending, onHold, onTrain, returnedWork } from '../../../../shared/board-work'
 import type { Task } from '../../../../shared/types'
 import type { BoardCard } from '../../board'
 import { loadGoals, loadTasks, toast } from '../../store'
@@ -68,7 +68,7 @@ export function askState(t: Task, card: BoardCard | undefined, now: number): { a
   const done = [...(card?.replies ?? [])].reverse().find((r) => r.at > t.askedAt! && r.author.kind === 'agent' && r.author.id === t.agentId && r.run?.status !== 'working' && r.text.trim())
   return { asking: askPending(t, now, done?.at), ...(done ? { answer: firstWords(done.text) } : {}) }
 }
-export function epicBoard(tasks: Task[], cards: ReadonlyMap<string, BoardCard>): EpicBoard {
+export function epicBoard(tasks: Task[], cards: ReadonlyMap<string, BoardCard>, now: number): EpicBoard {
   const live = new Set<string>()
   const hidden = new Set<string>()
   const cardOf = new Map<string, string>()
@@ -86,8 +86,18 @@ export function epicBoard(tasks: Task[], cards: ReadonlyMap<string, BoardCard>):
   }
   // A task still being worked on (in Fazendo, card not done) never hides its card.
   const working = (t: Task, card: BoardCard): boolean => t.state === 'doing' && card.column !== 'done'
+  // A task that waits, or came back to "A fazer", stands in its own column instead of its card (which is always in
+  // "Fazendo"): unless its agent is replying on it right now, or something under the card asks the person.
+  const moved = (t: Task): boolean => onHold(t, now) || onTrain(t) || returnedWork(t)
+  const running = (t: Task, card: BoardCard): boolean => card.column === 'doing' && card.state === 'working' && card.agentId === t.agentId
+  const asks = (card: BoardCard | undefined, seen = new Set<string>()): boolean => {
+    if (!card || seen.has(card.id)) return false
+    seen.add(card.id)
+    return card.column === 'you' || card.parts.some((p) => asks(cards.get(p), seen))
+  }
   for (const { t, id, card } of found) {
-    if (working(t, card)) continue
+    if (working(t, card) && !(moved(t) && !running(t, card))) continue
+    if (moved(t) && asks(card)) continue
     // Once the task is in review or accepted, its agent's card is only a duplicate, unless that card asks the
     // person for an approval or a question: then it stays, so nothing waiting on them is hidden.
     const settled = t.state === 'review' || t.state === 'done'
@@ -104,7 +114,8 @@ export function epicBoard(tasks: Task[], cards: ReadonlyMap<string, BoardCard>):
 
 // The work was handed to the agent a moment ago and its card isn't there yet, or its message isn't in this
 // window yet (then a missing card says nothing about the task, so it waits longer before saying "unfinished").
-export const justStarted = (t: Task, now: number, loaded: boolean): boolean => t.startedAt !== undefined && now - t.startedAt < (loaded ? 120_000 : 600_000)
+// One that came back to "A fazer" and was taken up again counts from then.
+export const justStarted = (t: Task, now: number, loaded: boolean): boolean => t.startedAt !== undefined && now - Math.max(t.startedAt, t.progress?.back !== undefined ? t.progress.at : 0) < (loaded ? 120_000 : 600_000)
 
 // How far a goal is, for the chip and the ring: a fraction and a few words.
 export function standing(goal: Goal, tasks: Task[], readings: Reading[], feed?: GoalFeedState): { fraction: number; words: string } {

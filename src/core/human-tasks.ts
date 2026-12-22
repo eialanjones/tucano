@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import { restricted, seesAgent } from '../shared/access'
-import { cameBack, MAX_PROGRESS_TEXT, MAX_WAITING_ON } from '../shared/board-work'
+import { cameBack, carriedBack, MAX_PROGRESS_TEXT, MAX_WAITING_ON } from '../shared/board-work'
 import type { NoticeInput } from '../shared/attention'
 import type { CoreEvent } from '../shared/rpc'
 import { MAX_AGENT_TASKS, MAX_TASK_NOTES, MAX_TASK_RESULT, type Agent, type Person, type Routine, type Task } from '../shared/types'
@@ -171,7 +171,7 @@ export function handToPerson(deps: AssignDeps, agent: Agent, ownerId: string, ag
   assignTo(deps, task, person.id, { name: owner?.name ?? L('core.humanTasks.person'), agentId: agent.id }, undefined, now)
   const text = cleanTaskText(args['onde_parou'], MAX_PROGRESS_TEXT).replace(/\s+/g, ' ') || what
   // Waiting on another task: no clock, so the progress carries no `until`.
-  db.saveTask({ ...agentTask, blockedBy: task.id, askedAt: undefined, progress: { text, waitingOn: `${person.name}: ${what}`.slice(0, MAX_WAITING_ON), kind: 'task', about: person.name.slice(0, MAX_ABOUT), at: now } })
+  db.saveTask({ ...agentTask, blockedBy: task.id, askedAt: undefined, progress: { ...carriedBack(agentTask.progress), text, waitingOn: `${person.name}: ${what}`.slice(0, MAX_WAITING_ON), kind: 'task', about: person.name.slice(0, MAX_ABOUT), at: now } })
   deps.emit({ type: 'tasks', for: ownerId })
   return {
     task: agentTask,

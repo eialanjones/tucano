@@ -2,7 +2,7 @@
 // them. A release goes up for everyone, so the PRs are matched on every person's board; the wake goes to each card's
 // own agent, in its own owner's thread (wakeClock). Cards on other people's boards show up in the reply only as counts.
 import { L } from '../shared/lang'
-import { onTrain, prLabel } from '../shared/board-work'
+import { carriedBack, onTrain, prLabel } from '../shared/board-work'
 import type { Task, TrainPr } from '../shared/types'
 import type { Db } from './db'
 import { findTask, notFound, taskRef } from './board-sight'
@@ -129,7 +129,7 @@ export function trainLeftByAgent(deps: DeliveryDeps, ownerId: string, args: Reco
     if (calledIds.has(id)) continue
     const it = db.task(id)
     if (!it || !onTrain(it)) continue
-    db.saveTask({ ...it, progress: { text: it.progress?.text ?? '', at: now } })
+    db.saveTask({ ...it, progress: { ...carriedBack(it.progress), text: it.progress?.text ?? '', at: now } })
     changed.add(it.owner)
     back++
   }

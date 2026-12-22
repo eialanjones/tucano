@@ -1,18 +1,16 @@
 // What the board's cards say about epic work: which epic a task belongs to, what it waits on, who is reviewing
-// its delivery, that it needs the person's ok, that it finished without handing in, and who accepted it.
+// its delivery, that it needs the person's ok, that it hasn't been handed in yet, and who accepted it.
 // Board.tsx places them; they keep the same data-card / focus / open behaviour as the board's other cards.
-import { useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
 import { MAX_REVIEW_ROUNDS, type Epic } from '../../../../shared/goals'
 import type { Task } from '../../../../shared/types'
-import { call } from '../../rpc'
-import { navigate, toast, type Agent } from '../../store'
+import { navigate, type Agent } from '../../store'
 import { Check, Face } from '../BoardTasks'
 import { ago } from '../ui'
-import { act } from './epics'
 import { minutes } from './BoardRhythm'
 import { clockLabel, ClockLine, useOpenWork, WaitChip, WorkStatus } from './WorkStatus'
-import { onHold, stuckWait } from '../../../../shared/board-work'
+import { onClock, onHold, stuckWait } from '../../../../shared/board-work'
 
 interface CardProps {
   t: Task
@@ -93,27 +91,20 @@ export function ReviewCard({ t, focus, onOpen, agents, tag, queued }: CardProps 
 }
 
 // Started, but the agent's own card isn't on the board: it was only just handed over, the person just asked for the
-// delivery (`ask.asking`: the card glows and the ask can't be sent twice), the agent answered that ask without handing
-// in (`ask.answer`), or it came to rest without handing anything in. Every one of these is this same card: asking
-// never opens another.
+// delivery (`ask.asking`: the card glows), it only waits (a short wait, or one in "Aguardando"), or its turn ended
+// without handing in, for the few minutes before the app asks for it or takes it back to "A fazer"
+// (src/core/board-return.ts). Asking and counting it as handed in are in the task's panel.
 export function UnfinishedCard({ t, focus, onOpen, onDown, agents, tag, starting, now, ask, auto }: CardProps & { starting: boolean; now: number; ask: { asking: boolean; answer?: string }; auto?: { askedAt?: number; nudgeAt?: number }; onDown?: (e: ReactPointerEvent) => void }): ReactNode {
-  const [busy, setBusy] = useState(false)
   const openWork = useOpenWork(t)
   const a = t.agentId ? agents.get(t.agentId) : undefined
   const name = a?.name ?? L('ui.epics.epicCards.agent2')
   // Started by one agent and passed to another: the ask goes to the one who holds it now.
   const first = t.startedBy && t.agentId && t.startedBy !== t.agentId ? agents.get(t.startedBy) : undefined
   const asking = !starting && ask.asking
-  // On the clock: done for now, it only waits for its time. Small and quiet: the details are in the task's panel.
+  // Only waiting, for a short while or a long one. Small and quiet: the details are in the task's panel.
   const stuck = !starting && !asking && stuckWait(t)
-  const clocked = !starting && !asking && !stuck && onHold(t, now)
+  const clocked = !starting && !asking && !stuck && (onClock(t, now) || onHold(t, now))
   const answer = !starting && !asking && !clocked && !stuck ? ask.answer : undefined
-  const run = async (job: () => Promise<unknown>, done: string, failed: string): Promise<void> => {
-    setBusy(true)
-    const r = await act(job, failed)
-    setBusy(false)
-    if (r) toast(done)
-  }
   // The app follows up by itself: one quiet line, and no buttons on the card.
   const autoLine = (): ReactNode => (
     <div className="ep-rv" role="status">
@@ -122,19 +113,18 @@ export function UnfinishedCard({ t, focus, onOpen, onDown, agents, tag, starting
         : L('ui.epics.epicCards.stoppedWithoutHandingInThe2')}
     </div>
   )
-  const askBtn = (cls: string, label: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('askDelivery', { taskId: t.id }), L('ui.epics.epicCards.askedNameWillHandItIn', { name }), L('ui.epics.epicCards.iCouldntAskForTheDelivery'))}>{label}</button>
-  const countBtn = (cls: string): ReactNode => <button className={`bd-btn ${cls} sm`} disabled={busy} onClick={() => void run(() => call('deliverTask', { taskId: t.id }), L('ui.epics.epicCards.deliveryRecorded'), L('ui.epics.epicCards.iCouldntRecordTheDelivery'))}>{L('ui.epics.epicCards.countAsHandedIn')}</button>
+  const quietLine = (): ReactNode => <div className="ep-rv" role="status">{L('ui.epics.epicCards.appIsSortingItOut')}</div>
   if (clocked)
     return (
-      <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card clock ${focus ? 'focus' : ''}`} onPointerDown={onDown} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={L('ui.epics.epicCards.titleOnTheClockClocklabel', { title: t.title, clockLabel: clockLabel(t, now) })}>
+      <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card clock ${focus ? 'focus' : ''}`} onPointerDown={onDown} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={t.progress?.until !== undefined ? L('ui.epics.epicCards.titleOnTheClockClocklabel', { title: t.title, clockLabel: clockLabel(t, now) }) : [t.title, t.progress?.waitingOn].filter(Boolean).join(', ')}>
         <div className="bd-c-top"><Face agent={a} /><span className="nm">{name}</span></div>
         <div className="bd-c-title">{t.title}</div>
         {tag}
-        {t.progress?.until !== undefined ? <ClockLine t={t} now={now} /> : <div className="ep-rv" role="status">{L('ui.epics.epicCards.comesBackWhenTheOtherTask')}</div>}
+        {t.progress?.until !== undefined ? <ClockLine t={t} now={now} /> : t.blockedBy && <div className="ep-rv" role="status">{L('ui.epics.epicCards.comesBackWhenTheOtherTask')}</div>}
         <WaitChip p={t.progress} after />
       </div>
     )
-  const label = starting ? L('ui.epics.epicCards.titleStarting', { title: t.title }) : asking ? L('ui.epics.epicCards.titleDeliveryAsked', { title: t.title }) : stuck ? L('ui.epics.epicCards.titleStoppedChecking', { title: t.title }) : L('ui.epics.epicCards.titleFinishedWithoutHanding', { title: t.title })
+  const label = starting ? L('ui.epics.epicCards.titleStarting', { title: t.title }) : asking ? L('ui.epics.epicCards.titleDeliveryAsked', { title: t.title }) : stuck ? L('ui.epics.epicCards.titleStoppedChecking', { title: t.title }) : L('ui.epics.epicCards.titleNotHandedInYet', { title: t.title })
   return (
     <div data-card={`t:${t.id}`} tabIndex={0} className={`bd-card ${starting || asking ? 'live' : ''} ${stuck ? 'stuck' : ''} ${focus ? 'focus' : ''}`} onPointerDown={onDown} onClick={onOpen} onKeyDown={openOnKey(onOpen)} aria-label={label}>
       <div className="bd-c-top"><Face agent={a} busy={starting || asking} /><span className="nm">{name}</span>{(starting || asking) && <span className="time"><span className="bd-typing" aria-hidden="true"><i /><i /><i /></span></span>}</div>
@@ -151,19 +141,11 @@ export function UnfinishedCard({ t, focus, onOpen, onDown, agents, tag, starting
         </>
       ) : stuck ? null : answer ? (
         <>
-          {auto ? autoLine() : <div className="ep-rv warm">{L('ui.epics.epicCards.answeredButDidNotHandItIn')}</div>}
+          {auto ? autoLine() : quietLine()}
           <div className="ep-said" title={answer}>{answer}</div>
-          {!auto && <div className="bd-acts" onClick={stop}>{countBtn('ink')}{askBtn('soft', L('ui.epics.epicCards.askAgain'))}</div>}
         </>
       ) : (
-        <>
-          {!t.progress?.waitingOn && (auto ? autoLine() : <div className="ep-rv warm">{L('ui.epics.epicCards.finishedWithoutHandingIn')}</div>)}
-          {!auto && (
-            <div className="bd-acts" onClick={stop}>
-              {t.startedBy ? <>{askBtn('ink', L('ui.epics.epicCards.askForTheDelivery'))}{countBtn('soft')}</> : <>{countBtn('ink')}{askBtn('soft', L('ui.epics.epicCards.askForTheDelivery'))}</>}
-            </div>
-          )}
-        </>
+        !t.progress?.waitingOn && (auto ? autoLine() : quietLine())
       )}
     </div>
   )

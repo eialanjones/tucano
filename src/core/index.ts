@@ -135,7 +135,9 @@ import { cleanSchedule, cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, taskBody, t
 import { receiveFeed } from './goal-feed'
 import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
 import { returnWork, setTrainWait } from './board-work'
+import { carriedBack, returnedWork } from '../shared/board-work'
 import { trainLeftByPerson } from './board-train'
+import { queuedFor, queueNow, resumeWork } from './board-return'
 import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
 import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
@@ -4170,7 +4172,7 @@ const api: Handlers = {
       if (other.blockedBy !== id) continue
       // An agent waiting on a request that is gone is told, so it does not wait for an answer that will never come: its wait is over, so the card is its work again.
       const wake = !inherited && other.state === 'doing' && !!other.workMessageId && !!t.personId
-      db.saveTask({ ...other, blockedBy: inherited, ...(wake ? { progress: { text: other.progress?.text ?? '', at: Date.now() } } : {}) })
+      db.saveTask({ ...other, blockedBy: inherited, ...(wake ? { progress: { ...carriedBack(other.progress), text: other.progress?.text ?? '', at: Date.now() } } : {}) })
       if (wake) {
         const body = L('core.index.nameTookBackTheRequestTitle', { name: ctx.person.name, title: t.title })
         try {
@@ -4191,7 +4193,17 @@ const api: Handlers = {
     if (t.suggestedBy) throw new UserError(L('core.index.acceptThisSuggestionBefore'))
     if (t.routineId) throw new UserError(L('core.index.routineAlreadyWorksOnThis'))
     if (!t.agentId) throw new UserError(L('core.index.pickWhoDoesItBeforeStarting'))
+    // A second click, or a card that is no longer there: starting it again would take it off the board.
+    if (t.workMessageId && (t.state === 'doing' || t.state === 'review' || t.state === 'done')) throw new UserError(L('core.goals.thisTaskHasAlreadyStarted2'))
     assertFree(db, t)
+    // Work that came back to "A fazer" goes on where it stopped, in the same thread: never a new start.
+    if (returnedWork(t)) {
+      const target = taskTarget(ctx, t, t.agentId)
+      if (queuedFor(queueNow(db, Date.now()), t) !== undefined) throw new UserError(L('core.index.thisTaskIsAlreadyInTheQueue', { name: db.agent(t.agentId)?.name ?? '' }))
+      const at = db.messageConversation(t.workMessageId!)
+      resumeWork(deliveryDeps, t)
+      return { conversationId: at ?? target.conversationId }
+    }
     const { agent, conversationId, channel } = taskTarget(ctx, t, t.agentId)
     const body = taskBody(t)
     const text = conversationId === channel?.id ? `@${agent.handle} ${body}` : body

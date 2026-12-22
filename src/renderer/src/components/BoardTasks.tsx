@@ -12,7 +12,7 @@ import { ago, AgentAvatar, MeAvatar } from './ui'
 import { releaseHolds } from './boardHold'
 import { EpicFields } from './epics/EpicFields'
 import { ClockLine, WorkActions, WorkStatus } from './epics/WorkStatus'
-import { onClock, stuckWait } from '../../../shared/board-work'
+import { onClock, returnedWork, stuckWait } from '../../../shared/board-work'
 
 type Save = (t: TaskInput) => Promise<Task | undefined>
 
@@ -280,13 +280,14 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
         <div className="bd-form">
           <input className="title-in" value={title} maxLength={MAX_TASK_TITLE} onChange={(e) => setTitle(e.target.value)} onBlur={() => void words()} aria-label={L('ui.boardTasks.title')} />
           {epicLine && <div className="ep-status">{epicLine}</div>}
-          {kind === 'working' && (t.startedBy || stuckWait(t)) && (
+          {kind === 'working' && (
             <>
-              <WorkStatus t={t} agents={agentsById} now={now} />
+              {(t.startedBy || stuckWait(t)) && <WorkStatus t={t} agents={agentsById} now={now} />}
               {!stuckWait(t) && <WorkActions t={t} agents={agentsById} epic={!!t.epicId} />}
             </>
           )}
           {kind === 'todo' && clocked && <ClockLine t={t} now={now} todo />}
+          {returnedWork(t) && t.progress?.text && <div className="bd-back-note"><b>{L('ui.board.stoppedHere')}</b>{t.progress.text}</div>}
           {kind === 'repeated' && <RunLine run={run} routine={routine} />}
           {(t.createdBy || t.acceptedFrom) && <div className="bd-made">{t.createdBy ? L('ui.boardTasks.createdByAnAgent', { name: team.find((x) => x.id === t.createdBy)?.name, hasName: team.find((x) => x.id === t.createdBy)?.name != null }) : L('ui.boardTasks.suggestedByAnAgent', { name: team.find((x) => x.id === t.acceptedFrom)?.name, hasName: team.find((x) => x.id === t.acceptedFrom)?.name != null })}{t.fromRoutine ? L('ui.boardTasks.routineFromroutine', { fromRoutine: t.fromRoutine }) : ''}</div>}
           <label>
@@ -371,7 +372,7 @@ export function TaskPanel({ t, team, conversations, routine, run, now, onClose, 
             {kind === 'repeated' && routine && <button className="bd-btn soft" onClick={talk}>{L('ui.boardTasks.openTheConversation')}</button>}
             {(kind === 'own' || kind === 'repeated') && <button className="bd-btn ink" disabled={busy} onClick={finish}>{L('ui.boardTasks.markDone')}</button>}
             {kind === 'done' && <button className="bd-btn ink" disabled={busy} onClick={reopen}>{L('ui.boardTasks.reopen')}</button>}
-            {kind === 'todo' && <button className="bd-btn ink" disabled={busy} onClick={() => void go(async () => { const x = await words(); if (x) await onStart(x) }, L('ui.boardTasks.iCouldntStartIt'))}>{L('ui.boardTasks.start')}</button>}
+            {kind === 'todo' && <button className="bd-btn ink" disabled={busy} onClick={() => void go(async () => { const x = await words(); if (x) await onStart(x) }, L('ui.boardTasks.iCouldntStartIt'))}>{returnedWork(t) ? L('ui.board.continue') : L('ui.boardTasks.start')}</button>}
           </>
         )}
       </div>

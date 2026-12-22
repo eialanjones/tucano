@@ -30,7 +30,7 @@ export const onClock = (t: Pick<Task, 'progress' | 'state'>, now: number): boole
 // its waitingOn). It shows in the board's "Preparado" column; the agent is called when the train leaves
 // (src/core/board-train.ts) or, if the task has a clock, at its time. That call clears waitingOn, so the card goes
 // back to "Fazendo" as the agent's work. While prepared it is not active work: the dispatcher gives its agent another task.
-// A train wait that got stuck (stuckWait) is not prepared: it stays in Fazendo, with its stuck controls.
+// A train wait that got stuck (stuckWait) is not prepared: it shows in "Aguardando", with its stuck controls.
 export const onTrain = (t: Pick<Task, 'progress' | 'state'>): boolean => t.state === 'doing' && t.progress?.kind === 'train' && !!t.progress.waitingOn && !stuckWait(t)
 
 // Work that takes its agent's attention now: in "doing", started, off the clock, and not waiting on someone.
@@ -78,14 +78,35 @@ export function stuckWait(t: Pick<Task, 'state' | 'progress'>): boolean {
   return t.state === 'doing' && t.progress?.stuckAt !== undefined
 }
 
-// On hold ("Aguardando"): in "doing", off the release train and not stuck, and it only waits: for a time (the clock) or for
-// another board task (kind 'task' with its blockedBy and waitingOn). Nothing is asked of its agent meanwhile: the app wakes
-// it at the time or when the other task is accepted. The board's "Aguardando" column and ver_quadro use this one rule.
-// Train waits stay in "Preparado" (onTrain); a stuck wait stays in "Fazendo" with its controls (stuckWait).
+// The longest a task stays in "Fazendo" only waiting for a time, counted from when the wait began.
+export const SHORT_WAIT_MS = 60 * 60 * 1000
+
+// On hold ("Aguardando"): in "doing", off the release train, and nobody is expected to work on it for a while: another board
+// task blocks it, its wait got stuck (stuckWait), it waits on someone with no time to come back, or it is on the clock for
+// more than SHORT_WAIT_MS (the whole wait, renewals included). A shorter clock stays in "Fazendo", shown as a short wait.
+// The board's columns and ver_quadro use this one rule; the dispatcher does not (activeWork frees the agent either way).
+// Train waits stay in "Preparado" (onTrain).
 export function onHold(t: Pick<Task, 'state' | 'progress' | 'blockedBy'>, now: number): boolean {
-  if (t.state !== 'doing' || onTrain(t) || stuckWait(t)) return false
-  return onClock(t, now) || (t.progress?.kind === 'task' && !!t.blockedBy && !!t.progress.waitingOn)
+  if (t.state !== 'doing' || onTrain(t)) return false
+  if (t.blockedBy || stuckWait(t)) return true
+  const p = t.progress
+  if (!p) return false
+  if (p.until === undefined) return !!p.waitingOn
+  const since = p.since ?? p.at
+  return p.until > now && (p.until - since > SHORT_WAIT_MS || now - since > SHORT_WAIT_MS)
 }
+
+// Back in "A fazer" after it was started (src/core/board-return.ts): its agent goes on from where it stopped, in the
+// same thread. Only that agent gets it.
+export const returnedWork = (t: Pick<Task, 'state' | 'workMessageId' | 'progress' | 'agentId' | 'personId'>): boolean =>
+  (!t.state || t.state === 'todo') && !!t.workMessageId && !!t.agentId && !t.personId && t.progress?.back !== undefined
+
+// Turns ended without handing in after which the app stops starting the task again by itself.
+export const MAX_BACKS = 3
+export const gaveUp = (t: Parameters<typeof returnedWork>[0]): boolean => returnedWork(t) && (t.progress?.back ?? 0) >= MAX_BACKS
+
+// The count of returns, to keep on a progress written anew: without it the task would go round for ever.
+export const carriedBack = (p: Task['progress']): { back?: number } => (p?.back !== undefined ? { back: p.back } : {})
 
 // A PR as people read it ("web #718"), and a card's list of them: the first two, then "+N" for the rest.
 export const prLabel = (p: TrainPr): string => `${p.repo} #${p.n}`
