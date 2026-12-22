@@ -2247,6 +2247,7 @@ const specializer = new Specializer({
   }
 })
 runner.setPaused(!!settings().paused)
+runner.holdRequests() // the sweep ends no request before the ones the restart dropped are queued again (resumeRequests)
 // With the text going in traces, the Vault's values are known before the first reply, so each is masked.
 let vaultWarm = false
 async function warmTraceText(): Promise<void> {
@@ -2397,6 +2398,8 @@ void ready.then(async () => {
   for (const a of db.agents()) if (a.computer && !a.archived) void computers.refresh(a)
   await enginesReady
   routines.start()
+  // Requests between agents the restart dropped from the queue go back in it, after the replies it cut.
+  void runner.resumeRequests().catch((e: unknown) => console.error('[runner] resumeRequests', e))
   // A prompt of mine that was still queued when the app closed goes now (runs.ts, resumeQueued).
   void runner.resumeQueued()
   // A study the app closed on goes on from the topic it was on; the ones kept weekly look for what changed.

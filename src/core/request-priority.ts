@@ -1,0 +1,37 @@
+// Which requests between agents are P0, and what that buys them: a few places past the most an agent may
+// have open (delegations.ts) and a turn ahead of the rest in the queue (runs.ts, pump).
+// P0 is a request that cites, by its code, a task of the board that isn't done and is marked P0 in its
+// title. The word "P0" written in the request counts for nothing.
+import { L } from '../shared/lang'
+import type { Delegation } from '../shared/types'
+import { priorityOf } from './board-sight'
+import type { Db } from './db'
+import { MAX_OPEN_DELEGATIONS, P0_EXTRA_DELEGATIONS } from './delegations'
+import { agentOwner } from './people'
+import { askerMessages } from './request-followups'
+import { CODE } from './task-thread'
+
+// Whose board a request's codes are read on: the person it is for, else (several asked) the asking agent's.
+const boardOf = (db: Db, personId: string, fromId: string): string => personId || (agentOwner(db, fromId)?.id ?? db.ownerId())
+
+export function isP0Request(db: Db, ownerId: string, ...texts: (string | undefined)[]): boolean {
+  const codes = texts.flatMap((t) => t?.match(CODE) ?? []).map((c) => c.toLowerCase().replace(/-/g, ''))
+  if (!codes.length) return false // nothing cited: the board isn't read
+  return db.tasks(ownerId).some((t) => priorityOf(t) === 0 && t.state !== 'done' && !t.doneAt && !t.suggestedBy && codes.some((c) => t.id.replace(/-/g, '').startsWith(c)))
+}
+
+// A request as it stands: what it asks now, what first asked it (a reopening replaces `text`) and what was
+// added to it since.
+export function isP0Delegation(db: Db, d: Delegation): boolean {
+  return isP0Request(db, boardOf(db, d.requestedBy, d.from), d.text, db.message(d.rootId)?.text, ...askerMessages(db, d).map((m) => m.text))
+}
+
+// Why one more request can't be opened, with `open` already open; undefined when it can. `texts`: what the
+// new one asks (and, reopening one, what that one asked before).
+export function openLimitRefusal(db: Db, open: number, personId: string, fromId: string, ...texts: (string | undefined)[]): string | undefined {
+  if (open < MAX_OPEN_DELEGATIONS) return undefined
+  const p0 = isP0Request(db, boardOf(db, personId, fromId), ...texts)
+  const max = MAX_OPEN_DELEGATIONS + (p0 ? P0_EXTRA_DELEGATIONS : 0)
+  if (open < max) return undefined
+  return L('core.runs.youAlreadyHaveMaxopendelegations', { maxOpenDelegations: max, canUseP0: !p0, p0Extra: P0_EXTRA_DELEGATIONS })
+}

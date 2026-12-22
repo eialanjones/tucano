@@ -2905,7 +2905,7 @@
   "core.runs.youAlreadyAskedForThisThe": "Você já pediu isso: o card pra {me} ligar a conta do {name} está nesta conversa, esperando. Não peça de novo nem explique como ligar: diga em uma frase que é só ligar a conta no card, e encerre. Você continua sozinho quando a conta ligar.",
   "core.runs.youAlreadyAskedInThisReply": "Você já pediu nesta resposta e o trabalho já começou: não há mais o que fazer agora. Encerre sem texto, sem repetir nem confirmar pedido nenhum.",
   "core.runs.youAlreadyCalledThePerson": "Você já chamou a pessoa nesta resposta. Escreva o resto na resposta.",
-  "core.runs.youAlreadyHaveMaxopendelegations": "Você já tem {maxOpenDelegations} pedidos em aberto, o máximo. Espere algum voltar, ou cancele um com cancel_delegation.",
+  "core.runs.youAlreadyHaveMaxopendelegations": "Você já tem {maxOpenDelegations} pedidos em aberto, o máximo. Espere algum voltar, ou cancele um com cancel_delegation.{canUseP0, select, true { Um pedido sobre uma tarefa P0 do Quadro, com o código dessa tarefa escrito no texto do pedido, pode usar {p0Extra} vagas extras.} other {}}",
   "core.runs.youAlreadyHaveNomeInTheCofre": "Você já tem {keyName} no Cofre: use no bash com keys: [\"{keyName}\"].",
   "core.runs.youAlreadyHaveTheLoginFor": "Você já tem o login de {origin} no Cofre: use browser_login na página de login.",
   "core.runs.youAlreadyHaveTheLoginFor2": "Você já tem o login de {origin} no Cofre: use browser_login.",

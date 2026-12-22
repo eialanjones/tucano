@@ -18,7 +18,7 @@ export function taskPlace(db: Db, task: Task): { conversation: Conversation; thr
 }
 
 // A short code (8 hex) or a whole id, as the board prints them.
-const CODE = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{8}\b/gi
+export const CODE = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{8}\b/gi
 
 // The task a request to `doerId` is about: the one typed in `tarefa`, or the only one named in the text among the
 // doer's tasks a person started. Several named: none is picked (`others`), the asker splits the request.

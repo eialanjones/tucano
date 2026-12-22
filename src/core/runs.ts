@@ -94,7 +94,9 @@ import { newScriptVia, rawText, RODAR_SCRIPT, readScriptArgs, repeatedInScript, 
 import { scriptLabel, SCRIPT_MAX_RESULT_BYTES, SCRIPT_TOOL } from '../shared/script'
 import { commandStep, describedAs, execSummary, keyArg, maskSecrets, resultOutput, resultSummary } from './step-text'
 import { during, inReplyTool, traceReply, tracing, type ReplyText, type ReplyTrace, type SpanRef } from './telemetry'
-import { askMessage, askTask, followMessage, followTask, fromPlace, byCode, wantsDm, inPlace, placeOf, CANCEL_DELEGATION, ORIENTAR_PEDIDO, channelNamed, codeOf, DELEGATION_TOOL_NAMES, DELEGATION_TOOLS, MAX_DELEGATIONS_PER_REPLY, MAX_OPEN_DELEGATIONS, parseAsk, DELEGATE, ANSWER_DELEGATION, returnTask, teamMember, teammateNote, teamSection, type AskContext, type Returned } from './delegations'
+import { askMessage, askTask, followMessage, followTask, fromPlace, byCode, wantsDm, inPlace, placeOf, CANCEL_DELEGATION, ORIENTAR_PEDIDO, channelNamed, codeOf, DELEGATION_TOOL_NAMES, DELEGATION_TOOLS, MAX_DELEGATIONS_PER_REPLY, parseAsk, DELEGATE, ANSWER_DELEGATION, returnTask, teamMember, teammateNote, teamSection, type AskContext, type Returned } from './delegations'
+import { isP0Delegation, openLimitRefusal } from './request-priority'
+import { absorbParked, askerMessages, unansweredAsk } from './request-followups'
 import { anyoneOf, askKind, channelsOf, entriesOf, headsOf, MAX_CHAIN, sectorName, sectorOf } from '../shared/org'
 import type { BoardNote, Delegation, DelegationRef } from '../shared/types'
 import type { Requester } from '../shared/doc-access'
@@ -133,8 +135,9 @@ const FOLLOW_MUTE_MS = 10 * 60_000
 // once, and if that comes to nothing either it ends as failed, so whoever asked always hears (delegations).
 const FIRST_NUDGE_MS = 4 * 60_000
 const GIVE_UP_MS = 10 * 60_000
-// Older than this and never knocked on (the app was closed, or it predates the knock): its work is
-// not started out of the blue now; it ends as failed and whoever asked hears it, to ask again if it still matters.
+// Older than this and never knocked on (it predates the knock, or nothing re-queued it at start: see
+// resumeRequests): its work is not started out of the blue now; it ends as failed and whoever asked hears
+// it, to ask again if it still matters.
 const STALE_MS = 60 * 60_000
 const ASKING_GIVE_UP_MS = 7 * 24 * STALE_MS
 const ORPHANED_APPROVAL_STALE_MS = 24 * STALE_MS
@@ -649,7 +652,8 @@ export function routedHistory(db: Pick<Db, 'message'>, windowed: Message[], anch
 
 export class Runner {
   // `solo`: the agent of a reply that goes one at a time (Agent.oneAtATime), held back while another of its replies runs.
-  private queue: { job: () => Promise<unknown>; urgent: boolean; solo?: string }[] = []
+  // `p0`: it works on a P0 request (request-priority.ts): ahead of the rest, behind the urgent ones.
+  private queue: { job: () => Promise<unknown>; urgent: boolean; p0?: boolean; solo?: string }[] = []
   private active = 0
   private soloRunning = new Set<string>() // agents that go one at a time, with a reply running now
   private routing = 0
@@ -677,6 +681,7 @@ export class Runner {
   // with a reply the person is already reading there (an approval's outcome, a question's refusal, a
   // browser hand-back). In the order they came, off the queue (startReply).
   private parked = new Map<string, Parked[]>()
+  private triedFollowUps = new Set<string>() // additions to a request a reply was already started for, by message id
   private decidingApprovals = new Set<string>()
   // Replies running in each conversation, the prompts on their way to a reply there (the router picking,
   // a reply waiting for a free slot), and the prompts past the limit of replies at once, queued behind
@@ -788,7 +793,8 @@ export class Runner {
     this.paused = paused
     if (!paused) this.pump() // resumed: any queued work that was blocked can go on
     if (!paused) this.deps.app?.pool.pump()
-    if (!paused) void this.resumePending() // and what the app cut when it closed
+    if (!paused) this.resumeCut() // and what the app cut when it closed
+    if (!paused && this.requestsDue) void this.resumeRequests()
   }
 
   // The person is writing here. What will answer gets its Claude Code started now, so the reply
@@ -1600,9 +1606,14 @@ export class Runner {
   // the app is back, however long it was, unless the person turned that off. While everything is paused
   // they wait for the resume. Each reads what was said since before going on (continue's task).
   private toResume: string[] = []
+  private resuming: Promise<void> = Promise.resolve() // resumePending runs, one after another
   resumeInterrupted(ids: string[]): void {
     this.toResume.push(...ids)
-    void this.resumePending()
+    this.resumeCut()
+  }
+
+  private resumeCut(): void {
+    this.resuming = this.resuming.then(() => this.resumePending()).catch((e: unknown) => console.error('[runner] resume', e))
   }
 
   // At start: replies left interrupted by an earlier run of the app (never resumed, or resumed and lost) whose
@@ -2084,6 +2095,8 @@ export class Runner {
     // it back that is the same tick, and the mark never reaches the screen.
     this.waitingMark(p.opts.replyTo)
     const done = (m: Message | undefined): void => p.done.forEach((d) => d(m))
+    const handed = p.opts.handed ?? p.opts.existing?.run?.handed
+    const request = handed ? this.deps.db.delegation(handed) : undefined
     this.enqueue(
       () => {
         if (p.opts.routineCurrent && !p.opts.routineCurrent()) {
@@ -2105,7 +2118,8 @@ export class Runner {
         this.dropReserved(key)
         this.clearWaiting(p.opts.replyTo)
         done(undefined)
-      }
+      },
+      !!request && isP0Delegation(this.deps.db, request)
     )
   }
 
@@ -2120,10 +2134,10 @@ export class Runner {
   // reply of its runs, wherever that one is: what it waits behind says so (the prompt's waiting mark).
   // `conversationId`: an app channel conversation's job goes to the channel's own pool, apart from these slots.
   // `drop`: the job will never run (the app's pool was cleared or the stop cancelled it): its place is given back.
-  private enqueue(job: () => Promise<unknown>, urgent = false, agent?: Agent, conversationId?: string, drop?: () => void): void {
+  private enqueue(job: () => Promise<unknown>, urgent = false, agent?: Agent, conversationId?: string, drop?: () => void, p0 = false): void {
     const app = this.deps.app
     if (app && conversationId && app.runFor(conversationId)) return app.pool.add(conversationId, job, drop)
-    this.queue.push({ job, urgent, ...(agent?.oneAtATime ? { solo: agent.id } : {}) })
+    this.queue.push({ job, urgent, p0, ...(agent?.oneAtATime ? { solo: agent.id } : {}) })
     this.pump()
   }
 
@@ -2132,7 +2146,8 @@ export class Runner {
       if (this.paused) return // paused: nothing new starts, queued work waits
       const free = (q: { solo?: string }): boolean => !q.solo || !this.soloRunning.has(q.solo)
       const urgent = this.queue.findIndex((q) => q.urgent && free(q))
-      const first = this.queue.findIndex(free)
+      const p0 = this.queue.findIndex((q) => q.p0 && free(q))
+      const first = p0 >= 0 ? p0 : this.queue.findIndex(free)
       const at = this.active < MAX_CONCURRENT ? (urgent >= 0 ? urgent : first) : this.active < MAX_CONCURRENT_URGENT ? urgent : -1
       if (at < 0) return
       const { job, solo } = this.queue.splice(at, 1)[0]!
@@ -2227,10 +2242,20 @@ export class Runner {
   private async executeReply(agent: Agent, conv: Conversation, opts: ReplyOpts & { reserved?: boolean }): Promise<Message | undefined> {
     const threadId = opts.existing ? opts.existing.threadId : opts.threadId
     const key = replyKey(agent.id, conv.id, threadId)
-    const { reserved, ...rest } = opts
+    const { reserved, ...own } = opts
+    let rest: typeof own = own
     // Its reply is starting: the waiting mark goes in the same step, so a restart can't start it twice.
     this.clearWaiting(opts.replyTo)
     this.followups.start(key, reserved)
+    // In the same step too, before it reads the thread: what waits only to answer an addition to its request.
+    const line = this.parked.get(key)
+    if (line && opts.handed && !opts.existing && !opts.clarify) {
+      const merged = absorbParked(line, rest)
+      rest = merged.opts
+      if (merged.left.length) this.parked.set(key, merged.left)
+      else this.parked.delete(key)
+      for (const p of merged.taken) p.done.forEach((d) => d(undefined))
+    }
     let msg: Message | undefined
     const traced: { reply?: ReplyTrace | undefined; turn?: TurnStats; lease?: (() => void) | undefined } = {}
     const queuedAt = Date.now()
@@ -3426,7 +3451,8 @@ ${note}`,
           if (this.paused) return textResult(L('core.runs.agentsArePausedNoRequest'), true)
           if (job.state === 'stopped') return textResult(L('core.runs.thisWorkStoppedOnItsBrakes'), true)
           if (asks >= MAX_DELEGATIONS_PER_REPLY) return textResult(L('core.runs.thatsMaxdelegationsperreply', { maxDelegationsPerReply: MAX_DELEGATIONS_PER_REPLY }), true)
-          if (before?.state !== 'open' && myOpen().length >= MAX_OPEN_DELEGATIONS) return textResult(L('core.runs.youAlreadyHaveMaxopendelegations', { maxOpenDelegations: MAX_OPEN_DELEGATIONS }), true)
+          const full = before?.state === 'open' ? undefined : openLimitRefusal(db, myOpen().length, requester.id, agent.id, ask.text, before?.text, before && db.message(before.rootId)?.text)
+          if (full) return textResult(full, true)
           let d: Delegation
           let channel: Conversation
           let thread: string | undefined // set when the request goes to the thread of a board task
@@ -3508,7 +3534,8 @@ ${note}`,
           const origin = this.originThread(msg)
           if (db.delegationsFrom(agent.id, conv.id, origin).some((d) => d.private && d.state === 'open' && d.requestedBy === requester.id))
             return textResult(L('core.runs.youAreAlreadyGoingOnWith', { me }), true)
-          if (myOpen().length >= MAX_OPEN_DELEGATIONS) return textResult(L('core.runs.youAlreadyHaveMaxopendelegations', { maxOpenDelegations: MAX_OPEN_DELEGATIONS }), true)
+          const full = openLimitRefusal(db, myOpen().length, requester.id, agent.id, ask.text)
+          if (full) return textResult(full, true)
           const d = this.delegate(agent, agent, this.dmWith(agent.id, requester.id), { text: ask.text }, msg, requester, me, true)
           delegated.push(refOf(d))
           msg.run = { ...msg.run!, delegations: [...delegated] }
@@ -5675,6 +5702,8 @@ ${note}`,
           // come there, and it is the one the request ends with, carrying what they asked for. So with more
           // the asker added to the request meanwhile (delegate with continues).
           if (mine && this.parked.get(replyKey(agent.id, conv.id, msg.threadId))?.some((p) => (!p.opts.handed && p.opts.replyTo) || p.opts.handed === mine.id)) return
+          // The same when the reply to that addition isn't parked there (queued, or lost): see owedFollowUp.
+          if (mine && this.owedFollowUp(mine, this.lastOf(mine) ?? msg)) return
           // It handed parts of it on and they haven't all come back: it isn't done. It gets the turn again
           // when they do, and the reply it ends with then is the request's end.
           if (mine && db.delegationsFrom(agent.id, conv.id, msg.threadId).some((x) => x.state === 'open')) return
@@ -6927,8 +6956,12 @@ ${note}`,
     const next: Delegation = { ...d, ...(ask.done ? { done: ask.done } : {}), ...(ask.dueAt ? { dueAt: ask.dueAt, lateTold: false } : {}) }
     this.keep(next)
     this.lastPassed = this.passFiles(files, this.say(from.id, channel.id, workThread(d), askMessage(to, ask), refOf(next)))
-    void this.startReply(to, channel, { depth: 1, threadId: workThread(d), handed: d.id, task: L('core.runs.nameAddedTheMessageAbove', { name: from.name }) })
+    this.startFollowUp(d, from, to, channel)
     return next
+  }
+
+  private startFollowUp(d: Delegation, from: Agent, to: Agent, channel: Conversation): void {
+    void this.startReply(to, channel, { depth: 1, threadId: workThread(d), handed: d.id, task: L('core.runs.nameAddedTheMessageAbove', { name: from.name }) })
   }
 
   // The one asked starts on it, in the request's thread, told whose it is and where its answer goes.
@@ -7240,7 +7273,7 @@ ${note}`,
   // left waiting, a deadline gone by. Also what catches up after a pause.
   sweepDelegations(now = Date.now()): void {
     const { db } = this.deps
-    if (this.paused) return
+    if (this.paused || this.requestsHeld) return
     const SHORT: RunStatus[] = ['failed', 'stopped', 'interrupted', 'limit_reached', 'paused']
     for (const d of db.openDelegations()) {
       const last = this.lastOf(d)
@@ -7269,6 +7302,19 @@ ${note}`,
         this.knockOn(d, now)
         continue
       }
+      // The asker added something its last reply didn't read and nothing is on its way to answer it: that
+      // reply is started, once. Should it come to nothing too, the request ends as below.
+      const owed = last.run?.status === 'done' ? this.owedFollowUp(d, last) : undefined
+      if (owed) {
+        const from = db.agent(d.from)
+        const to = db.agent(d.to)
+        const conv = db.conversation(d.conversationId)
+        if (from && to && conv && !this.delegationBusy(d, last) && now - (last.run?.endedAt ?? last.at) >= 60_000) {
+          this.triedFollowUps.add(owed.id)
+          this.startFollowUp(d, from, to, conv)
+        }
+        continue
+      }
       // Its last reply ended well, but the request stayed open: someone wrote in the thread meanwhile and
       // the reply to that never came (the app closed, or it was dropped). Nothing will end it now, so it
       // ends with the last reply that did, and whoever asked hears of it.
@@ -7291,11 +7337,82 @@ ${note}`,
   }
 
   // The reply an open request should have ended with: the newest one by whoever does it, since it was
-  // (re)asked, finished over a minute ago, with nothing of theirs running, parked or queued there.
+  // (re)asked, finished over a minute ago, with nothing of theirs running, parked or queued there, and
+  // nothing the asker added still to be answered (owedFollowUp).
   private endedWell(d: Delegation, now: number): Message | undefined {
     const reply = this.lastOf(d)
-    if (!reply?.run || reply.run.status !== 'done' || this.delegationBusy(d, reply) || this.hasOpenParts(d)) return undefined
+    if (!reply?.run || reply.run.status !== 'done' || this.delegationBusy(d, reply) || this.hasOpenParts(d) || this.owedFollowUp(d, reply)) return undefined
     return now - (reply.run.endedAt ?? reply.at) >= 60_000 ? reply : undefined
+  }
+
+  // What the asker added to a request after `reply` started, while it can still be answered and wasn't
+  // already tried: the request doesn't end with that reply.
+  private owedFollowUp(d: Delegation, reply: Message): Message | undefined {
+    const { db } = this.deps
+    const ask = unansweredAsk(db, d, reply.at)
+    if (!ask || this.triedFollowUps.has(ask.id)) return undefined
+    const to = db.agent(d.to)
+    if (!to || to.archived || studying(to) || !db.agent(d.from) || !db.conversation(d.conversationId)) return undefined
+    return this.jobOf(reply.run?.job)?.state === 'stopped' ? undefined : ask
+  }
+
+  // The queue lives in memory, so a restart drops what waited in it: the open requests nothing answered
+  // yet, or with something added that no reply read, are queued again, P0 first and then the oldest. Until
+  // this has run the sweep ends nothing (holdRequests). While everything is paused it waits for the resume.
+  private requestsHeld = false
+  private requestsDue = false
+  holdRequests(): void {
+    this.requestsHeld = true
+  }
+
+  async resumeRequests(): Promise<void> {
+    await this.resuming // replies the app cut go first: their requests are then busy here
+    this.requestsDue = this.paused
+    if (this.paused) return
+    let queued = 0
+    try {
+      const { workspaceName } = await this.deps.settings()
+      this.requestsDue = this.paused
+      if (this.paused) return
+      const { db } = this.deps
+      const open = db.openDelegations().map((d) => ({ d, p0: isP0Delegation(db, d) }))
+      for (const { d } of open.sort((a, b) => Number(b.p0) - Number(a.p0) || a.d.createdAt - b.d.createdAt)) {
+        try {
+          if (this.resumeRequest(d, workspaceName)) queued++
+        } catch (e) {
+          console.error('[runner] resumeRequest', d.id, e)
+        }
+      }
+      console.log(`[runner] ${queued} open request(s) queued again`)
+    } finally {
+      if (!this.requestsDue) this.requestsHeld = false
+    }
+  }
+
+  private resumeRequest(d: Delegation, workspaceName: string): boolean {
+    const { db } = this.deps
+    const from = db.agent(d.from)
+    const to = db.agent(d.to)
+    const conv = db.conversation(d.conversationId)
+    if (d.asking || !from || !to || to.archived || studying(to) || !conv) return false
+    const last = this.lastOf(d)
+    // One never answered goes back even while another reply holds its place (two requests asked in the same
+    // thread): it parks behind it. Left out, nothing would queue it again and knockOn would fail it.
+    if ((last && this.delegationBusy(d, last)) || this.delegationApproval(d, last)?.state === 'pending') return false
+    if (this.jobOf(last?.run?.job ?? db.message(d.originMessageId)?.run?.job)?.state === 'stopped') return false
+    if (!last) {
+      // Never answered: started as when it was asked. Its reply reads whatever was added since.
+      const person = db.person(d.requestedBy)
+      const me = !person || person.id === db.ownerId() ? workspaceName : person.name
+      this.startAsked(d, from, to, conv, d.done, me, askerMessages(db, d).some((m) => m.id !== d.rootId))
+      return true
+    }
+    // Waiting on an approval, cut, failed or stopped: each already has its own way on (or out).
+    const owed = last.run?.status === 'done' && !last.run.approvalId ? this.owedFollowUp(d, last) : undefined
+    if (!owed) return false
+    this.triedFollowUps.add(owed.id)
+    this.startFollowUp(d, from, to, conv)
+    return true
   }
 
   // A request whose thread still has nothing after it: the one asked never even started (no text, no

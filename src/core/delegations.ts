@@ -14,6 +14,7 @@ import { describeAgent } from './router'
 
 export const MAX_DELEGATIONS_PER_REPLY = 5
 export const MAX_OPEN_DELEGATIONS = 12 // per asker, everywhere
+export const P0_EXTRA_DELEGATIONS = 3 // past that, for requests about a P0 task (request-priority.ts)
 const RESULT_MAX = 8_000 // what goes back to the asker's conversation; the thread keeps it whole
 const TEXT_MAX = 6_000
 const DONE_MAX = 600
