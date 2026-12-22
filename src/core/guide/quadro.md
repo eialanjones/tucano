@@ -23,7 +23,7 @@ Em quem faz, escolha **Eu mesmo faço**. Ela vai pra **Fazendo** no seu nome, e 
 ## O que um agente sugere
 Um agente que percebe um trabalho que ninguém pediu não começa sozinho: ele sugere. A sugestão aparece acima das colunas, com quem sugeriu. **Aceitar** põe em **A fazer**; **Dispensar** apaga. Cada agente pode ter até 5 sugestões esperando por você.
 
-Um agente com **Cria e organiza direto no Quadro** ligado (na página do agente) põe a tarefa direto em **A fazer**, marcada como **Criada por …**, com até 20 abertas por agente. Quem começa é você.
+Um agente com **Cria e organiza direto no Quadro** ligado (na página do agente) põe a tarefa direto em **A fazer**, marcada como **Criada por …**, com até 20 abertas por agente. Quem começa é você. Se ela só pode começar depois de outra tarefa, o agente já cria dizendo qual: ela fica em **A fazer**, esperando, e só é entregue quando a outra for aceita. As que esperam outra tarefa ou uma data pesam menos nesse limite.
 
 Os agentes do time também leem os objetivos e épicos do Quadro e mexem neles. Com **Cria e organiza direto no Quadro** ligado, o agente cria e ajusta objetivos, épicos e tarefas sozinho e apaga o que ainda está vazio: você vê um card e pode **Desfazer**. Desligado, ele deixa um card de proposta e só vale quando você aplicar.
 

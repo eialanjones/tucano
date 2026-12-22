@@ -4196,7 +4196,9 @@ const api: Handlers = {
     const body = taskBody(t)
     const text = conversationId === channel?.id ? `@${agent.handle} ${body}` : body
     // An epic's task stays on the board, in "doing", tied to the message that opens the work; any other is taken off the list.
-    const workId = t.epicId ? beginEpicWork(db, t) : undefined
+    // One that another task waits on stays too, as work its agent started: taken off, it would free the other before being accepted.
+    const awaited = !t.epicId && db.tasks(ctx.person.id).some((x) => x.blockedBy === id && x.state !== 'done')
+    const workId = t.epicId || awaited ? beginEpicWork(db, awaited ? { ...t, startedBy: agent.id } : t) : undefined
     if (!workId) db.removeTask(id)
     emit({ type: 'tasks', for: ctx.person.id })
     // Starting a board task is never the answer to a question left open in that conversation.

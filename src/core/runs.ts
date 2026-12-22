@@ -4300,7 +4300,7 @@ ${note}`,
               if (s.started) addSteps({ id: randomUUID(), label: L('core.runs.startedABoardTask'), detail: made.title, status: 'done' })
               return textResult(`${r.reply}\n\n${s.reply}`, r.error)
             }
-            if (dispatched) return textResult(`${r.reply}\n\n${L('core.runs.itStaysInToDoAndTheAppStarts')}`, r.error)
+            if (dispatched && !made.blockedBy) return textResult(`${r.reply}\n\n${L('core.runs.itStaysInToDoAndTheAppStarts')}`, r.error)
           }
           return textResult(r.reply, r.error)
         }

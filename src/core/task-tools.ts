@@ -3,9 +3,11 @@
 import { randomUUID } from 'node:crypto'
 import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { clockWords, parseClock } from '../shared/board-work'
+import { clockWords, onClock, parseClock } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import { MAX_AGENT_SUGGESTIONS, MAX_AGENT_TASKS, MAX_TASK_NOTES, MAX_TASK_RESULT, MAX_TASK_TITLE, type Agent, type Person, type Routine, type Schedule, type Task, type TaskState } from '../shared/types'
+import { findTask, notFound } from './board-sight'
+import { MAX_ABOUT } from './board-wait'
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
 import type { Routines } from './routines'
@@ -43,6 +45,7 @@ export const CRIAR_TAREFA: ToolDef = {
       properties: {
         ...base.properties,
         para: { type: 'string', description: L('core.taskTools.whoDoesItTheHandleOrName') },
+        tarefa_antes: { type: 'string', description: L('core.taskTools.optionalTheTaskThatComesFirst') },
         comeca_em: { type: 'string', description: L('core.taskTools.optionalIfTheTaskCanOnly') },
         comecar_agora: { type: 'boolean', description: L('core.taskTools.optionalTrueOnlyWhenTheTask') }
       }
@@ -153,25 +156,40 @@ export function suggestTask(db: Db, emit: (e: CoreEvent) => void, agent: Agent, 
   }
 }
 
+// How many tasks an agent made crowd the owner's To do. One someone already works on no longer does; one that can't start
+// yet (it waits on another task or on a date) counts a third, so a planned sequence fits and a runaway still stops.
+export function madeInToDo(mine: Task[], agentId: string, now = Date.now()): number {
+  const made = mine.filter((t) => t.createdBy === agentId && !t.state)
+  const later = made.filter((t) => t.blockedBy || onClock(t, now)).length
+  return made.length - later + Math.floor(later / 3)
+}
+
 // `criar_tarefa`: an agent puts a task straight in "to do" on the board of the person it works for, for them to start when they like.
 export function createTask(db: Db, emit: (e: CoreEvent) => void, agent: Agent, owner: Person, args: Record<string, unknown>, pickable: Agent[], routine?: Routine): ToolOutcome {
   const checked = checkNewTask(db, agent, owner, args, pickable)
   if ('reply' in checked) return checked
   const { title, doer, mine, epicId } = checked
-  // Only what still waits in To do counts: a task someone is already working on no longer crowds the list.
-  const made = mine.filter((t) => t.createdBy === agent.id && !t.state).length
+  const made = madeInToDo(mine, agent.id)
   if (made >= MAX_AGENT_TASKS)
     return { reply: L('core.taskTools.youAlreadyHaveMadeTasksYou', { made, name: owner.name }), error: true }
   const notes = cleanTaskText(args['detalhes'], MAX_TASK_NOTES)
   const now = Date.now()
   const clock = parseClock(args['comeca_em'], now)
   if (clock.error) return { reply: clock.error, error: true }
-  const task: Task = { id: randomUUID(), owner: owner.id, title, position: topPosition(mine), createdAt: now, agentId: doer.id, createdBy: agent.id, ...(epicId ? { epicId } : {}), ...(notes ? { notes } : {}), ...(routine ? { fromRoutine: routine.name } : {}), ...(clock.until !== undefined ? { progress: { text: '', until: clock.until, at: now } } : {}) }
+  // The task that has to be accepted first (tarefa_antes): this one is born waiting on it, so the dispatcher never hands it out before.
+  const before = typeof args['tarefa_antes'] === 'string' && args['tarefa_antes'].trim() ? args['tarefa_antes'] : undefined
+  const blocker = before ? findTask(mine, before) : undefined
+  if (before && !blocker) return { reply: L('core.taskTools.iDidNotFindTheTaskThatComesFirst', { notFound: notFound(mine, before) }), error: true }
+  if (blocker?.state === 'done') return { reply: L('core.taskTools.taskThatComesFirstIsDone', { title: blocker.title }), error: true }
+  if (blocker && args['comecar_agora'] === true) return { reply: L('core.taskTools.startNowOrWaitNotBoth'), error: true }
+  const until = clock.until
+  const progress = blocker ? { text: '', at: now, kind: 'task' as const, about: blocker.title.slice(0, MAX_ABOUT), rounds: 0, ...(until !== undefined ? { until } : {}) } : until !== undefined ? { text: '', until, at: now } : undefined
+  const task: Task = { id: randomUUID(), owner: owner.id, title, position: topPosition(mine), createdAt: now, agentId: doer.id, createdBy: agent.id, ...(epicId ? { epicId } : {}), ...(notes ? { notes } : {}), ...(routine ? { fromRoutine: routine.name } : {}), ...(blocker ? { blockedBy: blocker.id } : {}), ...(progress ? { progress } : {}) }
   db.saveTask(task)
   emit({ type: 'tasks', for: owner.id })
   return {
     task,
-    reply: L('core.taskTools.iCreatedTheTaskTitleInAFazer', { title, id: doer.id === agent.id, handle: !(doer.id === agent.id) ? doer.handle : undefined, until: clock.until !== undefined, clockWords: (clock.until !== undefined) ? clockWords(clock.until) : undefined, name: owner.name })
+    reply: blocker ? L('core.taskTools.iCreatedTheTaskWaitingOn', { title, handle: doer.handle, before: blocker.title }) : L('core.taskTools.iCreatedTheTaskTitleInAFazer', { title, id: doer.id === agent.id, handle: !(doer.id === agent.id) ? doer.handle : undefined, until: clock.until !== undefined, clockWords: (clock.until !== undefined) ? clockWords(clock.until) : undefined, name: owner.name })
   }
 }
 

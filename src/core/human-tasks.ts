@@ -13,7 +13,7 @@ import type { CoreEvent } from '../shared/rpc'
 import { MAX_AGENT_TASKS, MAX_TASK_NOTES, MAX_TASK_RESULT, type Agent, type Person, type Routine, type Task } from '../shared/types'
 import type { Db } from './db'
 import { releaseDependents, tellAuthor, type DeliveryDeps } from './delivery'
-import { cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, topPosition } from './task-tools'
+import { cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, madeInToDo, topPosition } from './task-tools'
 
 // What assigning needs from the app: the board's events and the notices.
 export interface AssignDeps {
@@ -190,9 +190,10 @@ export function createForPerson(deps: AssignDeps, agent: Agent, owner: Person, a
   const person = found.person
   const title = cleanTaskTitle(args['titulo'])
   if (!title) return { reply: L('core.humanTasks.taskTitleTituloIsMissing'), error: true }
+  if (typeof args['tarefa_antes'] === 'string' && args['tarefa_antes'].trim()) return { reply: L('core.index.personsTaskDoesNotWaitOn'), error: true }
   const mine = db.tasks(owner.id)
   if (mine.some((t) => t.state !== 'done' && plain(t.title) === plain(title))) return { reply: L('core.humanTasks.thatTaskIsAlreadyThereTitle', { title }) }
-  const made = mine.filter((t) => t.createdBy === agent.id && !t.state).length
+  const made = madeInToDo(mine, agent.id, now)
   if (made >= MAX_AGENT_TASKS) return { reply: L('core.humanTasks.youAlreadyHaveMadeTasksYou', { made, name: owner.name }), error: true }
   // The same caps as handToPerson: open requests to this person, and to all people, per agent.
   const open = openRequests(db, owner.id, agent.id)
