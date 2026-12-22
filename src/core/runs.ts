@@ -120,6 +120,9 @@ const nodeCommandMs = (args: Record<string, unknown>): number => (Math.min(600, 
 const OPEN_PR = 'open_pr'
 
 const MAX_CONCURRENT = 12
+// A reply that waited this long gets one start in every AGED_EVERY, whatever its priority (pump).
+const AGED_AFTER = 15 * 60_000
+const AGED_EVERY = 3
 // Connector tools wait behind tool search, and loading one costs a model call (1.5–2 s). The ones an
 // agent called lately are listed loaded, so its usual lookups don't pay that: at most this many.
 export const PRELOAD_TOOLS = 12
@@ -656,7 +659,8 @@ export class Runner {
   // `solo`: the agent of a reply that goes one at a time (Agent.oneAtATime), held back while another of its replies runs.
   // `p0`: it works on a P0 request or a P0 task the board sent (request-priority.ts): ahead of the rest, behind the urgent ones.
   // `key`: the place its reply is for (replyKey), when something urgent may have to wait for it there (hurry).
-  private queue: { job: () => Promise<unknown>; urgent: boolean; p0?: boolean; solo?: string; key?: string }[] = []
+  private queue: { job: () => Promise<unknown>; urgent: boolean; at: number; p0?: boolean; solo?: string; key?: string }[] = []
+  private startsSinceAged = 0 // replies started since the last one that had waited too long (pump)
   private promptsDue = false // paused when the app opened: the prompts left waiting go when it is resumed (resumeQueued)
   private active = 0
   private soloRunning = new Set<string>() // agents that go one at a time, with a reply running now
@@ -2153,7 +2157,7 @@ export class Runner {
   private enqueue(job: () => Promise<unknown>, urgent = false, agent?: Agent, conversationId?: string, drop?: () => void, p0 = false, key?: string): void {
     const app = this.deps.app
     if (app && conversationId && app.runFor(conversationId)) return app.pool.add(conversationId, job, drop)
-    this.queue.push({ job, urgent, p0, ...(key ? { key } : {}), ...(agent?.oneAtATime ? { solo: agent.id } : {}) })
+    this.queue.push({ job, urgent, at: Date.now(), p0, ...(key ? { key } : {}), ...(agent?.oneAtATime ? { solo: agent.id } : {}) })
     this.pump()
   }
 
@@ -2173,8 +2177,12 @@ export class Runner {
       const urgent = this.queue.findIndex((q) => q.urgent && free(q))
       const p0 = this.queue.findIndex((q) => q.p0 && free(q))
       const first = p0 >= 0 ? p0 : this.queue.findIndex(free)
-      const at = this.active < MAX_CONCURRENT ? (urgent >= 0 ? urgent : first) : this.active < MAX_CONCURRENT_URGENT ? urgent : -1
+      // With urgent and P0 replies always coming, the rest would never go: one start in every AGED_EVERY is for the oldest
+      // that has waited more than AGED_AFTER.
+      const aged = this.startsSinceAged >= AGED_EVERY - 1 ? this.queue.findIndex((q) => Date.now() - q.at > AGED_AFTER && free(q)) : -1
+      const at = this.active < MAX_CONCURRENT ? (aged >= 0 ? aged : urgent >= 0 ? urgent : first) : this.active < MAX_CONCURRENT_URGENT ? urgent : -1
       if (at < 0) return
+      this.startsSinceAged = at === aged ? 0 : this.startsSinceAged + 1
       const { job, solo } = this.queue.splice(at, 1)[0]!
       if (solo) this.soloRunning.add(solo)
       if (this.active++ === 0) this.deps.onBusy?.(true)

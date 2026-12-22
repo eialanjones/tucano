@@ -22,8 +22,9 @@ import { taskBody } from './task-tools'
 
 const MIN = 60_000
 const REVIEW_WAIT = 60 * MIN // a review request the reviewer never got to (its DM is busy) is asked again after this
-const REVIEW_ASKS = 1 // asked again this many times; then the delivery goes to the person
+const REVIEW_ASKS = 3 // asked again this many times; then the delivery goes to the person
 const ANSWER_WAIT = 15 * MIN // a start or a nudge with no answer after this counts as a strike
+const BROKEN_REST = 30 * MIN // after a reply that broke, before the app tries that agent again
 const MAX_STRIKES = 3 // asks in a row that changed nothing: with a nudge every 2 minutes at the fast pace, about 10 minutes of no movement
 const MAX_ASKS = 4 // asks on one task, however it answers them, before the app stops: notes with no end are not progress
 const REPLY_WINDOW = 6 * 60 * MIN // how far back the agents' last replies are read
@@ -47,6 +48,7 @@ interface AgentMem {
   strikes: number
   stuck?: true
   stuckTaskId?: string
+  restUntil?: number // its last reply broke (out of quota, engine down): nothing is sent to it before this
   asks?: { taskId: string; n: number } // how many times in a row the app asked about the same task
 }
 interface Mem {
@@ -330,6 +332,15 @@ function settle(deps: DeliveryDeps, agent: Agent, mem: AgentMem, memFrom: Mem['f
   // A task the agent asked the person about moved: it waits on them now. A wait gone stale counts as held, like in the tick.
   // A task the agent passed to another (andamento_tarefa, passar_para) moved: it is no longer this agent's to hold.
   const still = !!t && t.agentId === agent.id && t.state === 'doing' && holding(t, now, asked)
+  // The reply broke: that says nothing about the work, so no strike, no return counted and nothing for the reviewer. The
+  // card waits in "A fazer" and the agent is tried again later.
+  if (ans === 'broken' && still) {
+    returnToDo(deps, t!, now, { live })
+    mem.pending = undefined
+    mem.asks = undefined
+    mem.restUntil = now + BROKEN_REST
+    return true
+  }
   // Asked once about held work, it answered and still holds it: the card goes back to "A fazer" instead of being asked again.
   if (p.nudge && ans === 'done' && still && queuedFor(live.queued, t!) === undefined && returnToDo(deps, t!, now, { count: true, reviewerId: escalateTo?.id, live })) {
     mem.pending = undefined
@@ -392,7 +403,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
         const running = tasksNow.some((t) => t.agentId === agent.id && runningOn(live, t))
         // A stuck agent is asked nothing more: nothing of its is kept.
         returnExtra(deps, agent, tasksNow, m.stuck ? undefined : (m.pending?.taskId ?? (running ? undefined : heldWork(tasksNow, agent.id, now, busy.asked)?.id)), live, now)
-        if (m.stuck || busy.working.has(agent.id)) continue
+        if (m.stuck || busy.working.has(agent.id) || (m.restUntil ?? 0) > now) continue
         if (settle(deps, agent, m, mem.from, busy.asked, now, live, reviewerNow && reviewerNow.id !== agent.id ? reviewerNow : undefined)) continue
         if (m.stuck) continue
         const since = now - (ends.get(agent.id) ?? 0)
@@ -475,8 +486,9 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
         const conv = req ? db.messageConversation(req.id) : undefined
         const answers = req && conv ? db.recentMessages(conv, 200).filter((m) => m.author.kind === 'agent' && m.author.id === t.reviewerAgentId && (m.run?.replyTo === req.id || m.threadId === req.id)) : []
         if (answers.some((m) => m.run?.status === 'working' || m.run?.status === 'waiting_approval' || m.run?.status === 'waiting_input' || !!m.run?.retryAt)) continue
-        // No answer yet: the wait counts from the last ask (the request itself may still be on its way to the DM).
-        if (!answers.length && now - Math.max(req?.at ?? 0, reviews[t.id]?.at ?? 0, req ? 0 : t.delivery!.at) < REVIEW_WAIT) continue
+        // No answer yet, or only replies that broke: the wait counts from the last ask (the request itself may still be on
+        // its way to the DM).
+        if (!answers.some((m) => m.run?.status === 'done') && now - Math.max(req?.at ?? 0, reviews[t.id]?.at ?? 0, req ? 0 : t.delivery!.at) < REVIEW_WAIT) continue
         try {
           if ((reviews[t.id]?.n ?? 0) >= REVIEW_ASKS) {
             reviewerSilent(deps, t)
@@ -553,13 +565,13 @@ export function dispatchState(db: Db, settings: Settings, ownerId: string, now =
     }
     if (m?.pending && row.nowTaskId && m.pending.taskId === row.nowTaskId) row.askedAt = m.pending.at
     // Only while the app will really ask: not for a stuck agent, with everything paused, in quiet hours or stopped.
-    else if (held && row.nowTaskId === held.id && row.state !== 'stuck' && !state.held && !busy.working.has(agent.id) && settings.rhythm !== 'stop') row.nudgeAt = Math.max(now, (ends.get(agent.id) ?? 0) + NUDGE_AFTER[pace(settings.rhythm)])
+    else if (held && row.nowTaskId === held.id && row.state !== 'stuck' && !state.held && !busy.working.has(agent.id) && settings.rhythm !== 'stop') row.nudgeAt = Math.max(now, m?.restUntil ?? 0, (ends.get(agent.id) ?? 0) + NUDGE_AFTER[pace(settings.rhythm)])
     if (row.state !== 'stuck' && !held && settings.rhythm !== 'stop') {
       const next = nextFor(queued, all, agent, mine, now)
       if (next) {
         row.nextTaskId = next.task.id
         if (next.from) row.nextFrom = next.from.id
-        const at = (ends.get(agent.id) ?? 0) + START_AFTER[pace(settings.rhythm)]
+        const at = Math.max(m?.restUntil ?? 0, (ends.get(agent.id) ?? 0) + START_AFTER[pace(settings.rhythm)])
         if (at > now) row.nextAt = at
       }
     }
