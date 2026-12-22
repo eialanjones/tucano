@@ -118,7 +118,7 @@ const GITHUB = 'github'
 const nodeCommandMs = (args: Record<string, unknown>): number => (Math.min(600, Math.max(1, Number(args['timeout_seconds']) || 120)) + 30) * 1000
 const OPEN_PR = 'open_pr'
 
-const MAX_CONCURRENT = 8
+const MAX_CONCURRENT = 12
 // Connector tools wait behind tool search, and loading one costs a model call (1.5–2 s). The ones an
 // agent called lately are listed loaded, so its usual lookups don't pay that: at most this many.
 export const PRELOAD_TOOLS = 12
@@ -126,7 +126,8 @@ export const PRELOAD_DAYS = 14
 // Replies to something the person just did (a message, an approval, a retry) go ahead of routines,
 // hand-offs and follow-ups, and may run past MAX_CONCURRENT up to this: long routines filling it
 // mustn't keep a reply to the person waiting for minutes.
-export const MAX_CONCURRENT_URGENT = 10
+export const MAX_CONCURRENT_URGENT = 14
+const MAX_IN_CONVERSATION = 10 // the most Settings › Agents › Replies offers, and what it means when unset
 const MAX_TURN_IMAGES = 6 // attached images a reply sees as images; older ones only by name
 const mimeOf = (name: string): string => ({ png: 'image/png', gif: 'image/gif', webp: 'image/webp' })[name.split('.').pop()!.toLowerCase()] ?? 'image/jpeg'
 const MAX_MENTIONS = 3
@@ -1266,10 +1267,10 @@ export class Runner {
   }
 
   // How many replies may run at once in one conversation (Settings › Agents › Replies): 1 is one at a
-  // time; unset, as many as the app runs for the person at once.
+  // time; unset, the most it can be set to.
   private async repliesAtOnce(): Promise<number> {
     const n = Math.floor(Number((await this.deps.settings()).repliesAtOnce))
-    return n >= 1 ? Math.min(n, MAX_CONCURRENT_URGENT) : MAX_CONCURRENT_URGENT
+    return n >= 1 ? Math.min(n, MAX_IN_CONVERSATION) : MAX_IN_CONVERSATION
   }
 
   // What holds a slot in a conversation: the replies running there (however they were started) and the
