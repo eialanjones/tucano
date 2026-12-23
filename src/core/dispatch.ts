@@ -10,7 +10,7 @@ import { inQuietHours, isTeam, type Agent, type DispatchAgent, type DispatchStat
 import { bossOf } from '../shared/org'
 import { agentsFor } from './access-policy'
 import { syncAskWaits } from './board-asks'
-import { liveWork, queuedFor, queueNow, resumeWork, returnExtra, returnToDo, runningOn, sweepStalled, type Live } from './board-return'
+import { liveWork, queuedFor, queueNow, resumeReturned, resumeWork, returnExtra, returnToDo, runningOn, sweepStalled, type Live } from './board-return'
 import { fenced, startableTasks, taskRef } from './board-sight'
 import type { Db } from './db'
 import { areaHead, askReviewerAgain, escalateWork, nudgeWork, ownerName, reviewerSilent, sendToReviewer, type DeliveryDeps } from './delivery'
@@ -388,6 +388,11 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     if (!dispatching) return
     const speed = pace(settings.rhythm)
     const served = servedAgents(db, settings)
+    try {
+      resumeReturned(deps, new Set(served.map((a) => a.id)), now)
+    } catch (e) {
+      console.error('[board-return] resume', e)
+    }
     const mem = load(db)
     for (const id of Object.keys(mem.agents)) if (!served.some((a) => a.id === id)) delete mem.agents[id]
     if (!served.length) return void save(db, mem)
