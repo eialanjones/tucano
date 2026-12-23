@@ -157,13 +157,13 @@ export function returnExtra(deps: DeliveryDeps, agent: Agent, tasks: Task[], kee
 }
 
 // When the agent's last reply on the task ended, whether it ran to its end (not failed, stopped or out of quota), and
-// whether a person stopped it.
+// whether a person stopped it (`cancelled`: the app ended it, with the request it worked on).
 function lastReply(db: Db, t: Task): { at: number; ok: boolean; stopped: boolean } | undefined {
   const root = t.workMessageId!
   const conversationId = db.messageConversation(root)
   if (!conversationId) return undefined
   const last = db.recentMessages(conversationId, 200).filter((m) => m.author.kind === 'agent' && m.author.id === t.agentId && (m.id === root || m.threadId === root || m.run?.replyTo === root)).at(-1)
-  return last && { at: last.run?.endedAt ?? last.at, ok: last.run?.status === 'done', stopped: last.run?.status === 'stopped' }
+  return last && { at: last.run?.endedAt ?? last.at, ok: last.run?.status === 'done', stopped: last.run?.status === 'stopped' && !last.run.cancelled }
 }
 
 // Work no one will nudge (an agent the dispatcher does not serve, or one the person started): back to "A fazer" after a
