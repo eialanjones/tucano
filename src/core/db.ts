@@ -1292,6 +1292,8 @@ export class Db {
     this.db = new DatabaseSync(file)
     this.keepStatements()
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;')
+    // 128 MB of pages kept in memory (SQLite keeps 2): with less, every sweep goes back to the disk for the same pages.
+    this.db.exec('PRAGMA cache_size = -131072')
     // The message search compares without accents or case (SQLite's LIKE ignores case in ASCII only).
     this.db.function('tucano_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? foldText(t) : t) as string | null)
     unsynced(this.db)
