@@ -50,27 +50,42 @@ const AFTER_RE = new RegExp(`^\\s*(?:\\(\\s*|(?:d[oea]s?|no|na|in|on|of)\\s+(?:t
 const GLUE_RE = /^(?:[\s,/+&]|\b(?:e|ou|and|or|o|a|os|as|PRs?)\b)*$/i
 const LINK_RE = /(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)\S*/gi
 
+// What may come right before a lone number that is the backend's: an article, preposition or list word, or one about
+// merging or reviewing. Anything else ("infra #12", "lote #2") may name something else.
+const LEAD_RE = /^(?:o|a|os|as|um|uma|de|do|da|dos|das|no|na|em|para|pra|com|por|pelo|pela|e|ou|que|ok|the|of|on|for|to|and|or|with|by|merg\w*|mescl\w*|revis\w*|aprov\w*|review\w*|approv\w*)$/i
+const unaccented = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+// `before`: what leads to the number. The start, punctuation, such a word or the reviewer's name.
+function leadsBare(before: string, reviewer: string): boolean {
+  const word = /([\p{L}\p{N}_-]+)\s*$/u.exec(before.replace(/(?:\b(?:PRs?|pull requests?)\s*)+$/i, ''))?.[1]
+  return !word || LEAD_RE.test(unaccented(word)) || unaccented(reviewer).split(/\s+/).includes(unaccented(word))
+}
+
 const shortName = (name: string): string => ALIASES[name.toLowerCase()] ?? name.toLowerCase()
 
 // The PRs a sentence cites ("web #931 e #941", "backend #974 e o #970", a PR link). `#` is required, or "lote 2" would
-// be a PR. `bareIsBackend`: in a sentence that names no repo, a lone "#907" is the backend's. `cut`: the sentence hit
-// its length limit, so a number at its very end may be half a number. `unresolved`: something cited could not be told.
-export function citedPrs(sentence: string, bareIsBackend: boolean, cut: boolean): { prs: TrainPr[]; unresolved: boolean } {
+// be a PR. `reviewer`: the wait is on them, so in a sentence that names no repo a lone "#907" is the backend's. `cut`:
+// the sentence hit its length limit, so a number at its very end may be half a number. `unresolved`: something cited could not be told.
+export function citedPrs(sentence: string, reviewer: string | undefined, cut: boolean): { prs: TrainPr[]; unresolved: boolean } {
   const prs: TrainPr[] = []
   let unresolved = false
   const add = (repo: string, n: number): void => {
     if (!prs.some((p) => p.repo === repo && p.n === n)) prs.push({ repo, n })
   }
   let linked = false
-  const text = sentence.replace(LINK_RE, (_all, owner: string, name: string, n: string) => {
+  const text = sentence.replace(LINK_RE, (all: string, owner: string, name: string, n: string, at: number) => {
     linked = true
+    if (cut && at + all.length === sentence.length) {
+      unresolved = true
+      return ' | '
+    }
     const repo = Object.keys(WATCHED_REPOS).find((r) => WATCHED_REPOS[r] === name.toLowerCase())
     if (repo && owner.toLowerCase() === PR_OWNER.toLowerCase()) add(repo, Number(n))
     else unresolved = true
     return ' | '
   })
-  const found: { n: number; repo?: string | undefined; after?: string | undefined; glued: boolean }[] = []
+  const found: { n: number; repo?: string | undefined; after?: string | undefined; glued: boolean; lone: boolean }[] = []
   let end = 0
+  let broken = false // the number before was another repo's: a list it starts is not ours either
   for (const m of text.matchAll(/#(\d+)(?!\w)/g)) {
     const before = text.slice(end, m.index)
     end = m.index + m[0].length
@@ -82,8 +97,16 @@ export function citedPrs(sentence: string, bareIsBackend: boolean, cut: boolean)
     const trailing = named ? undefined : AFTER_RE.exec(text.slice(end))?.[1]
     // "infra#12": another repo's, not a lone number.
     const other = !named && /[\w.-]$/.test(before) && !/\bPRs?$/i.test(before)
-    if (other) unresolved = true
-    else found.push({ n: Number(m[1]), repo: named && shortName(named), after: trailing && shortName(trailing), glued: found.length > 0 && GLUE_RE.test(before) })
+    if (other) {
+      unresolved = true
+      broken = true
+      continue
+    }
+    const listed = GLUE_RE.test(before)
+    const glued = !broken && found.length > 0 && listed
+    const lone = broken && listed ? false : glued ? found.at(-1)!.lone : leadsBare(before, reviewer ?? '')
+    broken &&= listed
+    found.push({ n: Number(m[1]), repo: named && shortName(named), after: trailing && shortName(trailing), glued, lone })
   }
   // A list shares its repo: the one said before it carries forward, else the one said after it carries back.
   for (let i = 1; i < found.length; i++) if (found[i]!.glued) found[i]!.repo ??= found[i]!.after ?? found[i - 1]!.repo
@@ -91,9 +114,9 @@ export function citedPrs(sentence: string, bareIsBackend: boolean, cut: boolean)
     const f = found[i]!
     f.repo ??= f.after ?? (found[i + 1]?.glued ? found[i + 1]!.repo : undefined)
   }
-  const bare = bareIsBackend && !linked && !ANY_REPO_RE.test(text) ? 'backend' : undefined
+  const bare = reviewer && !linked && !ANY_REPO_RE.test(text) ? 'backend' : undefined
   for (const f of found) {
-    const repo = f.repo ?? bare
+    const repo = f.repo ?? (f.lone ? bare : undefined)
     if (repo && f.n) add(repo, f.n)
     else unresolved = true
   }

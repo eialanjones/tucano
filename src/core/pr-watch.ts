@@ -42,13 +42,14 @@ function prsOf(db: Db, t: Task, settings: Settings): { prs: TrainPr[]; unresolve
   const waitingOn = p.waitingOn!
   const reviewer = settings.rhythmReviewer ? db.agent(settings.rhythmReviewer)?.name : undefined
   const onReviewer = !!reviewer && (namesAgent(p.about ?? '', reviewer) || namesAgent(waitingOn, reviewer))
-  return { ...citedPrs(waitingOn, onReviewer, waitingOn.length >= MAX_WAITING_ON - 5), inferred: true }
+  return { ...citedPrs(waitingOn, onReviewer ? reviewer : undefined, waitingOn.length >= MAX_WAITING_ON - 5), inferred: true }
 }
 
 const followedTasks = (db: Db): Task[] => db.people().flatMap((p) => db.tasks(p.id)).filter(followed)
 
 // Reads what is due, least recently read first.
 async function readDue(db: Db, read: ReadPr, settings: Settings, now: number): Promise<void> {
+  if (now < stoppedUntil) return
   const due = new Map<string, TrainPr>()
   for (const t of followedTasks(db))
     for (const pr of prsOf(db, t, settings).prs) {
@@ -85,7 +86,8 @@ interface News {
 // What is new about the card's PRs, or undefined. `told`: the facts it already heard.
 function newsOf(t: Task, cited: ReturnType<typeof prsOf>, told: ReadonlySet<string>, now: number): News | undefined {
   const news: News = { facts: [], words: [], merged: false, problem: false, backend: false }
-  const fresh = (e: Entry | undefined): PrState | undefined => (e?.pr && (e.pr.merged || now - e.readAt <= FRESH) ? e.pr : undefined)
+  // Unmerged, a reading older than the wait says nothing: the agent may have fixed it since.
+  const fresh = (e: Entry | undefined): PrState | undefined => (e?.pr && (e.pr.merged || (e.readAt >= t.progress!.at && now - e.readAt <= FRESH)) ? e.pr : undefined)
   const prs = cited.prs.map((pr) => ({ pr, label: prLabel(pr), s: WATCHED_REPOS[pr.repo] ? fresh(cache.get(prLabel(pr))) : undefined }))
   if (!prs.length) return undefined
   if (!cited.unresolved && prs.every((x) => x.s?.merged)) {
@@ -163,7 +165,7 @@ function wakeForNews(deps: DeliveryDeps, settings: Settings, now: number): void 
 
 // One pass: one at a time, none while paused. `read` is injected, so it can be rehearsed with no network.
 export async function sweepPrs(deps: DeliveryDeps, read: ReadPr, settings: () => Settings, clock: () => number = Date.now): Promise<void> {
-  if (running || settings().paused || clock() < stoppedUntil) return
+  if (running || settings().paused) return
   running = true
   try {
     await readDue(deps.db, read, settings(), clock())
