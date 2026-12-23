@@ -6,6 +6,7 @@ import { UserError } from '../shared/errors'
 import { clockWords, onClock, parseClock, returnedWork } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import { MAX_AGENT_SUGGESTIONS, MAX_AGENT_TASKS, MAX_TASK_NOTES, MAX_TASK_RESULT, MAX_TASK_TITLE, type Agent, type Person, type Routine, type Schedule, type Task, type TaskState } from '../shared/types'
+import { cardArg, createOnCard, findCard, likeCard, openCards, PRIORITY_WORDS, priorityFrom, putOnCard, similarRefusal } from './board-card-tools'
 import { findTask, notFound } from './board-sight'
 import { MAX_ABOUT } from './board-wait'
 import type { Db } from './db'
@@ -24,7 +25,8 @@ export const SUGERIR_TAREFA: ToolDef = {
         titulo: { type: 'string', description: L('core.taskTools.whatIsToBeDoneInOneShort') },
         detalhes: { type: 'string', description: L('core.taskTools.whatWhoeverDoesItNeedsTo') },
         para: { type: 'string', description: L('core.taskTools.whoWouldDoItTheHandleOrName') },
-        epico: { type: 'string', description: L('core.taskTools.optionalTheTitleOfAnOpen') }
+        epico: { type: 'string', description: L('core.taskTools.optionalTheTitleOfAnOpen') },
+        cartao: { type: 'string', description: L('core.batch.argCard') }
       },
       required: ['titulo']
     }
@@ -45,7 +47,14 @@ export const CRIAR_TAREFA: ToolDef = {
         para: { type: 'string', description: L('core.taskTools.whoDoesItTheHandleOrName') },
         tarefa_antes: { type: 'string', description: L('core.taskTools.optionalTheTaskThatComesFirst') },
         comeca_em: { type: 'string', description: L('core.taskTools.optionalIfTheTaskCanOnly') },
-        comecar_agora: { type: 'boolean', description: L('core.taskTools.optionalTrueOnlyWhenTheTask') }
+        comecar_agora: { type: 'boolean', description: L('core.taskTools.optionalTrueOnlyWhenTheTask') },
+        subtarefas: {
+          type: 'array',
+          description: L('core.batch.argSubtasks'),
+          items: { type: 'object', properties: { titulo: { type: 'string' }, detalhes: { type: 'string' }, para: { type: 'string' } }, required: ['titulo'] }
+        },
+        cartao_novo: { type: 'boolean', description: L('core.batch.argNewCard') },
+        prioridade: { type: 'string', enum: PRIORITY_WORDS, description: L('core.batch.argPriority') }
       }
     }
   }
@@ -142,11 +151,15 @@ export function suggestTask(db: Db, emit: (e: CoreEvent) => void, agent: Agent, 
   const checked = checkNewTask(db, agent, owner, args, pickable)
   if ('reply' in checked) return checked
   const { title, doer, mine, epicId } = checked
+  const wanted = cardArg(args)
+  const card = wanted ? findCard(openCards(db, owner.id), wanted) : undefined
+  if (wanted && !card) return { reply: L('core.batch.noOpenCardWithThatCode', { code: wanted }), error: true }
   if (mine.filter((t) => t.suggestedBy === agent.id).length >= MAX_AGENT_SUGGESTIONS)
     return { reply: L('core.taskTools.youAlreadyHaveMaxagentsuggestions', { maxAgentSuggestions: MAX_AGENT_SUGGESTIONS, name: owner.name }), error: true }
   const notes = cleanTaskText(args['detalhes'], MAX_TASK_NOTES)
   const task: Task = { id: randomUUID(), owner: owner.id, title, position: topPosition(mine), createdAt: Date.now(), agentId: doer.id, suggestedBy: agent.id, ...(epicId ? { epicId } : {}), ...(notes ? { notes } : {}), ...(routine ? { fromRoutine: routine.name } : {}) }
   db.saveTask(task)
+  if (card) putOnCard(db, [task.id], card.id, owner.id)
   emit({ type: 'tasks', for: owner.id })
   return {
     task,
@@ -158,18 +171,26 @@ export function suggestTask(db: Db, emit: (e: CoreEvent) => void, agent: Agent, 
 // yet (it waits on another task or on a date) counts a third, so a planned sequence fits and a runaway still stops.
 export function madeInToDo(mine: Task[], agentId: string, now = Date.now()): number {
   const made = mine.filter((t) => t.createdBy === agentId && !t.state && !returnedWork(t))
-  const later = made.filter((t) => t.blockedBy || onClock(t, now)).length
-  return made.length - later + Math.floor(later / 3)
+  const waits = (t: Task): boolean => !!t.blockedBy || onClock(t, now)
+  // The tasks of one card count as one; it can start later only when all of them can.
+  const units = new Map<string, boolean>()
+  for (const t of made) units.set(t.cardId ?? t.id, (units.get(t.cardId ?? t.id) ?? true) && waits(t))
+  const later = [...units.values()].filter(Boolean).length
+  return units.size - later + Math.floor(later / 3)
 }
 
 // `criar_tarefa`: an agent puts a task straight in "to do" on the board of the person it works for, for them to start when they like.
 export function createTask(db: Db, emit: (e: CoreEvent) => void, agent: Agent, owner: Person, args: Record<string, unknown>, pickable: Agent[], routine?: Routine): ToolOutcome {
+  if (cardArg(args) || (Array.isArray(args['subtarefas']) && args['subtarefas'].length)) return createOnCard(db, emit, agent, owner, args, pickable, routine)
   const checked = checkNewTask(db, agent, owner, args, pickable)
   if ('reply' in checked) return checked
   const { title, doer, mine, epicId } = checked
   const made = madeInToDo(mine, agent.id)
   if (made >= MAX_AGENT_TASKS)
     return { reply: L('core.taskTools.youAlreadyHaveMadeTasksYou', { made, name: owner.name }), error: true }
+  // A card about the same is already open: the task goes on it, unless the agent insists.
+  const like = args['cartao_novo'] === true ? undefined : likeCard(db, owner.id, title)
+  if (like) return { reply: similarRefusal(db, like), error: true }
   const notes = cleanTaskText(args['detalhes'], MAX_TASK_NOTES)
   const now = Date.now()
   const clock = parseClock(args['comeca_em'], now)
@@ -184,6 +205,8 @@ export function createTask(db: Db, emit: (e: CoreEvent) => void, agent: Agent, o
   const progress = blocker ? { text: '', at: now, kind: 'task' as const, about: blocker.title.slice(0, MAX_ABOUT), rounds: 0, ...(until !== undefined ? { until } : {}) } : until !== undefined ? { text: '', until, at: now } : undefined
   const task: Task = { id: randomUUID(), owner: owner.id, title, position: topPosition(mine), createdAt: now, agentId: doer.id, createdBy: agent.id, ...(epicId ? { epicId } : {}), ...(notes ? { notes } : {}), ...(routine ? { fromRoutine: routine.name } : {}), ...(blocker ? { blockedBy: blocker.id } : {}), ...(progress ? { progress } : {}) }
   db.saveTask(task)
+  const priority = priorityFrom(args['prioridade'])
+  if (priority !== undefined) db.setTaskPriority(task.id, priority)
   emit({ type: 'tasks', for: owner.id })
   return {
     task,

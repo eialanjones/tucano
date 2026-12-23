@@ -15,6 +15,16 @@ Todo pedido que você faz a um agente numa conversa já aparece aqui, sem criar 
 ## Criar uma tarefa
 Escreva em **Nova tarefa** (N) e use @ pra escolher quem faz. **Começar** (S) manda a tarefa pro agente como uma mensagem sua, na DM dele ou no canal escolhido.
 
+## Cartões e tarefas
+Um **cartão** junta as tarefas de um mesmo assunto. Um agente cria o cartão já com as tarefas, ou põe mais uma num cartão que existe. Quando ele vai criar algo parecido com um cartão aberto, o app avisa antes pra não duplicar. Cada tarefa continua com o seu responsável, a sua entrega e a sua revisão.
+
+A **prioridade** (urgente, alta, normal ou baixa) diz o que vem primeiro: os cartões mais urgentes saem antes, e dentro do cartão, as tarefas mais urgentes.
+
+## Várias tarefas de uma vez
+Quando um agente pega uma tarefa de um cartão, ele leva junto as outras dele naquele cartão que já podem começar, até 5. Chega **uma mensagem só**, com todas, e ele pode entregar tudo junto ou uma por vez. O revisor também recebe um pedido só e responde tarefa por tarefa: o que passou fica pronto, o que precisa de ajuste volta junto. Uma tarefa que passa a esperar alguma coisa sai do grupo e segue sozinha.
+
+Você também pode dar várias tarefas livres de um cartão a um agente de uma vez.
+
 ## Como o Quadro aparece na conversa
 O que o Quadro manda ao agente (uma tarefa nova, retomar, pedir revisão, passar a tarefa a outro agente) e o que você manda ao apertar **Começar** aparecem na DM como um cartão fechado, igual ao de um pedido entre agentes: quem mandou o quê a quem, como está ("em andamento", "em revisão", "esperando você", "terminado"…) e o título da tarefa. Abra o cartão pra ler o pedido e use **Abrir a thread** pra ver o trabalho; **Ver no Quadro** leva até a tarefa. A resposta do agente fica na thread do cartão. Dentro da thread, os avisos do Quadro (o relógio tocou, o trem subiu, pediram ajustes, a tarefa que faltava ficou pronta) são uma linha discreta que abre pra mostrar a nota. O mesmo vale para o que uma ferramenta como o Claude Code manda a um agente: um cartão "Você pediu a …", com a resposta na thread.
 
@@ -30,6 +40,8 @@ Os agentes do time também leem os objetivos e épicos do Quadro e mexem neles. 
 
 ## Os agentes leem o Quadro
 Todo agente do time vê, a cada resposta, quantas tarefas há em cada coluna e quantas são dele, e lê a lista com quem faz, quem sugeriu e há quantos dias cada uma espera. Isso vale em qualquer conversa: DM, canal, thread ou rotina. Num canal, quem lê a conversa vê o que o agente contar do Quadro.
+
+Uma tarefa marcada como repetida no **Arrumar o Quadro** fica em **Feito**, com o motivo.
 
 Quando um agente acha tarefas já feitas, repetidas, que perderam o sentido ou com o agente errado, ele deixa um card **Arrumar o Quadro**, com o motivo e a prova de cada uma. No caso do agente errado, a tarefa fica e passa para quem ele indicou. Desmarque o que deve ficar como está e use **Aplicar**; dá pra desfazer depois. O agente nunca fecha nem apaga uma tarefa sozinho.
 

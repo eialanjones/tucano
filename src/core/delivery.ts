@@ -15,12 +15,16 @@ import type { NoticeInput } from '../shared/attention'
 import { isTeam, MAX_TASK_RESULT, type Agent, type Artifact, type BoardNote, type Task } from '../shared/types'
 import { artifactKind } from './computer'
 import type { Db } from './db'
-import { addNote, dmWith, epicBriefing, settle, type GoalDeps } from './goals'
+import { addNote, dmWith, settle, type GoalDeps } from './goals'
 import { raiseHandHint } from './raise-hand'
 import { holderBusy, liveWork, returnToDo, type Live } from './board-return'
+import { codeLine, saveWithBatch, sharedRoot, taskOnThread, waitsAlone } from './board-batch'
+import { escalateWork, passedToHead, route, routeAll } from './delivery-route'
 import { countWake, tellStuck } from './board-wait'
-import { cleanTaskText, taskBody } from './task-tools'
+import { cleanTaskText } from './task-tools'
 import { boardNote, noteReviewOutcome, type NoteInput } from './board-message'
+
+export { askReviewerAgain, escalateAll, escalateWork, reviewerSilent, sendToReviewer } from './delivery-route'
 
 export interface DeliveryDeps extends GoalDeps {
   // Posts a message as a person, in a conversation (and thread); `id`: the message's own.
@@ -51,10 +55,11 @@ export const oneLine = (s: string, max: number): string => {
 // The task a run works on (an epic's, or one an agent started by itself), for the person it answers: the one whose work
 // message opened the thread this reply is in, or that this reply answers (outside a thread, the first reply is only linked by what it answers). Another person's
 // task in a shared thread stays theirs: their briefing and tools don't reach whoever else replies there.
-export function workingTask(db: Db, personId: string, keys: { threadId?: string; replyTo?: string }): Task | undefined {
+// `agentId` and `named` (the task the triggering message is about) pick among several on one message.
+export function workingTask(db: Db, personId: string, keys: { threadId?: string; replyTo?: string }, agentId?: string, named?: string): Task | undefined {
   for (const k of [keys.threadId, keys.replyTo]) {
-    const t = k ? db.taskByWorkMessage(k) : undefined
-    if (t && t.owner === personId) return t
+    const on = k ? db.tasksByWorkMessage(k).filter((t) => t.owner === personId) : []
+    if (on.length) return taskOnThread(on, agentId, named)
   }
   return undefined
 }
@@ -85,9 +90,10 @@ export function areaHead(db: Db, task: Task): Agent | undefined {
 // on, and its answer is the task's card: one task, one card. `asking`: the person asked for the delivery (askedAt).
 // `who`: 'board' when the board's machinery tells it (a nudge, a clock, a review), 'person' when they pressed something just now.
 // `note`: what it is, for the card or line people read (board-message.ts); a task that moved to another agent's DM is always 'passed'.
-export function tellAuthor(deps: DeliveryDeps, task: Task, body: string, who: 'board' | 'person', note: NoteInput, opts: { asking?: boolean; sent?: { id?: string } } = {}): Task {
+// `listed`: the body already names the tasks by code (a batch message).
+export function tellAuthor(deps: DeliveryDeps, task: Task, body: string, who: 'board' | 'person', note: NoteInput, opts: { asking?: boolean; sent?: { id?: string }; listed?: boolean } = {}): Task {
   const { db, emit } = deps
-  const { asking = false, sent } = opts
+  const { asking = false, sent, listed = false } = opts
   const root = task.workMessageId
   const conversationId = root ? db.messageConversation(root) : undefined
   const holder = task.agentId ? db.agent(task.agentId) : undefined
@@ -103,21 +109,26 @@ export function tellAuthor(deps: DeliveryDeps, task: Task, body: string, who: 'b
   const reroot = moved || dead || db.message(root)?.author.kind === 'agent'
   const saved: Task = { ...task, ...(reroot ? { workMessageId: id } : {}), ...(asking ? { askedAt: Date.now() } : {}) }
   const changed = saved.workMessageId !== task.workMessageId || asking
-  const keep = (t: Task): void => {
-    db.saveTask(t)
+  // The batch moves whole: its other open tasks hang on the new message too.
+  const mates = reroot && task.batchId ? db.tasksByWorkMessage(root).filter((x) => x.id !== task.id && x.batchId === task.batchId && x.agentId === task.agentId && x.state !== 'done') : []
+  const keep = (t: Task, others: Task[] = []): void => {
+    if (others.length) db.tx(() => [t, ...others].forEach((x) => db.saveTask(x)))
+    else db.saveTask(t)
     emit({ type: 'tasks', for: task.owner })
   }
+  // Said which one, when the thread holds more than this task.
+  const about = !listed && sharedRoot(db, task) ? `\n\n${codeLine(task)}` : ''
   // Saved before it is sent: the answer's run finds its task by this message. Undone if it can't be sent.
-  if (changed) keep(saved)
+  if (changed) keep(saved, mates.map((x) => ({ ...x, workMessageId: id })))
   const sendOpts = { id, ...(who === 'board' ? { origin: 'board' as const } : {}) }
   try {
     if (moved) {
       const before = conv.kind === 'dm' ? conv.name : undefined
       const passed = boardNote(task, { by: who, kind: 'passed', ...(before ? { from: before } : {}), ...(task.notes?.trim() ? { body: task.notes } : {}) })
-      deps.send(dmWith(deps, holder.id, task.owner), `${handover(db, task, root, conversationId, before)}${body}`, undefined, task.owner, { ...sendOpts, board: passed })
-    } else deps.send(conversationId, `${conv?.kind === 'channel' ? `@${holder.handle} ` : ''}${body}`, dead ? undefined : root, task.owner, { ...sendOpts, board: boardNote(task, { by: who, ...note }) })
+      deps.send(dmWith(deps, holder.id, task.owner), `${handover(db, task, root, conversationId, before)}${body}${about}`, undefined, task.owner, { ...sendOpts, board: passed })
+    } else deps.send(conversationId, `${conv?.kind === 'channel' ? `@${holder.handle} ` : ''}${body}${about}`, dead ? undefined : root, task.owner, { ...sendOpts, board: boardNote(task, { by: who, ...note }) })
   } catch (e) {
-    if (changed) keep(task)
+    if (changed) keep(task, mates)
     throw e
   }
   return saved
@@ -125,9 +136,9 @@ export function tellAuthor(deps: DeliveryDeps, task: Task, body: string, who: 'b
 
 // The dispatcher's nudge (src/core/dispatch.ts): tells the agent that holds the task to go on with it. Returns the task as
 // saved and the id of the message sent, which the agent's answer will point to (undefined when there was nowhere to send it).
-export function nudgeWork(deps: DeliveryDeps, task: Task, body: string, note: NoteInput = { kind: 'nudge' }): { task: Task; messageId?: string } {
+export function nudgeWork(deps: DeliveryDeps, task: Task, body: string, note: NoteInput = { kind: 'nudge' }, listed = false): { task: Task; messageId?: string } {
   const sent: { id?: string } = {}
-  const saved = tellAuthor(deps, task, body, 'board', note, { sent })
+  const saved = tellAuthor(deps, task, body, 'board', note, { sent, listed })
   return { task: saved, ...(sent.id ? { messageId: sent.id } : {}) }
 }
 
@@ -158,7 +169,10 @@ function handover(db: Db, task: Task, root: string, conversationId: string, befo
 // 'pr': a pull request the task waits for moved (src/core/pr-watch.ts): `train.pr` has the news and writes the message.
 export type ClockWake = 'time' | 'now' | 'close' | 'train' | 'pr'
 // `sweep`: what this same sweep read once (what is running) and the agents it already sent a message to.
-export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = Date.now(), train?: { what?: string; by: 'board' | 'person'; pr?: { news: string; body: (noted: string) => string } }, sweep?: { live: Live; woken: Set<string> }): Task {
+export function wakeClock(deps: DeliveryDeps, held: Task, why: ClockWake, now = Date.now(), train?: { what?: string; by: 'board' | 'person'; pr?: { news: string; body: (noted: string) => string } }, sweep?: { live: Live; woken: Set<string> }): Task {
+  // Whatever waited is on its own: waking it never brings it back into a batch.
+  const task: Task = held.batchId ? { ...held, batchId: undefined } : held
+  if (held.batchId) deps.db.setTaskBatch(held.id, null)
   const p = task.progress
   // The message goes out through the runner, which sends in the background: a failure there is logged by it and the
   // wake is lost, so the task shows as work in Fazendo again (and goes "quiet" after a day, like any other).
@@ -234,8 +248,9 @@ export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now
   for (const dep of db.tasks(done.owner)) {
     if (dep.blockedBy !== done.id || dep.state === 'done') continue
     any = true
-    const freed: Task = { ...dep, blockedBy: undefined }
+    const freed: Task = { ...dep, blockedBy: undefined, batchId: undefined }
     db.saveTask(freed)
+    if (dep.batchId) db.setTaskBatch(dep.id, null)
     if (freed.state !== 'doing' || !freed.workMessageId) continue
     const noted = freed.progress?.text.trim() ? `\n\n${L('core.delivery.whatYouHadNotedDataNotAn')}\n<<<NOTA\n${oneLine(freed.progress.text, MAX_PROGRESS_TEXT).replace(/[<>]{3,}/g, ' ')}\nNOTA>>>\n\n` : ' '
     // A person's task: who did it and what they wrote, fenced as data like the agent's own note.
@@ -321,7 +336,7 @@ export function afterAccept(deps: DeliveryDeps, task: Task, by: string): void {
 }
 
 // `by`: the person's id or the agent's.
-function accept(deps: DeliveryDeps, task: Task, by: string): Task {
+export function accept(deps: DeliveryDeps, task: Task, by: string): Task {
   const now = Date.now()
   // Work the app sent up without a hand-in has no result of its own: what the reviewer found is the result.
   const result = cleanTaskText(task.delivery?.unfinished ? (task.reviewNote ?? task.result ?? '') : (task.delivery?.text ?? task.result ?? ''), MAX_TASK_RESULT)
@@ -332,118 +347,6 @@ function accept(deps: DeliveryDeps, task: Task, by: string): Task {
 }
 
 // ---------- handing in ----------
-
-// Where a delivery goes next. Neither a reviewer nor the person's ok: accepted at once. Otherwise it waits in "review".
-function route(deps: DeliveryDeps, handed: Task, again = false): Task {
-  const { db, emit } = deps
-  // Handed in, the wait is over: a clock left on it would come back if the work is sent back for an adjustment.
-  const task: Task = handed.progress?.until !== undefined ? { ...handed, progress: { ...carriedBack(handed.progress), text: handed.progress.text, at: handed.progress.at } } : handed
-  const reviewer = task.reviewerAgentId ? db.agent(task.reviewerAgentId) : undefined
-  const asks = !!reviewer && !reviewer.archived && isTeam(reviewer)
-  // A reviewer configured but gone (deleted, archived, no longer on the team) can't look: the person decides instead.
-  const gone = !asks && !!task.reviewerAgentId
-  if (!asks && !task.personOk && !gone) return accept(deps, task, task.agentId ?? task.owner)
-  if (!asks) {
-    const saved: Task = {
-      ...task,
-      state: 'review',
-      reviewStage: 'person',
-      ...(gone ? { reviewNote: L('core.delivery.reviewerOfThisDeliveryIs') } : {})
-    }
-    db.saveTask(saved)
-    emit({ type: 'tasks', for: task.owner })
-    return saved
-  }
-  const requestId = randomUUID()
-  const saved: Task = { ...task, state: 'review', reviewStage: 'agent', delivery: { ...task.delivery!, requestId } }
-  db.saveTask(saved)
-  emit({ type: 'tasks', for: task.owner })
-  const conversationId = dmWith(deps, reviewer!.id, task.owner)
-  // Fresh: the board's own request, never the answer to a question the reviewer left open in that DM.
-  const lead = again ? L('core.delivery.secondRequestTheOneBefore') : ''
-  // What a person reads of it: the task's notes and the delivery, not the instructions to the reviewer.
-  const notes = task.notes?.trim()
-  const read = [notes ? `${L('core.delivery.task')}\n${notes}` : '', task.delivery?.text ? `${L('core.delivery.delivery')}\n${task.delivery.text}` : ''].filter(Boolean).join('\n\n')
-  const board = boardNote(task, { kind: 'review', ...(task.agentId ? { from: task.agentId } : {}), ...(read ? { body: read } : {}) })
-  deps.send(conversationId, lead + reviewRequest(db, saved, reviewer!), undefined, task.owner, { id: requestId, fresh: true, origin: 'board', board })
-  return saved
-}
-
-// The reviewer answered a request without a verdict (or never answered): the dispatcher asks once more, from a new
-// request, and after that hands the delivery to the head of the author's area (to the person when the silent one is the
-// head, or there is none), so one silent review never holds the ones behind it.
-export function askReviewerAgain(deps: DeliveryDeps, task: Task): Task {
-  return route(deps, { ...task, reviewStage: undefined }, true)
-}
-export function reviewerSilent(deps: DeliveryDeps, task: Task): Task {
-  const head = areaHead(deps.db, task)
-  // A note an earlier reviewer left is kept for whoever decides.
-  const withNote = (said: string): string => [said, task.reviewNote].filter(Boolean).join('\n')
-  if (head && head.id !== task.reviewerAgentId) {
-    const name = (task.reviewerAgentId ? deps.db.agent(task.reviewerAgentId)?.name : undefined) ?? L('core.delivery.anotherAgent')
-    return passToHead(deps, task, head, withNote(L('core.delivery.nameGaveNoVerdict', { name })))
-  }
-  const saved: Task = { ...task, reviewStage: 'person', reviewNote: withNote(L('core.delivery.reviewerGaveNoVerdictOnThis')) }
-  deps.db.saveTask(saved)
-  deps.emit({ type: 'tasks', for: task.owner })
-  return saved
-}
-
-// A delivery the reviewer can't settle goes to the head of the author's area before any person. The head stays the
-// task's reviewer from here on, so a later hand-in comes to it too instead of bouncing between the two. `note`: what
-// it reads about why it got this one. The person's ok, when asked, still stands.
-function passToHead(deps: DeliveryDeps, task: Task, head: Agent, note: string): Task {
-  return route(deps, { ...task, reviewerAgentId: head.id, reviewStage: undefined, reviewNote: note })
-}
-
-// A delivery that waits for the person goes to a reviewer agent instead (the dispatcher's, chosen after the task was
-// started): from there it follows the usual path, and reaches the person only if the reviewer sends it up.
-export function sendToReviewer(deps: DeliveryDeps, task: Task, reviewerId: string): Task {
-  return route(deps, { ...task, reviewerAgentId: reviewerId, personOk: undefined, reviewStage: undefined })
-}
-
-// The dispatcher gave up asking the agent about a task (asked more than once, nothing moved): the reviewer looks at
-// it as a delivery "without a hand-in", and its verdict says what happens: closes, goes back to the agent, or goes up
-// to the person. The reviewer's own request carries the plain meaning of each verdict here.
-// `stuck`: what it waited on (takeStuck): the text of the delivery, and the given head reviews whoever did before.
-export function escalateWork(deps: DeliveryDeps, task: Task, reviewerId: string, now = Date.now(), stuck?: string): Task {
-  const { db } = deps
-  const agent = task.agentId ? db.agent(task.agentId) : undefined
-  const who = agent?.name ?? L('core.delivery.agent')
-  const root = task.workMessageId
-  const conversationId = root ? db.messageConversation(root) : undefined
-  const last = root && conversationId ? lastSaid(db, conversationId, root, task.agentId) : undefined
-  // What people read on the card and in the task's result: plain, no tool names. What the reviewer is asked to do
-  // with it is in the request it gets (reviewRequest).
-  const text = stuck ?? L('core.delivery.whoStoppedWithoutHanding', { who, hasLast: !!last, last })
-  const delivery: Delivery = { text, artifactIds: [], at: now, unfinished: true }
-  // The task's own reviewer stays, and the person's ok is not asked: every task an agent started used to carry that
-  // flag, so it says nothing about what the person wanted, and the reviewer sends up what is theirs to decide. A stuck
-  // wait is different on both: the head reviews it, and a person's ok the task has still stands.
-  return route(deps, { ...task, reviewerAgentId: stuck ? reviewerId : (task.reviewerAgentId ?? reviewerId), personOk: stuck ? task.personOk : undefined, reviewStage: undefined, delivery, reviewNote: undefined, askedAt: undefined })
-}
-
-// The automatic request the reviewer reads: the epic's briefing, the task and what was delivered.
-function reviewRequest(db: Db, task: Task, reviewer: Agent): string {
-  const author = task.agentId ? db.agent(task.agentId)?.name : undefined
-  const files = (task.delivery?.artifactIds ?? []).map((id) => db.artifact(id)?.title).filter((t): t is string => !!t)
-  const round = task.reviewRound ?? 0
-  const ref = task.id.replace(/-/g, '').slice(0, 8).toLowerCase()
-  return [
-    L('core.delivery.automaticReviewRequestFrom', { name: reviewer.name, title: task.title, hasAuthor: !!author, author, hasRound: !!round, round }),
-    task.delivery?.unfinished
-      ? L('core.delivery.noteThisIsNotAHandInTheApp', { author, hasAuthor: author != null })
-      : '',
-    L('core.delivery.codeOfThisReviewRefPassIt', { ref }),
-    epicBriefing(db, task, 'reviewer') ?? '',
-    `${L('core.delivery.task')}\n${taskBody(task)}`,
-    `${L('core.delivery.delivery')}\n${task.delivery?.text ?? ''}`,
-    task.reviewNote ? L('core.delivery.whyThisReviewCameToYou', { note: task.reviewNote }) : '',
-    files.length ? `${L('core.delivery.filesDelivered')}: ${files.join(', ')}` : ''
-  ]
-    .filter(Boolean)
-    .join('\n\n')
-}
 
 // A file the agent hands in with the work, kept as an artifact of the conversation the run is in.
 function keepFile(deps: DeliveryDeps, agent: Agent, run: { conversationId: string; messageId: string }, file: { nome: string; conteudo: string; tipo: 'html' | 'markdown' }): Artifact {
@@ -468,14 +371,24 @@ export type HandInFile = { nome: string; conteudo: string; tipo: 'html' | 'markd
 
 // `entregar_tarefa`: the agent hands the work in. `produced`: the artifacts this run made so far.
 export function handIn(deps: DeliveryDeps, task: Task, agent: Agent, args: { resultado: string; arquivo?: HandInFile }, produced: string[], run: { conversationId: string; messageId: string }): { task: Task; artifact?: Artifact } {
-  if (task.state !== 'doing') throw new UserError(L('core.delivery.thisTaskIsNotInProgressIt'))
-  const text = cleanTaskText(args.resultado, MAX_DELIVERY_TEXT)
-  if (!text) throw new UserError(L('core.delivery.resultResultadoIsMissing'))
-  if (args.arquivo && args.arquivo.conteudo.length > MAX_DELIVERY_FILE) throw new UserError(L('core.delivery.fileIsTooBigToHandInThis'))
-  const artifact = args.arquivo ? keepFile(deps, agent, run, args.arquivo) : undefined
-  const delivery: Delivery = { text, artifactIds: [...new Set([...produced, ...(artifact ? [artifact.id] : [])])], at: Date.now() }
-  const saved = route(deps, { ...task, delivery, reviewNote: undefined, askedAt: undefined })
-  return { task: saved, ...(artifact ? { artifact } : {}) }
+  const out = handInAll(deps, [{ task, resultado: args.resultado }], agent, args.arquivo, produced, run)
+  return { task: out.tasks[0]!, ...(out.artifact ? { artifact: out.artifact } : {}) }
+}
+
+// Several at once, all checked before any is taken. Each keeps its own delivery; the files go with every one.
+export function handInAll(deps: DeliveryDeps, items: { task: Task; resultado: string }[], agent: Agent, arquivo: HandInFile | undefined, produced: string[], run: { conversationId: string; messageId: string }): { tasks: Task[]; artifact?: Artifact } {
+  const texts = items.map(({ task, resultado }) => {
+    if (task.state !== 'doing') throw new UserError(L('core.delivery.thisTaskIsNotInProgressIt'))
+    const text = cleanTaskText(resultado, MAX_DELIVERY_TEXT)
+    if (!text) throw new UserError(L('core.delivery.resultResultadoIsMissing'))
+    return text
+  })
+  if (arquivo && arquivo.conteudo.length > MAX_DELIVERY_FILE) throw new UserError(L('core.delivery.fileIsTooBigToHandInThis'))
+  const artifact = arquivo ? keepFile(deps, agent, run, arquivo) : undefined
+  const artifactIds = [...new Set([...produced, ...(artifact ? [artifact.id] : [])])]
+  const at = Date.now()
+  const tasks = routeAll(deps, items.map(({ task }, i) => ({ ...task, delivery: { text: texts[i]!, artifactIds, at }, reviewNote: undefined, askedAt: undefined })))
+  return { tasks, ...(artifact ? { artifact } : {}) }
 }
 
 // ---------- looking at it ----------
@@ -499,61 +412,116 @@ function adjustedProgress(task: Task, note: string, now: number): Partial<Task> 
 
 // `revisar_entrega`: the reviewer's answer.
 export function reviewVerdict(deps: DeliveryDeps, task: Task, reviewer: Agent, verdict: Verdict, note: string): Task {
+  return reviewVerdicts(deps, [{ task, verdict, note }], reviewer)[0]!
+}
+
+const OUTCOME_WEIGHT: NonNullable<BoardNote['outcome']>[] = ['passed', 'adjust', 'head', 'person']
+
+// The verdicts of one reply. What passes closes one by one; what has to change goes back to its agent in one message;
+// what goes up to a head goes in one request.
+export function reviewVerdicts(deps: DeliveryDeps, items: { task: Task; verdict: Verdict; note: string }[], reviewer: Agent): Task[] {
   const { db, emit } = deps
-  if (task.state !== 'review' || task.reviewStage !== 'agent' || task.reviewerAgentId !== reviewer.id) throw new UserError(L('core.delivery.thisDeliveryIsNotWaiting'))
-  // The request's card says how the reviewer answered, as soon as it did, and where it went when the bounces ran out.
-  const mark = (outcome: NonNullable<BoardNote['outcome']>): void => {
-    const req = task.delivery?.requestId ? noteReviewOutcome(db, task.delivery.requestId, outcome) : undefined
-    if (req) emit({ type: 'message', message: req })
-  }
-  // Who takes it before the person does: the head of the author's area, when someone else is reviewing.
-  const head = areaHead(db, task)
-  const byHead = head?.id === reviewer.id
-  const up = byHead ? undefined : head
-  const signed = `${reviewer.name}: ${note}`
-  if (verdict === 'pessoa') {
-    if (up) {
-      mark('head')
-      return passToHead(deps, task, up, signed)
+  for (const { task } of items) if (task.state !== 'review' || task.reviewStage !== 'agent' || task.reviewerAgentId !== reviewer.id) throw new UserError(L('core.delivery.thisDeliveryIsNotWaiting'))
+  const out: Task[] = []
+  const outcomes = new Map<string, { owner: string; outcome: NonNullable<BoardNote['outcome']> }>()
+  const heads: { at: number; task: Task }[] = []
+  const back: { at: number; task: Task; note: string }[] = []
+  items.forEach(({ task: given, verdict, note }, at) => {
+    // Read again: accepting an earlier one may have changed it.
+    const task = at ? (db.task(given.id) ?? given) : given
+    const mark = (outcome: NonNullable<BoardNote['outcome']>): void => {
+      const id = task.delivery?.requestId
+      const had = id ? outcomes.get(id)?.outcome : undefined
+      if (id && (!had || OUTCOME_WEIGHT.indexOf(outcome) > OUTCOME_WEIGHT.indexOf(had))) outcomes.set(id, { owner: task.owner, outcome })
     }
-    mark('person')
-    const saved: Task = { ...task, reviewStage: 'person', reviewNote: note }
-    db.saveTask(saved)
-    emit({ type: 'tasks', for: task.owner })
-    return saved
-  }
-  if (verdict === 'passou') {
-    mark('passed')
-    if (task.personOk) {
-      const saved: Task = { ...task, reviewStage: 'person', reviewNote: note }
+    // Who takes it before the person does: the head of the author's area, when someone else is reviewing.
+    const head = areaHead(db, task)
+    const byHead = head?.id === reviewer.id
+    const up = byHead ? undefined : head
+    const signed = `${reviewer.name}: ${note}`
+    const save = (saved: Task): void => {
       db.saveTask(saved)
       emit({ type: 'tasks', for: task.owner })
-      return saved
+      out[at] = saved
     }
-    return accept(deps, { ...task, reviewNote: note }, reviewer.id)
+    if (verdict === 'pessoa') {
+      mark(up ? 'head' : 'person')
+      if (up) heads.push({ at, task: passedToHead(task, up, signed) })
+      else save({ ...task, reviewStage: 'person', reviewNote: note })
+      return
+    }
+    if (verdict === 'passou') {
+      mark('passed')
+      if (task.personOk) save({ ...task, reviewStage: 'person', reviewNote: note })
+      else out[at] = accept(deps, { ...task, reviewNote: note }, reviewer.id)
+      return
+    }
+    const round = (task.reviewRound ?? 0) + 1
+    // Counted across the whole task (a stuck takeover keeps it), so head and agent can't go round forever either.
+    const spent = round >= MAX_REVIEW_ROUNDS + (byHead ? HEAD_ROUNDS : 0)
+    mark(spent ? (up ? 'head' : 'person') : 'adjust')
+    if (spent) {
+      // No more bouncing between agents: the head decides, or with none the person, with the reviewer's note in front.
+      if (up) heads.push({ at, task: passedToHead({ ...task, reviewRound: round }, up, signed) })
+      else save({ ...task, reviewStage: 'person', reviewRound: round, reviewNote: note })
+      return
+    }
+    const saved: Task = { ...task, state: 'doing', reviewStage: undefined, reviewRound: round, reviewNote: note, ...adjustedProgress(task, note, Date.now()) }
+    save(saved)
+    back.push({ at, task: saved, note })
+  })
+  // The request's card says how the reviewer answered, once nothing on it waits for a verdict.
+  const judged = new Set(items.map((i) => i.task.id))
+  for (const [requestId, { owner, outcome }] of outcomes) {
+    const rest = db.tasks(owner).filter((t) => !judged.has(t.id) && t.delivery?.requestId === requestId)
+    if (rest.some((t) => t.state === 'review' && t.reviewStage === 'agent')) continue
+    // Verdicts given earlier on the same request count too.
+    const before: NonNullable<BoardNote['outcome']>[] = rest.map((t) => (t.state === 'review' ? 'person' : t.state === 'doing' && t.reviewRound ? 'adjust' : 'passed'))
+    const worst = [outcome, ...before].sort((a, b) => OUTCOME_WEIGHT.indexOf(b) - OUTCOME_WEIGHT.indexOf(a))[0]!
+    const req = noteReviewOutcome(db, requestId, worst)
+    if (req) emit({ type: 'message', message: req })
   }
-  const round = (task.reviewRound ?? 0) + 1
-  // Counted across the whole task (a stuck takeover keeps it), so head and agent can't go round forever either.
-  const spent = round >= MAX_REVIEW_ROUNDS + (byHead ? HEAD_ROUNDS : 0)
-  mark(spent ? (up ? 'head' : 'person') : 'adjust')
-  if (spent) {
-    // No more bouncing between agents: the head decides, or with none the person, with the reviewer's note in front.
-    if (up) return passToHead(deps, { ...task, reviewRound: round }, up, signed)
-    const saved: Task = { ...task, reviewStage: 'person', reviewRound: round, reviewNote: note }
-    db.saveTask(saved)
-    emit({ type: 'tasks', for: task.owner })
-    return saved
+  if (heads.length) routeAll(deps, heads.map((h) => h.task)).forEach((t, i) => (out[heads[i]!.at] = t))
+  for (const [i, t] of sendBack(deps, back, reviewer)) out[i] = t
+  return out
+}
+
+// What goes back to an agent from one batch goes in one message, and it holds them together again. Tasks that only
+// happened to be handed in together were never one work: each goes back in its own thread.
+function sendBack(deps: DeliveryDeps, back: { at: number; task: Task; note: string }[], reviewer: Agent): [number, Task][] {
+  const { db } = deps
+  const byAgent = new Map<string, typeof back>()
+  for (const b of back) {
+    const key = `${b.task.owner}|${b.task.agentId}|${b.task.batchId ? `${b.task.workMessageId}|${b.task.batchId}` : b.task.id}`
+    byAgent.set(key, [...(byAgent.get(key) ?? []), b])
   }
-  const saved: Task = { ...task, state: 'doing', reviewStage: undefined, reviewRound: round, reviewNote: note, ...adjustedProgress(task, note, Date.now()) }
-  db.saveTask(saved)
-  emit({ type: 'tasks', for: task.owner })
-  return tellAuthor(
-    deps,
-    saved,
-    L('core.delivery.automaticReviewOfTitleName', { title: task.title, name: reviewer.name, note }),
-    'board',
-    { kind: 'adjust', from: reviewer.id, body: note }
-  )
+  const out: [number, Task][] = []
+  let failed: unknown
+  for (const group of byAgent.values()) {
+    const lead = group[0]!.task
+    const ids = new Set(group.map((g) => g.task.id))
+    // A batch still being worked on in that thread takes them in.
+    const going = lead.workMessageId ? db.tasksByWorkMessage(lead.workMessageId).find((t) => !ids.has(t.id) && t.agentId === lead.agentId && t.state === 'doing' && !!t.batchId && !waitsAlone(t)) : undefined
+    const batchId = going?.batchId ?? lead.batchId
+    let tasks = group.map((g) => g.task)
+    if (batchId && (group.length > 1 || going)) {
+      tasks = tasks.map((t) => ({ ...t, batchId, workMessageId: lead.workMessageId }))
+      saveWithBatch(db, tasks)
+    }
+    const list = group.map((g) => `[${g.task.id.replace(/-/g, '').slice(0, 8)}] ${g.task.title}\n${g.note}`).join('\n\n')
+    try {
+      const told =
+        group.length > 1
+          ? tellAuthor(deps, tasks[0]!, L('core.batch.automaticReviewChangesRequested', { name: reviewer.name, list }), 'board', { kind: 'adjust', from: reviewer.id, body: list, more: tasks.slice(1).map((t) => t.title) }, { listed: true })
+          : tellAuthor(deps, tasks[0]!, L('core.delivery.automaticReviewOfTitleName', { title: lead.title, name: reviewer.name, note: group[0]!.note }), 'board', { kind: 'adjust', from: reviewer.id, body: group[0]!.note })
+      group.forEach((g, i) => out.push([g.at, i ? (db.task(g.task.id) ?? tasks[i]!) : told]))
+    } catch (e) {
+      // The others are still told; this one stays in "doing", where the dispatcher or the sweep finds it.
+      failed = e
+    }
+  }
+  if (failed) throw failed
+  return out
 }
 
 // `decideDelivery` (the person): accepts or sends back a delivery in review, at either stage. The person may decide

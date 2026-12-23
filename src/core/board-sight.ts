@@ -9,7 +9,7 @@ import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import { clockWords, lastNews, onClock, onHold, onTrain, prLabel, quietFor, returnedWork, startsLater } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
-import { inOrder, taskPriority, type Card } from '../shared/cards'
+import { inOrder, taskPriority, type Card, cardPriority } from '../shared/cards'
 import { isTeam, type Agent, type BoardAction, type BoardCard as BoardProposal, type BoardItem, type Rhythm, type Task } from '../shared/types'
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
@@ -77,8 +77,10 @@ export const COMECAR_TAREFA: ToolDef = {
   get inputSchema() {
     return {
       type: 'object' as const,
-      properties: { tarefa: { type: 'string', description: L('core.boardSight.taskReferenceAsVerQuadro2') } },
-      required: ['tarefa']
+      properties: {
+        tarefa: { type: 'string', description: L('core.boardSight.taskReferenceAsVerQuadro2') },
+        tarefas: { type: 'array', items: { type: 'string' }, description: L('core.batch.startSeveral') }
+      }
     }
   }
 }
@@ -127,6 +129,27 @@ function agentNamed(typed: string, agents: Agent[], me: Agent): Agent | undefine
   if (['eu', 'me', 'mim', 'minhas', 'mine'].includes(k)) return me
   return agents.find((a) => a.handle.toLowerCase() === k || a.name.trim().toLowerCase() === k)
 }
+
+// A column with cards in it, in the order the work is to be done: each card's line, then its tasks under it. The card
+// lines count in the limit. `left`: how many tasks didn't fit.
+function byCard(db: Db, ownerId: string, list: Task[], all: Task[], now: number): { shown: string[]; left: number } {
+  const cards = db.board.cards(ownerId)
+  const byId = new Map(cards.map((c) => [c.id, c]))
+  const shown: string[] = []
+  let last: string | undefined
+  let tasks = 0
+  for (const t of inOrder(list, all, cards)) {
+    const card = t.cardId ? byId.get(t.cardId) : undefined
+    const header = card && card.id !== last
+    if (shown.length + (header ? 2 : 1) > MAX_LINES) break
+    if (header) shown.push(L('core.batch.cardLine', { code: card.id.replace(/-/g, '').slice(0, 8), title: card.title, priority: PRIORITY_NAMES[cardPriority(card, all.filter((x) => x.cardId === card.id))]! }))
+    last = card?.id
+    shown.push(`${card ? '  ' : ''}${taskLine(db, t, all, now)}`)
+    tasks++
+  }
+  return { shown, left: list.length - tasks }
+}
+const PRIORITY_NAMES = ['urgente', 'alta', 'normal', 'baixa'] // the words criar_tarefa takes
 
 // One task as a line: its reference, title, who does it, where it came from, how long it has waited.
 function taskLine(db: Db, t: Task, all: Task[], now: number): string {
@@ -242,8 +265,8 @@ export function boardReport(db: Db, ownerId: string, me: Agent, agents: Agent[],
     }
     // Waiting longest first: what was forgotten is what someone needs to see.
     const sorted = c === 'done' ? [...list].sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)) : [...list].sort((a, b) => a.createdAt - b.createdAt)
-    const shown = sorted.slice(0, MAX_LINES).map((t) => taskLine(db, t, all, now))
-    const more = sorted.length > MAX_LINES ? `\n${L('core.boardSight.sortedcountMoreAskForOne', { sortedCount: sorted.length - MAX_LINES })}` : ''
+    const { shown, left } = c !== 'done' && sorted.some((t) => t.cardId) ? byCard(db, ownerId, sorted, all, now) : { shown: sorted.slice(0, MAX_LINES).map((t) => taskLine(db, t, all, now)), left: sorted.length - MAX_LINES }
+    const more = left > 0 ? `\n${L('core.boardSight.sortedcountMoreAskForOne', { sortedCount: left })}` : ''
     out.push(`\n## ${columnName(c)} (${list.length})\n${shown.join('\n')}${more}`)
   }
   if (teamOnly || (!de && !only)) out.push(teamSection(all, db.board.cards(ownerId), agents, busy(), now, served))
@@ -397,7 +420,11 @@ export function applyBoardProposal(deps: DeliveryDeps, p: BoardProposal, personI
       keep(other)
       db.saveTask({ ...other, blockedBy: undefined })
     }
-    db.removeTask(t.id)
+    // A repeated one is closed and kept (the indicators count it); one that makes no sense is removed.
+    if (i.action === 'duplicate') {
+      db.saveTask({ ...t, state: 'done', doneAt: now, result: [i.why, i.proof].filter(Boolean).join('\n') })
+      db.setTaskClosedAs(t.id, 'repeated')
+    } else db.removeTask(t.id)
   }
   if (!changed.length) throw new UserError(L('core.boardSight.thoseTasksChangedOrAlready'))
   emit({ type: 'tasks', for: personId })
@@ -411,7 +438,8 @@ export function checkBoardUndo(db: Db, p: BoardProposal, personId: string): void
   for (const id of p.taskIds ?? []) {
     const item = p.items.find((i) => i.taskId === id)
     const now = db.task(id)
-    const touched = item?.action === 'done' ? now?.state !== 'done' : item?.action === 'reassign' ? now?.agentId !== item.toAgentId : !!now
+    // A repeated one is closed as done (on a card applied before that, removed).
+    const touched = item?.action === 'done' ? now?.state !== 'done' : item?.action === 'reassign' ? now?.agentId !== item.toAgentId : item?.action === 'duplicate' ? !!now && now.state !== 'done' : !!now
     if (touched) throw new UserError(L('core.boardSight.titleChangedOnTheBoardAfter', { title: item?.title ?? '' }))
   }
 }

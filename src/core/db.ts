@@ -1191,6 +1191,7 @@ const COLUMNS: [string, string, string][] = [
 
 // Indexes on a column COLUMNS adds: they come after it, in a new file and in an old one alike.
 const INDEXES_AFTER_COLUMNS = [
+  'CREATE INDEX IF NOT EXISTS tasks_by_work ON tasks (work_message_id) WHERE work_message_id IS NOT NULL',
   'CREATE INDEX IF NOT EXISTS tasks_by_card ON tasks (card_id) WHERE card_id IS NOT NULL',
   'CREATE INDEX IF NOT EXISTS tasks_by_person ON tasks (person_id) WHERE person_id IS NOT NULL',
   // The board's messages with no note yet (backfillBoardNotes): empty once they are marked, so the pass at each start costs nothing.
@@ -4253,9 +4254,18 @@ export class Db {
   }
 
   // The task a message opened the work of (epic work stays on the board while it's done).
+  // Several tasks may share a work message (a batch, src/core/board-batch.ts): one still open comes first.
   taskByWorkMessage(messageId: string): Task | undefined {
-    const r = this.db.prepare('SELECT * FROM tasks WHERE work_message_id = ?').get(messageId) as Row | undefined
-    return r && this.toTask(r)
+    return this.tasksByWorkMessage(messageId)[0]
+  }
+  tasksByWorkMessage(messageId: string): Task[] {
+    const rows = this.db.prepare("SELECT * FROM tasks WHERE work_message_id = ? ORDER BY CASE WHEN state = 'done' THEN 1 ELSE 0 END, position, created_at, id").all(messageId) as Row[]
+    return rows.map((r) => this.toTask(r))
+  }
+
+  // Every open task held in a batch (src/core/board-batch.ts), across every person's board.
+  batchedTasks(): Task[] {
+    return (this.db.prepare("SELECT * FROM tasks WHERE batch_id IS NOT NULL AND (state IS NULL OR state <> 'done')").all() as Row[]).map((r) => this.toTask(r))
   }
 
   // Work on the clock whose time came (src/core/delivery.ts sweepClocks), across every person's board.

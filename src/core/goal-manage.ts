@@ -5,6 +5,7 @@
 import { L } from '../shared/lang'
 import type { CoreEvent } from '../shared/rpc'
 import { MAX_TASK_NOTES, type Agent, type Person, type Task } from '../shared/types'
+import { PRIORITY_WORDS, priorityFrom } from './board-card-tools'
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
 import { findTask, notFound } from './board-sight'
@@ -49,7 +50,8 @@ export const EDITAR_TAREFA: ToolDef = {
         titulo: { type: 'string', description: L('core.goalManage.newTitle') },
         detalhes: { type: 'string', description: L('core.goalManage.newDetailsInPlaceOfTodays') },
         para: { type: 'string', description: L('core.goalManage.whoTakesItOverTheHandleOr') },
-        epico: { type: 'string', description: L('core.goalManage.titleOfAnOpenEpicToPutThe') }
+        epico: { type: 'string', description: L('core.goalManage.titleOfAnOpenEpicToPutThe') },
+        prioridade: { type: 'string', enum: PRIORITY_WORDS, description: L('core.batch.argPriority') }
       },
       required: ['tarefa']
     }
@@ -132,10 +134,13 @@ export function editTask(db: Db, emit: (e: CoreEvent) => void, owner: Person, ar
       }
     }
   }
+  const priority = priorityFrom(args['prioridade'])
+  if (priority !== undefined && priority !== task.priority) changes.push(L('core.batch.priorityIsNow', { priority: String(args['prioridade']).trim().toLowerCase() }))
   if (!changes.length) return refuse(L('core.goalManage.nothingChangesInTitleWith', { title: task.title }))
 
-  const saved: Task = { ...task, title, notes, agentId, epicId }
+  const saved: Task = { ...task, title, notes, agentId, epicId, ...(priority !== undefined ? { priority } : {}) }
   db.saveTask(saved)
+  if (priority !== undefined && priority !== task.priority) db.setTaskPriority(task.id, priority)
   emit({ type: 'tasks', for: owner.id })
   if (epicId !== task.epicId) emit({ type: 'goals', for: owner.id })
   return { task: saved, reply: L('core.goalManage.iChangedTheTaskTitleChanges', { title: task.title, changes: changes.join(', ') }) }

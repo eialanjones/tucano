@@ -115,6 +115,7 @@ export const NEEDS: Record<Method, Need> = {
   saveTask: 'anyone',
   removeTask: 'anyone',
   startTask: 'anyone',
+  claimTasks: 'anyone', // one's own board and agents one sees, checked in the handler
   acceptTask: 'anyone',
   repeatTask: 'anyone',
   goals: 'anyone',

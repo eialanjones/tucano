@@ -54,7 +54,7 @@ export function useCards(): CardsData {
   )
   const board = useMemo(() => {
     if (!tasks || !cards) return null
-    const reviewerId = (settings.rhythm === 'normal' || settings.rhythm === 'fast') && !settings.paused && team.some((a) => a.id === settings.rhythmReviewer) ? settings.rhythmReviewer : undefined
+    const reviewerId = (settings.rhythm === 'normal' || settings.rhythm === 'fast') && !settings.paused && team.some((a) => a.id === settings.rhythmReviewer) ? (settings.rhythmReviewer ?? undefined) : undefined
     const reviewer = team.find((a) => a.id === reviewerId)
     return buildBoard({
       you,

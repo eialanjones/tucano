@@ -859,6 +859,7 @@ export interface BoardNote {
   from?: string // an agent id: who delivered (review), who held the task before (passed), or who reviewed (adjust)
   outcome?: 'passed' | 'adjust' | 'person' | 'head' // a review's verdict, written on the request when the reviewer answers ('head': passed to the area's head)
   body?: string // what a person should read, when it is shorter than the full text
+  more?: string[] // the titles of the other tasks of a batch the message is about; unset: one task
 }
 
 // When a message was said: a reply when it ended, anything else when it was written. `at` stays when it
@@ -959,7 +960,7 @@ export interface Settings {
   rhythm?: Rhythm | null // the board's dispatcher (src/core/dispatch.ts): how fast the app hands board tasks to rhythmAgents; unset: off
   rhythmAgents?: string[] | null // the agents the dispatcher hands board tasks to
   rhythmReviewer?: string | null // the agent that reviews what the dispatcher's agents hand in; unset: the person does
-  boardBatch?: boolean // "Trabalho em lote": agents take several tasks of one card at once; unset means on
+  boardBatch?: boolean | null // the board hands an agent several tasks of one card at once (src/core/board-batch.ts); unset: on
   quietHours?: { from: string; to: string } | null // "HH:MM": routines and triggers wait, and run late when it ends; null: off
   quota?: Quota // the Claude subscription's windows, from the last reply (spec §21)
   codexQuota?: CodexQuota // the Codex subscription's, read when the usage page is open

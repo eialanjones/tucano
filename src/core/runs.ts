@@ -49,7 +49,8 @@ import { TREM_SAIU, BOARD_TRAIN_TOOL_NAMES } from './board-train'
 import { inServedTeam, leadsServed, MUDAR_RITMO, paceName, rhythmFrom } from './board-rhythm'
 import { trainLeftByAgent } from './train-prs'
 import { backToDoing } from './board-return'
-import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startNow, startWork } from './board-work'
+import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startedBy, startNow, startWork } from './board-work'
+import { cardBriefing } from './board-batch'
 import { applyGoalProposal, GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
 import { APAGAR_DO_QUADRO, EDITAR_TAREFA, editTask, GOAL_MANAGE_TOOL_NAMES, GRAVAR_EPICO, GRAVAR_OBJETIVO, removeFromBoard } from './goal-manage'
 import { afterAccept, releaseDependents, workingTask, reviewedTask, type DeliveryDeps } from './delivery'
@@ -2783,12 +2784,13 @@ export class Runner {
     const boardOn = !!board && isTeam(agent)
     const plans = helps && !!board && conv.kind === 'dm' // the Tuca reads and proposes goals and epics for the person he works for, where only they see it
     const measuredGoal = boardOn && routineOf ? goalOfRoutine(db, routineOf) : undefined
-    const threadTask = boardOn && !routineOf ? workingTask(db, requester.id, { threadId: msg.threadId, replyTo }) : undefined
+    const spokenOf = boardOn && replyTo ? db.message(replyTo)?.board?.taskId : undefined // which of a thread's tasks was spoken of
+    const threadTask = boardOn && !routineOf ? workingTask(db, requester.id, { threadId: msg.threadId, replyTo }, agent.id, spokenOf) : undefined
     // A card that came back to "A fazer" is work again as soon as its agent runs in its thread.
     const epicTask = threadTask ? backToDoing(db, emit, threadTask, agent.id) : undefined
     const reviewing = boardOn && !routineOf ? reviewedTask(db, requester.id, agent.id, { threadId: msg.threadId, replyTo }) : undefined
     const delivers = !!epicTask && epicTask.state === 'doing' && epicTask.agentId === agent.id
-    const epicBrief = epicTask ? epicBriefing(db, epicTask) : undefined
+    const projectBrief = epicTask ? epicBriefing(db, epicTask) : undefined
     const skills = this.deps.gateway ? this.deps.skills : undefined
     const mySkills = skills?.forAgent(agent.id) ?? []
     // The wiki: for agents that may read it, once it has a page.
@@ -2834,6 +2836,8 @@ export class Runner {
     // creates tasks: criar_tarefa with comecar_agora starts one mid-run too).
     const keepsWork = seesBoard && !!board && (pulls || (dispatched && creates) || db.tasks(boardOwner!.id).some((t) => t.agentId === agent.id && !!t.startedBy && t.state === 'doing'))
     const docs = this.deps.gateway && this.deps.docs && this.deps.docs.foldersFor(agent, docsRequester, 'read').length > 0 ? this.deps.docs : undefined
+    // With the card the task is part of: what it is about, what colleagues delivered on it, and its documents.
+    const epicBrief = [projectBrief, epicTask ? cardBriefing(db, docs, epicTask, agent, docsRequester) : undefined].filter(Boolean).join('\n\n') || undefined
     // Whose own accounts (a connector each person connects for themselves) this reply may use: the person it is
     // for, in a conversation only they read, which is their DM (a routine of their own there counts). In a channel,
     // between two people or on a routine of the team's, no one's: what came from one person's mailbox would be read by the others.
@@ -3863,7 +3867,7 @@ ${note}`,
           return textResult(r.reply, r.error)
         }
         if (name === COMECAR_TAREFA.name && pulls) {
-          const r = startWork(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, msg.id, Date.now(), dispatched)
+          const r = startWork(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, msg.id, Date.now(), dispatched, settings.boardBatch !== false)
           if (r.task) addSteps({ id: randomUUID(), label: L('core.runs.startedABoardTask'), detail: r.task.title, status: 'done' })
           return textResult(r.reply, r.error)
         }
@@ -4345,7 +4349,8 @@ ${note}`,
           // A task of its own, made for work it is already doing: started here (comecar_agora), or told that the app starts it.
           const made = name === CRIAR_TAREFA.name && !r.error && r.task ? db.task(r.task.id) : undefined
           if (made && made.agentId === agent.id && !made.state) {
-            if (args['comecar_agora'] === true) {
+            // Several made at once are handed out by the app, or started with comecar_tarefa: never one of them by itself.
+            if (args['comecar_agora'] === true && !Array.isArray(args['subtarefas'])) {
               const reviewerId = dispatched ? checkerFor(db, settings, fresh, boardOwner)?.id : undefined
               const s = startNow(db, emit, fresh, made, msg.id, { allowed: seesBoard && !!boardOwner && made.owner === boardOwner.id && (dispatched || pulls), served: dispatched, ...(reviewerId ? { reviewerId } : {}) })
               if (s.started) addSteps({ id: randomUUID(), label: L('core.runs.startedABoardTask'), detail: made.title, status: 'done' })
@@ -4370,8 +4375,12 @@ ${note}`,
             return textResult(r.reply, r.error)
           }
           if (name === ENTREGAR_TAREFA.name) {
-            const found = resolveHandIn(db, boardOwner?.id ?? requester.id, fresh, args, delivers ? epicTask : undefined)
-            const r = deliverWork(board, found.task, fresh, args, [...artifactIds], { conversationId: conv.id, messageId: msg.id }, found.error)
+            const ownerId = boardOwner?.id ?? requester.id
+            const found: ReturnType<typeof resolveHandIn> = Array.isArray(args['itens']) && args['itens'].length ? {} : resolveHandIn(db, ownerId, fresh, args, delivers ? epicTask : undefined)
+            // What `itens` may name: the work it started, and what hangs on this thread.
+            const onThread = delivers && epicTask?.workMessageId ? db.tasksByWorkMessage(epicTask.workMessageId).filter((t) => t.owner === ownerId && t.agentId === fresh.id && t.state === 'doing') : []
+            const among = [...new Map([...onThread, ...startedBy(db.tasks(ownerId), fresh.id)].map((t) => [t.id, t])).values()]
+            const r = deliverWork(board, found.task, fresh, args, [...artifactIds], { conversationId: conv.id, messageId: msg.id }, found.error, among)
             if (r.artifact && !artifactIds.includes(r.artifact.id)) {
               artifactIds.push(r.artifact.id)
               msg.run = { ...msg.run!, artifactIds: [...artifactIds] }
@@ -4380,7 +4389,9 @@ ${note}`,
             if (r.task) addSteps({ id: randomUUID(), label: L('core.runs.handedInTheTask'), detail: r.task.title, status: 'done' })
             return textResult(r.reply, r.error)
           }
-          const r = reviewWork(board, db.task(reviewing!.id), fresh, args)
+          // Read again on each call: a verdict may have moved that task to another request, leaving others on this one.
+          const still = reviewedTask(db, requester.id, fresh.id, { threadId: msg.threadId, replyTo })
+          const r = reviewWork(board, still ?? db.task(reviewing!.id), fresh, args)
           if (r.task) addSteps({ id: randomUUID(), label: L('core.runs.reviewedTheDelivery'), detail: r.task.title, status: 'done' })
           return textResult(r.reply, r.error)
         }

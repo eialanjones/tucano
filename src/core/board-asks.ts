@@ -3,6 +3,7 @@
 import { L } from '../shared/lang'
 import { carriedBack, onTrain } from '../shared/board-work'
 import type { Delegation, Task } from '../shared/types'
+import { matesIn, waitsAlone } from './board-batch'
 import { openOn, queuedFor, type Live } from './board-return'
 import type { DeliveryDeps } from './delivery'
 
@@ -17,10 +18,14 @@ function openAsks({ db }: DeliveryDeps, now: number): Map<string, Delegation> {
     if (d.private) continue
     const origin = db.message(d.originMessageId)
     for (const key of [d.originThreadId, d.originMessageId, origin?.threadId, origin?.run?.replyTo]) {
-      const t = key ? db.taskByWorkMessage(key) : undefined
-      if (t?.state !== 'doing' || t.agentId !== d.from) continue
-      const had = out.get(t.id)
-      if (!had || d.createdAt < had.createdAt) out.set(t.id, d)
+      const on = key ? db.tasksByWorkMessage(key).filter((t) => t.state === 'doing' && t.agentId === d.from) : []
+      if (!on.length) continue
+      // Asked from a batch's thread: the whole batch waits on it, never part of it.
+      const batch = on.filter((t) => matesIn(on, t).length > 1)
+      for (const t of batch.length ? batch : [on.find((x) => !waitsAlone(x)) ?? on[0]!]) {
+        const had = out.get(t.id)
+        if (!had || d.createdAt < had.createdAt) out.set(t.id, d)
+      }
       break
     }
   }

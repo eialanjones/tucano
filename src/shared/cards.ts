@@ -181,3 +181,27 @@ export function similarCard(title: string, cards: Card[]): Card | undefined {
   }
   return best?.card
 }
+
+const normalized = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
+// The open card a new task seems to belong to, read from the cards' names and their tasks' titles. A word found on many
+// cards ("corrigir", the product's name) says little: what counts is how much of the title's telling words the card has.
+export function similarOpenCard(title: string, cards: Card[], tasks: Pick<Task, 'cardId' | 'title'>[]): Card | undefined {
+  const named = cards.find((c) => normalized(c.title) === normalized(title))
+  if (named) return named
+  const mine = [...words(title)]
+  if (mine.length < 2) return undefined
+  const inside = new Map<string, string>()
+  for (const t of tasks) if (t.cardId) inside.set(t.cardId, `${inside.get(t.cardId) ?? ''} ${t.title}`)
+  const seen = cards.map((card) => ({ card, head: words(card.title), body: words(inside.get(card.id) ?? '') }))
+  const weight = (w: string): number => 1 / (1 + seen.filter((c) => c.head.has(w) || c.body.has(w)).length)
+  const all = mine.reduce((n, w) => n + weight(w), 0)
+  let best: { card: Card; score: number } | undefined
+  for (const { card, head, body } of seen) {
+    const hits = mine.filter((w) => head.has(w) || body.has(w))
+    if (hits.length < 2 || hits.length < mine.length / 2 || !hits.some((w) => head.has(w))) continue
+    const score = hits.reduce((n, w) => n + weight(w) * (head.has(w) ? 1 : 0.8), 0) / all
+    if (score >= 0.6 && (!best || score > best.score)) best = { card, score }
+  }
+  return best?.card
+}

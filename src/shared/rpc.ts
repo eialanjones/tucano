@@ -116,6 +116,7 @@ export interface Api {
   saveTask(p: { task: TaskInput }): Task // new (no id) at the top, or changed; throws why not (an agent I don't see, an empty title)
   removeTask(p: { id: string }): void
   startTask(p: { id: string }): { conversationId: string } // posts it as my message to its agent (its DM, or the channel set) and takes it off the list
+  claimTasks(p: { taskIds: string[]; agentId: string }): { started: number } // hands several free tasks of one card to an agent and starts them together (past 5, the rest are only assigned)
   acceptTask(p: { id: string }): Task // a task an agent suggested goes on my list; throws when it's gone
   repeatTask(p: { id: string; schedule: Schedule | null }): Task // a routine works on it at those times until it's done (it needs an agent); null takes the routine away and puts it back in the list
   goals(): GoalsState // my goals, their epics, the epics' notes and the readings of each goal
@@ -128,7 +129,6 @@ export interface Api {
   saveCard(p: { id?: string; title?: string; description?: string; epicId?: string | null }): Card // a CardInput: new (no id) or changed
   archiveCard(p: { id: string; archived: boolean }): void
   setTaskCard(p: { taskIds: string[]; cardId: string | null }): void // puts my tasks on a card, or takes them off (null)
-  claimTasks(p: { taskIds: string[]; agentId: string }): void // hands several free tasks of one card to one agent and starts them
   splitTask(p: { taskId: string }): Card // the task gets a card of its own, in the same project
   mergeCards(p: { from: string; into: string }): void // from's tasks, documents and notes go to into; from is archived
   setPriority(p: { kind: 'card' | 'task' | 'epic'; id: string; priority: Priority | null }): void // null: back to what it takes by itself

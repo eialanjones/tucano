@@ -13,6 +13,7 @@ import type { CoreEvent } from '../shared/rpc'
 import { MAX_AGENT_TASKS, MAX_TASK_NOTES, MAX_TASK_RESULT, type Agent, type Person, type Routine, type Task } from '../shared/types'
 import type { Db } from './db'
 import { releaseDependents, tellAuthor, type DeliveryDeps } from './delivery'
+import { cardArg, findCard, likeCard, openCards, priorityFrom, putOnCard } from './board-card-tools'
 import { cleanTaskText, cleanTaskTitle, madeInToDo, topPosition } from './task-tools'
 
 // What assigning needs from the app: the board's events and the notices.
@@ -205,8 +206,19 @@ export function createForPerson(deps: AssignDeps, agent: Agent, owner: Person, a
   if (open.length >= MAX_OPEN_PER_AGENT) return { reply: L('core.humanTasks.youAlreadyHaveOpencountOpen', { openCount: open.length }), error: true }
   const notes = cleanTaskText(args['detalhes'], MAX_TASK_NOTES)
   const task: Task = { id: randomUUID(), owner: owner.id, title, position: topPosition(mine), createdAt: now, createdBy: agent.id, ...(notes ? { notes } : {}), ...(routine ? { fromRoutine: routine.name } : {}) }
+  if (Array.isArray(args['subtarefas']) && args['subtarefas'].length) return { reply: L('core.batch.subtasksAreForAgents'), error: true }
+  // On the card asked for, or on the open one about the same: a request is never refused for that.
+  const wanted = cardArg(args)
+  const card = wanted ? findCard(openCards(db, owner.id), wanted) : args['cartao_novo'] === true ? undefined : likeCard(db, owner.id, title)
+  if (wanted && !card) return { reply: L('core.batch.noOpenCardWithThatCode', { code: wanted }), error: true }
   const saved = assignTo(deps, task, person.id, { name: owner.name, agentId: agent.id }, undefined, now)
-  return { task: saved, reply: L('core.humanTasks.iCreatedTheTaskTitleAndIt', { title, name: person.name }) }
+  const priority = priorityFrom(args['prioridade'])
+  if (priority !== undefined) db.setTaskPriority(saved.id, priority)
+  if (card) {
+    putOnCard(db, [saved.id], card.id, owner.id)
+    deps.emit({ type: 'tasks', for: owner.id })
+  }
+  return { task: saved, reply: L('core.humanTasks.iCreatedTheTaskTitleAndIt', { title, name: person.name }) + (card ? ` ${L('core.batch.itIsOnTheCard', { title: card.title })}` : '') }
 }
 
 // ---------- what the person does with it ----------
