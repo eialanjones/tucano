@@ -3,7 +3,7 @@
 // this is only what it keeps and reads. Calls that take a `person` check access; the others are internal.
 import { randomUUID } from 'node:crypto'
 import { effectiveAccess, personMay, visibleFolderIds } from '../shared/doc-access'
-import { actorOfPerson, folderPath, folderPathWithin, type Doc, type DocDate, type DocFolder, type InboxDocDate } from '../shared/docs'
+import { actorOfPerson, folderPath, folderPathWithin, parseActor, type Doc, type DocDate, type DocFolder, type InboxDocDate } from '../shared/docs'
 import { UserError } from '../shared/errors'
 import { L } from '../shared/lang'
 import type { Person } from '../shared/types'
@@ -73,7 +73,8 @@ export class DocsFiling extends DocsStatus {
     return { date, doc, folder }
   }
 
-  // The open dates coming in the next year, in documents this person may edit, soonest first.
+  // The open dates coming in the next year, in documents this person may edit, soonest first. Not those in documents an
+  // agent wrote: they are its own work's dates, and what needs the person comes to them as a question.
   datesFor(person: Person): InboxDocDate[] {
     if (!this.ready) return []
     const folders = this.index.folders()
@@ -85,7 +86,7 @@ export class DocsFiling extends DocsStatus {
     for (const date of this.index.openDates()) {
       if (date.date < from || date.date > last) continue
       const doc = this.index.doc(date.docId)
-      if (!doc || doc.trashedAt || !personMay(person, folders, doc.folderId, 'edit')) continue
+      if (!doc || doc.trashedAt || parseActor(doc.createdBy).kind === 'agent' || !personMay(person, folders, doc.folderId, 'edit')) continue
       out.push({ date, doc: { id: doc.id, name: doc.name, kind: doc.kind, folderId: doc.folderId }, folderPath: folderPathWithin(folders, doc.folderId, seen), daysLeft: Math.round((toDay(date.date) - today) / DAY) })
       if (out.length === 20) break
     }
