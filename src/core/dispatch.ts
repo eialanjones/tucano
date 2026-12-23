@@ -11,6 +11,7 @@ import { bossOf } from '../shared/org'
 import { agentsFor } from './access-policy'
 import { syncAskWaits } from './board-asks'
 import { liveWork, queuedFor, queueNow, resumeReturned, resumeWork, returnExtra, returnToDo, runningOn, sweepStalled, type Live } from './board-return'
+import type { Card } from '../shared/cards'
 import { fenced, startableTasks, taskRef } from './board-sight'
 import type { Db } from './db'
 import { areaHead, askReviewerAgain, escalateWork, nudgeWork, ownerName, reviewerSilent, sendToReviewer, type DeliveryDeps } from './delivery'
@@ -204,13 +205,13 @@ const sameWork = (a: Agent, b: Agent): boolean => !!roleKey(a) && roleKey(a) ===
 // Only from an agent with the same role: a triage or UX agent handed a dev's task can't write its code, and kept it in
 // "doing" only to watch the dev do it, a second card for the same work.
 // A returned task is for its own agent only, and not once the app gave up on it or while a message for it is still queued.
-function nextFor(queued: Message[], all: Task[], agent: Agent, served: Agent[], now: number): Next | undefined {
-  const own = startableTasks(all, agent.id, now, true).find((t) => !gaveUp(t) && !(returnedWork(t) && queuedFor(queued, t) !== undefined))
+function nextFor(queued: Message[], all: Task[], cards: Card[], agent: Agent, served: Agent[], now: number): Next | undefined {
+  const own = startableTasks(all, agent.id, now, true, cards).find((t) => !gaveUp(t) && !(returnedWork(t) && queuedFor(queued, t) !== undefined))
   if (own) return { task: own }
   let best: { donor: Agent; list: Task[] } | undefined
   for (const d of served) {
     if (d.id === agent.id || !sameWork(d, agent)) continue
-    const list = startableTasks(all, d.id, now, true).filter((t) => !returnedWork(t))
+    const list = startableTasks(all, d.id, now, true, cards).filter((t) => !returnedWork(t))
     if (list.length && (!best || list.length > best.list.length)) best = { donor: d, list }
   }
   const task = best && (best.list.length >= 2 ? best.list[1] : best.list[0])
@@ -415,7 +416,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
         if (settle(deps, agent, m, mem.from, busy.asked, now, live, reviewerNow && reviewerNow.id !== agent.id ? reviewerNow : undefined)) continue
         if (m.stuck) continue
         const since = now - (ends.get(agent.id) ?? 0)
-        const boards = owners(agent).map((o) => ({ owner: o, all: db.tasks(o.id) }))
+        const boards = owners(agent).map((o) => ({ owner: o, all: db.tasks(o.id), cards: db.board.cards(o.id) }))
         // One active task per agent, on whoever's board it is: with one held, the only thing to do is ask about it.
         const held = heldWork(boards.flatMap((b) => b.all), agent.id, now, busy.asked)
         if (held) {
@@ -441,8 +442,8 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
           continue
         }
         if (since < START_AFTER[speed]) continue
-        for (const { owner, all } of boards) {
-          const next = nextFor(live.queued, all, agent, served.filter((s) => owners(s).some((p) => p.id === owner.id)), now)
+        for (const { owner, all, cards } of boards) {
+          const next = nextFor(live.queued, all, cards, agent, served.filter((s) => owners(s).some((p) => p.id === owner.id)), now)
           if (!next) continue
           // Came back to "A fazer": it goes on where it stopped, in its own thread.
           if (returnedWork(next.task)) {
@@ -580,10 +581,11 @@ export function dispatchState(db: Db, settings: Settings, ownerId: string, now =
   const busy = busyNow(db, roots, now)
   const ends = lastEnds(db, now, roots)
   const all = db.tasks(ownerId)
+  const cards = db.board.cards(ownerId)
   const queued = queueNow(db, now)
   const mine = agentsFor(db, owner, served)
   const ids = new Set(mine.map((a) => a.id))
-  for (const id of ids) state.queued += startableTasks(all, id, now, true).filter((t) => !gaveUp(t)).length
+  for (const id of ids) state.queued += startableTasks(all, id, now, true, cards).filter((t) => !gaveUp(t)).length
   for (const t of all) {
     if (!t.agentId || !ids.has(t.agentId)) continue
     if (onClock(t, now)) state.clocked++
@@ -606,7 +608,7 @@ export function dispatchState(db: Db, settings: Settings, ownerId: string, now =
     // Only while the app will really ask: not for a stuck agent, with everything paused, in quiet hours or stopped.
     else if (held && row.nowTaskId === held.id && row.state !== 'stuck' && !state.held && !busy.working.has(agent.id) && settings.rhythm !== 'stop') row.nudgeAt = Math.max(now, m?.restUntil ?? 0, (ends.get(agent.id) ?? 0) + NUDGE_AFTER[pace(settings.rhythm)])
     if (row.state !== 'stuck' && !held && settings.rhythm !== 'stop') {
-      const next = nextFor(queued, all, agent, mine, now)
+      const next = nextFor(queued, all, cards, agent, mine, now)
       if (next) {
         row.nextTaskId = next.task.id
         if (next.from) row.nextFrom = next.from.id

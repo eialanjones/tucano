@@ -1,4 +1,5 @@
 // Domain types shared by the core (utility process) and the renderer.
+import type { Priority } from './cards'
 import type { WaNote } from './whatsapp-ignore'
 import type { UplinkStatus } from './node-link'
 import type { AvatarDefinition } from 'open-bot-avatar'
@@ -456,6 +457,13 @@ export interface Task {
   startedBy?: string // the agent that started it
   progress?: WorkProgress // where it stands, said by the agent (andamento_tarefa)
   askedAt?: number // when the person last asked the agent to hand it in (src/core/delivery.ts askDelivery)
+  // The board's cards (src/shared/cards.ts). Kept by their own setters, never by saveTask: whoever restores an old copy
+  // of a task must not take it off its card or undo a priority set meanwhile.
+  cardId?: string // the card it is a part of
+  priority?: Priority // what a person chose; unset: the P0–P3 in its title, else normal
+  batchId?: string // handed to its agent together with others of its card
+  closedAs?: 'repeated' // closed because it repeated another task
+  cardTitle?: string // only on the view of a person it was given to: the card's name, and nothing else of the card
 }
 // The pace the app hands board tasks out at: none new, the next one a while after the last, or right after it.
 export type Rhythm = 'stop' | 'normal' | 'fast'
@@ -506,6 +514,8 @@ export type TaskInput = Pick<Task, 'title'> &
     personId?: string | null
     reviewerAgentId?: string | null
     personOk?: boolean | null
+    cardId?: string | null
+    priority?: Priority | null
   }
 export const MAX_TASK_RESULT = 600
 export const MAX_AGENT_SUGGESTIONS = 5 // how many suggestions of one agent may wait on one person

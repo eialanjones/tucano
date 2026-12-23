@@ -1,10 +1,10 @@
 // What goes first in the queue of replies: people, then P0, then the rest.
 // Which requests between agents are P0, and what that buys them: a few places past the most an agent may
 // have open (delegations.ts) and a turn ahead of the rest in the queue (runs.ts, pump).
-// P0 is a request that cites, by its code, a task of the board that isn't done and is marked P0 in its
-// title. The word "P0" written in the request counts for nothing.
+// P0 is a request that cites, by its code, a task of the board that isn't done and is urgent (its priority,
+// "P0" in its title, or its card's). The word "P0" written in the request counts for nothing.
 import { L } from '../shared/lang'
-import type { Delegation, Message } from '../shared/types'
+import type { Delegation, Message, Task } from '../shared/types'
 import { priorityOf } from './board-sight'
 import type { Db } from './db'
 import { MAX_OPEN_DELEGATIONS, P0_EXTRA_DELEGATIONS } from './delegations'
@@ -18,7 +18,13 @@ const boardOf = (db: Db, personId: string, fromId: string): string => personId |
 export function isP0Request(db: Db, ownerId: string, ...texts: (string | undefined)[]): boolean {
   const codes = texts.flatMap((t) => t?.match(CODE) ?? []).map((c) => c.toLowerCase().replace(/-/g, ''))
   if (!codes.length) return false // nothing cited: the board isn't read
-  return db.tasks(ownerId).some((t) => priorityOf(t) === 0 && t.state !== 'done' && !t.doneAt && !t.suggestedBy && codes.some((c) => t.id.replace(/-/g, '').startsWith(c)))
+  return db.tasks(ownerId).some((t) => t.state !== 'done' && !t.doneAt && !t.suggestedBy && codes.some((c) => t.id.replace(/-/g, '').startsWith(c)) && urgent(db, t))
+}
+
+// Urgent by itself, or on a card a person marked urgent.
+const urgent = (db: Db, t: Task): boolean => {
+  const card = t.cardId ? db.board.card(t.cardId) : undefined
+  return priorityOf(t, card?.archivedAt ? undefined : card) === 0
 }
 
 // A request as it stands: what it asks now, what first asked it (a reopening replaces `text`) and what was
@@ -33,7 +39,7 @@ export const fromBoard = (m: Message | undefined): boolean => m?.author.kind ===
 
 export function isP0BoardWork(db: Db, m: Message | undefined): boolean {
   const t = fromBoard(m) && m?.board?.taskId ? db.task(m.board.taskId) : undefined
-  return !!t && priorityOf(t) === 0 && t.state !== 'done'
+  return !!t && t.state !== 'done' && urgent(db, t)
 }
 
 // Why one more request can't be opened, with `open` already open; undefined when it can. `texts`: what the

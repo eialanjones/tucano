@@ -409,7 +409,7 @@ export class Docs extends DocsFiling {
   private withPath = (folders: DocFolder[], f: DocFolder, readable: Set<string>): AgentFolder => ({ ...f, path: folderPathWithin(folders, f.id, readable).join('/') })
   private pathIn = (folders: DocFolder[], d: Pick<Doc, 'folderId' | 'name'>, readable: Set<string>): string => [...folderPathWithin(folders, d.folderId, readable), d.name].join('/')
   // A newest version nobody approved yet (or a draft): its summary and indexed text are the unapproved one's, so an agent is not shown them.
-  private unapproved = (d: Doc): boolean => (d.status === 'review' || d.status === 'draft') && d.officialVersion !== d.version
+  unapproved = (d: Doc): boolean => (d.status === 'review' || d.status === 'draft') && d.officialVersion !== d.version
 
   // A folder by id or path, among `allowedIds` (paths are read through `pathIds`: what the agent may read); undefined when none (or more than one) matches.
   resolveFolder(ref: string, allowedIds: Set<string>, folders?: DocFolder[], pathIds: Set<string> = allowedIds): DocFolder | undefined {

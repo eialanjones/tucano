@@ -1,3 +1,4 @@
+import type { Priority } from './cards'
 import type { Schedule, Task } from './types'
 
 // The board's goals (Quadro): what a person wants to reach, the epics that lead there, and how we know.
@@ -107,7 +108,7 @@ export interface Reading {
 }
 export interface Epic {
   id: string
-  goalId: string
+  goalId: string // '': a project with no goal
   owner: string
   title: string
   why?: string
@@ -119,6 +120,7 @@ export interface Epic {
   state: 'open' | 'done'
   createdAt: number
   doneAt?: number
+  priority?: Priority // what a person chose; unset: normal (src/shared/cards.ts)
 }
 // An epic's memory: what was learned or decided while working on it.
 export interface EpicNote {
@@ -153,7 +155,7 @@ export interface GoalInput {
 }
 export interface EpicInput {
   id?: string
-  goalId: string
+  goalId?: string // left out keeps it; '' is a project with no goal
   title: string
   why?: string
   doneWhen?: string
@@ -162,6 +164,7 @@ export interface EpicInput {
   bet?: number | null
   state?: 'open' | 'done'
   position?: number
+  priority?: Priority | null
 }
 
 export const MAX_GOAL_TITLE = 200

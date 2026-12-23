@@ -13,7 +13,7 @@ import type { CoreEvent } from '../shared/rpc'
 import { MAX_AGENT_TASKS, MAX_TASK_NOTES, MAX_TASK_RESULT, type Agent, type Person, type Routine, type Task } from '../shared/types'
 import type { Db } from './db'
 import { releaseDependents, tellAuthor, type DeliveryDeps } from './delivery'
-import { cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, madeInToDo, topPosition } from './task-tools'
+import { cleanTaskText, cleanTaskTitle, madeInToDo, topPosition } from './task-tools'
 
 // What assigning needs from the app: the board's events and the notices.
 export interface AssignDeps {
@@ -52,6 +52,8 @@ const emitBoard = (deps: AssignDeps, task: Task, ...also: (string | undefined)[]
 // What the assignee sees of a task: what to do, why and where, and who asked. Never the agent's conversation, its
 // delivery, reviewer or routine. The progress line stays only because on a person's task it is a pass-on note.
 export function forAssignee(db: Db, t: Task, viewer: Person): Task {
+  // Of its card only the name: never the description, the notes, the documents or the card's id.
+  const card = t.cardId ? db.board.card(t.cardId) : undefined
   return {
     id: t.id,
     owner: t.owner,
@@ -66,7 +68,9 @@ export function forAssignee(db: Db, t: Task, viewer: Person): Task {
     ...(t.personId ? { personId: t.personId } : {}),
     ...(t.assignedAt ? { assignedAt: t.assignedAt } : {}),
     ...(t.createdBy && !hiddenFrom(db, viewer, t.createdBy) ? { createdBy: t.createdBy } : {}),
-    ...(t.progress?.text ? { progress: { text: t.progress.text, at: t.progress.at } } : {})
+    ...(t.progress?.text ? { progress: { text: t.progress.text, at: t.progress.at } } : {}),
+    ...(t.priority !== undefined ? { priority: t.priority } : {}),
+    ...(card && card.owner === t.owner ? { cardTitle: card.title } : {})
   }
 }
 
@@ -242,7 +246,6 @@ export function myTaskDone(deps: DeliveryDeps, taskId: string, personId: string,
   db.saveTask(saved)
   closeTaskNotices(db, t, now, personId)
   releaseDependents(deps, saved, now)
-  db.pruneDoneTasks(t.owner, now - DONE_KEEP_MS)
   emitBoard(deps, saved, personId)
 }
 
@@ -254,6 +257,7 @@ export function myTaskMove(deps: DeliveryDeps, taskId: string, personId: string,
   const { state: _s, doneAt: _d, acceptedAt: _a, acceptedBy: _b, result, ...rest } = t
   // `assignedAt` stays: a new one is a new notice key, and whoever reopened it would be told of their own click.
   db.saveTask({ ...rest, ...(result && t.state !== 'done' ? { result } : {}), ...(state === 'doing' ? { state } : {}) })
+  db.setTaskClosedAs(taskId, null) // open again: no longer closed as a repeat
   emitBoard(deps, t, personId)
 }
 

@@ -289,6 +289,7 @@ function close(deps: DeliveryDeps, t: Task, i: BoardItem, head: Agent, now: numb
     db.saveTask({ ...other, blockedBy: next.id, ...(progress?.kind === 'task' ? { progress: { ...progress, about: next.title.slice(0, MAX_ABOUT) } } : {}) })
   }
   db.saveTask(closed)
+  if (i.action === 'duplicate') db.setTaskClosedAs(t.id, 'repeated')
   closeTaskNotices(db, t, now)
   if (accepts) afterAccept(deps, closed, head.id)
   else releaseDependents(deps, closed)

@@ -24,6 +24,7 @@ import {
   type Measure,
   type Reading
 } from '../shared/goals'
+import { checkPriority, setProjectPriority } from './cards'
 import { isTeam, MAX_TASK_RESULT, type Agent, type Routine, type Task, type TaskInput, type TaskState } from '../shared/types'
 import type { Db } from './db'
 import { dmOwner } from './people'
@@ -209,8 +210,10 @@ export function focusGoal(deps: GoalDeps, id: string, owner: string): void {
 export function saveEpic(deps: GoalDeps, input: EpicInput, owner: string): Epic {
   const { db, emit } = deps
   const prev = input.id ? mineEpic(db, input.id, owner) : undefined
-  const goal = db.goal(input.goalId)
-  if (!goal || goal.owner !== owner) throw goalGone()
+  // '' is a project with no goal; left out keeps the one it has.
+  const goalId = input.goalId ?? prev?.goalId ?? ''
+  if (goalId) mineGoal(db, goalId, owner)
+  if (input.priority !== undefined) checkPriority(input.priority)
   const title = text(input.title, MAX_EPIC_TITLE).replace(/\s+/g, ' ')
   if (!title) throw new UserError(L('core.goals.giveTheEpicAName'))
   const pick = (given: string | undefined, before: string | undefined): string | undefined => (given === undefined ? before : text(given, MAX_EPIC_TEXT) || undefined)
@@ -229,7 +232,7 @@ export function saveEpic(deps: GoalDeps, input: EpicInput, owner: string): Epic 
   const doneAt = state === 'done' ? (prev?.state === 'done' && prev.doneAt ? prev.doneAt : now) : undefined
   const saved: Epic = {
     id: prev?.id ?? randomUUID(),
-    goalId: goal.id,
+    goalId,
     owner,
     title,
     ...(why ? { why } : {}),
@@ -243,8 +246,12 @@ export function saveEpic(deps: GoalDeps, input: EpicInput, owner: string): Epic 
     ...(doneAt ? { doneAt } : {})
   }
   db.saveEpic(saved)
+  if (input.priority !== undefined && (input.priority ?? undefined) !== prev?.priority) {
+    setProjectPriority(deps, saved.id, input.priority, owner)
+    emit({ type: 'tasks', for: owner })
+  }
   emit({ type: 'goals', for: owner })
-  return saved
+  return db.epic(saved.id) ?? saved
 }
 
 export function removeEpic(deps: GoalDeps, id: string, owner: string): void {
@@ -362,6 +369,9 @@ export function carriedWork(prev: Task | undefined, state: TaskState | undefined
     ...(prev.reviewNote ? { reviewNote: prev.reviewNote } : {}),
     ...(prev.acceptedAt ? { acceptedAt: prev.acceptedAt } : {}),
     ...(prev.acceptedBy ? { acceptedBy: prev.acceptedBy } : {}),
+    // Kept by their own setters; here so the copy built from this has them too (card and priority: the caller's).
+    ...(prev.batchId ? { batchId: prev.batchId } : {}),
+    ...(prev.closedAs && state === 'done' ? { closedAs: prev.closedAs } : {}),
     ...(state === 'review' && prev.reviewStage ? { reviewStage: prev.reviewStage } : {})
   }
 }

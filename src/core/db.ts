@@ -76,6 +76,8 @@ import { toolKey, upgradeCall } from '../shared/tool-aliases'
 import type { Job } from './jobs'
 import { inboxRows, inboxSummary, keepReply, markAllRepliesRead, markReplyRead, readConversationReplies, unreadRepliesIn, type InboxRow } from './db-inbox'
 import * as att from './db-attention'
+import { BOARD_TASKS_SQL, cardStore, DONE_KEEP_MS } from './db-cards'
+import type { Priority } from '../shared/cards'
 import type { AttentionPrefs, Channel, DeviceAttention, Level, NoticeRow, NoticeType } from '../shared/attention'
 import { askOf, closeAsk, keepAsk, openAsks, openAskIn, type AskRow } from './db-asks'
 import type { Delivery, Epic, EpicNote, Goal, GoalState, Measure, Guard, Reading } from '../shared/goals'
@@ -947,6 +949,53 @@ export const MIGRATIONS = [
   // A person's decisions in a conversation since a time (personActedSince), without reading every approval there.
   `
   CREATE INDEX IF NOT EXISTS approvals_decided_by_person ON approvals (conversation_id, decided_at) WHERE decided_by IS NOT NULL;
+  `,
+  // The board's cards (src/shared/cards.ts, core/db-cards.ts): the card over its tasks, the documents hung on a card, a
+  // task or a project, a card's notes and the indicators' targets ('' as agent_id: the whole team).
+  `
+  CREATE TABLE IF NOT EXISTS cards (
+    id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    epic_id TEXT,
+    title TEXT NOT NULL,
+    description TEXT,
+    draft INTEGER,
+    priority INTEGER,
+    position REAL NOT NULL,
+    created_at INTEGER NOT NULL,
+    created_by TEXT,
+    archived_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS cards_by_owner ON cards (owner, position);
+  CREATE TABLE IF NOT EXISTS card_docs (
+    id TEXT PRIMARY KEY,
+    card_id TEXT,
+    task_id TEXT,
+    epic_id TEXT,
+    doc_id TEXT,
+    url TEXT,
+    name TEXT,
+    added_by TEXT NOT NULL,
+    added_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS card_docs_by_card ON card_docs (card_id);
+  CREATE INDEX IF NOT EXISTS card_docs_by_task ON card_docs (task_id);
+  CREATE INDEX IF NOT EXISTS card_docs_by_epic ON card_docs (epic_id);
+  CREATE TABLE IF NOT EXISTS card_notes (
+    id TEXT PRIMARY KEY,
+    card_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    by TEXT NOT NULL,
+    text TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS card_notes_by_card ON card_notes (card_id, at);
+  CREATE TABLE IF NOT EXISTS board_targets (
+    owner TEXT NOT NULL,
+    agent_id TEXT NOT NULL DEFAULT '',
+    metric TEXT NOT NULL,
+    value REAL NOT NULL,
+    PRIMARY KEY (owner, agent_id, metric)
+  );
   `
 ]
 
@@ -1131,11 +1180,18 @@ const COLUMNS: [string, string, string][] = [
   // What a message the Quadro sent is, for the card people read (Message.board, src/core/board-message.ts): JSON, null for any other message.
   ['messages', 'board_note', 'TEXT'],
   // What a WhatsApp line in an agent's DM is (Message.whatsapp, src/shared/whatsapp-ignore.ts): JSON, null for any other message.
-  ['messages', 'whatsapp', 'TEXT']
+  ['messages', 'whatsapp', 'TEXT'],
+  // The board's cards (Task.cardId, priority, batchId, closedAs; Epic.priority). Not in saveTask/saveEpic: see their setters.
+  ['tasks', 'card_id', 'TEXT'],
+  ['tasks', 'priority', 'INTEGER'],
+  ['tasks', 'batch_id', 'TEXT'],
+  ['tasks', 'closed_as', 'TEXT'],
+  ['epics', 'priority', 'INTEGER']
 ]
 
 // Indexes on a column COLUMNS adds: they come after it, in a new file and in an old one alike.
 const INDEXES_AFTER_COLUMNS = [
+  'CREATE INDEX IF NOT EXISTS tasks_by_card ON tasks (card_id) WHERE card_id IS NOT NULL',
   'CREATE INDEX IF NOT EXISTS tasks_by_person ON tasks (person_id) WHERE person_id IS NOT NULL',
   // The board's messages with no note yet (backfillBoardNotes): empty once they are marked, so the pass at each start costs nothing.
   'CREATE INDEX IF NOT EXISTS messages_board_unmarked ON messages (at) WHERE origin = \'board\' AND board_note IS NULL'
@@ -1329,6 +1385,10 @@ export class Db {
           DELETE FROM routines WHERE id IN (SELECT json_extract(measure, '$.routineId') FROM goals);
           DELETE FROM goal_readings;
           DELETE FROM epic_notes;
+          DELETE FROM card_docs;
+          DELETE FROM card_notes;
+          DELETE FROM cards;
+          DELETE FROM board_targets;
           DELETE FROM epics;
           DELETE FROM goals;
           DELETE FROM activity;
@@ -3639,6 +3699,7 @@ export class Db {
       this.db.prepare('DELETE FROM routine_watchers WHERE routine_id IN (SELECT id FROM routines WHERE task_id IN (SELECT id FROM tasks WHERE owner = ?))').run(id)
       this.db.prepare('DELETE FROM routines WHERE task_id IN (SELECT id FROM tasks WHERE owner = ?)').run(id)
       this.db.prepare('DELETE FROM harness_keys WHERE person_id = ?').run(id) // their harnesses stop at once too
+      this.board.dropOwner(id) // their cards, before the tasks and projects their documents hang on
       this.db.prepare('DELETE FROM tasks WHERE owner = ?').run(id) // their to-dos: never started, only theirs
       // The routines that take their goals' readings go too: nothing else would remove them.
       for (const g of this.goals(id)) if (g.measure.routineId) this.removeRoutine(g.measure.routineId)
@@ -4076,8 +4137,36 @@ export class Db {
 
   // ---------- the board's to-dos ----------
 
+  // The board's cards, their documents, notes and targets (db-cards.ts).
+  get board(): ReturnType<typeof cardStore> {
+    return cardStore(this.db)
+  }
+
+  // Without the old done ones (db-cards.ts BOARD_TASKS_SQL); `task` still finds any.
   tasks(owner: string): Task[] {
-    return (this.db.prepare('SELECT * FROM tasks WHERE owner = ? ORDER BY position, created_at').all(owner) as Row[]).map((r) => this.toTask(r))
+    return (this.db.prepare(BOARD_TASKS_SQL).all(owner, Date.now() - DONE_KEEP_MS, owner) as Row[]).map((r) => this.toTask(r))
+  }
+
+  // Every task there ever was on this board: what the indicators count.
+  allTasks(owner: string): Task[] {
+    return (this.db.prepare('SELECT * FROM tasks WHERE owner = ?').all(owner) as Row[]).map((r) => this.toTask(r))
+  }
+
+  // What saveTask leaves alone (an old copy of a task saved again must not undo these).
+  setTaskCard(id: string, cardId: string | null): void {
+    this.db.prepare('UPDATE tasks SET card_id = ? WHERE id = ?').run(cardId, id)
+  }
+  setTaskPriority(id: string, priority: Priority | null): void {
+    this.db.prepare('UPDATE tasks SET priority = ? WHERE id = ?').run(priority, id)
+  }
+  setTaskBatch(id: string, batchId: string | null): void {
+    this.db.prepare('UPDATE tasks SET batch_id = ? WHERE id = ?').run(batchId, id)
+  }
+  setTaskClosedAs(id: string, closedAs: 'repeated' | null): void {
+    this.db.prepare('UPDATE tasks SET closed_as = ? WHERE id = ?').run(closedAs, id)
+  }
+  setEpicPriority(id: string, priority: Priority | null): void {
+    this.db.prepare('UPDATE epics SET priority = ? WHERE id = ?').run(priority, id)
   }
 
   private toTask(r: Row): Task {
@@ -4116,7 +4205,11 @@ export class Db {
       ...(progress ? { progress } : {}),
       ...(r['asked_at'] ? { askedAt: Number(r['asked_at']) } : {}),
       ...(r['person_id'] ? { personId: str(r['person_id']) } : {}),
-      ...(r['assigned_at'] ? { assignedAt: Number(r['assigned_at']) } : {})
+      ...(r['assigned_at'] ? { assignedAt: Number(r['assigned_at']) } : {}),
+      ...(r['card_id'] ? { cardId: str(r['card_id']) } : {}),
+      ...(r['priority'] != null ? { priority: Number(r['priority']) as Priority } : {}),
+      ...(r['batch_id'] ? { batchId: str(r['batch_id']) } : {}),
+      ...(r['closed_as'] === 'repeated' ? { closedAs: 'repeated' as const } : {})
     }
   }
 
@@ -4215,6 +4308,7 @@ export class Db {
       const epics = '(SELECT id FROM epics WHERE goal_id = ?)'
       this.db.prepare(`DELETE FROM epic_notes WHERE epic_id IN ${epics}`).run(id)
       this.db.prepare(`UPDATE tasks SET epic_id = NULL WHERE epic_id IN ${epics}`).run(id)
+      this.board.dropEpics('goal_id', id)
       this.db.prepare('DELETE FROM epics WHERE goal_id = ?').run(id)
       this.db.prepare('DELETE FROM goal_readings WHERE goal_id = ?').run(id)
       this.db.prepare('DELETE FROM goals WHERE id = ?').run(id)
@@ -4244,7 +4338,8 @@ export class Db {
       position: Number(r['position']),
       state: r['state'] === 'done' ? 'done' : 'open',
       createdAt: Number(r['created_at']),
-      ...(r['done_at'] ? { doneAt: Number(r['done_at']) } : {})
+      ...(r['done_at'] ? { doneAt: Number(r['done_at']) } : {}),
+      ...(r['priority'] != null ? { priority: Number(r['priority']) as Priority } : {})
     }
   }
 
@@ -4263,6 +4358,7 @@ export class Db {
     this.tx(() => {
       this.db.prepare('DELETE FROM epic_notes WHERE epic_id = ?').run(id)
       this.db.prepare('UPDATE tasks SET epic_id = NULL WHERE epic_id = ?').run(id)
+      this.board.dropEpics('id', id)
       this.db.prepare('DELETE FROM epics WHERE id = ?').run(id)
     })
   }
@@ -4328,12 +4424,6 @@ export class Db {
     const owners = (this.db.prepare(`SELECT DISTINCT owner FROM tasks WHERE ${orphaned}`).all() as Row[]).map((r) => str(r['owner']))
     if (owners.length) this.db.prepare(`UPDATE tasks SET routine_id = NULL, state = NULL WHERE ${orphaned}`).run()
     return owners
-  }
-
-  // One person's done tasks that ended before `before`: the board doesn't keep them forever. Epic work stays:
-  // its dates draw the burndown.
-  pruneDoneTasks(owner: string, before: number): void {
-    this.db.prepare("DELETE FROM tasks WHERE owner = ? AND state = 'done' AND done_at < ? AND epic_id IS NULL").run(owner, before)
   }
 
   removeTask(id: string): void {

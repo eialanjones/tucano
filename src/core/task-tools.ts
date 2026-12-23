@@ -12,8 +12,6 @@ import type { Db } from './db'
 import type { ToolDef } from './gateway'
 import type { Routines } from './routines'
 
-export const DONE_KEEP_MS = 30 * 86_400_000 // a done task stays on the board this long
-
 export const SUGERIR_TAREFA: ToolDef = {
   name: 'sugerir_tarefa',
   get description() {
@@ -205,7 +203,6 @@ export function concludeTask(db: Db, emit: (e: CoreEvent) => void, routines: Pic
   const saved: Task = { ...task, routineId: undefined, state: 'done', doneAt: now, result, ...(epic ? { acceptedAt: now, acceptedBy: routine.agentId } : {}) }
   db.saveTask(saved) // first: removing the routine puts back any task still pointing at it
   routines.remove(routine.id)
-  db.pruneDoneTasks(task.owner, now - DONE_KEEP_MS)
   emit({ type: 'tasks', for: task.owner })
   if (epic) onAccept?.(saved, routine.agentId)
   return { task: saved, reply: L('core.taskTools.taskTitleMarkedDoneAndThe', { title: task.title }) }

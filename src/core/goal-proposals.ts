@@ -323,9 +323,10 @@ export function applyGoalProposal(deps: GoalDeps, p: GoalProposal | EpicProposal
   const prev = p.epicId ? db.epic(p.epicId) : undefined
   if (p.epicId && (!prev || prev.owner !== personId)) throw new UserError(L('core.goalProposals.thatEpicNoLongerExists'))
   const goal = db.goals(personId).find((g) => g.state !== 'archived' && same(g.title) === same(p.goalTitle)) ?? (prev ? db.goal(prev.goalId) : undefined)
-  if (!goal) throw new UserError(L('core.goalProposals.goalGoaltitleDoesntExist', { goalTitle: p.goalTitle }))
+  // A project with no goal stays without one unless the card names a goal.
+  if (!goal && !(prev && !prev.goalId && !p.goalTitle)) throw new UserError(L('core.goalProposals.goalGoaltitleDoesntExist', { goalTitle: p.goalTitle }))
   const before = prev ? beforeEpic(prev, p.epic) : undefined
-  const saved = saveEpic(deps, { ...(prev ? { id: prev.id } : {}), goalId: goal.id, ...p.epic, title: p.epic.title ?? prev?.title ?? '' }, personId)
+  const saved = saveEpic(deps, { ...(prev ? { id: prev.id } : {}), goalId: goal?.id ?? '', ...p.epic, title: p.epic.title ?? prev?.title ?? '' }, personId)
   const taskIds: string[] = []
   // Each goes on top of the list: the last one first, so they read in the order proposed.
   for (const t of [...(p.tasks ?? [])].reverse()) {
@@ -378,5 +379,5 @@ export function undoGoalProposal(deps: GoalDeps, p: GoalProposal | EpicProposal,
   }
   if (p.taskIds?.length) emit({ type: 'tasks', for: personId })
   if (!p.epicId) return removeEpic(deps, e.id, personId)
-  saveEpic(deps, { id: e.id, goalId: p.from && db.goal(p.from.id) ? p.from.id : e.goalId, title: e.title, ...(p.before ?? {}) }, personId)
+  saveEpic(deps, { id: e.id, goalId: p.from && (!p.from.id || db.goal(p.from.id)) ? p.from.id : e.goalId, title: e.title, ...(p.before ?? {}) }, personId)
 }

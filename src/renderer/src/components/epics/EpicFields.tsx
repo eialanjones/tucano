@@ -12,7 +12,7 @@ export function EpicFields({ t, name, save }: { t: Task; name: string; save: (t:
   const tasks = useStore((s) => s.tasks) ?? []
   const agentsAll = useStore((s) => s.agents)
   const live = new Set((goals?.goals ?? []).filter((g) => g.state !== 'archived').map((g) => g.id))
-  const epics = (goals?.epics ?? []).filter((e) => live.has(e.goalId) && (e.state === 'open' || e.id === t.epicId))
+  const epics = (goals?.epics ?? []).filter((e) => (!e.goalId || live.has(e.goalId)) && (e.state === 'open' || e.id === t.epicId))
   const several = live.size > 1
   const goalName = (id: string): string => goals?.goals.find((g) => g.id === id)?.title ?? ''
   const reviewers = agentsAll.filter((a) => isTeam(a) && a.id !== t.agentId)
@@ -37,7 +37,7 @@ export function EpicFields({ t, name, save }: { t: Task; name: string; save: (t:
         {L('ui.epics.epicFields.epic')}
         <select value={t.epicId ?? ''} onChange={(e) => setEpic(e.target.value)}>
           <option value="">{L('ui.epics.epicFields.none')}</option>
-          {epics.map((e) => <option key={e.id} value={e.id}>{several ? `${goalName(e.goalId)} · ${e.title}` : e.title}</option>)}
+          {epics.map((e) => <option key={e.id} value={e.id}>{several && e.goalId ? `${goalName(e.goalId)} · ${e.title}` : e.title}</option>)}
         </select>
       </label>
       {t.epicId && (

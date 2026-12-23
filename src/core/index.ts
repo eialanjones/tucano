@@ -131,7 +131,7 @@ import { NodeLinks, NodeUplink, type LinkPort } from './node-link'
 import { nodeOf } from '../shared/node-link'
 import { findLocalSkills, unpackSkill } from './local-skills'
 import { Routines } from './routines'
-import { cleanSchedule, cleanTaskText, cleanTaskTitle, DONE_KEEP_MS, taskBody, taskState, topPosition } from './task-tools'
+import { cleanSchedule, cleanTaskText, cleanTaskTitle, taskBody, taskState, topPosition } from './task-tools'
 import { receiveFeed } from './goal-feed'
 import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
 import { returnWork, setTrainWait } from './board-work'
@@ -143,6 +143,7 @@ import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './disp
 import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { extendWait } from './board-wait'
+import { addCardNote, archiveCard, checkCard, checkPriority, linkDoc, listCards, mergeCards, placeCard, removeCardNote, saveCard, setCard, setPriority, setTarget, splitTask, statRows, unlinkDoc } from './cards'
 import { assignTo, closeLeaverNotices, closeTaskNotices, forAssignee, myTaskCant, myTaskDone, myTaskMove, myTaskPass, notifyReleased, sweepHumanTasks, takeTask } from './human-tasks'
 import { applyGoalProposal, checkGoalUndo, undoGoalProposal } from './goal-proposals'
 import { applyBoardProposal, checkBoardUndo, undoBoardProposal } from './board-sight'
@@ -4118,11 +4119,18 @@ const api: Handlers = {
     const now = Date.now()
     const state = taskState(prev, task.state, now)
     const mine = db.tasks(ctx.person.id)
-    const position = Number.isFinite(task.position) ? Number(task.position) : (prev?.position ?? topPosition(mine))
+    // On a card, steps run in the order they were added: a new one goes after the ones there.
+    const after = !prev && task.cardId ? mine.filter((t) => t.cardId === task.cardId).map((t) => t.position) : []
+    const position = Number.isFinite(task.position) ? Number(task.position) : (prev?.position ?? (after.length ? Math.max(...after) + 1 : topPosition(mine)))
     const dueAt = task.dueAt === undefined ? prev?.dueAt : Number.isFinite(task.dueAt) && task.dueAt! > 0 ? Math.round(task.dueAt!) : undefined
     // What marks a task as someone's suggestion or a routine's is never set from here: it comes from the stored one.
     const finishing = state.state === 'done' && prev?.state !== 'done'
     const routineId = finishing ? undefined : prev?.routineId
+    // A new task may go on a card; one already there moves only when asked (null takes it off).
+    const cardId = task.cardId === undefined ? prev?.cardId : task.cardId || undefined
+    if (cardId && cardId !== prev?.cardId) checkCard(db, cardId, ctx.person.id)
+    const priority = task.priority === undefined ? prev?.priority : (task.priority ?? undefined)
+    if (task.priority !== undefined) checkPriority(task.priority)
     const links = personId ? { ...wantedLinks, reviewerAgentId: undefined, personOk: undefined } : wantedLinks
     if (personId && links.blockedBy) throw new UserError(L('core.index.personsTaskDoesNotWaitOn'))
     if (personId && links.epicId) throw new UserError(L('core.index.epicsTaskDoesNotGoToAPerson'))
@@ -4131,8 +4139,11 @@ const api: Handlers = {
     if (links.reviewerAgentId && links.reviewerAgentId !== prev?.reviewerAgentId) assertAgentVisible(db, ctx.person, links.reviewerAgentId)
     // A person marking epic work done by hand accepts it.
     const acceptedByHand = finishing && !!links.epicId
-    const saved: Task = { id: prev?.id ?? randomUUID(), owner: ctx.person.id, title, position, createdAt: prev?.createdAt ?? now, ...(notes ? { notes } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(dueAt ? { dueAt } : {}), ...state, ...(prev?.suggestedBy ? { suggestedBy: prev.suggestedBy } : {}), ...(prev?.fromRoutine ? { fromRoutine: prev.fromRoutine } : {}), ...(prev?.createdBy ? { createdBy: prev.createdBy } : {}), ...(routineId ? { routineId } : {}), ...links, ...carriedWork(prev, state.state), ...(personId && !givenNow ? { personId, ...(selfMade ? { assignedAt: now } : prev?.assignedAt ? { assignedAt: prev.assignedAt } : {}) } : {}), ...(acceptedByHand ? { acceptedAt: now, acceptedBy: ctx.person.id } : {}) }
+    const saved: Task = { id: prev?.id ?? randomUUID(), owner: ctx.person.id, title, position, createdAt: prev?.createdAt ?? now, ...(notes ? { notes } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(dueAt ? { dueAt } : {}), ...state, ...(prev?.suggestedBy ? { suggestedBy: prev.suggestedBy } : {}), ...(prev?.fromRoutine ? { fromRoutine: prev.fromRoutine } : {}), ...(prev?.createdBy ? { createdBy: prev.createdBy } : {}), ...(routineId ? { routineId } : {}), ...links, ...carriedWork(prev, state.state), ...(cardId ? { cardId } : {}), ...(priority !== undefined ? { priority } : {}), ...(personId && !givenNow ? { personId, ...(selfMade ? { assignedAt: now } : prev?.assignedAt ? { assignedAt: prev.assignedAt } : {}) } : {}), ...(acceptedByHand ? { acceptedAt: now, acceptedBy: ctx.person.id } : {}) }
     db.saveTask(saved)
+    if (cardId !== prev?.cardId) db.setTaskCard(saved.id, cardId ?? null)
+    if (priority !== prev?.priority) db.setTaskPriority(saved.id, priority ?? null)
+    if (prev?.closedAs && saved.state !== 'done') db.setTaskClosedAs(saved.id, null)
     // Done, or given to someone else (or to no one): what was asked of the old person, or left for the owner about it, is stale.
     if (prev && (finishing || prev.personId !== personId)) closeTaskNotices(db, prev, now)
     // Given to a person (or to another): saved again as theirs, with the time it reached them, and they are told.
@@ -4143,7 +4154,6 @@ const api: Handlers = {
     else if (finishing) releaseDependents(deliveryDeps, saved)
     if (finishing) {
       if (prev?.routineId) routines.remove(prev.routineId) // after the save above, which no longer points at it
-      db.pruneDoneTasks(ctx.person.id, now - DONE_KEEP_MS)
     } else if (routineId) {
       // The routine's request is the task's text: an edit goes to it too.
       const r = db.routine(routineId)
@@ -4161,6 +4171,7 @@ const api: Handlers = {
     const t = db.task(id)
     if (t?.owner !== ctx.person.id) return
     db.removeTask(id)
+    db.board.dropTask(id)
     closeTaskNotices(db, t, Date.now()) // what was asked of its person, and what the owner was told about it, is stale now
     if (t.routineId) routines.remove(t.routineId) // its routine goes with it
     // Tasks that waited on this one move up to what this one waited on, if that is still open: deleting the middle of a chain must not free the end of it.
@@ -4206,7 +4217,8 @@ const api: Handlers = {
     const text = conversationId === channel?.id ? `@${agent.handle} ${body}` : body
     // An epic's task stays on the board, in "doing", tied to the message that opens the work; any other is taken off the list.
     // One that another task waits on stays too, as work its agent started: taken off, it would free the other before being accepted.
-    const awaited = !t.epicId && db.tasks(ctx.person.id).some((x) => x.blockedBy === id && x.state !== 'done')
+    // One on a card, or with a priority or documents of its own, stays too: taking it off would lose them.
+    const awaited = !t.epicId && (!!t.cardId || t.priority !== undefined || db.board.docRowsOn([{ taskId: id }]).length > 0 || db.tasks(ctx.person.id).some((x) => x.blockedBy === id && x.state !== 'done'))
     const workId = t.epicId || awaited ? beginEpicWork(db, awaited ? { ...t, startedBy: agent.id, personOk: true } : t) : undefined
     if (!workId) db.removeTask(id)
     emit({ type: 'tasks', for: ctx.person.id })
@@ -4259,6 +4271,29 @@ const api: Handlers = {
     emit({ type: 'tasks', for: ctx.person.id })
     return db.task(id) ?? saved
   },
+
+  // ---------- the board's cards (Quadro, cards.ts): each call on one's own board ----------
+  cards: (_p, ctx) => listCards(db, docs, ctx.person),
+  saveCard: (input, ctx) => saveCard(deliveryDeps, input, ctx.person.id),
+  archiveCard: ({ id, archived }, ctx) => archiveCard(deliveryDeps, id, archived, ctx.person.id),
+  setTaskCard: ({ taskIds, cardId }, ctx) => setCard(deliveryDeps, taskIds, cardId, ctx.person.id),
+  splitTask: ({ taskId }, ctx) => splitTask(deliveryDeps, taskId, ctx.person.id),
+  mergeCards: ({ from, into }, ctx) => mergeCards(deliveryDeps, from, into, ctx.person.id),
+  setPriority: (p, ctx) => setPriority(deliveryDeps, p, ctx.person.id),
+  placeCard: (p, ctx) => placeCard(deliveryDeps, p, ctx.person.id),
+  addCardNote: ({ cardId, text }, ctx) => addCardNote(deliveryDeps, cardId, text, ctx.person.id, ctx.person.id),
+  removeCardNote: ({ id }, ctx) => removeCardNote(deliveryDeps, id, ctx.person.id),
+  linkDoc: (p, ctx) => viaDocs(() => linkDoc(deliveryDeps, docs, p, ctx.person)),
+  unlinkDoc: ({ id }, ctx) => unlinkDoc(deliveryDeps, id, ctx.person.id),
+  setBoardTarget: (p, ctx) => {
+    if (p.agentId) {
+      assertAgentVisible(db, ctx.person, p.agentId)
+      const a = db.agent(p.agentId)
+      if (!a || !isTeam(a)) throw new UserError(L('core.index.pickOneOfTheTeamsAgents'))
+    }
+    setTarget(deliveryDeps, p, ctx.person.id)
+  },
+  boardStats: (_p, ctx) => statRows(db, ctx.person.id),
 
   // ---------- goals, epics and deliveries (Quadro) ----------
   goals: (_p, ctx) => listGoals(db, ctx.person.id),

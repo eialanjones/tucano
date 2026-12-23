@@ -1,4 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
+import type { Card, CardDoc, CardNote, CardsState, Metric, Priority, StatRow } from './cards'
 import type { Answer } from './questions'
 import type { MiniApp } from './types'
 
@@ -121,8 +122,22 @@ export interface Api {
   saveGoal(p: { id?: string; title: string; measure: Measure; guard?: Guard | null; state?: GoalState }): Goal // a GoalInput: new (no id) or changed
   removeGoal(p: { id: string }): void // its epics go with it; their tasks stay on the list
   focusGoal(p: { id: string }): void // puts it first: the one in focus
-  saveEpic(p: { id?: string; goalId: string; title: string; why?: string; doneWhen?: string; outOfScope?: string; agentId?: string | null; bet?: number | null; state?: 'open' | 'done'; position?: number }): Epic // an EpicInput
+  saveEpic(p: { id?: string; goalId?: string; title: string; why?: string; doneWhen?: string; outOfScope?: string; agentId?: string | null; bet?: number | null; state?: 'open' | 'done'; position?: number; priority?: Priority | null }): Epic // an EpicInput; goalId '': no goal
   removeEpic(p: { id: string }): void // its tasks stay on the list
+  cards(): CardsState // my board's cards (src/shared/cards.ts), with their documents, notes and the indicators' targets
+  saveCard(p: { id?: string; title?: string; description?: string; epicId?: string | null }): Card // a CardInput: new (no id) or changed
+  archiveCard(p: { id: string; archived: boolean }): void
+  setTaskCard(p: { taskIds: string[]; cardId: string | null }): void // puts my tasks on a card, or takes them off (null)
+  splitTask(p: { taskId: string }): Card // the task gets a card of its own, in the same project
+  mergeCards(p: { from: string; into: string }): void // from's tasks, documents and notes go to into; from is archived
+  setPriority(p: { kind: 'card' | 'task' | 'epic'; id: string; priority: Priority | null }): void // null: back to what it takes by itself
+  placeCard(p: { id: string; above?: string; below?: string }): Card // dragged between two neighbours (card ids or loose tasks' ids)
+  addCardNote(p: { cardId: string; text: string }): CardNote
+  removeCardNote(p: { id: string }): void // one of my own
+  linkDoc(p: { cardId?: string; taskId?: string; epicId?: string; docId?: string; url?: string; name?: string }): CardDoc // hangs a document I can see, or a web link, on one of the three
+  unlinkDoc(p: { id: string }): void
+  setBoardTarget(p: { metric: Metric; agentId?: string; value: number | null }): void // an indicator's target, the team's or one agent's; null takes it away
+  boardStats(): StatRow[] // every task my board ever had, as numbers only
   addReading(p: { goalId: string; value: number; note?: string; guardValue?: number }): Reading
   decideDelivery(p: { taskId: string; decision: 'accepted' | 'adjust'; note?: string }): void // the person accepts a delivery or sends it back
   deliverTask(p: { taskId: string }): void // the person counts a finished task as delivered

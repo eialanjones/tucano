@@ -9,6 +9,7 @@ import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import { clockWords, lastNews, onClock, onHold, onTrain, prLabel, quietFor, returnedWork, startsLater } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
+import { inOrder, taskPriority, type Card } from '../shared/cards'
 import { isTeam, type Agent, type BoardAction, type BoardCard as BoardProposal, type BoardItem, type Rhythm, type Task } from '../shared/types'
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
@@ -152,16 +153,18 @@ function taskLine(db: Db, t: Task, all: Task[], now: number): string {
   return `- [${taskRef(t)}] ${t.title} (${bits.join(', ')})`
 }
 
-// "P0" … "P3" as a word in the title (how the team marks priority); no mark sorts after all of them.
-export const priorityOf = (t: Task): number => Number(/\bP([0-3])\b/.exec(t.title)?.[1] ?? 9)
+// 0 (urgent) … 3: the field, else "P0" … "P3" in the title, else normal. A card a person marked urgent makes its tasks so.
+export const priorityOf = (t: Task, card?: Pick<Card, 'priority'>): number => (card?.priority === 0 ? 0 : taskPriority(t))
 
-// What an agent can start by itself, most urgent first: a "P0/P1/P2" in the title, then the oldest. An epic's task is
+// What an agent can start by itself, in the board's one order (src/shared/cards.ts inOrder; `cards`: the owner's). An epic's task is
 // left out for the agent (the person starts it from the board), but not for the dispatcher (`epics`): the app starts
 // it the way the person would. One definition for `comecar_tarefa`'s list and the dispatcher.
-export const startableTasks = (all: Task[], agentId: string, now: number, epics = false): Task[] =>
-  all
-    .filter((t) => columnOf(t) === 'todo' && t.agentId === agentId && (epics || !t.epicId) && !t.routineId && !onClock(t, now) && !(t.blockedBy && all.some((x) => x.id === t.blockedBy && x.state !== 'done')))
-    .sort((x, y) => priorityOf(x) - priorityOf(y) || x.createdAt - y.createdAt)
+export const startableTasks = (all: Task[], agentId: string, now: number, epics = false, cards: Card[] = []): Task[] =>
+  inOrder(
+    all.filter((t) => columnOf(t) === 'todo' && t.agentId === agentId && (epics || !t.epicId) && !t.routineId && !onClock(t, now) && !(t.blockedBy && all.some((x) => x.id === t.blockedBy && x.state !== 'done'))),
+    all,
+    cards
+  )
 
 // The agents the dispatcher (src/core/dispatch.ts) hands the board's tasks to: they don't start tasks themselves.
 // `rhythm`: 'stop' means the app hands out nothing for now.
@@ -184,13 +187,13 @@ function cantStart(a: Agent, held: Task[], startable: number, now: number): stri
 
 // Who on the team can take more work now: for whoever hands work out (`pedir` to the agent, which then starts it
 // with comecar_tarefa). Only agents with something on the board, or that start their own tasks.
-function teamSection(all: Task[], agents: Agent[], busy: ReadonlyMap<string, Busy>, now: number, served?: ServedAgents): string {
+function teamSection(all: Task[], cards: Card[], agents: Agent[], busy: ReadonlyMap<string, Busy>, now: number, served?: ServedAgents): string {
   const lines: string[] = []
   for (const a of agents) {
     const held = all.filter((t) => t.agentId === a.id && !!t.startedBy && t.state === 'doing' && !!t.workMessageId)
     const doing = all.filter((t) => columnOf(t) === 'doing' && (t.agentId === a.id || t.startedBy === a.id))
     const todo = all.filter((t) => columnOf(t) === 'todo' && t.agentId === a.id)
-    const ready = startableTasks(all, a.id, now)
+    const ready = startableTasks(all, a.id, now, false, cards)
     const startable = ready.length
     if (!doing.length && !todo.length && a.pullsTasks !== true) continue
     const busyNow = busy.get(a.id)
@@ -243,7 +246,7 @@ export function boardReport(db: Db, ownerId: string, me: Agent, agents: Agent[],
     const more = sorted.length > MAX_LINES ? `\n${L('core.boardSight.sortedcountMoreAskForOne', { sortedCount: sorted.length - MAX_LINES })}` : ''
     out.push(`\n## ${columnName(c)} (${list.length})\n${shown.join('\n')}${more}`)
   }
-  if (teamOnly || (!de && !only)) out.push(teamSection(all, agents, busy(), now, served))
+  if (teamOnly || (!de && !only)) out.push(teamSection(all, db.board.cards(ownerId), agents, busy(), now, served))
   out.push(
     direct ? L('core.boardHead.whatComesInTaskTitlesAnd') : L('core.boardSight.whatComesInTaskTitlesAnd')
   )
@@ -419,7 +422,14 @@ export function undoBoardProposal(db: Db, emit: (e: CoreEvent) => void, p: Board
   for (const t of p.before ?? []) {
     if (t.owner !== personId) continue
     if (t.personId) people.add(t.personId)
+    const gone = !db.task(t.id)
     db.saveTask(p.after ? putBack(db.task(t.id) ?? t, t, p.after.find((a) => a.id === t.id)) : t)
+    // What saveTask doesn't keep: a task taken out comes back on its card with its priority.
+    if (gone) {
+      if (t.cardId && db.board.card(t.cardId)) db.setTaskCard(t.id, t.cardId)
+      if (t.priority !== undefined) db.setTaskPriority(t.id, t.priority)
+    }
+    if (t.state !== 'done') db.setTaskClosedAs(t.id, null)
   }
   emit({ type: 'tasks', for: personId })
   for (const id of people) emit({ type: 'tasks', for: id })
