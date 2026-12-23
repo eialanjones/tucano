@@ -62,6 +62,7 @@
   "core.apps.read": "Okundu",
   "core.apps.readTheMenusOf": "Şu uygulamanın menüleri okundu:",
   "core.apps.typedIn": "Yazıldı",
+  "core.boardWork.prsNotUnderstood": "Bu PR’lar anlaşılamadı, bu yüzden uygulama onları takip etmiyor: {bad}. Şu biçimde yazın: \"web #718\", \"aluno #104\", repo#n veya PR bağlantısı.",
   "core.browser.beforeDetail": "Önce: {detail}",
   "core.browser.checkedTheDownloads": "İndirmeler kontrol edildi",
   "core.browser.checkingTheDownloads": "İndirmeler kontrol ediliyor",

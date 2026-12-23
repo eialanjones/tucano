@@ -10,19 +10,17 @@ export interface PrState {
   mergeable?: string | undefined // GitHub's mergeable_state; 'dirty' is a conflict, 'unknown' says nothing
   sha?: string | undefined
   failed?: string | undefined // the name of a check that failed on `sha`
-  settled?: string | undefined // the head whose checks won't change the answer any more
 }
 // 'bad': this PR can't be read (missing, or an answer that makes no sense); 'stop': none can for now (limit, sign-in).
 export type PrReading = PrState | 'bad' | 'stop'
-// `prev`: what the last read of it said.
-export type ReadPr = (pr: TrainPr, prev: PrState | undefined) => Promise<PrReading>
+export type ReadPr = (pr: TrainPr) => Promise<PrReading>
 
 const STOP_RE = /rate limit|bad credentials|(?:^|[\s:])(?:401|403)(?:\s|$)/i
 
 const textOf = (r: CallToolResult): string => (r.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join(' ')
 
 export function githubReader(call: (tool: string, args: Record<string, unknown>) => Promise<CallToolResult>): ReadPr {
-  return async (pr, prev) => {
+  return async (pr) => {
     const ask = async (method: 'get' | 'get_status'): Promise<Record<string, unknown> | 'bad' | 'stop'> => {
       const r = await call('pull_request_read', { owner: PR_OWNER, repo: WATCHED_REPOS[pr.repo], pullNumber: pr.n, method })
       const text = textOf(r)
@@ -52,9 +50,8 @@ export function githubReader(call: (tool: string, args: Record<string, unknown>)
       ...(typeof got['mergeable_state'] === 'string' ? { mergeable: got['mergeable_state'] } : {}),
       ...(typeof sha === 'string' ? { sha } : {})
     }
-    // What the checks of this same head already said.
-    if (prev && prev.sha === out.sha) Object.assign(out, { failed: prev.failed, settled: prev.settled })
-    if (out.state !== 'open' || out.mergeable === 'dirty' || out.mergeable === 'clean' || !out.sha || out.settled === out.sha) return out
+    // Statuses come one by one, so a failure can follow green ones and a re-run can turn green on the same head: each read asks again.
+    if (out.state !== 'open' || out.mergeable === 'dirty' || out.mergeable === 'clean' || !out.sha) return out
     const status = await ask('get_status')
     if (status === 'stop') return 'stop'
     if (status === 'bad') return out
@@ -62,7 +59,6 @@ export function githubReader(call: (tool: string, args: Record<string, unknown>)
     // Only a check's own 'failure' counts: 'error' is the infrastructure's, and the overall state mixes the two.
     const failed = checks.find((c) => c.state === 'failure')
     out.failed = failed ? String(failed.context ?? '') : undefined
-    out.settled = failed || (checks.length > 0 && checks.every((c) => c.state !== 'pending')) ? out.sha : undefined
     return out
   }
 }

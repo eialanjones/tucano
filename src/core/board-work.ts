@@ -185,7 +185,8 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   const sinceOf = (k: WaitKind | undefined, a: string): number => (sameWait(k, a) ? (prev?.since ?? prev?.at ?? now) : now)
   // The PRs a wait on a colleague or an event is about: the app follows them (src/core/pr-watch.ts).
   const { prs: watched, bad } = kind === 'teammate' || kind === 'event' ? parsePrs(args['prs']) : { prs: [], bad: [] }
-  if (bad.length) return { reply: L('core.trainPrs.badPrs', { bad: bad.join(', ') }), error: true }
+  // A PR that can't be read is left out, not a reason to refuse the report: the valid ones are kept and the reply names the rest.
+  const badNote = bad.length ? ` ${L('core.boardWork.prsNotUnderstood', { bad: bad.join(', ') })}` : ''
   const progressFor = (w: string, until: number | undefined, k: WaitKind | undefined = kind, a: string = about): WorkProgress => ({ ...carriedBack(prev), ...(w || until !== undefined || k ? { since: sinceOf(k, a) } : {}), text, ...(w ? { waitingOn: w } : {}), ...(w && watched.length ? { prs: watched } : {}), ...(until !== undefined ? { until } : {}), at: now, ...(k ? { kind: k, ...(a ? { about: a } : {}), rounds: sameWait(k, a) ? (prev?.rounds ?? 0) : 0 } : {}) })
   // Waiting on another task takes no clock: the app calls the agent when that one is accepted (volta_em would be a second clock).
   if (kind === 'task' && given(args['volta_em'])) return { reply: L('core.boardWork.waitingOnAnotherTaskTakes'), error: true }
@@ -240,7 +241,8 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
     // the board sends on it (a clock, a nudge) goes to their DM with what this agent last said there.
     db.saveTask({ ...t, agentId: to.id, startedBy: to.id, askedAt: undefined, ...(t.reviewerAgentId === to.id ? { reviewerAgentId: undefined } : {}), progress: waitingOn || until !== undefined ? { ...progressFor(waitingOn, until, 'teammate', to.name), rounds: 0 } : { ...carriedBack(prev), text, at: now } })
     emit({ type: 'tasks', for: ownerId })
-    return { task: t, reply: L('core.boardWork.titlePassedToNameOnlyName', { title: t.title, name: to.name, until: until !== undefined, clockWords: (until !== undefined) ? clockWords(until) : undefined }) }
+    // Its PRs are saved only with a wait, so the note about the unread ones goes here only then.
+    return { task: t, reply: L('core.boardWork.titlePassedToNameOnlyName', { title: t.title, name: to.name, until: until !== undefined, clockWords: (until !== undefined) ? clockWords(until) : undefined }) + (waitingOn ? badNote : '') }
   }
   if (waitingOn && served && namesPerson(waitingOn, served.ownerName)) return { reply: L('core.boardWork.oneYouWaitOnIsOwnernameThat', { ownerName: served.ownerName }), error: true }
   // A served agent's wait never stays open-ended: the dispatcher only wakes a task that has a time. So does any wait on an
@@ -254,13 +256,13 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   const keepsWait = !kind && !waits && !!prev && (blockedStill || (until !== undefined && !!prev.kind) || onTrain(t))
   db.saveTask({ ...t, ...(kind && t.blockedBy ? { blockedBy: undefined } : {}), progress: keepsWait ? { ...carriedBack(prev), since: prev!.since ?? prev!.at, ...(prev!.auto ? { auto: prev!.auto } : {}), text, at: now, ...(until !== undefined ? { until } : {}), ...(prev!.waitingOn ? { waitingOn: prev!.waitingOn } : {}), ...(prev!.kind ? { kind: prev!.kind } : {}), ...(prev!.about ? { about: prev!.about } : {}), ...(prev!.prs?.length ? { prs: prev!.prs } : {}), ...(prev!.rounds !== undefined ? { rounds: prev!.rounds } : {}) } : progressFor(waitingOn, until) })
   emit({ type: 'tasks', for: ownerId })
-  if (dropped) return { task: t, reply: L('core.boardWork.notedAndTitleCameOffTheClock', { title: t.title }) }
+  if (dropped) return { task: t, reply: L('core.boardWork.notedAndTitleCameOffTheClock', { title: t.title }) + badNote }
   // Waiting on a teammate: if the work itself is theirs, this card is only a watcher's copy of it.
   const mate = waitingOn ? others.find((a) => namesAgent(waitingOn, a.name)) : undefined
   const hint = mate ? L('core.boardWork.ifNameIsTheOneDoingTheWork', { name: mate.name, handle: mate.handle }) : ''
   if (until !== undefined)
-    return { task: t, reply: L('core.boardWork.titleIsOnTheClockUntilClockwords2', { title: t.title, clockWords: clockWords(until) }) + hint }
-  return { task: t, reply: waitingOn ? L('core.boardWork.notedTitleWaitsOnWaitingon', { title: t.title, waitingOn }) + hint : L('core.boardWork.notedOnTitleThePersonSees', { title: t.title }) }
+    return { task: t, reply: L('core.boardWork.titleIsOnTheClockUntilClockwords2', { title: t.title, clockWords: clockWords(until) }) + hint + badNote }
+  return { task: t, reply: (waitingOn ? L('core.boardWork.notedTitleWaitsOnWaitingon', { title: t.title, waitingOn }) + hint : L('core.boardWork.notedOnTitleThePersonSees', { title: t.title })) + badNote }
 }
 
 // The task `entregar_tarefa` hands in: the epic task this thread works on if there is one; else one of this agent's

@@ -389,7 +389,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     const speed = pace(settings.rhythm)
     const served = servedAgents(db, settings)
     try {
-      resumeReturned(deps, new Set(served.map((a) => a.id)), now)
+      resumeReturned(deps, new Set(served.map((a) => a.id)), live, now)
     } catch (e) {
       console.error('[board-return] resume', e)
     }

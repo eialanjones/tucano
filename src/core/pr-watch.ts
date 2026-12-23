@@ -59,16 +59,17 @@ async function readDue(db: Db, read: ReadPr, settings: Settings, now: number): P
     }
   const next = [...due].sort(([a], [b]) => (cache.get(a)?.readAt ?? 0) - (cache.get(b)?.readAt ?? 0)).slice(0, READS_PER_TICK)
   for (const [key, pr] of next) {
-    const prev = cache.get(key)?.pr
     let r: PrReading
     try {
-      r = await read(pr, prev)
+      r = await read(pr)
     } catch (e) {
       console.error('[pr-watch]', key, e instanceof Error ? oneLine(e.message, 200) : 'failed')
       r = 'stop'
     }
     if (r === 'stop') {
       stoppedUntil = now + BACK_OFF
+      // Read last, so when reading starts again another PR goes first; parked as well, so this one is not due meanwhile.
+      cache.set(key, { ...cache.get(key), readAt: now, parkedUntil: now + 2 * BACK_OFF })
       return
     }
     cache.set(key, r === 'bad' ? { readAt: now, parkedUntil: now + BACK_OFF } : { readAt: now, pr: r })

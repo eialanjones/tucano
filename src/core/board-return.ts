@@ -17,9 +17,10 @@ const JUST_NOW = 2 * MIN // work with news this recent is left alone: its next r
 const QUEUE_GRACE = 5 * MIN // a message queued longer than this, for an agent busy elsewhere, means the card can wait in "A fazer"
 const IDLE_WAIT = 10 * MIN // for agents the dispatcher does not serve
 const QUEUE_LOOKBACK = 7 * 24 * 60 * MIN
-const RESUME_KEY = 'resumes' // db.meta: how often the app resumed each returned card with nothing to show for it
+const RESUME_KEY = 'resumes' // db.meta: how often the app resumed each returned card in the current day
 const RESUME_GAP = 30 * MIN
-const MAX_RESUMES = 5
+const RESUME_WINDOW = 24 * 60 * MIN
+const MAX_RESUMES = 8 // per card in each RESUME_WINDOW
 
 // What is going on right now, read once per pass. Keys are the messages a reply hangs on (itself, its thread, what it answers,
 // its job), values who replies there. `running`: working, about to try again or just cut by a restart. `open`: that, or
@@ -155,13 +156,14 @@ export function returnExtra(deps: DeliveryDeps, agent: Agent, tasks: Task[], kee
   }
 }
 
-// When the agent's last reply on the task ended, and whether it ran to its end (not failed, stopped or out of quota).
-function lastReply(db: Db, t: Task): { at: number; ok: boolean } | undefined {
+// When the agent's last reply on the task ended, whether it ran to its end (not failed, stopped or out of quota), and
+// whether a person stopped it.
+function lastReply(db: Db, t: Task): { at: number; ok: boolean; stopped: boolean } | undefined {
   const root = t.workMessageId!
   const conversationId = db.messageConversation(root)
   if (!conversationId) return undefined
   const last = db.recentMessages(conversationId, 200).filter((m) => m.author.kind === 'agent' && m.author.id === t.agentId && (m.id === root || m.threadId === root || m.run?.replyTo === root)).at(-1)
-  return last && { at: last.run?.endedAt ?? last.at, ok: last.run?.status === 'done' }
+  return last && { at: last.run?.endedAt ?? last.at, ok: last.run?.status === 'done', stopped: last.run?.status === 'stopped' }
 }
 
 // Work no one will nudge (an agent the dispatcher does not serve, or one the person started): back to "A fazer" after a
@@ -191,60 +193,57 @@ export function sweepStalled(deps: DeliveryDeps, settings: Settings, served: Rea
 
 // ---------- agents the dispatcher does not serve ----------
 
-type Resumes = Record<string, { n: number; at: number }> // task id -> attempts, and when the last one was
+type Resumes = Record<string, { n: number; from: number; at: number }> // task id -> resumes in the window, when the window started, and when the last one was
 
 function loadResumes(db: Db): Resumes {
   try {
     const raw = JSON.parse(db.meta(RESUME_KEY) ?? 'null') as Resumes | null
-    if (raw && typeof raw === 'object') return Object.fromEntries(Object.entries(raw).filter(([, r]) => !!r && typeof r.n === 'number' && typeof r.at === 'number'))
+    if (raw && typeof raw === 'object') return Object.fromEntries(Object.entries(raw).filter(([, r]) => !!r && [r.n, r.from, r.at].every((v) => typeof v === 'number' && Number.isFinite(v))))
   } catch {
     // corrupt: start from nothing
   }
   return {}
 }
 
-// Whether the card moved since the app resumed it: handed in, or a note of the agent's on work in "Fazendo". A resumed
-// card starts with an empty note, and one back in "A fazer" may carry the agent's last words (returnToDo): neither is news.
-const movedSince = (t: Task, at: number): boolean =>
-  t.state === 'review' || (t.delivery?.at ?? 0) > at || (t.state === 'doing' && !t.progress?.auto && !!t.progress?.text.trim() && t.progress.at > at)
+// Resumes counted in the card's current window: none once that window is over (the count starts again at its next resume).
+const resumesNow = (r: Resumes[string], now: number): number => (now - r.from >= RESUME_WINDOW ? 0 : r.n)
 
 // Work sent back to "A fazer" for an agent the dispatcher does not serve would wait there for ever: once the agent is
 // free, it goes on with its oldest such card (one per tick), never with a new task or one a person started. A reply that
-// breaks counts no return (sweepStalled), so the attempts are counted here: spaced out, and past MAX_RESUMES the card
-// waits for the person's "Continuar".
-export function resumeReturned(deps: DeliveryDeps, served: ReadonlySet<string>, now: number): void {
+// breaks counts no return (sweepStalled), so the resumes are counted here: spaced out, at most MAX_RESUMES a day, and
+// past that the card waits for the person's "Continuar". A card whose last reply a person stopped is not resumed.
+export function resumeReturned(deps: DeliveryDeps, served: ReadonlySet<string>, live: Live, now: number): void {
   const { db } = deps
   const tries = loadResumes(db)
   const people = db.people()
   const tasks = people.flatMap((p) => db.tasks(p.id))
   const byId = new Map(tasks.map((t) => [t.id, t]))
-  for (const [id, r] of Object.entries(tries)) {
-    const t = byId.get(id)
-    if (!t || t.state === 'done') delete tries[id]
-    // News starts the count over; the gap since the last resume still holds.
-    else if (movedSince(t, r.at)) r.n = 0
-  }
+  for (const id of Object.keys(tries)) if (!byId.get(id) || byId.get(id)!.state === 'done') delete tries[id]
   const save = (): void => {
     const next = JSON.stringify(tries)
     if (next !== (db.meta(RESUME_KEY) ?? '{}')) db.setMeta(RESUME_KEY, next)
   }
-  const live = liveWork(db, now)
   for (const agent of db.agents()) {
     if (served.has(agent.id) || agent.archived || !isTeam(agent) || live.busy.has(agent.id)) continue
     try {
+      // One at a time: an agent with work of its own that is not asking anything gets no returned card meanwhile.
+      if (tasks.some((t) => t.agentId === agent.id && activeWork(t, now) && !openOn(live, t))) continue
       const sees = new Set(people.filter((p) => agentsFor(db, p, [agent]).length > 0).map((p) => p.id))
-      const next = tasks
+      const candidates = tasks
         .filter((t) => {
           if (t.agentId !== agent.id || t.startedBy !== agent.id || !sees.has(t.owner)) return false
           if (!returnedWork(t) || gaveUp(t) || onClock(t, now) || queuedFor(live.queued, t) !== undefined) return false
           if (t.blockedBy && byId.has(t.blockedBy) && byId.get(t.blockedBy)!.state !== 'done') return false
           const r = tries[t.id]
-          return !r || (r.n < MAX_RESUMES && now - r.at >= RESUME_GAP)
+          return !r || (resumesNow(r, now) < MAX_RESUMES && now - r.at >= RESUME_GAP)
         })
-        .sort((a, b) => (a.startedAt ?? a.createdAt) - (b.startedAt ?? b.createdAt))[0]
+        .sort((a, b) => (a.startedAt ?? a.createdAt) - (b.startedAt ?? b.createdAt))
+      // The first one a person did not stop: its last reply is read only for the cards up to it.
+      const next = candidates.find((t) => !lastReply(db, t)?.stopped)
       if (!next || holderBusy(db, next, live)) continue
       // Counted before it is tried: one that fails to send must not be tried again every minute.
-      tries[next.id] = { n: (tries[next.id]?.n ?? 0) + 1, at: now }
+      const prev = tries[next.id]
+      tries[next.id] = prev && now - prev.from < RESUME_WINDOW ? { n: prev.n + 1, from: prev.from, at: now } : { n: 1, from: now, at: now }
       save()
       resumeWork(deps, next, now)
     } catch (e) {
