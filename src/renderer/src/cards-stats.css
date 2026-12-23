@@ -1,0 +1,78 @@
+/* "Indicadores". One series per chart, in the accent; the goal is the dashed line. */
+.cq-st { max-width: 1240px; margin: 0 auto; padding: 10px 28px 48px; }
+.cq-st-f { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; font-size: 13px; color: var(--text-2); }
+.cq .cq-st-f select, .cq-st-f select { appearance: none; height: 34px; padding: 0 28px 0 11px; border: 0; border-radius: 11px; background: var(--panel) var(--select-caret) right 9px center / 14px no-repeat; box-shadow: inset 0 0 0 1px var(--cq-line2); color: var(--text); font: inherit; }
+.cq-st-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.cq .cq-st-kpi { display: flex; flex-direction: column; padding: 16px 18px; border-radius: 16px; background: var(--panel); box-shadow: var(--cq-sh1), inset 0 0 0 1px var(--cq-line); transition: var(--transition-ui); }
+.cq .cq-st-kpi:hover { box-shadow: var(--cq-sh2), inset 0 0 0 1px var(--cq-line2); }
+.cq .cq-st-kpi[aria-pressed='true'] { box-shadow: var(--cq-sh1), inset 0 0 0 2px var(--accent); }
+.cq-st-kpi > span { font-size: 13px; font-weight: 550; color: var(--text-2); }
+.cq-st-kpi strong { margin: 6px 0 4px; font-size: 30px; line-height: 1.1; font-weight: 700; letter-spacing: -0.03em; }
+.cq-st-kpi small { font-size: 12.5px; color: var(--text-3); }
+.cq-st-kpi em { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; font-style: normal; font-size: 12.5px; font-weight: 600; }
+.cq-st-kpi em .cq-i { stroke-width: 2.6; }
+.cq .cq-st :is(small, em).is-good { color: color-mix(in srgb, var(--ok) 72%, var(--text)); }
+.cq .cq-st :is(small, em).is-bad { color: var(--danger); }
+.cq-st-c, .cq-st-p { border-radius: 20px; background: var(--panel); box-shadow: var(--cq-sh1), inset 0 0 0 1px var(--cq-line); padding: 22px 24px; min-width: 0; }
+.cq-st-c { margin-top: 14px; min-height: 352px; box-sizing: border-box; }
+.cq-st-c header { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+.cq-st-c header > div { flex: 1; min-width: 0; }
+.cq .cq-st-c header :is(h2, p) { margin: 0; }
+.cq .cq-st-c h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+.cq-st-c header p, .cq-st-p > p { font-size: 13px; color: var(--text-2); text-wrap: pretty; }
+.cq-st-plot { position: relative; }
+.cq-st-plot svg { display: block; width: 100%; height: 250px; overflow: visible; }
+.cq-st-plot text { font-size: 12px; fill: var(--text-3); font-variant-numeric: tabular-nums; }
+.cq-st-grid { stroke: var(--cq-line); stroke-width: 1; }
+.cq-st-bar { fill: var(--accent); }
+.cq-st-bar.is-lit { fill: color-mix(in srgb, var(--accent) 78%, var(--text)); }
+.cq-st-line { fill: none; stroke: var(--accent); stroke-width: 2; }
+.cq-st-wash { fill: var(--accent); opacity: 0.1; }
+.cq-st-dot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+.cq-st-goal { stroke: var(--text-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.cq-st-plot .cq-st-goalt { fill: var(--text); font-weight: 600; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; }
+.cq-st-cross { stroke: var(--cq-line2); }
+.cq-st-hit { fill: transparent; outline-offset: -2px; }
+.cq-st-tip { position: absolute; top: -14px; padding: 7px 11px; border-radius: 10px; background: var(--primary); color: var(--primary-text); pointer-events: none; white-space: nowrap; font-size: 12.5px; }
+.cq-st-tip b { display: block; font-size: 14px; }
+.cq-st-tip span { opacity: 0.8; }
+.cq-st-goalf { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+.cq .cq-st-goalf input { width: 78px; height: 34px; box-sizing: border-box; padding: 0 10px; border: 0; border-radius: 10px; background: none; box-shadow: inset 0 0 0 1px var(--cq-line2); outline: 0; color: var(--text); }
+.cq .cq-st-goalf input:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.cq-st-g { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+.cq .cq-st-p h3 { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; }
+.cq-st-hb { display: grid; gap: 4px; margin-top: 16px; }
+.cq-st-hb li { display: grid; grid-template-columns: 172px 1fr 36px; align-items: center; gap: 12px; min-height: 32px; }
+.cq-st-hbn { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: 13.5px; line-height: 1.25; }
+.cq-st-hbo { width: 24px; height: 24px; flex: none; border-radius: 8px; background: var(--cq-line2); }
+.cq-st-hbb i { display: block; min-width: 2px; height: 12px; border-radius: 0 4px 4px 0; background: var(--accent); }
+.cq-st-hb li:hover i { background: color-mix(in srgb, var(--accent) 78%, var(--text)); }
+.cq-st-hb b { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.cq-st-t { overflow: auto; max-height: 420px; }
+.cq-st-t table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.cq-st-t :is(th, td) { padding: 9px 10px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--cq-line); }
+.cq-st-t th:first-child { text-align: left; }
+.cq-st-t th { font-weight: 550; color: var(--text-2); }
+.cq-st-t thead th { position: sticky; top: 0; background: var(--panel); }
+.cq-st-skel { display: block; height: 128px; border-radius: 16px; background: var(--hover); animation: cq-pulse 1.3s ease-in-out infinite; }
+.cq-st-skel.is-big { height: 352px; margin-top: 14px; }
+
+@media (max-width: 900px) {
+  .cq-st { padding: 8px 16px 40px; }
+  .cq-st-f { flex-wrap: wrap; }
+  .cq-st-f > span { width: 100%; }
+  .cq-st-kpis { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .cq .cq-st-kpi { padding: 14px; }
+  .cq-st-kpi strong { font-size: 25px; }
+  .cq-st-kpis > :first-child { grid-column: 1 / -1; }
+  .cq-st-c, .cq-st-p { padding: 18px 16px; }
+  .cq-st-c header { flex-wrap: wrap; }
+  .cq-st-c header > div { flex: 1 0 100%; }
+  .cq-st-goalf { flex-wrap: wrap; }
+  .cq-st-g { grid-template-columns: 1fr; }
+  .cq-st-hb li { grid-template-columns: 128px 1fr 32px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cq-st-skel { animation: none; }
+  .cq .cq-st-kpi { transition: none; }
+}

@@ -23,6 +23,10 @@ import './usage-hold.css'
 import './leve-team-people.css'
 import './leve-team-shared.css'
 import './store.css'
+import './cards.css'
+import './cards-projects.css'
+import './cards-team.css'
+import './cards-stats.css'
 
 paintOmarchyEarly()
 void start()

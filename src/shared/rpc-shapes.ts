@@ -64,6 +64,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   saveCard: { id: 's?', title: 's?', description: 's?', epicId: 's?' },
   archiveCard: { id: 's', archived: 'b' },
   setTaskCard: { taskIds: 'S', cardId: 's|null' },
+  claimTasks: { taskIds: 'S', agentId: 's' },
   splitTask: { taskId: 's' },
   mergeCards: { from: 's', into: 's' },
   setPriority: { kind: '[card,task,epic]', id: 's', priority: 'n|null' },

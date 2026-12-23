@@ -58,7 +58,7 @@ export function Modal({ title, onClose, children, className, variant = 'dialog',
       if (openModals[openModals.length - 1] !== me) return
       // Esc with a select's menu open closes just the menu (it's in a portal, outside the card).
       // …and the same for an open level's menu (AccessPill), which closes itself.
-      if (e.key === 'Escape' && e.target instanceof Element && e.target.closest('.select__menu, .pill-pick.is-open')) return
+      if (e.key === 'Escape' && e.target instanceof Element && e.target.closest('.select__menu, .pill-pick.is-open, [data-own-esc], .dc-full')) return
       if (e.key === 'Escape') {
         e.stopImmediatePropagation()
         e.preventDefault()

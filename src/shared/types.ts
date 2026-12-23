@@ -959,6 +959,7 @@ export interface Settings {
   rhythm?: Rhythm | null // the board's dispatcher (src/core/dispatch.ts): how fast the app hands board tasks to rhythmAgents; unset: off
   rhythmAgents?: string[] | null // the agents the dispatcher hands board tasks to
   rhythmReviewer?: string | null // the agent that reviews what the dispatcher's agents hand in; unset: the person does
+  boardBatch?: boolean // "Trabalho em lote": agents take several tasks of one card at once; unset means on
   quietHours?: { from: string; to: string } | null // "HH:MM": routines and triggers wait, and run late when it ends; null: off
   quota?: Quota // the Claude subscription's windows, from the last reply (spec §21)
   codexQuota?: CodexQuota // the Codex subscription's, read when the usage page is open

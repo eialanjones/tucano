@@ -150,7 +150,7 @@ const sameDays = (a: number[], b: number[]): boolean => a.length === b.length &&
 // (other days) shows no choice picked and keeps its days until one is chosen.
 // A schedule made in Rotinas with more than days and one time (several times, once, a date, a day of the
 // month) would come back flattened to days and one time, so it is only shown there, in words.
-function WhenBox({ from, action, busy, onSubmit }: { from?: Schedule; action: string; busy: boolean; onSubmit: (s: Schedule) => void }): ReactNode {
+export function WhenBox({ from, action, busy, onSubmit }: { from?: Schedule; action: string; busy: boolean; onSubmit: (s: Schedule) => void }): ReactNode {
   const [days, setDays] = useState(from?.days ?? WEEKDAYS)
   const [time, setTime] = useState(from?.time ?? '09:00')
   if (from && (from.times || from.once || from.date || from.monthDay)) {

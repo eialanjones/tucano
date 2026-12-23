@@ -10,7 +10,7 @@ import { AgentAvatar } from '../ui'
 import { act } from './epics'
 import { LeaveAsk, useLeaveAsk } from './LeaveAsk'
 
-export function EpicPanel({ epic, goal, team, onClose, onSaved, onRemoved }: { epic?: Epic; goal: Goal; team: Agent[]; onClose: () => void; onSaved: (e: Epic) => void; onRemoved: () => void }): ReactNode {
+export function EpicPanel({ epic, goal, team, onClose, onSaved, onRemoved }: { epic?: Epic; goal?: Goal | undefined; team: Agent[]; onClose: () => void; onSaved: (e: Epic) => void; onRemoved: () => void }): ReactNode {
   const [title, setTitle] = useState(epic?.title ?? '')
   const [why, setWhy] = useState(epic?.why ?? '')
   const [doneWhen, setDoneWhen] = useState(epic?.doneWhen ?? '')
@@ -20,7 +20,7 @@ export function EpicPanel({ epic, goal, team, onClose, onSaved, onRemoved }: { e
   const [errors, setErrors] = useState<{ title?: string; bet?: string }>({})
   const [ask, setAsk] = useState(false)
   const [busy, setBusy] = useState(false)
-  const number = goal.measure.how === 'number'
+  const number = goal?.measure.how === 'number'
   const agent = team.find((a) => a.id === agentId)
   // Typed text counts as unsaved once any field differs from how the panel opened.
   const fields = JSON.stringify([title, why, doneWhen, outOfScope, agentId, bet])
@@ -36,13 +36,13 @@ export function EpicPanel({ epic, goal, team, onClose, onSaved, onRemoved }: { e
     if (Object.keys(err).length) return
     const input: EpicInput = {
       ...(epic ? { id: epic.id } : {}),
-      goalId: goal.id,
+      goalId: goal?.id ?? epic?.goalId ?? '',
       title: title.trim(),
       why: why.trim(),
       doneWhen: doneWhen.trim(),
       outOfScope: outOfScope.trim(),
       agentId: agentId || null,
-      bet: number && b !== undefined ? b : null,
+      bet: !goal ? (epic?.bet ?? null) : number && b !== undefined ? b : null,
       ...(state ? { state } : {})
     }
     setBusy(true)
@@ -68,7 +68,7 @@ export function EpicPanel({ epic, goal, team, onClose, onSaved, onRemoved }: { e
       <aside className="bd-side" role="dialog" aria-label={epic ? L('ui.epics.epicPanel.editEpic') : L('ui.epics.epicPanel.newEpic')}>
         <div className="bd-side-body">
           <div className="bd-side-top">
-            <div><b>{epic ? L('ui.epics.epicPanel.editEpic') : L('ui.epics.epicPanel.newEpic')}</b><small>{goal.title}</small></div>
+            <div><b>{epic ? L('ui.epics.epicPanel.editEpic') : L('ui.epics.epicPanel.newEpic')}</b>{goal && <small>{goal.title}</small>}</div>
             <span className="bd-grow" />
             <button className="bd-icon-btn" onClick={tryClose} aria-label={L('ui.epics.epicPanel.close')}>✕</button>
           </div>
@@ -95,7 +95,7 @@ export function EpicPanel({ epic, goal, team, onClose, onSaved, onRemoved }: { e
               </select>
               {agent && <span className="ep-hint" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><AgentAvatar agent={agent} size={18} />{L('ui.epics.epicPanel.nameAnswersForThisEpic', { name: agent.name })}</span>}
             </label>
-            {number && (
+            {goal && number && (
               <label>
                 {L('ui.epics.epicPanel.howMuchShouldThisEpicMove', { label: goal.measure.label, hasLabel: !!goal.measure.label })}
                 <span className="ep-bet-row">

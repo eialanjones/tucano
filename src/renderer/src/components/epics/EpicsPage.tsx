@@ -27,7 +27,8 @@ const Ring = ({ f }: { f: number }): ReactNode => (
   </svg>
 )
 
-export function EpicsPage(): ReactNode {
+// `embedded`: inside the board's "Projetos", which draws the header itself.
+export function EpicsPage({ embedded }: { embedded?: boolean } = {}): ReactNode {
   const goals = useStore((s) => s.goals)
   const tasks = useStore((s) => s.tasks) ?? NO_TASKS
   const agentsAll = useStore((s) => s.agents)
@@ -162,9 +163,9 @@ export function EpicsPage(): ReactNode {
 
   const waitingTask = deliveryId ? tasks.find((t) => t.id === deliveryId) : undefined
   return (
-    <div className="bd">
-      {head}
-      <div className="bd-wrap">
+    <div className={embedded ? 'bd cq-bd cq-pj-goals' : 'bd'}>
+      {!embedded && head}
+      <div className={embedded ? undefined : 'bd-wrap'}>
         <div className="ep-grid">{body}</div>
       </div>
       {dialog && <GoalDialog goal={dialog.goal} team={team} onClose={() => setDialog(null)} onSaved={(g) => {

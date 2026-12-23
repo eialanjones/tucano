@@ -128,6 +128,7 @@ export interface Api {
   saveCard(p: { id?: string; title?: string; description?: string; epicId?: string | null }): Card // a CardInput: new (no id) or changed
   archiveCard(p: { id: string; archived: boolean }): void
   setTaskCard(p: { taskIds: string[]; cardId: string | null }): void // puts my tasks on a card, or takes them off (null)
+  claimTasks(p: { taskIds: string[]; agentId: string }): void // hands several free tasks of one card to one agent and starts them
   splitTask(p: { taskId: string }): Card // the task gets a card of its own, in the same project
   mergeCards(p: { from: string; into: string }): void // from's tasks, documents and notes go to into; from is archived
   setPriority(p: { kind: 'card' | 'task' | 'epic'; id: string; priority: Priority | null }): void // null: back to what it takes by itself

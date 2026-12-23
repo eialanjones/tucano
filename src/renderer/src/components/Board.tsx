@@ -34,7 +34,7 @@ import { HoldCol, releaseHolds, useSettledLive, type HoldItem } from './boardHol
 import { HoldGlyph, ScrollHints, TrainCard, TrainGlyph, TrainStrip } from './BoardTrain'
 import { EpicHeader } from './epics/EpicHeader'
 import { EpicPanel } from './epics/EpicPanel'
-import { EpicsPage } from './epics/EpicsPage'
+import { CardsPage } from './cards/CardsPage'
 import { askState, blockerOf, doneTime, epicBoard, justStarted, notesOf } from './epics/epics'
 
 type Col = 'todo' | 'doing' | 'waiting' | 'ready' | 'you' | 'done'
@@ -105,23 +105,13 @@ const useInbox = (): { approvals: Map<string, Approval>; questions: Map<string, 
   return useMemo(() => ({ approvals: new Map([...all, ...inbox.approvals].map((a) => [a.id, a])), questions: new Map(inbox.questions.map((q) => [q.id, q])) }), [inbox, all])
 }
 
-// The board: its tasks, or (the Épicos tab) the goals and epics, or one epic's page, which is the same
-// columns narrowed to that epic with its briefing and progress above them (components/epics).
+// The board: cards over the tasks (components/cards).
 export function BoardPage(): ReactNode {
-  const view = useStore((s) => s.view)
-  const goals = useStore((s) => s.goals)
-  const tab = view?.kind === 'board' ? view.tab : undefined
-  const epicId = view?.kind === 'board' ? view.epic : undefined
-  const epic = epicId ? goals?.epics.find((e) => e.id === epicId) : undefined
-  // An address to an epic that is gone (deleted elsewhere): back to the list, once the goals have loaded.
-  useEffect(() => {
-    if (epicId && goals && !epic) navigate({ kind: 'board', tab: 'epics' })
-  }, [epicId, goals, epic])
-  if (tab !== 'epics') return <TasksBoard />
-  return epic ? <TasksBoard key={epic.id} epic={epic} /> : <EpicsPage />
+  return <CardsPage />
 }
 
-function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
+// The board as it was, no longer reached; kept until what it shares with the cards is moved out.
+export function TasksBoard({ epic }: { epic?: Epic }): ReactNode {
   const agentsAll = useStore((s) => s.agents)
   const messages = useStore((s) => s.messages)
   const delegations = useStore((s) => s.delegations)

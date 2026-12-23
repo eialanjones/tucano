@@ -11,6 +11,7 @@ import type { HermesPreview } from '../../shared/hermes-import'
 import type { CoreEvent, Method, MiniAppCallResult, MiniAppDataChange, MiniAppDataOp, ModelRefreshResult, Params, Snapshot } from '../../shared/rpc'
 import type { AppProvider } from '../../shared/connector-catalog'
 import type { VideoStatus, VideoUpload } from '../../shared/video'
+import type { CardsState } from '../../shared/cards'
 import type { GoalsState } from '../../shared/goals'
 import {
   artifactUrl,
@@ -146,6 +147,8 @@ export interface State {
   tasks: Task[] | null // my to-dos on the board (Quadro), in order; null until the board first asks
   forMe: Task[] | null // what is given to me (personId = me, from any board, mine included; what is done today too): my "Comigo" lane; null until first loaded
   forMeError: boolean // the last read of the tasks failed (the lane says so and offers a retry)
+  cards: CardsState | null // the board's cards, documents, notes and targets (components/cards); null until the board first asks
+  cardsError: boolean // the last read of the cards failed
   goals: GoalsState | null // my goals, their epics, notes and readings (components/epics); null until the board first asks
   followOffers: Record<string, { agentId: string; conversationId: string; at: number }> // my message id → the agent that may have been meant ("Era pra Nina?"); gone after a minute, and not kept
   needsName: boolean // a server's first access: the owner says what the agents call them
@@ -248,6 +251,8 @@ let state: State = {
   tasks: null,
   forMe: null,
   forMeError: false,
+  cards: null,
+  cardsError: false,
   goals: null,
   followOffers: {},
   needsName: false,
@@ -547,15 +552,38 @@ export function loadOlder(conversationId: string, through?: string): Promise<voi
 
 // A thread from before what's here (a notification about it, say): the message that started it, and its replies.
 // My to-dos, read again: when the board opens, and whenever they change (here or on another device).
+// The board's cards are read with the tasks and set together, so a task never shows without its card for a frame.
+let wantCards = false
+let taskRead = 0
 export async function loadTasks(): Promise<void> {
-  const all = await call('tasks').catch(() => null)
-  if (!all) return void set((s) => ({ ...s, forMeError: true }))
+  const read = ++taskRead
+  const [all, cards] = await Promise.all([call('tasks').catch(() => null), wantCards ? call('cards').catch(() => null) : null])
+  if (read !== taskRead) return // a later read is on its way, with newer rows
+  if (!all) return void set((s) => ({ ...s, forMeError: true, cardsError: wantCards }))
   // The answer also carries tasks given to me (personId = me), from any board: they are my "Comigo" lane.
   // Other people's boards stay out of my own list; my own board's ones stay in it, and the board hides them.
   const you = getState().you
   const given = (t: Task): boolean => !!you && t.owner !== you && t.personId === you
   const forMe = all.filter((t) => !!you && t.personId === you)
-  set((s) => ({ ...s, tasks: all.filter((t) => !given(t)), forMe, forMeError: false }))
+  set((s) => ({ ...s, tasks: all.filter((t) => !given(t)), forMe, forMeError: false, ...(cards ? { cards, cardsError: false } : { cardsError: wantCards }) }))
+}
+
+// The board's cards, asked for once it opens; from then on they come with every read of the tasks.
+export function loadCards(): Promise<void> {
+  wantCards = true
+  return loadTasks()
+}
+
+// An optimistic change to the board's rows; returns how to take it back. The read after the call has the last word.
+export function patchBoard(change: (b: { tasks: Task[]; cards: CardsState }) => { tasks: Task[]; cards: CardsState }): () => void {
+  const { tasks, cards } = getState()
+  if (!tasks || !cards) return () => {}
+  taskRead++ // a read already out has older rows
+  set((s) => ({ ...s, ...change({ tasks, cards }) }))
+  return () => {
+    set((s) => ({ ...s, tasks, cards }))
+    void loadTasks()
+  }
 }
 
 // A task given to me is done or passed on: it leaves the lane at once (the reload comes after).
@@ -891,6 +919,7 @@ function apply(e: CoreEvent): void {
       case 'attention':
         return { ...s, attentionRev: s.attentionRev + 1 }
       case 'docs':
+        if (wantCards) queueMicrotask(() => void loadTasks()) // a linked document was renamed, moved or shut away
         return { ...s, docsRev: s.docsRev + 1 }
       case 'invites':
         return { ...s, invitesRev: s.invitesRev + 1 }
