@@ -7,7 +7,6 @@ import { L } from '../../shared/lang'
 import { isTeam, type Agent, type Delegation, type Inbox, type Message, type Run, type Task } from '../../shared/types'
 import { canContinue } from '../../shared/run-progress'
 import { doingNowText } from '../../shared/step-view'
-import { SCRIPT_TOOL, scriptLabel } from '../../shared/script'
 import { isNextSteps, questionsOf } from '../../shared/questions'
 import { shortTitle } from '../../shared/titles'
 import { mineIn } from './components/waiting'
@@ -263,22 +262,6 @@ function order(a: BoardCard, b: BoardCard): number {
   return b.at - a.at
 }
 
-// The steps of a card, across its replies: what it did, in order.
-// A script is one line, named by what it does; its calls stay inside it.
-export const stepsOf = (c: BoardCard): (Run['steps'][number] & { replyId: string })[] =>
-  c.replies.flatMap((r) => {
-    const steps = r.run?.steps ?? []
-    const scripts = new Set(steps.filter((s) => s.tool === SCRIPT_TOOL && s.id).map((s) => s.id))
-    return steps.filter((s) => !(s.parent && scripts.has(s.parent))).map((s) => ({ ...s, ...(s.tool === SCRIPT_TOOL ? { label: s.what || scriptLabel() } : {}), replyId: r.id }))
-  })
-
-// What it cost: the time its replies spent at work (not the waits between them), and the tokens of every reply.
-export function costOf(c: BoardCard, now = Date.now()): { ms: number; tokens: number } {
-  const ms = c.replies.reduce((n, r) => n + Math.max(0, (r.run?.status === 'working' ? now : (r.run?.endedAt ?? r.at)) - (r.run?.startedAt ?? r.at)), 0)
-  const tokens = c.replies.reduce((n, r) => n + (r.run?.receipt ? r.run.receipt.inputTokens + r.run.receipt.outputTokens : 0), 0)
-  return { ms, tokens }
-}
-
 // The words of the last thing a reply is doing ("Rodando os testes"), while it works.
 export function runStep(run: Run | undefined): string | undefined {
   if (run?.status !== 'working') return undefined
@@ -321,16 +304,6 @@ const URGENT: Record<CrewState, number> = { you: 0, working: 1, waiting: 2, stuc
 // A part handed on that nobody has taken yet waits in line: it isn't being worked on.
 const crewState = (c: BoardCard): CrewState =>
   c.column === 'you' ? 'you' : c.column === 'done' ? 'done' : c.column === 'stuck' ? 'stuck' : c.state === 'working' && c.replies.length ? 'working' : 'waiting'
-
-// Since when it's being worked on now: the oldest reply still at work, whoever's it is. None while it only waits
-// (a release, a person, another agent): that time isn't work.
-export function workingSince(cards: BoardCard[]): number | undefined {
-  const starts = cards.filter((c) => crewState(c) === 'working').flatMap((c) => {
-    const at = c.replies.filter((r) => r.run?.status === 'working').map((r) => r.run?.startedAt ?? r.at)
-    return at.length ? at : [c.last?.at ?? c.at]
-  })
-  return starts.length ? Math.min(...starts) : undefined
-}
 
 // The board's cards as tasks: a request split among agents is ONE card, whatever view and however deep
 // the parts go. It stands where its most urgent part does: anything in it waiting on me puts it in

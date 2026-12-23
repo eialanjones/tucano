@@ -137,7 +137,7 @@ import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoa
 import { returnWork, setTrainWait } from './board-work'
 import { carriedBack, returnedWork } from '../shared/board-work'
 import { trainLeftByPerson } from './board-train'
-import { queuedFor, queueNow, resumeWork } from './board-return'
+import { queuedFor, queueNow, repliesLeftOver, resumeWork } from './board-return'
 import { watchPrs } from './pr-watch'
 import { claim, claimable } from './board-claim'
 import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
@@ -4320,7 +4320,11 @@ const api: Handlers = {
   decideDelivery: (p, ctx) => decideDelivery(deliveryDeps, p, ctx.person.id),
   deliverTask: ({ taskId }, ctx) => deliverTask(deliveryDeps, taskId, ctx.person.id),
   // Work an agent started by itself goes back to "A fazer", as if nobody had started it (never an epic's task: it keeps its delivery).
-  returnTask: ({ taskId }, ctx) => returnWork(db, emit, taskId, ctx.person.id),
+  returnTask: ({ taskId }, ctx) => {
+    const was = db.task(taskId)
+    returnWork(db, emit, taskId, ctx.person.id)
+    if (was) for (const id of repliesLeftOver(db, was, Date.now())) runner.stop(id)
+  },
   askDelivery: ({ taskId }, ctx) => askDelivery(deliveryDeps, taskId, ctx.person.id),
   // A wait that got stuck (src/core/board-wait.ts): the person keeps waiting one more day.
   extendWait: ({ taskId }, ctx) => extendWait(deliveryDeps, taskId, ctx.person.id),

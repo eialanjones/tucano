@@ -9,7 +9,6 @@ import { useOpenWork } from './WorkStatus'
 import { AgentAvatar } from '../ui'
 
 const NO_TASKS: Task[] = []
-const OPEN_KEY = 'tucano.board.queueOpen'
 const ADMIN_ONLY = (): string => L('ui.epics.boardRhythm.onlyAdminsChangeTheRhythm')
 const SAY: Record<Rhythm, () => [string, string]> = {
   stop: () => [L('ui.epics.boardRhythm.stopped'), L('ui.epics.boardRhythm.noOneGetsANewTaskWhoever')],
@@ -57,14 +56,6 @@ export function useDispatch(enabled: boolean): Dispatch {
     return () => clearInterval(i)
   }, [reload, enabled])
   return { state, error, loaded, reload, rhythm: pick ?? saved, setPick: (update) => setPick(update) }
-}
-
-// Whether the queue is open: remembered between visits; before any choice, open (the panel explains what to do).
-export function useQueueOpen(): [boolean, (v: boolean) => void] {
-  const [saved, setSaved] = useState<boolean | null>(() => { try { const v = localStorage.getItem(OPEN_KEY); return v === null ? null : v === '1' } catch { return null } })
-  const open = saved ?? true
-  const setOpen = setSaved
-  return [open, (v) => { setOpen(v); try { localStorage.setItem(OPEN_KEY, v ? '1' : '0') } catch { /* private mode: it just isn't remembered */ } }]
 }
 
 // "· 38 na fila", after the "livres" text of the strip.

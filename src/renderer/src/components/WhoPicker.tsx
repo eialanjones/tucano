@@ -16,14 +16,6 @@ const underscored = (name: string): string => name.trim().replace(/\s+/g, '_')
 // What "@" can carry (the same set the field reads back): letters, digits, _ . -
 const tokenOf = (s: string): string => s.replace(/[^\p{L}\p{N}_.-]/gu, '')
 
-// A person is written by first name; when two share it, or an agent has that name or handle, by the whole name with underscores.
-export function personToken(p: Person, people: Person[], team: Agent[] = []): string {
-  const first = foldText(firstWord(p.name))
-  const clash = people.filter((x) => foldText(firstWord(x.name)) === first).length > 1 || team.some((a) => foldText(a.name) === first || foldText(a.handle) === first)
-  return tokenOf(clash ? underscored(p.name) : firstWord(p.name))
-}
-export const whoToken = (w: Who, people: Person[], team: Agent[] = []): string => (w.kind === 'agent' ? w.agent.name : personToken(w.person, people, team))
-
 // What the text after "@" points at (agents win a tie: it is what the field always meant).
 export function resolveWho(token: string, people: Person[], team: Agent[]): Who | undefined {
   const t = foldText(token)
