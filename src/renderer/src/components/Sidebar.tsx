@@ -958,7 +958,8 @@ function RoleMeta({ role, owner }: { role: string; owner?: string }): ReactNode 
 
 // An agent's row: it opens its DM (made the first time), and is lit there and on the agent's page.
 // Unread makes the name bold with a count; working shows three dots; waiting on me, a shield with how
-// many; the laptop (it runs on this computer) stays last, in one place. The role and the gear (the
+// many (beside the dots: it may work on one thing while another waits); the laptop (it runs on this computer)
+// stays last, in one place. The role and the gear (the
 // agent's page) show on hover or focus. `owner`: with a team, whose agent it is (its approvals go to
 // them), when it isn't mine.
 const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string; dm?: string; unread?: number; owner?: string }): ReactNode {
@@ -990,7 +991,8 @@ const AgentRow = memo(function AgentRow({ id, dm, unread, owner }: { id: string;
         <RoleMeta role={agent.role} owner={owner} />
         {agent.specialty?.state === 'studying' && <span className="nav-item__studying">{L('ui.specialty.studying')}</span>}
         {pct !== undefined && pct >= 0.8 && <span className={`dot ${pct >= 1 ? 'dot--danger' : 'dot--warn'}`} title={pct >= 1 ? L('ui.sidebar.hitTheMonthlyLimit') : L('ui.sidebar.over80OfTheLimitUsed')} />}
-        {waits > 0 ? <WaitingPill count={waits} title={waiting} /> : <WorkingDots working={working} where={at || undefined} />}
+        {(working || !waits) && <WorkingDots working={working} where={at || undefined} />}
+        {waits > 0 && <WaitingPill count={waits} title={waiting} />}
         {unread ? (
           <span key={unread} className="badge badge--soft">
             {unread}
