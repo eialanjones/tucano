@@ -1,13 +1,14 @@
 // Before a person gets a card: the agent's own boss decides what it can, an open question another agent already
 // asked is shared instead of repeated, and nothing waits on the person for days.
-//  - heldForBoss: ask_user to a person from an agent in a tree, with no `so_pessoa` and no `tentei`, makes no card:
-//    the agent is told to take it to its boss first (or decide, as the head of the area).
+//  - heldForBoss: ask_user to a person from an agent in a tree makes no card when the agent has a boss it can reach or
+//    one waiting on this work: the question is the boss's. The head of an area (or an agent whose boss is out of
+//    reach) gets through only with `so_pessoa`. `tentei` opens nothing: it is only shown on the card.
 //  - sameAsk / follow / wakeFollowers: one question, one card. Another agent's open question to the same person that
 //    says the same thing is offered; the agent that agrees waits on it ("follower") and is woken with the answer.
 //  - sweepStale: a question open for days closes and its agent is woken to settle it with its boss (one per sweep).
 import { L } from '../shared/lang'
-import { bossOf, directReports } from '../shared/org'
-import { MAX_CONTEXT_LENGTH, questionHeadline, questionsAsText, questionsOf, type AskContext } from '../shared/questions'
+import { bossOf, directReports, reportsOf } from '../shared/org'
+import { INTERNAL_BROWSER_LINK, MAX_CONTEXT_LENGTH, questionHeadline, questionsAsText, questionsOf, type AskContext } from '../shared/questions'
 import type { CoreEvent } from '../shared/rpc'
 import type { AlsoFor, Agent, Conversation, Delegation, Message, Person, Run } from '../shared/types'
 import type { Db } from './db'
@@ -53,17 +54,43 @@ export function typedBy(db: Db, msg: Pick<Message, 'run'>): string | undefined {
 
 const inTree = (agents: Agent[], a: Agent): boolean => !!bossOf(agents, a) || directReports(agents, a.id).length > 0
 
-// The first answer to a question for a person: not yet. `team`: the agents the requester sees; `chain`: the work this
-// reply is part of, whose askers are already waiting on it. Undefined lets the question through.
+// Whether a question for a person is held, and what the agent is told then. `team`: the agents the requester sees;
+// `chain`: the work this reply is part of, nearest first, whose askers are already waiting on it. Undefined lets the
+// question through.
 export function heldForBoss(i: { agent: Agent; agents: Agent[]; team: Agent[]; chain: Delegation[]; args: AskFirstArgs }): string | undefined {
   const { agent, args } = i
-  if (agent.kind === 'tuca' || args.soPessoa || args.tentei || !inTree(i.agents, agent)) return undefined
+  if (agent.kind === 'tuca' || !inTree(i.agents, agent)) return undefined
   const boss = bossOf(i.agents, agent)
   const cases = L('core.askFirst.cases')
-  if (!boss) return L('core.askFirst.asHead', { cases })
-  const live = i.team.some((a) => a.id === boss.id) && !i.chain.some((c) => c.from === boss.id)
-  return live ? L('core.askFirst.toBoss', { name: boss.name, handle: boss.handle, cases }) : L('core.askFirst.bossBusy', { name: boss.name, cases })
+  if (!boss) return args.soPessoa ? undefined : L('core.askFirst.asHead', { cases })
+  if (i.chain.some((c) => c.from === boss.id)) {
+    // Without `to`, ask_user reaches the boss only when the boss handed this work itself (Runner's `boss`).
+    const direct = i.chain[0]?.from === boss.id && !i.chain[0].private
+    return L('core.askFirst.bossBusy', { name: boss.name, direct, cases })
+  }
+  if (i.team.some((a) => a.id === boss.id)) return L('core.askFirst.toBoss', { name: boss.name, handle: boss.handle, cases })
+  return args.soPessoa ? undefined : L('core.askFirst.bossAway', { name: boss.name, cases })
 }
+
+// The head of an area with a decision only a person can make: it goes to that person even from inside work someone
+// handed to it.
+export const headForPerson = (agents: Agent[], agent: Agent, args: AskFirstArgs): boolean => args.soPessoa && !bossOf(agents, agent) && directReports(agents, agent.id).length > 0
+
+// Whether `from`, who handed the work down, answers to `agent` (at any depth): a question sent back to it would only
+// come up again, so on that work the question goes up from `agent` as if a person had asked.
+export const isBelow = (agents: Agent[], agent: Agent, from: Agent): boolean => reportsOf(agents, agent.id).some((a) => a.id === from.id)
+
+// Who gets a head's card when the work is for several people, or for one who left: the one whose DM it is, else the
+// first of them still here. In someone else's DM there is no one: it would wait on a yes nobody can give.
+export function onePerson(db: Db, requester: Person, askers: string[], dm: string | undefined): Person | undefined {
+  const own = db.person(requester.id)
+  if (own) return own
+  const live = askers.map((id) => db.person(id)).filter((p): p is Person => !!p)
+  return dm ? live.find((p) => p.id === dm) : live[0]
+}
+
+// "Take over the browser" on the card (a captcha, a sign-in): no boss can do that in this agent's browser.
+export const asksTakeover = (args: Record<string, unknown>): boolean => Array.isArray(args['links']) && (args['links'] as unknown[]).some((l) => (l as { url?: unknown } | null)?.url === INTERNAL_BROWSER_LINK)
 
 // What the agent tried, on the card: after the context, and only in the room the context leaves.
 export function withTentei(ctx: AskContext | undefined, tentei: string): AskContext | undefined {

@@ -74,7 +74,7 @@ import { Followups, replyKey } from './followups'
 import { APP_NO_CONNECTOR, appPrompt, appRefusal, appScoped, cardConfirmed, webGuardRefusal, type AppRunHooks } from './app-channel/run-scope'
 import { sessionConfig, Sessions, type SessionPlan, type Shown } from './sessions'
 import { formatAnswers, MAX_DESCRIPTION_LENGTH, MAX_LABEL_LENGTH, MAX_OPTIONS, MAX_QUESTION_LENGTH, MAX_QUESTIONS, MAX_STEPS, MIN_OPTIONS, hasOpenSteps, isNextSteps, parseNextSteps, questionEnded, looksSecret, parseQuestions, questionHeadline, questionsAsText, questionsOf, type Answer, type AskContext as QuestionContext, type Decision } from '../shared/questions'
-import { askerOf, askFirstSchema, follow, heldForBoss, readAskFirst, sameAsk, sweepStale, typedBy, wakeFollowers, wakePending, withTentei, type AskFirstHost } from './ask-first'
+import { askerOf, askFirstSchema, follow, asksTakeover, headForPerson, heldForBoss, isBelow, onePerson, readAskFirst, sameAsk, sweepStale, typedBy, wakeFollowers, wakePending, withTentei, type AskFirstHost } from './ask-first'
 import { askForContext, checkContext, clarifyEnded, contextSchema, explainQuestion, EXPLICAR_PERGUNTA, questionBody, redirectQuestion, seesConversation, type AskHost } from './ask-context'
 import { classifierFor, providerSpec, type ClassifierJob, type ClassifierConfig } from '../shared/classifiers'
 import { JEV_MODEL, routeJev } from './jev'
@@ -1094,8 +1094,11 @@ export class Runner {
     const jobOn = asked?.run?.job && this.jobOf(asked.run.job)?.state === 'running' ? asked.run.job : undefined
     // What the reply is told beyond the transcript: whose answer it was, and what a leave lets it do.
     const noteFor = (id: string): string | undefined => [onBehalf?.agent === id ? onBehalf.task : '', allowed?.agent === id ? allowed.task : ''].filter(Boolean).join('\n\n') || undefined
+    // An answer to a question asked on handed work whose thread doesn't lead to it (a board task's): the work goes on with it.
+    const askedOn = asked?.run?.handed ? db.delegation(asked.run.handed) : undefined
+    const goesOn = (agent: Agent): Partial<ReplyOpts> => (askedOn?.state === 'open' && askedOn.to === agent.id && !(replyIn && db.delegationAt(replyIn)) ? { handed: askedOn.id } : {})
     const reply = (agent: Agent, opts: Partial<ReplyOpts> = {}): Promise<Message | undefined> =>
-      this.startReply(agent, conv, { depth: 1, threadId: replyIn, replyTo: mine.id, origin: mine.origin === 'board' ? 'board' : 'person', ...(jobOn ? { job: jobOn } : {}), ...opts, ...(noteFor(agent.id) ? { task: noteFor(agent.id)! } : {}) }, // A queued prompt answers the message it was written for, never taking over an earlier one.
+      this.startReply(agent, conv, { depth: 1, threadId: replyIn, ...goesOn(agent), replyTo: mine.id, origin: mine.origin === 'board' ? 'board' : 'person', ...(jobOn ? { job: jobOn } : {}), ...opts, ...(noteFor(agent.id) ? { task: noteFor(agent.id)! } : {}) }, // A queued prompt answers the message it was written for, never taking over an earlier one.
       { urgent: !fromBoard(mine), parallel: true })
     // Several called by name answer one after another, in the order written: each answers my message
     // and reads what the ones before it answered (routedHistory), like a routed message.
@@ -2909,6 +2912,7 @@ export class Runner {
     let question: string | undefined // what ask_user asked, as text (every decision)
     let questions: Decision[] | undefined // the same, structured
     let askedTo: Person = requester // whom the question is for
+    let askedStraight = false // on handed work, a question that goes to the person, not to whoever asked
     let blocked: string | undefined // cant_do: why it couldn't do the request handed to it
     let proposed: Decision | undefined // the card of next_steps: it goes on the reply only if the reply ends well and waits on nothing
     let confirming = false // in a DM, a question to someone else waits for the DM's person's yes first
@@ -3382,20 +3386,31 @@ ${note}`,
           const bare = parsed.questions.find((x) => !x.options?.length && !/[?？]/.test(x.question) && x.question.trim().split(/\s+/).length < 3)
           if (bare) return textResult(L('core.runs.questionIsNotAQuestionAsk', { question: bare.question.trim() }), true)
           const askedName = typeof args['to'] === 'string' ? args['to'].trim() : ''
-          const target = askedName ? personNamed(askedName, others) : requester
+          let target = askedName ? personNamed(askedName, others) : requester
           if (!target) return textResult(L('core.runs.theresNoOneCalledParaInThis', { to: askedName, others: others.map((p) => p.name).join(', ') }), true)
           // For a person (not for whoever handed this work down): the boss decides what it can before a card is made
-          // (src/core/ask-first.ts). Not when a person typed to this agent: then it is a clarifying question to them.
-          const toPerson = !(target.id === requester.id && boss)
+          // (src/core/ask-first.ts). Not when the question is for the person who typed to this agent: then it is a
+          // clarifying question to them. Nor to take over this agent's browser, which only they can do.
           const first = readAskFirst(args)
+          const dm = dmOwner(conv, db.ownerId())
+          const below = !!boss && isBelow(db.agents(), agent, boss)
+          const takeover = asksTakeover(args) && seesConversation(db, target, conv.id)
+          const straight = !!boss && target.id === requester.id && (below || takeover || headForPerson(db.agents(), agent, first))
+          const up = straight ? undefined : boss // whoever handed this work down, when the question is theirs to answer
+          const toPerson = !(target.id === requester.id && up)
           const typed = toPerson ? typedBy(db, msg) : undefined
-          if (toPerson && !typed) {
+          if (toPerson && typed !== target.id && !takeover) {
             const held = heldForBoss({ agent, agents: db.agents(), team, chain: this.chainOf(handed), args: first })
-            if (held) return textResult(held)
+            if (held) return textResult(below ? `${held}\n${L('core.askFirst.askerBelow', { name: boss!.name })}` : held)
+          }
+          if (straight) {
+            const one = onePerson(db, requester, handed?.askers ?? (handed?.requestedBy ? [handed.requestedBy] : []), dm)
+            if (!one) return textResult(L('core.askFirst.noPerson'))
+            target = one
           }
           // Its context, for whoever answers: required when they don't see this conversation. Work handed down asks
           // the agent above, who didn't read it. Checked before anything is kept, so a fixed call goes through.
-          const sees = target.id === requester.id && boss ? false : seesConversation(db, target, conv.id)
+          const sees = target.id === requester.id && up ? false : seesConversation(db, target, conv.id)
           const checked = checkContext(args, parsed.questions, sees, contextRefusals)
           if ('error' in checked) {
             if (checked.refused) contextRefusals++
@@ -3404,7 +3419,6 @@ ${note}`,
           if (looksSecret(first.tentei)) return textResult(L('shared.questions.dontPutAPasswordKeyOrToken'), true)
           // Someone else: in a DM, its person says yes first; then only the question reaches them. The same in a closed
           // channel or a conversation between two people, for someone who doesn't read it.
-          const dm = dmOwner(conv, db.ownerId())
           const confirmsFirst = target.id !== requester.id && ((!!dm && dm !== target.id) || (!!conv.people && !inChannel(conv, target.id)))
           // One question, one card: the same one another agent left open for this person is shared, not asked again.
           // Not while that person must say yes first: the question is not asked yet.
@@ -3424,6 +3438,7 @@ ${note}`,
           question = questionsAsText(questions)
           const q = questionHeadline(questions)
           askedTo = target
+          askedStraight = straight
           if (target.id !== requester.id) {
             confirming = confirmsFirst
             addSteps({ id: randomUUID(), label: L('core.runs.askedName', { name: target.name }), detail: q, status: 'done', work: 'look' })
@@ -3434,10 +3449,10 @@ ${note}`,
             )
           }
           // Work handed down: the question is for whoever asked for it, who answers or takes it to the person.
-          if (boss) {
-            addSteps({ id: randomUUID(), label: L('core.runs.askedName', { name: boss.name }), detail: q, status: 'done', work: 'look' })
+          if (up) {
+            addSteps({ id: randomUUID(), label: L('core.runs.askedName', { name: up.name }), detail: q, status: 'done', work: 'look' })
             return textResult(
-              L('core.runs.questionSentToNameWhoMade', { name: boss.name })
+              L('core.runs.questionSentToNameWhoMade', { name: up.name })
             )
           }
           addSteps({ id: randomUUID(), label: L('core.runs.askedYou'), detail: q, card: true, status: 'done', work: 'look' })
@@ -5697,9 +5712,10 @@ ${note}`,
       // Approved or refused before the run ended: nothing is left to wait for.
       const waiting = approval && db.approval(approval.id)?.state === 'pending'
       // The question is kept before the message says it waits: whoever hears of one finds it.
-      // On handed work, a question to whoever it's for goes up to the agent that asked for it instead.
+      // On handed work, a question to whoever it's for goes up to the agent that asked for it instead
+      // (not one that goes straight to the person: ask_user's `straight`).
       // Not on work it handed itself in its DM with whoever asked: that person is right there to answer.
-      const up = question && handedNow && !handedNow.private && askedTo.id === requester.id ? handedNow : undefined
+      const up = question && handedNow && !handedNow.private && !askedStraight && askedTo.id === requester.id ? handedNow : undefined
       if (question && !up) this.asked(agent, msg, question, askedTo, requester, confirming, settings, askContext)
       // Streamed text keeps every model call of the turn; the final result may hold only the last one.
       const text = msg.text.trim() ? msg.text.trim() : result.text.trim() ? result.text : (narration ?? '') // said it all before its last tool
@@ -5758,6 +5774,8 @@ ${note}`,
           // It handed parts of it on and they haven't all come back: it isn't done. It gets the turn again
           // when they do, and the reply it ends with then is the request's end.
           if (mine && db.delegationsFrom(agent.id, conv.id, msg.threadId).some((x) => x.state === 'open')) return
+          // A question of this work is still with a person: the answer goes on with it, and ends it.
+          if (mine && this.onPerson(mine)) return
           if (mine) return this.settle(mine, msg.run?.blocked ? 'failed' : 'done', msg)
           // A reply that only handed work on isn't done: whoever asked hears when the work comes back. One
           // that only answered its team's question, saying nothing, has nothing for the person either.
@@ -5784,7 +5802,7 @@ ${note}`,
         const turn = this.jobReply(job, agent, msg, requester, ending, answers, handedOn)
         if (turn === 'stop') {
           const mine = this.handedIn(msg)
-          if (mine) this.settle(mine, msg.run?.blocked ? 'failed' : 'done', msg)
+          if (mine && !this.onPerson(mine)) this.settle(mine, msg.run?.blocked ? 'failed' : 'done', msg)
         } else if (next.length) void this.handOff(conv, msg, agent, next, opts.for?.length ? opts.for : namedId ? [namedId] : undefined, opts.depth, finished, job.id)
         else if (handedNow || delegated.length || answeredUp || opts.routine || turn === 'end') finished()
         else {
@@ -6506,10 +6524,16 @@ ${note}`,
     }
     // The question the asker took up to the person, from that work: each request it was waiting on goes on.
     if (asked.author.kind !== 'agent') return
+    let released = false
     for (const d of db.delegationsFrom(asked.author.id, asked.conversationId, asked.threadId)) {
       const below = d.state === 'open' && d.asking && d.askingTold ? db.message(d.asking) : undefined
-      if (below && below.at <= asked.at) this.goOnWithout(d)
+      if (!below || below.at > asked.at) continue
+      released = true
+      this.goOnWithout(d)
     }
+    // Its own question, that went straight to a person from handed work: it goes on without the answer. Not when it
+    // was a request below that waited (that one goes on, and comes back to it), nor a stale one (sweepStale wakes it).
+    if (!released && !stale && q && handed?.state === 'open' && !handed.asking && asked.author.id === handed.to) this.goOnWithout(handed)
   }
 
   // "Falta contexto?" and "Não é comigo" (src/core/ask-context.ts): by whoever may answer the question.
@@ -7124,6 +7148,16 @@ ${note}`,
     return this.lastOf(d)?.run?.status === 'waiting_approval'
   }
 
+  // Handed work with a question left to a person (not to whoever asked for it: that one is `asking`): it goes on when
+  // they answer, so it isn't done, and nothing else waits behind it.
+  private onPerson(d: Delegation): boolean {
+    const { db } = this.deps
+    return db.openQuestions().some((q) => {
+      const m = q.agentId === d.to && q.id !== d.asking ? db.message(q.id) : undefined
+      return m?.run?.status === 'waiting_input' && this.requestWorkedOn(m)?.id === d.id
+    })
+  }
+
   // A follow-up or return-from-team runs for the person(s) who asked, read fresh when it starts.
   // One live person runs as them; several (or a removed one) run with no personal identity
   // (no one's lent computer, personal keys or admin powers), within what every asker can see.
@@ -7165,7 +7199,7 @@ ${note}`,
       // Answers alone wait for the rest, so the person hears it once. Not for one held on an approval:
       // that is the person's to give, whenever they do (they see it under the asker's message), and the
       // others shouldn't sit behind it.
-      if (open.some((o) => !o.asking && !this.onApproval(o)) && returned.every((r) => r.what === 'done' || r.what === 'cancelled')) return
+      if (open.some((o) => !o.asking && !this.onApproval(o) && !this.onPerson(o)) && returned.every((r) => r.what === 'done' || r.what === 'cancelled')) return
       for (const r of returned) this.keep(r.what === 'asking' ? { ...r.d, askingTold: true } : r.what === 'late' ? { ...r.d, lateTold: true } : { ...r.d, told: true })
       // The person(s) the work was asked for, even if the owner wrote there since.
       const askers = [...new Set(returned.flatMap((r) => (r.d.requestedBy ? [r.d.requestedBy] : (r.d.askers ?? []))))]
@@ -7394,7 +7428,7 @@ ${note}`,
   // nothing the asker added still to be answered (owedFollowUp).
   private endedWell(d: Delegation, now: number): Message | undefined {
     const reply = this.lastOf(d)
-    if (!reply?.run || reply.run.status !== 'done' || this.delegationBusy(d, reply) || this.hasOpenParts(d) || this.owedFollowUp(d, reply)) return undefined
+    if (!reply?.run || reply.run.status !== 'done' || this.delegationBusy(d, reply) || this.hasOpenParts(d) || this.owedFollowUp(d, reply) || this.onPerson(d)) return undefined
     return now - (reply.run.endedAt ?? reply.at) >= 60_000 ? reply : undefined
   }
 
