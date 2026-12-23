@@ -16,7 +16,7 @@ import { personStarted, whereItGoes } from './task-thread'
 import { cleanTaskText, taskBody } from './task-tools'
 import { blockerError, MAX_ABOUT, normAbout, WAIT_KIND_OF, type Notify } from './board-wait'
 import { handToPerson } from './human-tasks'
-import { trainPrsFor } from './train-prs'
+import { parsePrs, trainPrsFor } from './train-prs'
 
 export const ANDAMENTO_TAREFA: ToolDef = {
   name: 'andamento_tarefa',
@@ -127,7 +127,7 @@ function namesPerson(waitingOn: string, fullName: string): boolean {
 }
 
 // Whether `text` names a teammate: its first or full name, as a whole word (never the words for "the person").
-function namesAgent(text: string, name: string): boolean {
+export function namesAgent(text: string, name: string): boolean {
   const t = ` ${plain(text).replace(/[^\p{L}\p{N}]+/gu, ' ')} `
   const full = plain(name).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
   const first = full.split(' ')[0] ?? ''
@@ -183,7 +183,10 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   const sameWait = (k: WaitKind | undefined, a: string): boolean => !!k && prev?.kind === k && normAbout(prev.about) === normAbout(a)
   // When this wait began: the same one renewed keeps its start, so it can't stay "short" for ever.
   const sinceOf = (k: WaitKind | undefined, a: string): number => (sameWait(k, a) ? (prev?.since ?? prev?.at ?? now) : now)
-  const progressFor = (w: string, until: number | undefined, k: WaitKind | undefined = kind, a: string = about): WorkProgress => ({ ...carriedBack(prev), ...(w || until !== undefined || k ? { since: sinceOf(k, a) } : {}), text, ...(w ? { waitingOn: w } : {}), ...(until !== undefined ? { until } : {}), at: now, ...(k ? { kind: k, ...(a ? { about: a } : {}), rounds: sameWait(k, a) ? (prev?.rounds ?? 0) : 0 } : {}) })
+  // The PRs a wait on a colleague or an event is about: the app follows them (src/core/pr-watch.ts).
+  const { prs: watched, bad } = kind === 'teammate' || kind === 'event' ? parsePrs(args['prs']) : { prs: [], bad: [] }
+  if (bad.length) return { reply: L('core.trainPrs.badPrs', { bad: bad.join(', ') }), error: true }
+  const progressFor = (w: string, until: number | undefined, k: WaitKind | undefined = kind, a: string = about): WorkProgress => ({ ...carriedBack(prev), ...(w || until !== undefined || k ? { since: sinceOf(k, a) } : {}), text, ...(w ? { waitingOn: w } : {}), ...(w && watched.length ? { prs: watched } : {}), ...(until !== undefined ? { until } : {}), at: now, ...(k ? { kind: k, ...(a ? { about: a } : {}), rounds: sameWait(k, a) ? (prev?.rounds ?? 0) : 0 } : {}) })
   // Waiting on another task takes no clock: the app calls the agent when that one is accepted (volta_em would be a second clock).
   if (kind === 'task' && given(args['volta_em'])) return { reply: L('core.boardWork.waitingOnAnotherTaskTakes'), error: true }
   if (startGiven && kind === 'task') {
@@ -249,7 +252,7 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   // too: it leaves only when its PRs go up, with another wait, or handed in.
   const blockedStill = !!t.blockedBy && db.task(t.blockedBy) !== undefined && db.task(t.blockedBy)!.state !== 'done'
   const keepsWait = !kind && !waits && !!prev && (blockedStill || (until !== undefined && !!prev.kind) || onTrain(t))
-  db.saveTask({ ...t, ...(kind && t.blockedBy ? { blockedBy: undefined } : {}), progress: keepsWait ? { ...carriedBack(prev), since: prev!.since ?? prev!.at, ...(prev!.auto ? { auto: prev!.auto } : {}), text, at: now, ...(until !== undefined ? { until } : {}), ...(prev!.waitingOn ? { waitingOn: prev!.waitingOn } : {}), ...(prev!.kind ? { kind: prev!.kind } : {}), ...(prev!.about ? { about: prev!.about } : {}), ...(prev!.kind === 'train' && prev!.prs?.length ? { prs: prev!.prs } : {}), ...(prev!.rounds !== undefined ? { rounds: prev!.rounds } : {}) } : progressFor(waitingOn, until) })
+  db.saveTask({ ...t, ...(kind && t.blockedBy ? { blockedBy: undefined } : {}), progress: keepsWait ? { ...carriedBack(prev), since: prev!.since ?? prev!.at, ...(prev!.auto ? { auto: prev!.auto } : {}), text, at: now, ...(until !== undefined ? { until } : {}), ...(prev!.waitingOn ? { waitingOn: prev!.waitingOn } : {}), ...(prev!.kind ? { kind: prev!.kind } : {}), ...(prev!.about ? { about: prev!.about } : {}), ...(prev!.prs?.length ? { prs: prev!.prs } : {}), ...(prev!.rounds !== undefined ? { rounds: prev!.rounds } : {}) } : progressFor(waitingOn, until) })
   emit({ type: 'tasks', for: ownerId })
   if (dropped) return { task: t, reply: L('core.boardWork.notedAndTitleCameOffTheClock', { title: t.title }) }
   // Waiting on a teammate: if the work itself is theirs, this card is only a watcher's copy of it.

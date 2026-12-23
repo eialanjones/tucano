@@ -36,6 +36,70 @@ export function parsePrs(raw: unknown): { prs: TrainPr[]; bad: string[] } {
   return { prs, bad }
 }
 
+// The repos whose pull requests the app follows while a card waits (src/core/pr-watch.ts): short name -> the one on
+// GitHub, all of Mentorfy-Team. Backend and web numbers overlap, so a PR is always shown with its repo.
+export const PR_OWNER = 'Mentorfy-Team'
+export const WATCHED_REPOS: Readonly<Record<string, string>> = { web: 'mentorfy-web-nextjs', aluno: 'mentorfy2.0-aluno', backend: 'mentorfy-backend', 'new-dash': 'new-dash', 'brand-studio': 'brand-studio', 'mentoria-app': 'mentoria-app' }
+
+const NAME = `(${[...Object.keys(WATCHED_REPOS), ...Object.keys(ALIASES)].sort((a, b) => b.length - a.length).map((n) => n.replace(/\./g, '\\.')).join('|')})`
+const ANY_REPO_RE = new RegExp(`(?<![\\w-])${NAME}(?![\\w-])`, 'i')
+// Right before the number: "web #", "web PR #", "owner/repo#". After it: "#907 do backend", "#907 (web)".
+const BEFORE_RE = new RegExp(`(?<![\\w.-])(?:[\\w.-]+/)?${NAME}(?:\\s+PRs?)?\\s*$`, 'i')
+const AFTER_RE = new RegExp(`^\\s*(?:\\(\\s*|(?:d[oea]s?|no|na|in|on|of)\\s+(?:the\\s+)?)${NAME}(?![\\w-])`, 'i')
+// What may stand between two numbers of one list: "#931, #937 e o #941".
+const GLUE_RE = /^(?:[\s,/+&]|\b(?:e|ou|and|or|o|a|os|as|PRs?)\b)*$/i
+const LINK_RE = /(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)\S*/gi
+
+const shortName = (name: string): string => ALIASES[name.toLowerCase()] ?? name.toLowerCase()
+
+// The PRs a sentence cites ("web #931 e #941", "backend #974 e o #970", a PR link). `#` is required, or "lote 2" would
+// be a PR. `bareIsBackend`: in a sentence that names no repo, a lone "#907" is the backend's. `cut`: the sentence hit
+// its length limit, so a number at its very end may be half a number. `unresolved`: something cited could not be told.
+export function citedPrs(sentence: string, bareIsBackend: boolean, cut: boolean): { prs: TrainPr[]; unresolved: boolean } {
+  const prs: TrainPr[] = []
+  let unresolved = false
+  const add = (repo: string, n: number): void => {
+    if (!prs.some((p) => p.repo === repo && p.n === n)) prs.push({ repo, n })
+  }
+  let linked = false
+  const text = sentence.replace(LINK_RE, (_all, owner: string, name: string, n: string) => {
+    linked = true
+    const repo = Object.keys(WATCHED_REPOS).find((r) => WATCHED_REPOS[r] === name.toLowerCase())
+    if (repo && owner.toLowerCase() === PR_OWNER.toLowerCase()) add(repo, Number(n))
+    else unresolved = true
+    return ' | '
+  })
+  const found: { n: number; repo?: string | undefined; after?: string | undefined; glued: boolean }[] = []
+  let end = 0
+  for (const m of text.matchAll(/#(\d+)(?!\w)/g)) {
+    const before = text.slice(end, m.index)
+    end = m.index + m[0].length
+    if (cut && end === text.length) {
+      unresolved = true
+      break
+    }
+    const named = BEFORE_RE.exec(before)?.[1]
+    const trailing = named ? undefined : AFTER_RE.exec(text.slice(end))?.[1]
+    // "infra#12": another repo's, not a lone number.
+    const other = !named && /[\w.-]$/.test(before) && !/\bPRs?$/i.test(before)
+    if (other) unresolved = true
+    else found.push({ n: Number(m[1]), repo: named && shortName(named), after: trailing && shortName(trailing), glued: found.length > 0 && GLUE_RE.test(before) })
+  }
+  // A list shares its repo: the one said before it carries forward, else the one said after it carries back.
+  for (let i = 1; i < found.length; i++) if (found[i]!.glued) found[i]!.repo ??= found[i]!.after ?? found[i - 1]!.repo
+  for (let i = found.length - 1; i >= 0; i--) {
+    const f = found[i]!
+    f.repo ??= f.after ?? (found[i + 1]?.glued ? found[i + 1]!.repo : undefined)
+  }
+  const bare = bareIsBackend && !linked && !ANY_REPO_RE.test(text) ? 'backend' : undefined
+  for (const f of found) {
+    const repo = f.repo ?? bare
+    if (repo && f.n) add(repo, f.n)
+    else unresolved = true
+  }
+  return { prs, unresolved }
+}
+
 const same = (a: TrainPr, b: TrainPr): boolean => a.repo === b.repo && a.n === b.n
 const words = (prs: TrainPr[]): string => prs.map(prLabel).join(', ')
 

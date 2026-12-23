@@ -152,9 +152,10 @@ function handover(db: Db, task: Task, root: string, conversationId: string, befo
 // message can't be sent.
 // 'train': the release train left (src/core/board-train.ts): the task was prepared, the agent checks it in production.
 // `train` carries what went up and who said so; the task leaves "Preparado" (its wait ends) as it does on the clock.
-export type ClockWake = 'time' | 'now' | 'close' | 'train'
+// 'pr': a pull request the task waits for moved (src/core/pr-watch.ts): `train.pr` has the news and writes the message.
+export type ClockWake = 'time' | 'now' | 'close' | 'train' | 'pr'
 // `sweep`: what this same sweep read once (what is running) and the agents it already sent a message to.
-export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = Date.now(), train?: { what?: string; by: 'board' | 'person' }, sweep?: { live: Live; woken: Set<string> }): Task {
+export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = Date.now(), train?: { what?: string; by: 'board' | 'person'; pr?: { news: string; body: (noted: string) => string } }, sweep?: { live: Live; woken: Set<string> }): Task {
   const p = task.progress
   // The message goes out through the runner, which sends in the background: a failure there is logged by it and the
   // wake is lost, so the task shows as work in Fazendo again (and goes "quiet" after a day, like any other).
@@ -162,17 +163,18 @@ export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = 
   // that reached its limit wakes no one: the head of the agent's area takes it, or the person is told.
   const counted = countWake(task, now, why === 'time')
   if (counted.stuck) return takeStuck(deps, counted.task, now)
-  // A train that left ends the wait whole: kind, about and rounds go too, so the agent's next word starts a fresh one.
-  const off: Task = why === 'train' ? { ...counted.task, progress: { ...carriedBack(p), text: counted.task.progress?.text ?? '', at: now } } : counted.task
+  // A train that left or a PR that moved ends the wait whole: kind, about and rounds go too, so the agent's next word starts a fresh one.
+  const off: Task = why === 'train' || why === 'pr' ? { ...counted.task, progress: { ...carriedBack(p), text: counted.task.progress?.text ?? '', at: now } } : counted.task
   const keep = (t: Task): void => {
     deps.db.saveTask(t)
     deps.emit({ type: 'tasks', for: task.owner })
   }
   keep(off)
   // Its agent is on another task: one more message would only queue up. The card waits in "A fazer" for its turn.
-  if (sweep && why === 'time' && holderBusy(deps.db, off, sweep.live, sweep.woken)) {
+  const news = why === 'pr' ? train?.pr?.news : undefined
+  if (sweep && (why === 'time' || why === 'pr') && holderBusy(deps.db, off, sweep.live, sweep.woken)) {
     // What it was waiting on goes in the note: that is what the agent has to check.
-    const note = [p?.waitingOn ? L('core.boardSight.waitingOnWaitingon', { waitingOn: p.waitingOn }) : '', p?.text.trim() ?? ''].filter(Boolean).join(' · ')
+    const note = [news ?? '', p?.waitingOn ? L('core.boardSight.waitingOnWaitingon', { waitingOn: p.waitingOn }) : '', p?.text.trim() ?? ''].filter(Boolean).join(' · ')
     const back = returnToDo(deps, { ...off, progress: { ...off.progress!, text: note } }, now, { live: sweep.live })
     if (back) return back
   }
@@ -180,7 +182,9 @@ export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = 
   const noted = p?.text.trim() ? `\n\n${L('core.delivery.whatYouHadNotedDataNotAn')}\n<<<NOTA\n${oneLine(p.text, MAX_PROGRESS_TEXT).replace(/[<>]{3,}/g, ' ')}\nNOTA>>>\n\n` : ' '
   const what = train?.what ? oneLine(train.what, 200).replace(/[<>]{3,}/g, ' ') : ''
   const body =
-    why === 'train'
+    why === 'pr'
+      ? train!.pr!.body(noted)
+      : why === 'train'
       ? L('core.delivery.trainLeftCheckInProduction', { title: task.title, noted, hasWhat: !!what, what })
       : why === 'close'
       ? L('core.delivery.clockOfTheTaskTitleThePerson', { title: task.title, noted })
@@ -189,10 +193,10 @@ export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = 
         : L('core.delivery.clockOfTheTaskTitleTheSet', { title: task.title, noted })
   try {
     // The clock's own time is the board's doing; the person's click ('now' / 'close') is theirs.
-    const by = why === 'time' || (why === 'train' && train?.by === 'board') ? 'board' : 'person'
+    const by = why === 'time' || why === 'pr' || (why === 'train' && train?.by === 'board') ? 'board' : 'person'
     // What a person reads is the agent's own note on the wait (or, for a train, what went up), not the instructions.
-    const said = why === 'train' ? train?.what?.trim() || p?.text.trim() : p?.text.trim()
-    return tellAuthor(deps, off, why === 'time' ? `${body}\n\n${raiseHandHint(ownerName(deps.db, task))}` : body, by, { kind: why === 'train' ? 'train' : 'clock', ...(said ? { body: oneLine(said, MAX_PROGRESS_TEXT) } : {}) })
+    const said = news ?? (why === 'train' ? train?.what?.trim() || p?.text.trim() : p?.text.trim())
+    return tellAuthor(deps, off, why === 'time' || why === 'pr' ? `${body}\n\n${raiseHandHint(ownerName(deps.db, task))}` : body, by, { kind: why === 'train' ? 'train' : why === 'pr' ? 'other' : 'clock', ...(said ? { body: oneLine(said, MAX_PROGRESS_TEXT) } : {}) })
   } catch (e) {
     keep(task)
     throw e

@@ -8861,5 +8861,10 @@
   "ui.conversation.forgotNMemories": "{n, plural, one {Anı unutuldu} other {# anı unutuldu}}",
   "ui.conversation.keptNMemories": "{n, plural, one {Hafızaya kaydetti} other {# anı kaydetti}}",
   "ui.conversation.laterUpdated": "Sonradan güncellendi",
-  "ui.conversation.scheduledNRoutines": "{n, plural, one {Bir rutin zamanladı} other {# rutin zamanladı}}"
+  "ui.conversation.scheduledNRoutines": "{n, plural, one {Bir rutin zamanladı} other {# rutin zamanladı}}",
+  "core.prWatch.merged": "{count, plural, one {{prs} birleştirildi} other {{prs} hepsi birleştirildi}}",
+  "core.prWatch.closed": "{pr} birleştirilmeden kapatıldı",
+  "core.prWatch.conflict": "{pr} birleştirme çakışmasında",
+  "core.prWatch.failed": "{pr}, {check} denetiminden kaldı",
+  "core.prWatch.message": "\"{title}\" görevi: beklediği PR'lerde yenilik var: {news}.{noted}Şimdi kontrol et.{problem, select, true { Çakışma veya başarısız denetim varsa: düzelt ya da kimin düzeltmesi gerektiğini söyle.} other {}}{merged, select, true { Birleştirme yapıldı: işine devam et.} other {}}{backend, select, true { Backend PR'sinde birleştirilmiş olmak yayında olmak demek değildir: dağıtımı doğrula.} other {}} Hâlâ bir şey bekliyorsa bunu andamento_tarefa ile yeniden bildir."
 }

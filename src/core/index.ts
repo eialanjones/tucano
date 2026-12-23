@@ -138,6 +138,7 @@ import { returnWork, setTrainWait } from './board-work'
 import { carriedBack, returnedWork } from '../shared/board-work'
 import { trainLeftByPerson } from './board-train'
 import { queuedFor, queueNow, resumeWork } from './board-return'
+import { watchPrs } from './pr-watch'
 import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
 import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
@@ -2327,6 +2328,8 @@ void ready.then(async () => {
   }
   clocks()
   setInterval(clocks, 60_000).unref()
+  // A card waiting for pull requests wakes its agent as they move, ahead of its clock. Not at boot.
+  setInterval(() => void watchPrs(deliveryDeps, (id, tool, args) => connectors.call(id, tool, args), settings).catch((e: unknown) => console.error('[pr-watch]', e)), 60_000).unref()
   // A task given to a person: one reminder after a day, and the one who asked is told after three.
   setInterval(() => {
     try {
