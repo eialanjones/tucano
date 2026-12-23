@@ -9,14 +9,14 @@ const OUTCOMES = ['passed', 'adjust', 'person', 'head'] as const
 const MAX_BODY = 8_000
 
 // What a caller says about a message; the task, its title and who pressed it are filled in by `boardNote`.
-export type NoteInput = Pick<BoardNote, 'kind'> & Partial<Pick<BoardNote, 'from' | 'body' | 'by'>>
+export type NoteInput = Pick<BoardNote, 'kind'> & Partial<Pick<BoardNote, 'from' | 'body' | 'by' | 'more'>>
 
 const text = (v: unknown, max: number): string | undefined => (typeof v === 'string' && v.trim() ? v.slice(0, max) : undefined)
 
 // The note of a message about `task`.
 export function boardNote(task: Pick<Task, 'id' | 'title'>, input: NoteInput): BoardNote {
   const body = text(input.body, MAX_BODY)
-  return { kind: input.kind, taskId: task.id, title: task.title, by: input.by ?? 'board', ...(input.from ? { from: input.from } : {}), ...(body ? { body } : {}) }
+  return { kind: input.kind, taskId: task.id, title: task.title, by: input.by ?? 'board', ...(input.from ? { from: input.from } : {}), ...(body ? { body } : {}), ...(input.more?.length ? { more: input.more } : {}) }
 }
 
 // A note read back from the database: anything that does not look like one is dropped, never thrown.
@@ -30,6 +30,7 @@ export function parseBoardNote(raw: unknown): BoardNote | undefined {
     const from = text(v['from'], 100)
     const body = text(v['body'], MAX_BODY)
     const outcome = OUTCOMES.find((o) => o === v['outcome'])
+    const more = Array.isArray(v['more']) ? v['more'].flatMap((x) => text(x, 300) ?? []).slice(0, 20) : []
     return {
       kind: v['kind'] as BoardKind,
       ...(taskId ? { taskId } : {}),
@@ -37,7 +38,8 @@ export function parseBoardNote(raw: unknown): BoardNote | undefined {
       ...(v['by'] === 'board' || v['by'] === 'person' ? { by: v['by'] } : {}),
       ...(from ? { from } : {}),
       ...(outcome ? { outcome } : {}),
-      ...(body ? { body } : {})
+      ...(body ? { body } : {}),
+      ...(more.length ? { more } : {})
     }
   } catch {
     return undefined

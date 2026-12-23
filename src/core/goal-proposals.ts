@@ -6,6 +6,7 @@ import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import { forecast, goalAlerts, MAX_EPIC_TEXT, MAX_EPIC_TITLE, MAX_GOAL_TITLE, progressOf, tasksOfEpic, tasksOfGoal, type Epic, type Goal, type GoalAlert, type Guard, type Measure, type Reading } from '../shared/goals'
 import { MAX_TASK_NOTES, type Agent, type EpicChange, type EpicCard as EpicProposal, type GoalChange, type GoalCard as GoalProposal, type Schedule, type Task } from '../shared/types'
+import { likeCard, putOnCard } from './board-card-tools'
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
 import { focusGoal, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, type GoalDeps } from './goals'
@@ -328,15 +329,19 @@ export function applyGoalProposal(deps: GoalDeps, p: GoalProposal | EpicProposal
   const before = prev ? beforeEpic(prev, p.epic) : undefined
   const saved = saveEpic(deps, { ...(prev ? { id: prev.id } : {}), goalId: goal?.id ?? '', ...p.epic, title: p.epic.title ?? prev?.title ?? '' }, personId)
   const taskIds: string[] = []
+  const onCards = new Map<string, string[]>() // an open card about the same, of this project or of none, takes the task
   // Each goes on top of the list: the last one first, so they read in the order proposed.
   for (const t of [...(p.tasks ?? [])].reverse()) {
     const mine = db.tasks(personId)
     if (mine.some((x) => x.epicId === saved.id && x.state !== 'done' && same(x.title) === same(t.title))) continue
     const doer = t.agentId ?? saved.agentId
     const task: Task = { id: randomUUID(), owner: personId, title: t.title, position: topPosition(mine), createdAt: Date.now(), epicId: saved.id, ...(doer && db.agent(doer) && !db.agent(doer)!.archived ? { agentId: doer } : {}), ...(t.notes ? { notes: t.notes } : {}) }
+    const like = likeCard(db, personId, t.title)
     db.saveTask(task)
     taskIds.push(task.id)
+    if (like && (!like.epicId || like.epicId === saved.id)) onCards.set(like.id, [task.id, ...(onCards.get(like.id) ?? [])])
   }
+  for (const [cardId, ids] of onCards) putOnCard(db, ids, cardId, personId)
   if (taskIds.length) {
     emit({ type: 'tasks', for: personId })
     emit({ type: 'goals', for: personId })

@@ -52,6 +52,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   saveTask: { task: 'o' },
   removeTask: { id: 's' },
   startTask: { id: 's' },
+  claimTasks: { taskIds: 'S', agentId: 's' },
   acceptTask: { id: 's' },
   repeatTask: { id: 's', schedule: 'o|null' },
   goals: {},

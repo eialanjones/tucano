@@ -139,6 +139,7 @@ import { carriedBack, returnedWork } from '../shared/board-work'
 import { trainLeftByPerson } from './board-train'
 import { queuedFor, queueNow, resumeWork } from './board-return'
 import { watchPrs } from './pr-watch'
+import { claim, claimable } from './board-claim'
 import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
 import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
@@ -4225,6 +4226,13 @@ const api: Handlers = {
     // Starting a board task is never the answer to a question left open in that conversation.
     bg(runner.send(conversationId, text, [], undefined, ctx.person.id, { ...(workId ? { id: workId } : {}), fresh: true, board: boardNote(t, { kind: 'start', by: 'person', ...(t.notes?.trim() ? { body: t.notes } : {}) }) }), 'startTask')
     return { conversationId }
+  },
+  // Several of one card at once, to one agent (src/core/board-claim.ts): started the way the dispatcher starts them.
+  claimTasks: ({ taskIds, agentId }, ctx) => {
+    const tasks = claimable(deliveryDeps, taskIds, ctx.person)
+    // What starting each would check: the agent is one I see and on the team, and the task's channel is one I reach.
+    const agent = tasks.map((t) => taskTarget(ctx, t, agentId).agent)[0]!
+    return { started: claim(deliveryDeps, settings(), agent, tasks, ctx.person) }
   },
   // A suggestion an agent left goes on the person's list, at its top.
   acceptTask: ({ id }, ctx) => {

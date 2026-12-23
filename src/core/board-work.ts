@@ -8,8 +8,10 @@ import { UserError } from '../shared/errors'
 import { activeWork, carriedBack, clockWords, MAX_PROGRESS_TEXT, MAX_WAITING_ON, onClock, onTrain, parseClock, prsWords, quietFor, returnedWork } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import type { Agent, Task, WaitKind, WorkProgress } from '../shared/types'
+import { inOrder, MAX_BATCH } from '../shared/cards'
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
+import { batchable, batchWith, leaveBatch, newBatchId, saveWithBatch } from './board-batch'
 import { backToDoing } from './board-return'
 import { columnOf, fenced, findTask, notFound, taskRef } from './board-sight'
 import { personStarted, whereItGoes } from './task-thread'
@@ -52,10 +54,15 @@ export const BOARD_WORK_TOOL_NAMES = new Set([ANDAMENTO_TAREFA.name])
 // The started work an agent holds in "doing", on this board: started by itself, or passed to it after another started it.
 export const startedBy = (tasks: Task[], agentId: string): Task[] => tasks.filter((t) => t.agentId === agentId && !!t.startedBy && t.state === 'doing' && !!t.workMessageId)
 
-// `comecar_tarefa`: an agent its person allowed starts one of its own tasks. It stays on the board, in "doing", tied
-// to the message of this reply; the agent gets what to do, to work on in this reply.
-export function startWork(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, messageId: string, now = Date.now(), served = false): { reply: string; error?: boolean; task?: Task } {
+type Started = { reply: string; error?: boolean; task?: Task }
+
+// `comecar_tarefa`: an agent its person allowed starts one of its own tasks, or (`tarefas`) several of one card. They
+// stay on the board, in "doing", tied to the message of this reply; the agent gets what to do, to work on in this reply.
+export function startWork(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, messageId: string, now = Date.now(), served = false, batching = true): Started {
   if (agent.pullsTasks !== true) return { reply: L('core.boardWork.startingTasksByYourselfWas'), error: true }
+  const refs = [...new Set([args['tarefa'], ...(Array.isArray(args['tarefas']) ? args['tarefas'] : [])].filter((r): r is string => typeof r === 'string' && !!r.trim()))]
+  if (refs.length > 1 && batching) return startSeveral(db, emit, agent, ownerId, refs, messageId, now, served)
+  if (refs.length) args = { ...args, tarefa: refs[0] }
   const tasks = db.tasks(ownerId)
   const t = findTask(tasks, args['tarefa'])
   if (!t) return { reply: notFound(tasks, args['tarefa']), error: true }
@@ -71,24 +78,57 @@ export function startWork(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ow
   const again = resumed || returnedWork(t)
   const why = t.epicId && !again ? L('core.boardWork.itBelongsToAnEpicThePerson') : t.routineId ? L('core.boardWork.routineAlreadyWorksOnIt') : t.blockedBy && tasks.some((x) => x.id === t.blockedBy) ? L('core.boardWork.itWaitsOnAnotherTask') : undefined
   if (why) return { reply: L('core.boardWork.cantStartTitleWhy', { title: t.title, why }), error: true }
+  const own = new Set(batchWith(db, t).map((x) => x.id)) // its batch is the same work, not another
   const held = startedBy(tasks, agent.id)
   // One start per reply: the work is tied to this reply's message, and two tasks can't share it.
-  const here = held.find((x) => x.workMessageId === messageId && x.id !== t.id)
+  const here = held.find((x) => x.workMessageId === messageId && !own.has(x.id))
   if (here) return { reply: L('core.boardWork.youAlreadyStartedTitleIn', { title: here.title }), error: true }
   // Fed by the dispatcher (src/core/dispatch.ts): one task at a time, the app gives the next when this one is handed in or waits.
-  const active = served ? held.find((x) => x.id !== t.id && activeWork(x, now)) : undefined
+  const active = served ? held.find((x) => !own.has(x.id) && activeWork(x, now)) : undefined
   if (active) return { reply: L('core.boardWork.youAlreadyHaveATaskInProgress', { taskRef: taskRef(active), title: active.title }), error: true }
   const quiet = held.find((x) => quietFor(x, now) !== undefined)
   if (quiet) return { reply: L('core.boardWork.beforeStartingAnotherHand', { title: quiet.title }), error: true }
   // personOk: what it hands in waits for the person's ok in "Precisa de você": an agent never closes work by itself.
   // Work that came back to "A fazer" is resumed with its history (delivery, review, reviewer), not started over.
-  if (again) db.saveTask({ ...backToDoing(db, emit, t, agent.id, now), workMessageId: inThread ? root : messageId, ...(t.reviewerAgentId ? {} : { personOk: true }) })
-  else db.saveTask({ ...t, state: 'doing', startedAt: now, workMessageId: messageId, startedBy: agent.id, personOk: true, progress: undefined })
+  // Started outside its thread (or anew), it moves to another message: alone, and its batch stays where it is.
+  const mine = t.batchId && !(again && inThread) ? { ...t, batchId: undefined } : t
+  if (mine !== t) db.setTaskBatch(t.id, null)
+  if (again) db.saveTask({ ...backToDoing(db, emit, mine, agent.id, now), workMessageId: inThread ? root : messageId, ...(t.reviewerAgentId ? {} : { personOk: true }) })
+  else db.saveTask({ ...mine, state: 'doing', startedAt: now, workMessageId: messageId, startedBy: agent.id, personOk: true, progress: undefined })
   emit({ type: 'tasks', for: ownerId })
   return {
     task: t,
-    reply: L('core.boardWork.startedTitleItStaysInFazendo', { title: t.title, taskRef: taskRef(t), fenced: fenced(taskBody(t)) })
+    reply: `${refs.length > 1 ? `${L('core.batch.onlyTheFirstStarted')}\n` : ''}${L('core.boardWork.startedTitleItStaysInFazendo', { title: t.title, taskRef: taskRef(t), fenced: fenced(taskBody(t)) })}`
   }
+}
+
+// Several at once: the same rules as one, for each, and all of one card. One batch, on this reply's message.
+function startSeveral(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, refs: string[], messageId: string, now: number, served: boolean): Started {
+  const tasks = db.tasks(ownerId)
+  if (refs.length > MAX_BATCH) return { reply: L('core.batch.atMostAtOnce', { max: MAX_BATCH }), error: true }
+  const found: Task[] = []
+  for (const ref of refs) {
+    const t = findTask(tasks, ref)
+    if (!t) return { reply: notFound(tasks, ref), error: true }
+    if (t.agentId !== agent.id || columnOf(t) !== 'todo' || onClock(t, now) || returnedWork(t) || t.epicId || t.routineId || (t.blockedBy && tasks.some((x) => x.id === t.blockedBy && x.state !== 'done')))
+      return { reply: L('core.batch.titleCantStartWithTheOthers', { title: t.title }), error: true }
+    if (!found.some((x) => x.id === t.id)) found.push(t)
+  }
+  const ordered = inOrder(found, tasks, db.board.cards(ownerId))
+  const lead = ordered[0]!
+  const apart = ordered.length > 1 ? ordered.find((t) => !batchable(t, lead, now)) : undefined
+  if (apart) return { reply: L('core.batch.titleCantStartWithTheOthers', { title: apart.title }), error: true }
+  const held = startedBy(tasks, agent.id)
+  const here = held.find((x) => x.workMessageId === messageId)
+  if (here) return { reply: L('core.boardWork.youAlreadyStartedTitleIn', { title: here.title }), error: true }
+  const active = served ? held.find((x) => activeWork(x, now)) : undefined
+  if (active) return { reply: L('core.boardWork.youAlreadyHaveATaskInProgress', { taskRef: taskRef(active), title: active.title }), error: true }
+  const quiet = held.find((x) => quietFor(x, now) !== undefined)
+  if (quiet) return { reply: L('core.boardWork.beforeStartingAnotherHand', { title: quiet.title }), error: true }
+  const batchId = ordered.length > 1 ? newBatchId() : undefined
+  saveWithBatch(db, ordered.map((t): Task => ({ ...t, state: 'doing', startedAt: now, workMessageId: messageId, startedBy: agent.id, personOk: true, progress: undefined, batchId })))
+  emit({ type: 'tasks', for: ownerId })
+  return { task: lead, reply: L('core.batch.startedTheyStayInFazendo', { fenced: fenced(ordered.map((t) => `[${taskRef(t)}] ${taskBody(t)}`).join('\n\n')) }) }
 }
 
 // `criar_tarefa` with `comecar_agora`: the agent made a task for itself for work it is already doing in this reply, so
@@ -139,6 +179,17 @@ export function namesAgent(text: string, name: string): boolean {
 // dispatcher feeds them, or they start tasks themselves), so the one it passes to has the tools to hand it in.
 // `fed`: the ones the dispatcher feeds, which it nudges on work they hold; the others only hear of it on its clock.
 export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, now = Date.now(), served?: { ownerName: string }, team: Agent[] = [], fed: ReadonlySet<string> = new Set(), notice?: Notify): { reply: string; error?: boolean; task?: Task } {
+  const out = report(db, emit, agent, ownerId, args, now, served, team, fed, notice)
+  // What now waits on something, or went to someone else, is on its own.
+  const t = out.task ? db.task(out.task.id) : findTask(db.tasks(ownerId), args['tarefa'])
+  if (t?.batchId && !out.error) {
+    if (t.agentId !== agent.id) db.setTaskBatch(t.id, null)
+    else leaveBatch(db, t.id)
+    emit({ type: 'tasks', for: ownerId })
+  }
+  return out
+}
+function report(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, now: number, served: { ownerName: string } | undefined, team: Agent[], fed: ReadonlySet<string>, notice: Notify | undefined): { reply: string; error?: boolean; task?: Task } {
   const tasks = db.tasks(ownerId)
   const t = findTask(tasks, args['tarefa'])
   if (!t) return { reply: notFound(tasks, args['tarefa']), error: true }
@@ -268,9 +319,21 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
 // The task `entregar_tarefa` hands in: the epic task this thread works on if there is one; else one of this agent's
 // started tasks, by `tarefa`, or the only one it holds. Several and no `tarefa`: an error that lists them.
 export function resolveHandIn(db: Db, ownerId: string, agent: Agent, args: Record<string, unknown>, epicTask: Task | undefined): { task?: Task; error?: string } {
-  if (epicTask) return { task: db.task(epicTask.id) ?? epicTask }
-  const mine = startedBy(db.tasks(ownerId), agent.id)
   const typed = args['tarefa']
+  if (epicTask) {
+    const now = db.task(epicTask.id) ?? epicTask
+    const on = now.workMessageId ? db.tasksByWorkMessage(now.workMessageId).filter((t) => t.owner === ownerId) : []
+    // One task on this message: it, as ever. Several (a batch, or one that left it): by code, or the only one in progress.
+    if (on.length < 2) return { task: now }
+    const open = on.filter((t) => t.state === 'doing' && t.agentId === agent.id)
+    if (typeof typed === 'string' && typed.trim()) {
+      const t = findTask(open, typed) ?? findTask(startedBy(db.tasks(ownerId), agent.id), typed)
+      return t ? { task: t } : { error: L('core.boardWork.iDidNotFindThatTaskAmong') + (open.length ? ` ${list(open)}` : '') }
+    }
+    if (open.length > 1) return { error: L('core.boardWork.youHaveMoreThanOneTaskIn', { list: list(open) }) }
+    return { task: open[0] ?? now }
+  }
+  const mine = startedBy(db.tasks(ownerId), agent.id)
   if (typeof typed === 'string' && typed.trim()) {
     const t = findTask(mine, typed)
     if (t) return { task: t }
@@ -297,6 +360,7 @@ export function setTrainWait(db: Db, emit: (e: CoreEvent) => void, taskId: strin
   const p = t.progress
   if (on) {
     if (onTrain(t)) return
+    if (t.batchId) db.setTaskBatch(t.id, null)
     db.saveTask({ ...t, ...(t.blockedBy ? { blockedBy: undefined } : {}), progress: { text: p?.text ?? '', waitingOn: L('core.boardWork.trainWaitingOn'), kind: 'train', rounds: 0, at: now, since: now, ...carriedBack(p), ...(p?.until !== undefined && p.until > now ? { until: p.until } : {}) } })
   } else {
     if (!onTrain(t)) return

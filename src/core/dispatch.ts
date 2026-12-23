@@ -10,11 +10,13 @@ import { inQuietHours, isTeam, type Agent, type DispatchAgent, type DispatchStat
 import { bossOf } from '../shared/org'
 import { agentsFor } from './access-policy'
 import { syncAskWaits } from './board-asks'
+import { batchNote, batchWith, goWith, newBatchId, nudgeBatchText, saveWithBatch, startBatchText, tidyBatches } from './board-batch'
+import { chaseReviews, checkersOf } from './board-reviews'
 import { liveWork, queuedFor, queueNow, resumeReturned, resumeWork, returnExtra, returnToDo, runningOn, sweepStalled, type Live } from './board-return'
 import type { Card } from '../shared/cards'
 import { fenced, startableTasks, taskRef } from './board-sight'
 import type { Db } from './db'
-import { areaHead, askReviewerAgain, escalateWork, nudgeWork, ownerName, reviewerSilent, sendToReviewer, type DeliveryDeps } from './delivery'
+import { escalateAll, nudgeWork, ownerName, sendToReviewer, type DeliveryDeps } from './delivery'
 import { boardNote } from './board-message'
 import { dmWith } from './goals'
 import { raiseHandHint } from './raise-hand'
@@ -22,8 +24,6 @@ import { fromBoard } from './request-priority'
 import { taskBody } from './task-tools'
 
 const MIN = 60_000
-const REVIEW_WAIT = 60 * MIN // a review request the reviewer never got to (its DM is busy) is asked again after this
-const REVIEW_ASKS = 3 // asked again this many times; then the delivery goes to the area's head, or the person
 const ANSWER_WAIT = 15 * MIN // a start or a nudge with no answer after this counts as a strike
 const BROKEN_REST = 30 * MIN // after a reply that broke, before the app tries that agent again
 const MAX_STRIKES = 3 // asks in a row that changed nothing: with a nudge every 2 minutes at the fast pace, about 10 minutes of no movement
@@ -43,6 +43,7 @@ interface Pending {
   before?: Task // a start: the task as it was, to put it back if the message never went out
   resume?: true // a returned task started again, in its own thread
   nudge?: true // asked about held work: answered with nothing handed in, the card goes back to "A fazer"
+  more?: { id: string; mark: string; before?: Task }[] // the rest of a batch the message is about (taskId is the first)
 }
 interface AgentMem {
   pending?: Pending
@@ -52,7 +53,7 @@ interface AgentMem {
   restUntil?: number // its last reply broke (out of quota, engine down): nothing is sent to it before this
   asks?: { taskId: string; n: number } // how many times in a row the app asked about the same task
 }
-interface Mem {
+export interface Mem {
   agents: Record<string, AgentMem>
   from: Record<string, string> // task id -> the agent whose queue it was taken from
   reviews?: Record<string, { n: number; at: number }> // `task id:reviewer id` -> how many times the reviewer was asked again for its verdict, and when last
@@ -60,7 +61,7 @@ interface Mem {
 
 // ---------- the dispatcher's notes ----------
 
-function load(db: Db): Mem {
+export function load(db: Db): Mem {
   const mem: Mem = { agents: {}, from: {} }
   try {
     const raw = JSON.parse(db.meta(META_KEY) ?? 'null') as Partial<Mem> | null
@@ -75,7 +76,7 @@ function load(db: Db): Mem {
   return mem
 }
 // Written only when it changed: the tick runs every minute and mostly finds nothing to do.
-const save = (db: Db, mem: Mem): void => {
+export const save = (db: Db, mem: Mem): void => {
   const next = JSON.stringify(mem)
   if (next !== db.meta(META_KEY)) db.setMeta(META_KEY, next)
 }
@@ -97,7 +98,7 @@ function reviewerOf(db: Db, settings: Pick<Settings, 'rhythmReviewer'>): Agent |
 }
 
 // A reviewer's own boss, when it is live, on the team (the one that checks what the reviewer itself hands in).
-const bossOfReviewer = (db: Db, reviewer: Agent | undefined): Agent | undefined => {
+export const bossOfReviewer = (db: Db, reviewer: Agent | undefined): Agent | undefined => {
   const boss = reviewer ? bossOf(db.agents(), reviewer) : undefined
   return boss && !boss.archived && isTeam(boss) ? boss : undefined
 }
@@ -145,7 +146,7 @@ function handedWork(db: Db, roots: Set<string>, m: Message): boolean {
 
 // The tasks the board sent a message about whose reply hasn't had its turn yet: to the agent doing it, or (`review`) to
 // the one checking what was handed in.
-const inLine = (db: Db, now: number, review: boolean): Set<string> =>
+export const inLine = (db: Db, now: number, review: boolean): Set<string> =>
   new Set(db.queuedSince(now - QUEUE_WAIT).flatMap((m) => (fromBoard(m) && m.board?.taskId && (m.board.kind === 'review') === review ? [m.board.taskId] : [])))
 
 // Who is busy now. Busy: a reply to a task's work running, or failed and waiting to try again by itself (a reply to
@@ -193,6 +194,7 @@ function lastEnds(db: Db, now: number, roots: Set<string>): Map<string, number> 
 
 interface Next {
   task: Task
+  rest: Task[] // of the same card, to go with it (src/core/board-batch.ts)
   from?: Agent // the served agent whose queue it comes from
 }
 
@@ -205,9 +207,11 @@ const sameWork = (a: Agent, b: Agent): boolean => !!roleKey(a) && roleKey(a) ===
 // Only from an agent with the same role: a triage or UX agent handed a dev's task can't write its code, and kept it in
 // "doing" only to watch the dev do it, a second card for the same work.
 // A returned task is for its own agent only, and not once the app gave up on it or while a message for it is still queued.
-function nextFor(queued: Message[], all: Task[], cards: Card[], agent: Agent, served: Agent[], now: number): Next | undefined {
-  const own = startableTasks(all, agent.id, now, true, cards).find((t) => !gaveUp(t) && !(returnedWork(t) && queuedFor(queued, t) !== undefined))
-  if (own) return { task: own }
+// `batching`: the other startable tasks of its card go with it; from a colleague with two or more, its first stays there.
+function nextFor(db: Db, queued: Message[], all: Task[], cards: Card[], agent: Agent, served: Agent[], now: number, batching = false): Next | undefined {
+  const list = startableTasks(all, agent.id, now, true, cards)
+  const own = list.find((t) => !gaveUp(t) && !(returnedWork(t) && queuedFor(queued, t) !== undefined))
+  if (own) return { task: own, rest: batching ? goWith(db, list, own, now) : [] }
   let best: { donor: Agent; list: Task[] } | undefined
   for (const d of served) {
     if (d.id === agent.id || !sameWork(d, agent)) continue
@@ -215,7 +219,8 @@ function nextFor(queued: Message[], all: Task[], cards: Card[], agent: Agent, se
     if (list.length && (!best || list.length > best.list.length)) best = { donor: d, list }
   }
   const task = best && (best.list.length >= 2 ? best.list[1] : best.list[0])
-  return best && task ? { task, from: best.donor } : undefined
+  if (!best || !task) return undefined
+  return { task, from: best.donor, rest: batching ? goWith(db, best.list.length >= 2 ? best.list.slice(1) : best.list, task, now) : [] }
 }
 
 // Held work is active (so it is nudged) when it is. Also a wait with no time to come back that has gone stale: nothing
@@ -243,23 +248,36 @@ const pace = (r: Rhythm | null | undefined): 'normal' | 'fast' => (r === 'fast' 
 
 // Hands the task to the agent in its DM with the owner: saved first, since the answer's run finds its task by this
 // message. The send runs in the background and can be dropped without a word (agents paused meanwhile, conversation
-// gone): `settle` puts the task back when the message never showed up.
-export function launch(deps: DeliveryDeps, agent: Agent, task: Task, patch: Partial<Task>, text: string, kind: 'start' | 'again'): { msgId: string; saved: Task } {
+// gone): `settle` puts the task back when the message never showed up. `rest`: the other tasks of a batch, on the same
+// message; `text` is then about all of them.
+export function launch(deps: DeliveryDeps, agent: Agent, task: Task, patch: Partial<Task>, text: string, kind: 'start' | 'again', rest: { task: Task; patch: Partial<Task> }[] = [], by: 'board' | 'person' = 'board'): { msgId: string; saved: Task; rest: Task[] } {
   const { db, emit } = deps
   const id = randomUUID()
-  const saved: Task = { ...task, ...patch, workMessageId: id }
-  db.saveTask(saved)
+  const items = [{ task, patch }, ...rest]
+  // A new start makes its own batch (or none); going on keeps the one it has.
+  const batchId = kind === 'start' ? (rest.length ? newBatchId() : undefined) : rest.length ? (task.batchId ?? newBatchId()) : task.batchId
+  const all: Task[] = items.map((i) => ({ ...i.task, ...i.patch, batchId, workMessageId: id }))
+  const marked = items.some((i) => i.task.batchId !== batchId)
+  if (marked || rest.length) saveWithBatch(db, all)
+  else db.saveTask(all[0]!)
   emit({ type: 'tasks', for: task.owner })
   try {
     // A person reads the task's notes, not the instructions that come with them.
-    deps.send(dmWith(deps, agent.id, task.owner), text, undefined, task.owner, { id, fresh: true, origin: 'board', board: boardNote(task, { kind, ...(task.notes?.trim() ? { body: task.notes } : {}) }) })
+    const note = rest.length ? batchNote(all) : task.notes?.trim() ? { body: task.notes } : {}
+    deps.send(dmWith(deps, agent.id, task.owner), text, undefined, task.owner, { id, fresh: true, origin: 'board', board: boardNote(task, { kind, by, ...note }) })
   } catch (e) {
-    // Couldn't even be handed to the runner: the task is as it was, and the caller counts the miss.
-    db.saveTask(task)
+    // Couldn't even be handed to the runner: the tasks are as they were, and the caller counts the miss.
+    if (marked || rest.length) saveWithBatch(db, items.map((i) => i.task))
+    else db.saveTask(task)
     emit({ type: 'tasks', for: task.owner })
     throw e
   }
-  return { msgId: id, saved }
+  // A batch moves whole: what it has in review hangs on the new message too.
+  if (kind === 'again' && batchId && task.workMessageId) {
+    const moved = new Set(all.map((t) => t.id))
+    for (const t of db.tasksByWorkMessage(task.workMessageId)) if (!moved.has(t.id) && t.batchId === batchId && t.agentId === agent.id && t.state !== 'done') db.saveTask({ ...t, workMessageId: id })
+  }
+  return { msgId: id, saved: all[0]!, rest: all.slice(1) }
 }
 
 export function startText(task: Task, me: string, donor?: Agent, again = false): string {
@@ -306,23 +324,28 @@ function settle(deps: DeliveryDeps, agent: Agent, mem: AgentMem, memFrom: Mem['f
   const { db, emit } = deps
   const p = mem.pending
   if (!p) return false
-  const t = db.task(p.taskId)
+  // Every task the message is about: one, or a batch.
+  const items = [{ id: p.taskId, mark: p.mark, before: p.before }, ...(p.more ?? [])].map((i) => ({ ...i, task: db.task(i.id) }))
   // The message never went out (the send is in the background and can be dropped): a task the app started goes back
   // to where it was, instead of sitting in "doing" with no one on it.
   if (!db.message(p.msgId)) {
     if (now - p.at < MIN) return true
-    if (p.before && t && t.state === 'doing' && (p.resume || t.workMessageId === p.msgId)) {
-      db.saveTask(p.before)
-      emit({ type: 'tasks', for: t.owner })
+    for (const { id, before, task: t } of items) {
+      if (before && t && t.state === 'doing' && (p.resume || t.workMessageId === p.msgId)) {
+        if (before.batchId || t.batchId) saveWithBatch(db, [before])
+        else db.saveTask(before)
+        emit({ type: 'tasks', for: t.owner })
+      }
+      delete memFrom[id]
     }
     mem.pending = undefined
-    delete memFrom[p.taskId]
     mem.strikes++
     if (mem.strikes >= MAX_STRIKES) stop(mem, p.taskId)
     return false
   }
   // Back in "A fazer" meanwhile (board-return.ts): nothing left to wait for, and no strike.
-  if (t && returnedWork(t)) {
+  const there = items.filter((i) => i.task)
+  if (there.length && there.every((i) => returnedWork(i.task!))) {
     mem.pending = undefined
     return false
   }
@@ -332,24 +355,37 @@ function settle(deps: DeliveryDeps, agent: Agent, mem: AgentMem, memFrom: Mem['f
   // Answered (or never, past the wait): did the task move?
   // A task the agent asked the person about moved: it waits on them now. A wait gone stale counts as held, like in the tick.
   // A task the agent passed to another (andamento_tarefa, passar_para) moved: it is no longer this agent's to hold.
-  const still = !!t && t.agentId === agent.id && t.state === 'doing' && holding(t, now, asked)
+  const held = items.filter((i) => !!i.task && i.task.agentId === agent.id && i.task.state === 'doing' && holding(i.task, now, asked))
+  const t = held[0]?.task
+  const still = !!t
   // The reply broke: that says nothing about the work, so no strike, no return counted and nothing for the reviewer. The
   // card waits in "A fazer" and the agent is tried again later.
   if (ans === 'broken' && still) {
-    returnToDo(deps, t!, now, { live })
+    for (const h of held) {
+      const task = db.task(h.id)!
+      if (task.state === 'doing') returnToDo(deps, task, now, { live }) // a batch goes back with its first
+    }
     mem.pending = undefined
     mem.asks = undefined
     mem.restUntil = now + BROKEN_REST
     return true
   }
-  // Asked once about held work, it answered and still holds it: the card goes back to "A fazer" instead of being asked again.
-  if (p.nudge && ans === 'done' && still && queuedFor(live.queued, t!) === undefined && returnToDo(deps, t!, now, { count: true, reviewerId: escalateTo?.id, live })) {
-    mem.pending = undefined
-    mem.strikes = 0
-    mem.asks = undefined
-    return false
+  // Asked once about held work, it answered and still holds it all (part of a batch handed in is work going on): the card goes back to "A fazer" instead of being asked again.
+  if (p.nudge && ans === 'done' && still && held.length === items.length && held.every((h) => queuedFor(live.queued, h.task!) === undefined)) {
+    let went = false
+    // A batch goes back with its first: the others are no longer in "doing" when their turn comes.
+    for (const h of held) {
+      const task = db.task(h.id)!
+      if (task.state === 'doing' && returnToDo(deps, task, now, { count: true, reviewerId: escalateTo?.id, live })) went = true
+    }
+    if (went) {
+      mem.pending = undefined
+      mem.strikes = 0
+      mem.asks = undefined
+      return false
+    }
   }
-  const unchanged = ans === 'none' || (still && fingerprint(t!) === p.mark)
+  const unchanged = ans === 'none' || (held.length === items.length && held.every((h) => fingerprint(h.task!) === h.mark))
   mem.pending = undefined
   mem.strikes = unchanged ? mem.strikes + 1 : 0
   if (!still) mem.asks = undefined
@@ -359,9 +395,9 @@ function settle(deps: DeliveryDeps, agent: Agent, mem: AgentMem, memFrom: Mem['f
     // Only work that is really idle (`still`): one that went on the clock, waits on someone or asked the person is
     // not the reviewer's to judge. And only a reviewer the task's owner can use.
     const owner = t ? db.person(t.owner) : undefined
-    if (escalateTo && t && still && owner && agentsFor(db, owner, [escalateTo]).length) {
+    if (escalateTo && t && owner && agentsFor(db, owner, [escalateTo]).length) {
       try {
-        escalateWork(deps, t, escalateTo.id, now)
+        escalateAll(deps, held.map((h) => h.task!), escalateTo.id, now)
         mem.strikes = 0
         mem.asks = undefined
         return false
@@ -369,7 +405,7 @@ function settle(deps: DeliveryDeps, agent: Agent, mem: AgentMem, memFrom: Mem['f
         console.error('[dispatch] escalate', t.id, e)
       }
     }
-    stop(mem, p.taskId)
+    stop(mem, t?.id ?? p.taskId)
   }
   return false
 }
@@ -379,6 +415,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     const { db } = deps
     if (settings.paused) return
     const dispatching = !!settings.rhythm && settings.rhythm !== 'stop'
+    tidyBatches(db)
     // Waits the app keeps and cards no one works on, whatever the pace. Served agents' cards are handled below.
     const live = liveWork(db, now)
     syncAskWaits(deps, live, now)
@@ -411,7 +448,8 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
         // What it was last asked about stays; with nothing asked or running, what it holds. The rest goes back.
         const running = tasksNow.some((t) => t.agentId === agent.id && runningOn(live, t))
         // A stuck agent is asked nothing more: nothing of its is kept.
-        returnExtra(deps, agent, tasksNow, m.stuck ? undefined : (m.pending?.taskId ?? (running ? undefined : heldWork(tasksNow, agent.id, now, busy.asked)?.id)), live, now)
+        const kept = m.stuck ? [] : m.pending ? [m.pending.taskId, ...(m.pending.more ?? []).map((i) => i.id)] : running ? [] : [heldWork(tasksNow, agent.id, now, busy.asked)?.id ?? '']
+        returnExtra(deps, agent, tasksNow, new Set(kept), live, now)
         if (m.stuck || busy.working.has(agent.id) || (m.restUntil ?? 0) > now) continue
         if (settle(deps, agent, m, mem.from, busy.asked, now, live, reviewerNow && reviewerNow.id !== agent.id ? reviewerNow : undefined)) continue
         if (m.stuck) continue
@@ -422,33 +460,36 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
         if (held) {
           if (since < NUDGE_AFTER[speed]) continue
           const at = db.messageConversation(held.workMessageId!)
-          let sent: { msgId?: string; task: Task }
+          const group = batchWith(db, held).filter((t) => t.id === held.id || holding(t, now, busy.asked))
+          const [, ...others] = group
+          const me = ownerName(db, held)
+          let sent: { msgId?: string; task: Task; rest: Task[] }
           const inDm = at === dmWith(deps, agent.id, held.owner)
           // A nudge goes in the work's thread; anything else would land outside threads in the DM, as the answer to
           // a question the agent holds there: that one waits for the person.
           if (!inDm) {
             // The work hangs on a conversation that is gone, or on one that isn't the agent's DM with the owner (a channel,
             // another agent's DM, where a nudge would land outside the work's thread): it goes on in that DM, from a new message.
-            const r = launch(deps, agent, held, {}, startText(held, ownerName(db, held), undefined, true), 'again')
-            sent = { msgId: r.msgId, task: r.saved }
+            const r = launch(deps, agent, held, {}, others.length ? startBatchText(db, group, me, undefined, true) : startText(held, me, undefined, true), 'again', others.map((task) => ({ task, patch: {} })))
+            sent = { msgId: r.msgId, task: r.saved, rest: r.rest }
           } else {
-            const r = nudgeWork(deps, held, nudgeText(held, ownerName(db, held)))
-            sent = { task: r.task, ...(r.messageId ? { msgId: r.messageId } : {}) }
+            const r = others.length ? nudgeWork(deps, held, nudgeBatchText(group, me), { kind: 'nudge', ...batchNote(group) }, true) : nudgeWork(deps, held, nudgeText(held, me))
+            sent = { task: r.task, rest: others.map((t) => db.task(t.id) ?? t), ...(r.messageId ? { msgId: r.messageId } : {}) }
           }
           if (sent.msgId) {
-            m.pending = { msgId: sent.msgId, taskId: held.id, at: now, mark: fingerprint(sent.task), nudge: true }
+            m.pending = { msgId: sent.msgId, taskId: held.id, at: now, mark: fingerprint(sent.task), nudge: true, ...(sent.rest.length ? { more: sent.rest.map((t) => ({ id: t.id, mark: fingerprint(t) })) } : {}) }
             asked(m, held.id)
           }
           continue
         }
         if (since < START_AFTER[speed]) continue
         for (const { owner, all, cards } of boards) {
-          const next = nextFor(live.queued, all, cards, agent, served.filter((s) => owners(s).some((p) => p.id === owner.id)), now)
+          const next = nextFor(db, live.queued, all, cards, agent, served.filter((s) => owners(s).some((p) => p.id === owner.id)), now, settings.boardBatch !== false)
           if (!next) continue
           // Came back to "A fazer": it goes on where it stopped, in its own thread.
           if (returnedWork(next.task)) {
             const r = resumeWork(deps, next.task, now)
-            m.pending = { msgId: r.msgId, taskId: next.task.id, at: now, mark: fingerprint(r.saved), before: next.task, resume: true }
+            m.pending = { msgId: r.msgId, taskId: next.task.id, at: now, mark: fingerprint(r.saved), before: next.task, resume: true, ...(r.rest.length ? { more: r.rest.map((x) => ({ id: x.task.id, mark: fingerprint(x.task), before: x.before })) } : {}) }
             asked(m, next.task.id)
             break
           }
@@ -456,13 +497,17 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
           // it sends up: a high-risk (T2) task too is the reviewer's to close, once it checked it. Anything the person already
           // set on the task stays.
           const reviewerId = checkerFor(db, settings, agent, owner)?.id
-          const review: Partial<Task> = reviewerId
-            ? { ...(next.task.reviewerAgentId ? {} : { reviewerAgentId: reviewerId }), ...(next.task.personOk ? { personOk: true } : {}) }
-            : { personOk: true }
-          const patch: Partial<Task> = { agentId: agent.id, state: 'doing', startedAt: now, startedBy: agent.id, progress: undefined, ...review }
-          const r = launch(deps, agent, next.task, patch, startText(next.task, ownerName(db, next.task), next.from), 'start')
-          if (next.from) mem.from[next.task.id] = next.from.id
-          m.pending = { msgId: r.msgId, taskId: next.task.id, at: now, mark: fingerprint(r.saved), before: next.task }
+          const patchFor = (t: Task): Partial<Task> => {
+            const review: Partial<Task> = reviewerId
+              ? { ...(t.reviewerAgentId ? {} : { reviewerAgentId: reviewerId }), ...(t.personOk ? { personOk: true } : {}) }
+              : { personOk: true }
+            return { agentId: agent.id, state: 'doing', startedAt: now, startedBy: agent.id, progress: undefined, ...review }
+          }
+          const me = ownerName(db, next.task)
+          const text = next.rest.length ? startBatchText(db, [next.task, ...next.rest], me, next.from) : startText(next.task, me, next.from)
+          const r = launch(deps, agent, next.task, patchFor(next.task), text, 'start', next.rest.map((t) => ({ task: t, patch: patchFor(t) })))
+          if (next.from) for (const t of [next.task, ...next.rest]) mem.from[t.id] = next.from.id
+          m.pending = { msgId: r.msgId, taskId: next.task.id, at: now, mark: fingerprint(r.saved), before: next.task, ...(r.rest.length ? { more: r.rest.map((t, i) => ({ id: t.id, mark: fingerprint(t), before: next.rest[i]! })) } : {}) }
           asked(m, next.task.id)
           break
         }
@@ -503,68 +548,6 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
   } catch (e) {
     console.error('[dispatch]', e)
   }
-}
-
-// ---------- reviews with no verdict ----------
-
-// The configured reviewer and its own boss, which checks what the reviewer hands in and is held to the same rules.
-const checkersOf = (db: Db, reviewer: Agent | undefined): Agent[] => (reviewer ? [reviewer, bossOfReviewer(db, reviewer)].filter((a): a is Agent => !!a) : [])
-
-// A request the reviewer answered without a verdict (it replied about something else), or never got to in an hour, would
-// hold every delivery behind it for good: it is asked once more, then the delivery goes on up (reviewerSilent).
-// Deliveries waiting on the head of their author's area are followed the same way, with no reviewer configured and
-// whatever the pace: nothing else would bring them back. So is one whose reviewer is gone (passed on at once), and one
-// the app had passed up (it has a note) to someone who no longer heads the area. A reviewer someone chose by hand is left be.
-function chaseReviews(deps: DeliveryDeps, checkers: Agent[], now: number): void {
-  const { db } = deps
-  const mem = load(db)
-  const gone = (t: Task): boolean => {
-    const a = t.reviewerAgentId ? db.agent(t.reviewerAgentId) : undefined
-    return !a || a.archived === true || !isTeam(a)
-  }
-  const followed = (t: Task): boolean => gone(t) || !!t.reviewNote || checkers.some((c) => c.id === t.reviewerAgentId) || areaHead(db, t)?.id === t.reviewerAgentId
-  const held = db.people().flatMap((p) => db.tasks(p.id)).filter((t) => t.state === 'review' && t.reviewStage === 'agent' && !!t.delivery?.requestId && followed(t))
-  if (!held.length && !mem.reviews) return
-  const reviews = (mem.reviews ??= {})
-  // By task and reviewer: one that passes to another starts that one's count from zero.
-  const keyOf = (t: Task): string => `${t.id}:${t.reviewerAgentId}`
-  const keys = new Set(held.map(keyOf))
-  const queued = inLine(db, now, true)
-  for (const id of Object.keys(reviews)) if (!keys.has(id)) delete reviews[id]
-  for (const t of held) {
-    const lost = gone(t)
-    if (!lost && queued.has(t.id)) continue // the reviewer's turn hasn't come yet
-    const key = keyOf(t)
-    const req = db.message(t.delivery!.requestId!)
-    const conv = req ? db.messageConversation(req.id) : undefined
-    const answers = req && conv ? db.recentMessages(conv, 200).filter((m) => m.author.kind === 'agent' && m.author.id === t.reviewerAgentId && (m.run?.replyTo === req.id || m.threadId === req.id)) : []
-    if (!lost) {
-      if (answers.some((m) => m.run?.status === 'working' || m.run?.status === 'waiting_approval' || m.run?.status === 'waiting_input' || !!m.run?.retryAt)) continue
-      // Answered with no verdict: it may still be on it (it asked someone to check and waits for that), so it gets a
-      // while from the last ask or answer. No answer yet, or only replies that broke: the wait counts from the last ask
-      // (the request itself may still be on its way to the DM).
-      const done = answers.filter((m) => m.run?.status === 'done')
-      // What it asked others from those answers: nothing is re-asked while one is open, and the while counts from its end
-      // too, when the reviewer is being woken to give the verdict.
-      const sent = done.flatMap((m) => db.delegationsFrom(t.reviewerAgentId!, conv!, m.threadId ?? req!.id).filter((d) => d.originMessageId === m.id))
-      if (sent.some((d) => d.state === 'open')) continue
-      const since = Math.max(req?.at ?? 0, reviews[key]?.at ?? 0, req ? 0 : t.delivery!.at, ...done.map((m) => m.run!.endedAt ?? m.at), ...sent.map((d) => d.endedAt ?? 0))
-      if (now - since < (done.length ? ANSWER_WAIT : REVIEW_WAIT)) continue
-    }
-    try {
-      if (lost || (reviews[key]?.n ?? 0) >= REVIEW_ASKS) {
-        reviewerSilent(deps, t)
-        delete reviews[key]
-      } else {
-        reviews[key] = { n: (reviews[key]?.n ?? 0) + 1, at: now }
-        askReviewerAgain(deps, t)
-      }
-      break // one per tick; one that fails doesn't hold the others back
-    } catch (e) {
-      console.error('[dispatch] review again', t.id, e)
-    }
-  }
-  save(db, mem)
 }
 
 // ---------- what the board shows ----------
@@ -608,7 +591,7 @@ export function dispatchState(db: Db, settings: Settings, ownerId: string, now =
     // Only while the app will really ask: not for a stuck agent, with everything paused, in quiet hours or stopped.
     else if (held && row.nowTaskId === held.id && row.state !== 'stuck' && !state.held && !busy.working.has(agent.id) && settings.rhythm !== 'stop') row.nudgeAt = Math.max(now, m?.restUntil ?? 0, (ends.get(agent.id) ?? 0) + NUDGE_AFTER[pace(settings.rhythm)])
     if (row.state !== 'stuck' && !held && settings.rhythm !== 'stop') {
-      const next = nextFor(queued, all, cards, agent, mine, now)
+      const next = nextFor(db, queued, all, cards, agent, mine, now)
       if (next) {
         row.nextTaskId = next.task.id
         if (next.from) row.nextFrom = next.from.id

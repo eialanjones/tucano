@@ -7,6 +7,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import { L } from '../shared/lang'
 import type { FeedDay, FeedItem, FeedItemState, FeedMark, FeedSignal, FeedSignalState, Goal, GoalFeed, GoalFeedState, Reading } from '../shared/goals'
 import type { Task } from '../shared/types'
+import { likeCard, putOnCard } from './board-card-tools'
 import type { Db } from './db'
 import type { GoalDeps } from './goals'
 import { topPosition } from './task-tools'
@@ -234,6 +235,9 @@ function openTasks(db: Db, goal: Goal, feed: GoalFeed, state: Stored): Task[] {
       notes: taskNotes(item, before?.title, feed.link, feed.unit)
     }
     db.saveTask(task)
+    // With an open card about the same, it goes there instead of standing alone.
+    const card = likeCard(db, owner, item.title)
+    if (card) putOnCard(db, [task.id], card.id, owner)
     state.seen[item.ref] = item.since
     state.tasks[item.ref] = task.id
     made.push(task)

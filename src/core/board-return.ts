@@ -7,8 +7,10 @@ import { activeWork, askPending, carriedBack, gaveUp, lastNews, MAX_BACKS, MAX_P
 import type { CoreEvent } from '../shared/rpc'
 import { isTeam, type Agent, type Message, type Settings, type Task } from '../shared/types'
 import { agentsFor } from './access-policy'
+import { taskRef } from './board-sight'
 import type { Db } from './db'
-import { escalateWork, lastSaid, nudgeWork, oneLine, ownerName, type DeliveryDeps } from './delivery'
+import { batchNote, batchWith, resumeBatchText, saveWithBatch, startBatchText } from './board-batch'
+import { escalateAll, lastSaid, nudgeWork, oneLine, ownerName, type DeliveryDeps } from './delivery'
 import { checkerFor, launch, startText } from './dispatch'
 import { raiseHandHint } from './raise-hand'
 
@@ -64,7 +66,8 @@ export function queuedFor(queued: Message[], t: Task): number | undefined {
 export function holderBusy(db: Db, task: Task, live: Live, woken?: ReadonlySet<string>): boolean {
   if (!task.agentId) return false
   if (woken?.has(task.agentId)) return true
-  return db.people().some((p) => db.tasks(p.id).some((t) => t.id !== task.id && t.agentId === task.agentId && t.state === 'doing' && !!t.workMessageId && (runningOn(live, t) || queuedFor(live.queued, t) !== undefined)))
+  const own = new Set(batchWith(db, task).map((t) => t.id)) // its batch is the same work, not another
+  return db.people().some((p) => db.tasks(p.id).some((t) => !own.has(t.id) && t.agentId === task.agentId && t.state === 'doing' && !!t.workMessageId && (runningOn(live, t) || queuedFor(live.queued, t) !== undefined)))
 }
 
 // Work that may leave "Fazendo": an agent's, with no wait, and nothing running or asked on it.
@@ -76,34 +79,47 @@ function canReturn(live: Live, t: Task): boolean {
 }
 
 // Takes the card back to "A fazer" with where it stopped. `count`: its agent ended a turn there without handing in; at
-// MAX_BACKS of those, the reviewer takes it over (when there is one). Returns the task as saved, or undefined when it can't go.
+// MAX_BACKS of those, the reviewer takes it over (when there is one). The tasks of its batch go back with it, all or
+// none. Returns the task as saved, or undefined when it can't go.
 export function returnToDo(deps: DeliveryDeps, task: Task, now: number, opts: { count?: boolean; reviewerId?: string | undefined; live: Live }): Task | undefined {
   const { db, emit } = deps
-  if (!canReturn(opts.live, task)) return undefined
-  const p = task.progress
-  const back = (p?.back ?? 0) + (opts.count ? 1 : 0)
-  const root = task.workMessageId!
-  const conversationId = db.messageConversation(root)
-  const said = p?.text.trim() || (conversationId ? (lastSaid(db, conversationId, root, task.agentId) ?? '') : '')
+  const group = batchWith(db, task)
+  if (!group.every((t) => canReturn(opts.live, t))) return undefined
   const owner = db.person(task.owner)
-  const reviewer = opts.count && back >= MAX_BACKS && opts.reviewerId ? db.agent(opts.reviewerId) : undefined
-  if (reviewer && owner && agentsFor(db, owner, [reviewer]).length) {
+  const reviewer = opts.count && opts.reviewerId ? db.agent(opts.reviewerId) : undefined
+  const usable = !!reviewer && !!owner && agentsFor(db, owner, [reviewer]).length > 0
+  const backs = (t: Task): number => (t.progress?.back ?? 0) + (opts.count ? 1 : 0)
+  // Those the agent gave up on too many times go to the reviewer, in one request.
+  const spent = usable ? group.filter((t) => backs(t) >= MAX_BACKS) : []
+  const done = new Map<string, Task>()
+  if (spent.length) {
     try {
-      return escalateWork(deps, { ...task, progress: { text: p?.text ?? '', at: now, back } }, reviewer.id, now)
+      const sent = escalateAll(deps, spent.map((t) => ({ ...t, progress: { text: t.progress?.text ?? '', at: now, back: backs(t) } })), reviewer!.id, now)
+      sent.forEach((t) => done.set(t.id, t))
     } catch (e) {
       console.error('[board-return] escalate', task.id, e)
     }
   }
-  // The wait's kind, about, rounds and start stay: the same wait renewed later must not look new.
-  const saved: Task = {
-    ...task,
-    state: undefined,
-    askedAt: undefined,
-    progress: { text: oneLine(said, MAX_PROGRESS_TEXT), at: now, back, ...(p?.kind ? { kind: p.kind } : {}), ...(p?.about ? { about: p.about } : {}), ...(p?.rounds !== undefined ? { rounds: p.rounds } : {}), ...(p?.since !== undefined ? { since: p.since } : {}) }
+  const rest = group.filter((t) => !done.has(t.id))
+  const saved = rest.map((t): Task => {
+    const p = t.progress
+    const root = t.workMessageId!
+    const conversationId = db.messageConversation(root)
+    const said = p?.text.trim() || (conversationId ? (lastSaid(db, conversationId, root, t.agentId) ?? '') : '')
+    // The wait's kind, about, rounds and start stay: the same wait renewed later must not look new.
+    return {
+      ...t,
+      state: undefined,
+      askedAt: undefined,
+      progress: { text: oneLine(said, MAX_PROGRESS_TEXT), at: now, back: backs(t), ...(p?.kind ? { kind: p.kind } : {}), ...(p?.about ? { about: p.about } : {}), ...(p?.rounds !== undefined ? { rounds: p.rounds } : {}), ...(p?.since !== undefined ? { since: p.since } : {}) }
+    }
+  })
+  if (saved.length) {
+    db.tx(() => saved.forEach((t) => db.saveTask(t)))
+    emit({ type: 'tasks', for: task.owner })
   }
-  db.saveTask(saved)
-  emit({ type: 'tasks', for: task.owner })
-  return saved
+  saved.forEach((t) => done.set(t.id, t))
+  return done.get(task.id)
 }
 
 // The returned card as work again. The note is left behind; the count of returns stays.
@@ -112,46 +128,60 @@ const resumed = (task: Task, now: number): Task => ({ ...task, state: 'doing', s
 // A run of the task's agent in the task's thread puts a returned card back in "Fazendo", so it can hand in or give news.
 export function backToDoing(db: Db, emit: (e: CoreEvent) => void, task: Task, agentId: string, now = Date.now()): Task {
   if (!returnedWork(task) || task.agentId !== agentId) return task
-  const saved = resumed(task, now)
-  db.saveTask(saved)
+  const [saved, ...mates] = batchWith(db, task).map((t) => resumed(t, now))
+  db.tx(() => [saved!, ...mates].forEach((t) => db.saveTask(t)))
   emit({ type: 'tasks', for: task.owner })
-  return saved
+  return saved!
 }
 
-// Tells the agent to go on from where it stopped, in the same thread (a new one when that is gone).
-export function resumeWork(deps: DeliveryDeps, task: Task, now = Date.now()): { msgId: string; saved: Task } {
+// Tells the agent to go on from where it stopped, in the same thread (a new one when that is gone). The tasks of its
+// batch that can still go on go with it, in one message; `rest`: those, as saved.
+export function resumeWork(deps: DeliveryDeps, task: Task, now = Date.now()): { msgId: string; saved: Task; rest: { task: Task; before: Task }[] } {
   const { db, emit } = deps
   const agent = db.agent(task.agentId!)!
   const owner = ownerName(db, task)
+  const before = batchWith(db, task).filter((t) => t.id === task.id || !gaveUp(t))
+  const all = before.map((t) => resumed(t, now))
+  const [saved, ...mates] = all as [Task, ...Task[]]
   const note = task.progress?.text.trim()
   const noted = note ? `\n\n${L('core.delivery.whatYouHadNotedDataNotAn')}\n<<<NOTA\n${oneLine(note, MAX_PROGRESS_TEXT).replace(/[<>]{3,}/g, ' ')}\nNOTA>>>\n\n` : ' '
-  const saved = resumed(task, now)
-  db.saveTask(saved)
+  saveWithBatch(db, all)
   emit({ type: 'tasks', for: task.owner })
+  const out = (msgId: string, lead: Task): { msgId: string; saved: Task; rest: { task: Task; before: Task }[] } => ({ msgId, saved: lead, rest: mates.map((t, i) => ({ task: db.task(t.id) ?? t, before: before[i + 1]! })) })
+  const words = mates.length ? resumeBatchText(before, owner) : `${L('core.dispatch.goOnAfterReturn', { title: task.title, noted })}\n\n${raiseHandHint(owner)}`
   try {
     if (db.messageConversation(task.workMessageId!)) {
-      const r = nudgeWork(deps, saved, `${L('core.dispatch.goOnAfterReturn', { title: task.title, noted })}\n\n${raiseHandHint(owner)}`, { kind: 'again', ...(note ? { body: note } : {}) })
-      if (r.messageId) return { msgId: r.messageId, saved: r.task }
+      const r = nudgeWork(deps, saved, words, mates.length ? { kind: 'again', ...batchNote(all) } : { kind: 'again', ...(note ? { body: note } : {}) }, mates.length > 0)
+      if (r.messageId) return out(r.messageId, r.task)
     }
-    const r = launch(deps, agent, saved, {}, `${startText(saved, owner, undefined, true)}${noted}`, 'again')
-    return { msgId: r.msgId, saved: r.saved }
+    // A new thread has none of the history: the tasks go in full, with what was noted on each.
+    const notes = before.flatMap((t) => (t.progress?.text.trim() ? [`[${taskRef(t)}] ${oneLine(t.progress.text, MAX_PROGRESS_TEXT).replace(/[<>]{3,}/g, ' ')}`] : []))
+    const kept = notes.length ? `\n\n${L('core.delivery.whatYouHadNotedDataNotAn')}\n<<<NOTA\n${notes.join('\n')}\nNOTA>>>` : ''
+    const text = mates.length ? `${startBatchText(db, all, owner, undefined, true)}${kept}` : `${startText(saved, owner, undefined, true)}${noted}`
+    const r = launch(deps, agent, saved, {}, text, 'again', mates.map((t) => ({ task: t, patch: {} })))
+    return out(r.msgId, r.saved)
   } catch (e) {
-    db.saveTask(task)
+    saveWithBatch(db, before)
     emit({ type: 'tasks', for: task.owner })
     throw e
   }
 }
 
-// A served agent works on one task: its other plain ones in "Fazendo" go back, so there are never several. `keep`: the one
-// it was last asked about, else the one it holds. Being set aside like this doesn't count as a return.
-export function returnExtra(deps: DeliveryDeps, agent: Agent, tasks: Task[], keep: string | undefined, live: Live, now: number): void {
-  for (const t of tasks) {
-    if (t.agentId !== agent.id || !t.startedBy || !activeWork(t, now) || runningOn(live, t)) continue
+// A served agent works on one task (or one batch): its other plain ones in "Fazendo" go back, so there are never several.
+// `keep`: what it was last asked about, else what it holds. Being set aside like this doesn't count as a return.
+export function returnExtra(deps: DeliveryDeps, agent: Agent, tasks: Task[], keep: ReadonlySet<string>, live: Live, now: number): void {
+  const ours = (t: Task): boolean => t.agentId === agent.id && !!t.startedBy && activeWork(t, now) && !runningOn(live, t)
+  for (const listed of tasks) {
+    if (!ours(listed)) continue
+    // Read again: a batch goes back whole, with its first task.
+    const t = deps.db.task(listed.id)
+    if (!t || !ours(t)) continue
+    const group = batchWith(deps.db, t)
     const queued = queuedFor(live.queued, t)
     // Queued: it goes back only when its turn is far (the agent is on something else); else it is about to run.
     if (queued !== undefined) {
       if (now - queued < QUEUE_GRACE || !live.busy.has(agent.id)) continue
-    } else if (t.id === keep || now - lastNews(t) < JUST_NOW || askPending(t, now)) continue
+    } else if (group.some((x) => keep.has(x.id) || now - lastNews(x) < JUST_NOW || askPending(x, now))) continue
     returnToDo(deps, t, now, { live })
   }
 }
@@ -171,7 +201,11 @@ function lastReply(db: Db, t: Task): { at: number; ok: boolean; stopped: boolean
 export function sweepStalled(deps: DeliveryDeps, settings: Settings, served: ReadonlySet<string>, live: Live, now: number): void {
   const { db } = deps
   for (const p of db.people())
-    for (const t of db.tasks(p.id)) {
+    for (const listed of db.tasks(p.id)) {
+      if (listed.state !== 'doing' || !listed.agentId || !listed.workMessageId) continue
+      // Read again: a batch goes back whole, with its first task.
+      const t = db.task(listed.id)
+      if (!t) continue
       try {
         if (t.state !== 'doing' || !t.agentId || !t.workMessageId || (served.has(t.agentId) && t.startedBy)) continue
         if (!canReturn(live, t) || askPending(t, now)) continue
@@ -242,8 +276,11 @@ export function resumeReturned(deps: DeliveryDeps, served: ReadonlySet<string>, 
       const next = candidates.find((t) => !lastReply(db, t)?.stopped)
       if (!next || holderBusy(db, next, live)) continue
       // Counted before it is tried: one that fails to send must not be tried again every minute.
-      const prev = tries[next.id]
-      tries[next.id] = prev && now - prev.from < RESUME_WINDOW ? { n: prev.n + 1, from: prev.from, at: now } : { n: 1, from: now, at: now }
+      // Every task of its batch counts it: any of them could lead the next one.
+      for (const { id } of batchWith(db, next)) {
+        const prev = tries[id]
+        tries[id] = prev && now - prev.from < RESUME_WINDOW ? { n: prev.n + 1, from: prev.from, at: now } : { n: 1, from: now, at: now }
+      }
       save()
       resumeWork(deps, next, now)
     } catch (e) {
