@@ -249,6 +249,9 @@ export function likeCard(title: string, views: CardView[]): CardView | undefined
   return found && open.find((v) => v.key === found.id)
 }
 
+export const approve = (t: Task, now: number, say: string): void =>
+  void run(() => call('decideDelivery', { taskId: t.id, decision: 'accepted' }), { say, patch: patchTask(t.id, { state: 'done', doneAt: now, reviewStage: undefined }) })
+
 export async function toggleDone(b: Board, t: Task): Promise<void> {
   const mine = t.personId === b.you
   if (t.state === 'done') {
@@ -263,11 +266,11 @@ export async function toggleDone(b: Board, t: Task): Promise<void> {
   if (mine) return void run(() => call('myTaskDone', { taskId: t.id }), { say, patch: done, ...(t.owner === b.you ? { undo: () => saveTask(t, { state: t.state ?? 'todo' }) } : {}) })
   if (t.state === 'review') {
     if (!(await confirmDialog({ title: L('ui.cards.approveDeliveryTitle'), body: t.title, confirm: L('ui.cards.approve') }))) return
-    return void run(() => call('decideDelivery', { taskId: t.id, decision: 'accepted' }), { say })
+    return approve(t, b.now, say)
   }
   if (t.state === 'doing' && t.workMessageId) {
     if (!(await confirmDialog({ title: L('ui.cards.agentStillOnItTitle'), body: L('ui.cards.agentStillOnItBody'), confirm: L('ui.cards.markReadyAnyway') }))) return
-    return void run(() => saveTask(t, { state: 'done' }), { say })
+    return void run(() => saveTask(t, { state: 'done' }), { say, patch: done })
   }
   void run(() => saveTask(t, { state: 'done' }), { say, patch: done, ...(t.routineId ? {} : { undo: () => saveTask(t, { state: t.state ?? 'todo' }) }) })
 }
@@ -342,7 +345,7 @@ export async function removeTask(b: Board, t: Task): Promise<void> {
   })
 }
 
-export const acceptSuggestion = (t: Task): void => void run(() => call('acceptTask', { id: t.id }), { say: L('ui.cards.addedToToDo') })
+export const acceptSuggestion = (t: Task): void => void run(() => call('acceptTask', { id: t.id }), { say: L('ui.cards.addedToToDo'), patch: patchTask(t.id, { suggestedBy: undefined, acceptedFrom: t.suggestedBy }) })
 export const dismissSuggestion = (t: Task): void => void run(() => call('removeTask', { id: t.id }), { say: L('ui.cards.suggestionDismissed'), patch: (s) => ({ ...s, tasks: s.tasks.filter((x) => x.id !== t.id) }) })
 
 // ---------- sharing the free ones among agents ----------

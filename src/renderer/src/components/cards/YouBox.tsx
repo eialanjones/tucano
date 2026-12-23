@@ -3,10 +3,9 @@ import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { gaveUp, stuckWait } from '../../../../shared/board-work'
 import type { Task } from '../../../../shared/types'
-import { call } from '../../rpc'
 import { WorkActions, WorkStatus } from '../epics/WorkStatus'
 import { PersonActions } from '../PersonTask'
-import { acceptSuggestion, dismissSuggestion, run } from './actions'
+import { acceptSuggestion, approve, dismissSuggestion } from './actions'
 import { AskBody } from './AskBody'
 import { reviewWithPerson, standing, type Board, type CardView } from './model'
 import { Clamp } from './SubtaskMore'
@@ -55,7 +54,7 @@ export function YouBox({ b, v, data, onDecide }: { b: Board; v: CardView; data: 
         <>
           {(t.delivery?.text ?? t.result) && <Clamp text={t.delivery?.text ?? t.result ?? ''} />}
           <div className="cq-acts">
-            <button className="cq-btn is-ink" onClick={() => void run(() => call('decideDelivery', { taskId: t.id, decision: 'accepted' }), { say: L('ui.cards.approved') })}>{L('ui.cards.approve')}</button>
+            <button className="cq-btn is-ink" onClick={() => approve(t, b.now, L('ui.cards.approved'))}>{L('ui.cards.approve')}</button>
             <button className="cq-btn" onClick={() => onDecide(t)}>{L('ui.cards.seeAndAskForChange')}</button>
           </div>
         </>
