@@ -1195,7 +1195,9 @@ const INDEXES_AFTER_COLUMNS = [
   'CREATE INDEX IF NOT EXISTS tasks_by_card ON tasks (card_id) WHERE card_id IS NOT NULL',
   'CREATE INDEX IF NOT EXISTS tasks_by_person ON tasks (person_id) WHERE person_id IS NOT NULL',
   // The board's messages with no note yet (backfillBoardNotes): empty once they are marked, so the pass at each start costs nothing.
-  'CREATE INDEX IF NOT EXISTS messages_board_unmarked ON messages (at) WHERE origin = \'board\' AND board_note IS NULL'
+  'CREATE INDEX IF NOT EXISTS messages_board_unmarked ON messages (at) WHERE origin = \'board\' AND board_note IS NULL',
+  // The few replies still open among every message ever sent (messagesWithRun, liveRuns): asked for many times a minute.
+  "CREATE INDEX IF NOT EXISTS messages_run_status ON messages (json_extract(run, '$.status'), at) WHERE run IS NOT NULL"
 ]
 
 // What a file that ran every migration has, read once per process from the list run on an empty
@@ -2607,9 +2609,10 @@ export class Db {
 
   // The replies the board counts as going on (src/core/board-return.ts), in one read: running, waiting on someone, about to
   // try again, or cut short after `cutSince`. Older cut or failed ones stay out in SQL, so they are never parsed.
+  // The first list of statuses only repeats the OR below it, so messages_run_status is used.
   liveRuns(cutSince: number): Message[] {
     const rows = this.db
-      .prepare(`SELECT * FROM messages WHERE run IS NOT NULL AND author_kind = 'agent' AND (json_extract(run, '$.status') IN ('working', 'waiting_approval', 'waiting_input') OR (json_extract(run, '$.status') = 'failed' AND json_extract(run, '$.retryAt') IS NOT NULL) OR (json_extract(run, '$.status') = 'interrupted' AND COALESCE(json_extract(run, '$.endedAt'), at) >= ?)) ORDER BY at`)
+      .prepare(`SELECT * FROM messages INDEXED BY messages_run_status WHERE run IS NOT NULL AND json_extract(run, '$.status') IN ('working', 'waiting_approval', 'waiting_input', 'failed', 'interrupted') AND author_kind = 'agent' AND (json_extract(run, '$.status') IN ('working', 'waiting_approval', 'waiting_input') OR (json_extract(run, '$.status') = 'failed' AND json_extract(run, '$.retryAt') IS NOT NULL) OR (json_extract(run, '$.status') = 'interrupted' AND COALESCE(json_extract(run, '$.endedAt'), at) >= ?)) ORDER BY at`)
       .all(cutSince) as Row[]
     return rows.map((r) => this.toMessage(r))
   }
