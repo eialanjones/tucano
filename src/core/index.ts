@@ -2320,9 +2320,13 @@ void ready.then(async () => {
   setInterval(() => runner.sweepQuestions(), 60_000).unref()
   setInterval(() => runner.sweepDelegations(), 60_000).unref()
   setInterval(() => runner.sweepRetries(), 60_000).unref()
-  // A task on the clock whose time came wakes its agent, in the task's thread.
-  sweepClocks(deliveryDeps)
-  setInterval(() => sweepClocks(deliveryDeps), 60_000).unref()
+  // A task on the clock whose time came wakes its agent, in the task's thread. Not while paused: a wake then would
+  // take the time off the card with no one to answer; due clocks stay and fire after resuming.
+  const clocks = (): void => {
+    if (!settings().paused) sweepClocks(deliveryDeps)
+  }
+  clocks()
+  setInterval(clocks, 60_000).unref()
   // A task given to a person: one reminder after a day, and the one who asked is told after three.
   setInterval(() => {
     try {
