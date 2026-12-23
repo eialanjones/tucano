@@ -65,7 +65,7 @@ function Description({ v }: { v: CardView }): ReactNode {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save()
       }}>
         <h3>{L('ui.cards.description')}</h3>
-        <textarea ref={area} autoFocus value={editing} maxLength={MAX_CARD_TEXT} aria-label={L('ui.cards.description')} placeholder={L('ui.cards.descriptionHint')} onChange={(e) => setEditing(e.target.value)} />
+        <textarea ref={area} autoFocus onFocus={(e) => e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)} value={editing} maxLength={MAX_CARD_TEXT} aria-label={L('ui.cards.description')} placeholder={L('ui.cards.descriptionHint')} onChange={(e) => setEditing(e.target.value)} />
         <div className="cq-acts">
           <button className="cq-btn is-ink is-sm" onClick={save}>{L('ui.cards.save')}</button>
           <button className="cq-btn is-sm" onClick={() => setEditing(null)}>{L('ui.cards.cancel')}</button>
