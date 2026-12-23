@@ -799,8 +799,10 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     setTimeout(() => !loaded && restart(), Math.min(1000 * 2 ** n, 30000))
   }
   let beatsSince = 0
-  // Calls still without an answer, by id, with when each left. While one is on its way the beats wait behind
-  // it, so the long limit holds; one that never gets an answer stops counting after that same time.
+  // Calls with a big answer (messages, files, memories) still without it, by id, with when each left. While one
+  // is on its way the beats wait behind it, so the long limit holds; one that never gets an answer stops
+  // counting after that same time. The other calls don't count: they would hide a dead line.
+  const BIG = ['openingRest', 'routineRuns', 'olderMessages', 'threadMessages', 'runSteps']
   const pending = new Map()
   const answering = () => {
     for (const [id, sent] of pending) if (Date.now() - sent > 900_000) pending.delete(id)
@@ -856,7 +858,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       const fail = (status) => (pending.delete(id), ch.port2.postMessage({ id, transport: status }))
       const body = JSON.stringify(m.data)
       if (body.length > 64 * 1024 * 1024 || new Blob([body]).size > 64 * 1024 * 1024) return fail(413)
-      if (id !== undefined) pending.set(id, Date.now())
+      if (BIG.includes(m.data.method)) pending.set(id, Date.now())
       fetch('./rpc?c=' + encodeURIComponent(client), { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(first ? 20000 : 120000) }).then((r) => {
         if (!r.ok) fail(r.status)
         if (access.answer(r.status)) return es.close()

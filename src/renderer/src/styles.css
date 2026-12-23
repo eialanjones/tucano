@@ -17993,6 +17993,9 @@ button.relay-node:hover,
 
 /* ---------- debloat: routines page ---------- */
 /* One bar on top: Semana | Lista, the week and its arrows, then (at the right) what failed and the agent picked. */
+.rt-bar + [role='status'] {
+  margin: 0 32px 12px;
+}
 .rt-bar {
   display: flex;
   align-items: center;

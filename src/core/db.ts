@@ -2501,7 +2501,7 @@ export class Db {
       if (seen.has(str(r['conversation_id']))) roots.add(str(r['thread_id']) || str(r['id']))
     // The last day's stopped work (the "stopped" cards, leve-data.needsOf), each with the agent's next reply
     // that went on well, which is what puts its card away.
-    const stopped = this.db.prepare("SELECT id, conversation_id, thread_id, author_id, at FROM messages WHERE run IS NOT NULL AND json_extract(run, '$.status') = ? AND at > ?")
+    const stopped = this.db.prepare("SELECT id, conversation_id, thread_id, author_id, at FROM messages WHERE run IS NOT NULL AND json_extract(run, '$.status') = ? AND coalesce(json_extract(run, '$.endedAt'), at) > ?")
     const wentOn = this.db.prepare("SELECT id, thread_id FROM messages WHERE conversation_id = ? AND at > ? AND author_id = ? AND run IS NOT NULL AND json_extract(run, '$.status') IN ('done', 'working') LIMIT 1")
     const dayAgo = Date.now() - 24 * 3_600_000
     for (const status of ['failed', 'limit_reached', 'interrupted'])

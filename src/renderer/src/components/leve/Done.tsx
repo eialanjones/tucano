@@ -124,45 +124,47 @@ function History({ agent }: { agent?: string }): ReactNode {
   // and a busy day its first rows (and whatever failed), the rest on a click.
   const [openDays, setOpenDays] = useState<number[]>([])
   const line = ok === 0 ? L('ui.leve.done.weekIsStartingNothingFinished') : bad === 0 ? L('ui.leve.done.goodWeek') : L('ui.leve.done.weekWithAFewStumbles')
-  // Weeks still being read would count short: nothing is totaled until they're here.
-  if (status) return <Waiting status={status} text={L('ui.leve.done.readingTheHistory')} retry={retry} className="lv-calm" />
   return (
     <>
-      <section className="lv-summary">
-        <div className="grow">
-          <p className="lv-summary__line">
-            {line}{' '}
-            {ok > 0 && (
-              <>
-                <span className="lv-good">{L('ui.leve.done.okThingsDone', { ok })}</span>
-                {bad === 0 ? L('ui.leve.done.nothingWentWrong') : L('ui.leve.done.badDidNotFinish', { bad })}
-              </>
-            )}
-          </p>
-          <p className="lv-muted">{needs.length ? L('ui.leve.done.needscountWaitingForYouOn', { needsCount: needs.length }) : L('ui.leve.done.weekIsStillGoing')}</p>
-        </div>
-        <div className="lv-weeks" role="img" aria-label={L('ui.leve.done.thingsDoneInTheLast5Weeks')}>
-          {weeks.map((w, i) => {
-            const inWeek = done.filter((d) => !d.failed && d.at >= w && d.at < w + 7 * DAY)
-            return (
-              <span key={w} className="lv-weeks__col">
-                <span className="lv-weeks__stack" style={{ height: 64 }}>
-                  {lanes.top.map((a) => {
-                    const n = inWeek.filter((d) => d.agentId === a.id).length
-                    return n ? <span key={a.id} style={{ height: `${(n / max) * 100}%`, background: agentHex(a) }} /> : null
-                  })}
-                  {(() => {
-                    const rest = new Set(lanes.rest.map((a) => a.id))
-                    const n = inWeek.filter((d) => rest.has(d.agentId)).length
-                    return n ? <span key="others" style={{ height: `${(n / max) * 100}%`, background: 'var(--lv-ink-4)' }} /> : null
-                  })()}
+      <Waiting status={status} text={L('ui.leve.done.readingTheHistory')} retry={retry} className="lv-calm" />
+      {/* Weeks still being read would count short: nothing is totaled until they're here. */}
+      {!status && (
+        <section className="lv-summary">
+          <div className="grow">
+            <p className="lv-summary__line">
+              {line}{' '}
+              {ok > 0 && (
+                <>
+                  <span className="lv-good">{L('ui.leve.done.okThingsDone', { ok })}</span>
+                  {bad === 0 ? L('ui.leve.done.nothingWentWrong') : L('ui.leve.done.badDidNotFinish', { bad })}
+                </>
+              )}
+            </p>
+            <p className="lv-muted">{needs.length ? L('ui.leve.done.needscountWaitingForYouOn', { needsCount: needs.length }) : L('ui.leve.done.weekIsStillGoing')}</p>
+          </div>
+          <div className="lv-weeks" role="img" aria-label={L('ui.leve.done.thingsDoneInTheLast5Weeks')}>
+            {weeks.map((w, i) => {
+              const inWeek = done.filter((d) => !d.failed && d.at >= w && d.at < w + 7 * DAY)
+              return (
+                <span key={w} className="lv-weeks__col">
+                  <span className="lv-weeks__stack" style={{ height: 64 }}>
+                    {lanes.top.map((a) => {
+                      const n = inWeek.filter((d) => d.agentId === a.id).length
+                      return n ? <span key={a.id} style={{ height: `${(n / max) * 100}%`, background: agentHex(a) }} /> : null
+                    })}
+                    {(() => {
+                      const rest = new Set(lanes.rest.map((a) => a.id))
+                      const n = inWeek.filter((d) => rest.has(d.agentId)).length
+                      return n ? <span key="others" style={{ height: `${(n / max) * 100}%`, background: 'var(--lv-ink-4)' }} /> : null
+                    })()}
+                  </span>
+                  <span className={`lv-weeks__label ${i === 4 ? 'is-now' : ''}`}>{i === 4 ? L('ui.leve.done.this') : `${new Date(w).getDate()}/${new Date(w).getMonth() + 1}`}</span>
                 </span>
-                <span className={`lv-weeks__label ${i === 4 ? 'is-now' : ''}`}>{i === 4 ? L('ui.leve.done.this') : `${new Date(w).getDate()}/${new Date(w).getMonth() + 1}`}</span>
-              </span>
-            )
-          })}
-        </div>
-      </section>
+              )
+            })}
+          </div>
+        </section>
+      )}
       {team ? (
         <div className="lv-chips" role="group" aria-label={L('ui.leve.done.show')}>
           {(

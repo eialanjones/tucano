@@ -50,7 +50,7 @@ export async function loadRest(): Promise<void> {
 }
 
 // The timeline shows only from where it's whole: a question or a reply still open from before that would be
-// out of sight in the conversation being read, so one more page comes for it.
+// out of sight in the conversation being read, so what is between comes too.
 function fillGaps(): void {
   let seen = ''
   const look = (): void => {
@@ -61,7 +61,8 @@ function fillGaps(): void {
     const from = s.history[id]
     if (!from) return
     const open = (m: Message): boolean => m.run?.status === 'working' || m.run?.status === 'waiting_input' || s.approvals.some((a) => a.state === 'pending' && a.messageId === m.id)
-    if (messagesIn(s, id).some((m) => !m.threadId && m.at < from && open(m))) void loadOlder(id)
+    const oldest = messagesIn(s, id).find((m) => !m.threadId && m.at < from && open(m))
+    if (oldest) void loadOlder(id, oldest.id)
   }
   subscribe(look)
   look()
@@ -76,16 +77,22 @@ export function useThread(id: string | undefined): void {
 }
 
 // The screens that count work over a stretch of time (today, the week, the month) read the conversations
-// busy enough to have left part of it behind, back to `from`: one page at a time, one stretch after another.
+// busy enough to have left part of it behind: one more page of each, once, which is as far back as a page
+// opened whole goes. Reading on to `from` would bring back the download the light opening saves.
 const stretches = new Map<number, Promise<void>>()
+const paged = new Set<string>()
+const read = new Set<number>()
 let queue: Promise<unknown> = Promise.resolve()
 
 async function loadSince(from: number): Promise<void> {
-  for (const id of Object.keys(getState().history))
-    for (let had = getState().history[id]; had && had > from; had = getState().history[id]) {
-      await loadOlder(id)
-      if (getState().history[id] === had) throw new Error('older messages were not read')
-    }
+  for (const id of Object.keys(getState().history)) {
+    const had = getState().history[id]
+    if (!had || had <= from || paged.has(id)) continue
+    await loadOlder(id)
+    if (getState().history[id] === had) throw new Error('older messages were not read')
+    paged.add(id)
+  }
+  read.add(from)
 }
 
 function readSince(from: number): Promise<void> {
@@ -98,21 +105,25 @@ function readSince(from: number): Promise<void> {
   return p
 }
 
-// `from`: today's midnight unless said; null when the screen needs none. `status`: nothing once it's all here.
+// `from`: today's midnight unless said; null when the screen needs none. `status`: nothing once it's read.
 export function useWholeDay(from: number | null = new Date().setHours(0, 0, 0, 0)): { status?: LaterStatus; retry: () => void } {
   const behind = useStore((s) => !!s.partial && from !== null && Object.values(s.history).some((h) => h > from))
   const [failed, setFailed] = useState<number | null>(null)
   const [tries, setTries] = useState(0)
+  const [, setRead] = useState<number | null>(null)
   useEffect(() => {
     if (!behind || from === null) return
     let on = true
     setFailed(null)
-    readSince(from).catch(() => on && setFailed(from))
+    readSince(from).then(
+      () => on && setRead(from),
+      () => on && setFailed(from)
+    )
     return () => {
       on = false
     }
   }, [behind, from, tries])
-  const status = !behind ? undefined : failed === from ? 'failed' : 'loading'
+  const status = !behind || (from !== null && read.has(from)) ? undefined : failed === from ? 'failed' : 'loading'
   return { ...(status ? { status } : {}), retry: () => setTries((n) => n + 1) }
 }
 
