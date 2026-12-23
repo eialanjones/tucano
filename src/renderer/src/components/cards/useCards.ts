@@ -4,6 +4,7 @@ import { locale } from '../../../../shared/lang'
 import { bossOf } from '../../../../shared/org'
 import type { Epic } from '../../../../shared/goals'
 import { boardCards, type BoardCard } from '../../board'
+import { useWholeDay } from '../../opening-rest'
 import { initials, isTeam, loadCards, loadGoals, personName, useStore, type Agent } from '../../store'
 import { agentsWork, type AgentsWork } from './agentsWork'
 import { buildBoard, type Board } from './model'
@@ -29,6 +30,7 @@ export function useCards(): CardsData {
   const me = useStore((s) => s.me)
   const former = useStore((s) => s.former)
   const messages = useStore((s) => s.messages)
+  useWholeDay()
   const delegations = useStore((s) => s.delegations)
   const inbox = useStore((s) => s.inbox)
   const approvals = useStore((s) => s.approvals)

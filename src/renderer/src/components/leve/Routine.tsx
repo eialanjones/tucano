@@ -8,6 +8,8 @@ import { RoutineOutside } from '../RoutineOutside'
 import { RoutinePrompt } from '../RoutinePrompt'
 import { scheduleWords } from '../routines-view'
 import { AgentAvatar, Icon } from '../ui'
+import { useRoutineRuns } from '../../opening-rest'
+import { Waiting } from '../Later'
 import { useNow } from './hooks'
 import { clock, DAY, dayStart, firstLine } from './leve-data'
 import { Back } from './Leve'
@@ -23,8 +25,11 @@ export function RoutinePage({ id }: { id: string }): ReactNode {
   const [sure, setSure] = useState(false)
   // Someone else's own routine, or the channel's for a member: its address is seen, not changed.
   const mayChange = useStore((s) => !r || amAdmin(s) || (r.scope !== 'channel' && (!r.owner || r.owner === s.you)))
+  const partial = useStore((s) => s.partial)
+  const history = useRoutineRuns(r ? { routineId: r.id, limit: 5 } : null)
+  // Opened whole, one more page brings older runs; opened light, the runs are asked for by name.
   useEffect(() => {
-    if (r) void loadOlder(r.conversationId)
+    if (r && !partial) void loadOlder(r.conversationId)
   }, [r?.conversationId])
   const back = <Back to={{ kind: 'feito', tab: 'rotinas' }} label={L('ui.leve.routine.routines')} />
   if (!r)
@@ -118,7 +123,8 @@ export function RoutinePage({ id }: { id: string }): ReactNode {
       )}
       <section className="lv-sec">
         <h2 className="lv-h3">{L('ui.leve.routine.lastTimes')}</h2>
-        {runs.length === 0 ? (
+        <Waiting status={history.status} text={L('ui.later.loadingRuns')} retry={history.retry} className="lv-calm" />
+        {runs.length === 0 && history.status ? null : runs.length === 0 ? (
           <p className="lv-calm">{r.lastAt ? L('ui.leve.routine.lastRanWhen', { when: when(r.lastAt, now) }) : L('ui.leve.routine.itHasntRunYet')}</p>
         ) : (
           <div className="lv-list">

@@ -16,6 +16,7 @@ import { PageHead, Tabs } from './Leve'
 import { RoutineTracks } from './RoutineTracks'
 import { ActivityLog } from './team/ActivityLog'
 import { ActivityRoutines } from './team/ActivityRoutines'
+import { Waiting } from '../Later'
 import { areasOf, askedLine, askersOf, filterDone, type AskedLine, type Asker, type DoneFilter } from './team/shared-data'
 
 export function Done({ tab: route, agent }: { tab: 'feito' | 'rotinas'; agent?: string }): ReactNode {
@@ -76,7 +77,7 @@ const DAY_ROWS = 15
 function History({ agent }: { agent?: string }): ReactNode {
   const colleagues = useStore((s) => s.agents.filter(isTeam))
   const tuca = useStore((s) => s.agents.find((a) => a.kind === 'tuca'))
-  const { done, loading } = useDone(35)
+  const { done, loading, status, retry } = useDone(35)
   // The Tuca gets a chip once something here is his own work.
   const agents = tuca && done.some((d) => d.agentId === tuca.id) ? [...colleagues, tuca] : colleagues
   const needs = useNeeds()
@@ -123,6 +124,8 @@ function History({ agent }: { agent?: string }): ReactNode {
   // and a busy day its first rows (and whatever failed), the rest on a click.
   const [openDays, setOpenDays] = useState<number[]>([])
   const line = ok === 0 ? L('ui.leve.done.weekIsStartingNothingFinished') : bad === 0 ? L('ui.leve.done.goodWeek') : L('ui.leve.done.weekWithAFewStumbles')
+  // Weeks still being read would count short: nothing is totaled until they're here.
+  if (status) return <Waiting status={status} text={L('ui.leve.done.readingTheHistory')} retry={retry} className="lv-calm" />
   return (
     <>
       <section className="lv-summary">

@@ -6,6 +6,7 @@ import { amAdmin, canDecide, loadExecutions, teamMode, useStore } from '../../st
 import { DAY, dayStart, doneOf, firstLine, needsOf, type AiLimit, type Done, type Need, type ServiceTrouble } from './leve-data'
 import { isLeveService, serviceName } from './Services'
 import { callsOf, decidedForMe, waitingOn } from './team/home-data'
+import { useWholeDay, type LaterStatus } from '../../opening-rest'
 
 // The clock, a minute at a time: "há 5 min" and the day line move on their own.
 export function useNow(every = 60_000): number {
@@ -100,12 +101,17 @@ export function useWaiting(): { pending: Approval[]; decided: Approval[] } {
 // What the team finished since `days` ago. The messages the app holds cover the recent work; an
 // admin also gets the older rows from the run list (the same the Execuções screen reads), so the
 // month is whole. A reply already among the messages is judged from the message alone.
-export function useDone(days: number): { done: Done[]; loading: boolean } {
+// `window`: how many days, today included, the screen shows now (whole days of messages are read for them).
+export function useDone(days: number, window = days): { done: Done[]; loading: boolean; status?: LaterStatus; retry: () => void } {
   const messages = useStore((s) => s.messages)
   const agents = useStore((s) => s.agents)
   const admin = useStore(amAdmin)
   const now = useNow(5 * 60_000)
   const since = now - days * DAY
+  // An admin on their own has it all from the run list below; anyone else is judged from the messages.
+  const team = useStore(teamMode)
+  const partial = useStore((s) => s.partial)
+  const { status: reading, retry } = useWholeDay(!admin || team ? dayStart(now - (window - 1) * DAY) : null)
   const [older, setOlder] = useState<Done[] | null>(null)
   useEffect(() => {
     if (!admin) return setOlder([])
@@ -138,5 +144,7 @@ export function useDone(days: number): { done: Done[]; loading: boolean } {
     const extra = (older ?? []).filter((d) => !have.has(d.id) && !tuca.has(d.agentId) && d.at >= since && d.text)
     return [...recent, ...extra].sort((a, b) => b.at - a.at)
   }, [messages, agents, older, since])
-  return { done, loading: older === null }
+  // On a light page the run list still on its way counts too: nothing reads as "nothing finished" meanwhile.
+  const status = reading ?? (partial && older === null ? ('loading' as const) : undefined)
+  return { done, loading: older === null, ...(status ? { status } : {}), retry }
 }

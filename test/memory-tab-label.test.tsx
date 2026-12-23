@@ -15,7 +15,7 @@ const you = { id: 'p1', name: 'Apo' }
 const liaison = { id: 'lia', name: 'Lia', handle: 'lia', archived: false } as Agent
 const note = (id: string, scope: string, text: string): Memory => ({ id, scope, text, state: 'active', origin: 'me', messageIds: [], createdAt: 1, confirmedAt: 1 })
 const memories = [note('m1', 'person:p1', 'Prefers small pull requests.'), note('m2', 'lia', 'Works from the plan.')]
-const fake = { memories, agents: [liaison], conversations: [], you, me: you } as unknown as State
+const fake = { memories, agents: [liaison], conversations: [], you, me: you, later: {} } as unknown as State
 
 vi.mock('../src/renderer/src/store', () => ({
   useStore: (select: (s: State) => unknown) => select(fake),

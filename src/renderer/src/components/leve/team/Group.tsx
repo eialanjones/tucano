@@ -32,7 +32,9 @@ import {
   chatWith,
   mentionsOnly,
   useStore,
-  watchRoutine
+  watchRoutine,
+  loadOlder,
+  messagesIn
 } from '../../../store'
 import { AgentAvatar, Icon } from '../../ui'
 import { Composer, MessageList, MessageRow } from '../../Conversation'
@@ -58,6 +60,12 @@ export function GroupTalk({ id, focus }: { id: string; focus?: string }): ReactN
   const calledOnly = useStore(mentionsOnly) // with more than one person, a colleague acts only when @'d
   const count = useStore((s) => (s.messages[id] ?? []).length)
   useEffect(() => markRead(id), [id, count])
+  const older = useStore((s) => !!s.history[id])
+  // Opened on a message from before what's here (a notification, ⌘K): it's fetched backwards, as in Completo.
+  const focusHere = useStore((s) => !!focus && messagesIn(s, id).some((m) => m.id === focus && m.at >= (s.history[id] ?? 0)))
+  useEffect(() => {
+    if (focus && !focusHere) void loadOlder(id, focus)
+  }, [id, focus, focusHere])
   // The replies on the side belong to the conversation that opened them.
   useEffect(() => () => openPanel(null), [id])
   if (!conv)
@@ -132,7 +140,7 @@ export function GroupTalk({ id, focus }: { id: string; focus?: string }): ReactN
             keeper && conv.people && conv.keptAt && <KeeperBanner conv={conv} onPass={() => setSheet('pass')} />
           )}
           <div className="lv-chat__body">
-            <MessageList messages={timeline} replies={replies} conversationId={id} focus={focus} empty={false} />
+            <MessageList messages={timeline} replies={replies} older={older} conversationId={id} focus={focus} empty={false} />
           </div>
           {!conv.archived && (
             <div className="lv-chat__compose lvt-compose">

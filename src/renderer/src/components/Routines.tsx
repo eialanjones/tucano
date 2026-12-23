@@ -53,6 +53,8 @@ import { Modal } from './Modal'
 import { Select } from './Select'
 import { calledWords, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
 import { RoutinePrompt } from './RoutinePrompt'
+import { useRoutineRuns } from '../opening-rest'
+import { Waiting } from './Later'
 
 // Sunday first, seven separated by commas in each catalog.
 const DAYS = (): string[] => L('ui.routines.dayInitials').split(',')
@@ -160,6 +162,13 @@ export function RoutinesPage(): ReactNode {
   const [problems, setProblems] = useState(false)
   const [showOff, setShowOff] = useState(false)
   const now = useNow()
+  // The list reads this week and then last one (what failed or waits, and each one's last run), each its own
+  // answer so the screen fills sooner; the week, the one shown.
+  const thisWeek = startOfWeek(now)
+  const shownWeek = view === 'list' ? thisWeek : week
+  const current = useRoutineRuns(shownWeek <= now ? { from: shownWeek, to: dayAt(shownWeek, 7) } : null)
+  const previous = useRoutineRuns(view === 'list' && !current.status ? { from: shiftWeek(thisWeek, -1), to: thisWeek } : null)
+  const history = current.status ? current : previous
 
   const show = (v: View): void => {
     lastView = v
@@ -291,6 +300,8 @@ export function RoutinesPage(): ReactNode {
         )}
       </div>
 
+      <Waiting status={history.status} text={L('ui.later.loadingRuns')} retry={history.retry} />
+
       {view === 'week' ? (
         <>
           {watching.length > 0 && (
@@ -372,6 +383,7 @@ export function RoutinesPage(): ReactNode {
 // ---------- the week ----------
 
 const HOUR = 56 // px per hour
+const RUNS_ASKED = 50 // of one routine, for its card
 const BLOCK = 34 // px, two lines: the name, then the agent and the time
 
 function useNow(): number {
@@ -724,7 +736,7 @@ function RoutineList({
                 <div key={r.id} className="rt-row">
                   <button className="rt-row__open rt-open" onClick={(e) => onPick(occOf(r, last, at), nameRect(e))}>
                     {who(r)}
-                    <span className="rt-row__last">{live ? L('ui.routines.runningNow2') : last ? (last.reply?.text ? firstLine(last.reply.text) : statusWords(last)) : L('ui.routines.hasntRunYet')}</span>
+                    <span className="rt-row__last">{live ? L('ui.routines.runningNow2') : last ? (last.reply?.text ? firstLine(last.reply.text) : statusWords(last)) : r.lastAt ? L('ui.routines.ranWhen', { when: when(r.lastAt) }) : L('ui.routines.hasntRunYet')}</span>
                   </button>
                   <span className="rt-row__acts">
                     {mayChange(r) && (
@@ -840,6 +852,9 @@ function Popover({ occ, rect, onClose, onEdit, onDuplicate }: { occ: Occ; rect: 
   const agent = useStore((s) => agentById(s, occ.agentId))
   const conv = useStore((s) => s.conversations.find((c) => c.id === (r?.conversationId ?? occ.conversationId)))
   const history = useStore((s) => (r ? allRuns(s).filter((o) => o.routine?.id === r.id) : []))
+  const older = useRoutineRuns(r ? { routineId: r.id, limit: RUNS_ASKED } : null)
+  // Opened light, only the latest are here: past them, "at least that many".
+  const many = useStore((s) => s.partial) && history.length >= RUNS_ASKED
   const connector = useStore((s) => (r?.trigger?.kind === 'poll' ? s.connectors.find((c) => c.id === (r.trigger as { connectorId: string }).connectorId) : undefined))
   const [confirm, setConfirm] = useState(false)
   // Someone else's own routine, or the channel's for a member: seen, not changed here (the editor says why).
@@ -909,6 +924,7 @@ function Popover({ occ, rect, onClose, onEdit, onDuplicate }: { occ: Occ; rect: 
           <span className="muted small"> ({r.trigger.error})</span>
         </p>
       )}
+      <Waiting status={older.status} text={L('ui.later.loadingRuns')} retry={older.retry} />
       {history.length > 0 && (
         <div className="cal-pop__runs">
           {history.slice(-14).map((h) => (
@@ -919,7 +935,7 @@ function Popover({ occ, rect, onClose, onEdit, onDuplicate }: { occ: Occ; rect: 
               onClick={() => go(h)}
             />
           ))}
-          <span>{history.length === 1 ? L('ui.routines.ranOnce') : L('ui.routines.ranHistorycountTimes', { historyCount: history.length })}</span>
+          <span>{many ? L('ui.later.ranManyTimes', { n: RUNS_ASKED }) : history.length === 1 ? L('ui.routines.ranOnce') : L('ui.routines.ranHistorycountTimes', { historyCount: history.length })}</span>
         </div>
       )}
       <div className="cal-pop__acts">

@@ -15,7 +15,7 @@ const you = { id: 'p1', name: 'Apo' }
 const bots: Agent[] = Array.from({ length: 8 }, (_, i) => ({ id: `a${i}`, name: `Bot ${i}`, handle: `bot${i}`, archived: false }) as Agent)
 const note = (id: string, scope: string, text: string): Memory => ({ id, scope, text, state: 'active', origin: 'me', messageIds: [], createdAt: 1, confirmedAt: 1 })
 const memories = [note('m0', 'person:p1', 'Prefers small pull requests.'), ...bots.map((a) => note(`m-${a.id}`, a.id, `${a.name} keeps a note.`))]
-const fake = { memories, agents: bots, conversations: [], you, me: you } as unknown as State
+const fake = { memories, agents: bots, conversations: [], you, me: you, later: {} } as unknown as State
 
 vi.mock('../src/renderer/src/store', () => ({
   useStore: (select: (s: State) => unknown) => select(fake),

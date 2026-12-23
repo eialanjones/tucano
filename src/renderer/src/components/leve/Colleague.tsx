@@ -17,6 +17,7 @@ import { message as errorText } from '../Invite'
 import { toolWords } from '../Conversation'
 import { scheduleWords } from '../routines-view'
 import { AgentAvatar, Icon } from '../ui'
+import { Later, Waiting } from '../Later'
 import { useDone } from './hooks'
 import { dayStart, firstLine, rulesOf } from './leve-data'
 import { Back } from './Leve'
@@ -50,7 +51,7 @@ export function Colleague({ id, from }: { id: string; from?: string }): ReactNod
       ? { to: { kind: 'time' }, label: L('ui.leve.colleague.wholeTeam') }
       : { to: { kind: 'home' }, label: L('ui.leve.colleague.home') }
   const asked = useStore((s) => s.approvals.filter((a) => a.agentId === id))
-  const { done } = useDone(31)
+  const { done, status: doneStatus, retry: retryDone } = useDone(31)
   const [whole, setWhole] = useState(false)
   const [rules, setRules] = useState(false)
   const [specializing, setSpecializing] = useState(false)
@@ -164,6 +165,7 @@ export function Colleague({ id, from }: { id: string; from?: string }): ReactNod
 
           <SpecialtyCard agent={agent} />
 
+          <Later part="memories" className="lv-calm" />
           {notes.length > 0 && (
             <Group roomy title={L('ui.leve.colleague.wayYouLikeIt')} foot={L('ui.leve.colleague.theseArePreferencesSheTries', { she })}>
               {notes.map((m) => (
@@ -260,7 +262,8 @@ export function Colleague({ id, from }: { id: string; from?: string }): ReactNod
           )}
           <section className="lv-rule lv-rule--month">
             <h2>{L('ui.leve.colleague.thisMonth')}</h2>
-            <p>
+            <Waiting status={doneStatus} text={L('ui.leve.done.readingTheHistory')} retry={retryDone} className="lv-calm" />
+            <p hidden={!!doneStatus}>
               {mine.length === 0
                 ? L('ui.leve.colleague.nothingFinishedYetThisMonth')
                 : team

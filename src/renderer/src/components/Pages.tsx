@@ -498,6 +498,7 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
   const channels = useStore((s) => s.conversations.filter((c) => c.kind === 'channel'))
   const handles = agents.map((a) => [a.id, a.handle] as const)
   const notes = useStore((s) => (id ? s.memories.filter((m) => m.scope === id && m.state === 'active').length : 0))
+  const notesComing = useStore((s) => !!s.later.memories)
   // An agent from the Loja waiting for a service: its routines came off and stay off when the access arrives.
   const routinesOff = useStore((s) => !!id && s.routines.some((r) => r.agentId === id && !r.enabled))
   const globalRules = useStore((s) => s.settings.actionRules)
@@ -1241,7 +1242,7 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
                 <Select aria-label={L('ui.pages.newMemories')} value={draft.memory} onChange={(v) => v && patch({ memory: v as MemoryMode }, true)} options={MEMORY_MODES().map((m) => ({ value: m.value, label: m.label }))} />
               </Row>
               {!isNew && (
-                <Row label={L('ui.pages.workNotes')} sub={notes ? L('ui.pages.notesWorkNotes', { notes }) : L('ui.pages.noWorkNotesYet')}>
+                <Row label={L('ui.pages.workNotes')} sub={notesComing ? L('ui.later.loadingMemories') : notes ? L('ui.pages.notesWorkNotes', { notes }) : L('ui.pages.noWorkNotesYet')}>
                   <button className="link link--quiet" onClick={() => navigate({ kind: 'memory' })}>
                     {L('ui.pages.seeInMemory')}
                   </button>

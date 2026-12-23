@@ -15,6 +15,7 @@ import {
   useStore,
   type State
 } from '../store'
+import { Later } from './Later'
 import { readSession, writeSession } from '../session'
 import { Modal } from './Modal'
 import { Icon, duration } from './ui'
@@ -138,6 +139,7 @@ function Progress({ message }: { message: Message }): ReactNode {
 }
 
 function Activity({ since, until, onClose, initial }: { since: number; until: number; onClose: () => void; initial: Section }): ReactNode {
+  const filesComing = useStore((s) => !!s.later.artifacts)
   const s = useStore((state) => state)
   const [section, choose] = useState<Section>(initial)
   const [query, filter] = useState('')
@@ -202,7 +204,8 @@ function Activity({ since, until, onClose, initial }: { since: number; until: nu
       )}
 
       <div className="desk-events">
-        {!rows.length && <p className="muted small desk-events__empty">{L('ui.desktop.empty')}</p>}
+        {section !== 'activity' && <Later part="artifacts" className="muted small desk-events__empty" />}
+        {!rows.length && !(section !== 'activity' && filesComing) && <p className="muted small desk-events__empty">{L('ui.desktop.empty')}</p>}
         {rows.slice(0, limit).map((row, i) => {
           const live = row.message?.run?.status === 'working'
           return (

@@ -83,6 +83,7 @@ import type { StoreAdded, StoreReview } from '../../shared/store-plan'
 import { laneSuffix, TEAM_LANE } from '../../shared/lane'
 import { requesterDecides } from '../../shared/actions'
 import { call, connect, disconnect } from './rpc'
+import { loadRest, pendingParts, type Later } from './opening-rest'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { hashToView, viewToHash } from './address'
 
@@ -131,6 +132,8 @@ export interface State {
   defaultWorkspace: boolean
   node: NodeInfo | null // this computer's lines to the servers it's lent to (Settings › Servers), as they change
   ready: boolean
+  partial: boolean // opened light (the web page): what is below in `later` and the routine history come after (opening-rest.ts)
+  later: Later // the parts of the snapshot still on their way
   threadSeen: Record<string, number> // thread root id → when I last had it open (what came after is new)
   navOpen: boolean // on a phone, the sidebar slid in over the view
   view: View | null
@@ -228,6 +231,8 @@ let state: State = {
   defaultWorkspace: true,
   node: null,
   ready: false,
+  partial: false,
+  later: {},
   threadSeen: loadSeen(),
   wikiRev: 0,
   whatsappRev: 0,
@@ -301,7 +306,7 @@ let state: State = {
 
 const listeners = new Set<() => void>()
 
-function set(update: (s: State) => State): void {
+export function set(update: (s: State) => State): void {
   const previous = state
   state = update(state)
   if (previous.view !== state.view && state.view?.kind === 'conversation' && state.ready) {
@@ -315,7 +320,7 @@ function set(update: (s: State) => State): void {
   listeners.forEach((l) => l())
 }
 
-const subscribe = (l: () => void): (() => void) => {
+export const subscribe = (l: () => void): (() => void) => {
   listeners.add(l)
   return () => listeners.delete(l)
 }
@@ -378,7 +383,7 @@ function upsertMessage(list: Message[], m: Message): Message[] {
 }
 
 // What came from further back joins in time order; what's here already stays (events keep it current).
-function mergeMessages(list: Message[], more: Message[]): Message[] {
+export function mergeMessages(list: Message[], more: Message[]): Message[] {
   const have = indexOf(list).byId
   const fresh = more.filter((m) => !have.has(m.id))
   return fresh.length ? [...list, ...fresh].sort((a, b) => a.at - b.at) : list
@@ -985,7 +990,8 @@ export async function start(): Promise<void> {
   }
   const workspace = !web && window.tucano.workspaces?.list().then((w) => w.selected, () => undefined)
   await connect(apply)
-  const snap = await call('snapshot')
+  // A browser may be on a slow line: it opens on a light snapshot, and the rest comes after.
+  const snap = await call('snapshot', { light: web })
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
   const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
@@ -1009,6 +1015,8 @@ export async function start(): Promise<void> {
     return {
       ...withSettings({ ...s, you: snap.you, people: snap.people }, snap.settings),
       ready: true,
+      partial: !!snap.partial,
+      later: snap.partial ? pendingParts() : {},
       recents: restoredIds('recent', snap.conversations),
       needsName: !!snap.needsName,
       webhookPort: snap.webhookPort ?? 47717,
@@ -1041,6 +1049,7 @@ export async function start(): Promise<void> {
       former: snap.former ?? []
     }
   })
+  if (snap.partial) void loadRest()
   // Once: the next time the app opens, it opens where it always does.
   const guest = snap.settings.onboarding?.guest
   if (arrival && guest) updateSettings({ onboarding: { ...snap.settings.onboarding!, guest: { ...guest, landed: true } } })

@@ -4,9 +4,10 @@
 import { useState, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
 import { askPending, onClock, quietFor, stuckWait } from '../../../../shared/board-work'
-import type { Task, WorkProgress } from '../../../../shared/types'
+import type { Message, Task, WorkProgress } from '../../../../shared/types'
 import { call } from '../../rpc'
-import { navigate, openThread, toast, useStore, type Agent } from '../../store'
+import { getState, loadThread, messageById, navigate, openThread, toast, useStore, type Agent } from '../../store'
+import { useThread } from '../../opening-rest'
 import { Face } from '../BoardTasks'
 import { ago } from '../ui'
 import { act } from './epics'
@@ -176,13 +177,19 @@ export function WorkStatus({ t, agents, now, withAgent = true, onCard = false, s
 // Opens the conversation where the agent does the work, on its thread when it has one.
 export function useOpenWork(t: Task): () => void {
   const messages = useStore((s) => s.messages)
-  return () => {
+  const open = (messages: Record<string, Message[]>): void => {
     const m = t.workMessageId ? Object.values(messages).flat().find((x) => x.id === t.workMessageId) : undefined
     const conversationId = m?.conversationId ?? t.conversationId
     if (!conversationId) return void toast(L('ui.epics.workStatus.iCouldntFindThisTasksConversation'))
     navigate({ kind: 'conversation', id: conversationId, message: m?.threadId ?? t.workMessageId })
     if (m?.threadId) openThread(m.threadId)
     else if (m?.board) openThread(m.id) // the Quadro's own message is a card: the work is in its thread
+  }
+  return () => {
+    const id = t.workMessageId
+    // Opened light, its message may not be here yet: its thread first.
+    if (getState().partial && id && !messageById(getState(), id)) void loadThread(id).then(() => open(getState().messages))
+    else open(messages)
   }
 }
 
@@ -192,6 +199,7 @@ export function WorkActions({ t, agents, epic }: { t: Task; agents: Map<string, 
   const [sure, setSure] = useState(false)
   const openWork = useOpenWork(t)
   const messages = useStore((s) => s.messages)
+  useThread(t.askedAt !== undefined ? t.workMessageId : undefined)
   const name = (t.agentId ? agents.get(t.agentId)?.name : undefined) ?? L('ui.epics.workStatus.agent')
   // The ask already sent and not answered yet: the line says so, and there's nothing to click twice.
   const now = Date.now()

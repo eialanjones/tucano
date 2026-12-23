@@ -255,8 +255,11 @@ export function dockerProblem(stderr: string, late = false): string | undefined 
 // The sweep runs in the background, after the command has answered: in a folder with millions of
 // files (clones with node_modules) it takes minutes, and waiting on it killed every command at its
 // limit. One sweep at a time (flock); a command that ends during a sweep is caught by the next one.
+// Each sweep first waits ten times what the last one took (10 min at most), and one sweep covers every
+// command that ended meanwhile: a small folder is given back at once, and one that takes minutes to read
+// isn't read again after every command, which kept a server's disk busy all day.
 export function ownedBack(command: string, dirs: string[], uid: number, gid: number): string {
-  return `${command}; s=$?; (flock -n 9 || exit 0; nice -n 10 find ${dirs.map(q).join(' ')} -xdev -uid 0 -exec chown -h ${uid}:${gid} {} +) 9>/tmp/tucano-owned.lock </dev/null >/dev/null 2>&1 & exit $s`
+  return `${command}; s=$?; (flock -n 9 || exit 0; sleep "$(cat /tmp/tucano-owned.wait 2>/dev/null || echo 0)"; t=$(date +%s); nice -n 10 find ${dirs.map(q).join(' ')} -xdev -uid 0 -exec chown -h ${uid}:${gid} {} +; w=$((($(date +%s) - t) * 10)); echo $((w > 600 ? 600 : w)) >/tmp/tucano-owned.wait) 9>/tmp/tucano-owned.lock </dev/null >/dev/null 2>&1 & exit $s`
 }
 export const badName = (): string => L('core.computer.invalidNameUseLettersNumbers')
 export const portTaken = (port: number, name: string): string => L('core.computer.portPortAlreadyBelongsTo', { port, name })

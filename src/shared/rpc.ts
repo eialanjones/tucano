@@ -59,7 +59,11 @@ export interface Snapshot {
   inbox: Inbox // what waits on this person: approvals they can decide, questions to them
   delegations?: Delegation[] // work handed down the tree (src/shared/org.ts) that is open, or ended in the last day, in channels this person sees
   leaves?: TucaLeave[] // what this person let the Tuca do himself (src/core/tuca-leave.ts)
+  partial?: true // a light snapshot: no memories, files or ended delegations (openingRest brings them), no routine history (routineRuns)
 }
+
+// What a light snapshot leaves for later, a field at a time.
+export type OpeningPart = 'memories' | 'artifacts' | 'delegations'
 
 // A model id is `<prefix>/<name>`; without a prefix the group names the harness alone.
 export type ModelRefreshGroup = { engine: EngineId; prefix?: string; names: string[] }
@@ -68,9 +72,11 @@ export type ModelRefreshResult = { added: ModelRefreshGroup[]; removed: ModelRef
 
 export interface Api {
   markRead(p: { conversationId: string }): void
-  snapshot(): Snapshot
+  snapshot(p: { light?: boolean }): Snapshot // light: what a page on a slow line needs to open (the latest of each conversation)
   olderMessages(p: { conversationId: string; before: number; through?: string }): { messages: Message[]; since: number } // a page from before `before` (or back to `through`, a message to show), with their threads; since: from when it's whole now, 0 once all of it is
   threadMessages(p: { rootId: string }): Message[] // a thread whole: the message that started it and its replies
+  openingRest(p: { part: OpeningPart }): Partial<Pick<Snapshot, OpeningPart>> // that field whole, as a full snapshot has it
+  routineRuns(p: { from?: number; to?: number; routineId?: string; limit?: number }): Message[] // routines' requests in a time range (6 weeks at most), or one routine's latest (50 at most), each with its reply and their threads
   stepOutput(p: { messageId: string; stepId: string }): { text: string } // the whole of what a step got back (Step.outputMore), for whoever the reply was for and for admins
   runSteps(p: { ids: string[] }): Record<string, Step[]> // finished replies' steps whole, by message id, for those that came in brief (src/shared/run-brief.ts)
   artifactText(p: { id: string }): string | null // a text file an agent showed (Markdown, CSV, code), for the side panel

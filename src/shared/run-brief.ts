@@ -23,3 +23,14 @@ export const briefSteps = (m: Message): Message => {
   if (!run || run.status === 'working' || run.brief || !run.steps.length) return m
   return { ...m, run: { ...run, brief: true, steps: run.steps.map(brief) } }
 }
+
+// The same, for what a page on a slow line opens with (snapshot `light`): a finished reply's step ids
+// (the provider's, random, which don't compress) become their position in the list, `parent` along with
+// them. runSteps replaces the steps whole, ids and all, and only whole steps are asked for their output.
+export const lightSteps = (m: Message): Message => {
+  const b = briefSteps(m)
+  const run = b.run
+  if (!run?.brief || run.status === 'waiting_input' || run.status === 'waiting_approval') return b
+  const at = new Map(run.steps.map((s, i) => [s.id, String(i)]))
+  return { ...b, run: { ...run, steps: run.steps.map((s, i) => ({ ...s, id: String(i), ...(s.parent !== undefined ? { parent: at.get(s.parent) ?? s.parent } : {}) })) } }
+}

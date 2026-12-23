@@ -800,9 +800,24 @@ export class People {
     return isAdmin(person) && this.forwardedProposals().some((p) => p.id === messageId && (p.index ?? 0) === index)
   }
 
+  // The conversations this person sees, as their snapshot lists them.
+  conversationsFor(person: Person): Conversation[] {
+    return viewedConversations(this.db, person, this.db.conversations(person.id).filter((c) => this.canSeeConversation(person, c)).map((c) => pairLabelFor(this.db, person.id, c)))
+  }
+
+  // Of these files, the ones this person sees, `seen` being their conversations.
+  artifactsFor(person: Person, artifacts: Artifact[], seen: Set<string>): Artifact[] {
+    return artifacts.filter((a) => seen.has(a.conversationId) && this.artifactVisible(person, a))
+  }
+
+  memoriesFor(person: Person, memories: Memory[]): Memory[] {
+    return memories.filter((m) => this.canSeeMemory(person, m))
+  }
+
   // The snapshot as this person gets it: no one else's DMs, their messages or their memories.
-  snapshotFor(person: Person, base: Omit<Snapshot, 'people' | 'former' | 'you' | 'needsName' | 'conversations' | 'inbox' | 'delegations' | 'leaves'>, opts: { server?: boolean } = {}): Snapshot {
-    const conversations = viewedConversations(this.db, person, this.db.conversations(person.id).filter((c) => this.canSeeConversation(person, c)).map((c) => pairLabelFor(this.db, person.id, c)))
+  // `light`: `base.messages` is only the latest of each conversation (db.lightOpening).
+  snapshotFor(person: Person, base: Omit<Snapshot, 'people' | 'former' | 'you' | 'needsName' | 'conversations' | 'inbox' | 'delegations' | 'leaves'>, opts: { server?: boolean; light?: boolean; conversations?: Conversation[] } = {}): Snapshot {
+    const conversations = opts.conversations ?? this.conversationsFor(person)
     const seen = new Set(conversations.map((c) => c.id))
     const theirs = base.messages.filter((m) => seen.has(m.conversationId))
     const messages = theirs.filter((m) => this.visibleAt(person, m))
@@ -815,14 +830,16 @@ export class People {
       ...(person.role === 'owner' && demoServer ? { demoServer } : {}),
       settings: this.settingsFor(person, base.settings),
       conversations,
-      ...(base.since ? { since: Object.fromEntries(Object.entries(base.since).filter(([id]) => seen.has(id) && !cut.has(id))) } : {}),
+      // Past the heritage there's nothing more to read. A light opening can hold an old thread's first
+      // message and still have newer pages left: those stay to be asked for.
+      ...(base.since ? { since: Object.fromEntries(Object.entries(base.since).filter(([id, from]) => seen.has(id) && (!cut.has(id) || (!!opts.light && from >= this.heritageAt())))) } : {}),
       messages: cut.size ? [...[...cut].map((id) => this.boundaryLine(id)), ...messages] : messages,
       connectors: base.connectors.map((c) => this.connectorFor(person, c)),
-      artifacts: base.artifacts.filter((a) => seen.has(a.conversationId) && this.artifactVisible(person, a)),
+      artifacts: this.artifactsFor(person, base.artifacts, seen),
       ...(base.miniApps ? { miniApps: this.miniAppsFor(person, base.miniApps.filter((a) => seen.has(a.conversationId))) } : {}),
       routines: base.routines.filter((r) => seen.has(r.conversationId)),
       approvals: base.approvals.filter((a) => this.canSeeApproval(person, a)),
-      memories: base.memories.filter((m) => this.canSeeMemory(person, m)),
+      memories: this.memoriesFor(person, base.memories),
       agents: agentsFor(this.db, person, base.agents),
       browsers: base.browsers.filter((v) => !this.agentHidden(person, v.agentId) && this.browserReaches(person, v)).map((v) => this.browserFor(person, v)),
       computers: base.computers.filter((c) => !this.agentHidden(person, c.agentId)).map((c) => this.computerFor(person, c)),

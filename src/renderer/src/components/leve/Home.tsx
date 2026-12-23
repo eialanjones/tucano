@@ -22,6 +22,8 @@ import { studyingWords } from './Specialist'
 import { MiniAppShortcuts } from '../MiniApp'
 import { askedToday, coveringFor, doneForMe, forLine, isPaying, keeperOf, otherThan, requestsWords, sinceWords, untilWords, whyMine } from './team/home-data'
 import { EmailBanner } from '../EmailBanner'
+import { useWholeDay } from '../../opening-rest'
+import { Waiting } from '../Later'
 
 // Ask the Tuca from anywhere: a new request of its own, and the page goes to it.
 export async function askTuca(text: string): Promise<void> {
@@ -63,7 +65,7 @@ export function Home(): ReactNode {
   const agents = useStore((s) => s.agents.filter(isTeam))
   const now = useNow()
   const needs = useNeeds()
-  const { done } = useDone(1)
+  const { done, status: doneStatus, retry: retryDone } = useDone(1)
   // With a team: whoever looks after the Tucano reads what the whole company did (and can keep to their own
   // requests); everyone else, what was done for them.
   const team = useStore(teamMode)
@@ -88,7 +90,7 @@ export function Home(): ReactNode {
     if (!team || (!admin && d.by === you)) return undefined
     return forLine(d, { you, routines, conversations }, (id) => firstName(personName(names, id)))
   }
-  const quiet = done.length === 0 && needs.length === 0 && waiting.pending.length + waiting.decided.length === 0
+  const quiet = !doneStatus && done.length === 0 && needs.length === 0 && waiting.pending.length + waiting.decided.length === 0
   // Someone who came in with an invite these last days, nothing asked yet (today): their first day in the team.
   const joinedAt = useStore((s) => s.settings.onboarding?.guest?.at ?? 0)
   const arriving = now - joinedAt < ARRIVING && team && quiet
@@ -165,8 +167,9 @@ export function Home(): ReactNode {
                   </div>
                 )}
               </div>
+              <Waiting status={doneStatus} text={L('ui.leve.done.readingTheHistory')} retry={retryDone} className="lv-calm" />
               {today.length === 0 ? (
-                <p className="lv-calm">{L('ui.leve.home.nothingFinishedTodayYet')}</p>
+                !doneStatus && <p className="lv-calm">{L('ui.leve.home.nothingFinishedTodayYet')}</p>
               ) : (
                 <div className="lv-list">
                   {today.slice(0, 6).map((d) => (
@@ -680,6 +683,7 @@ function AskedToday({ now }: { now: number }): ReactNode {
   const messages = useStore((s) => s.messages)
   const names = useStore((s) => ({ you: s.you, people: s.people, me: s.me, former: s.former }))
   const rows = useMemo(() => askedToday(messages, now), [messages, now])
+  const day = useWholeDay()
   const count = names.people.length
   return (
     <section className="lv-sec" aria-labelledby="lvt-h-asked-today">
@@ -687,7 +691,8 @@ function AskedToday({ now }: { now: number }): ReactNode {
         {L('ui.leve.home.whoAskedToday')}
       </h2>
       <div className="lv-card lv-rows lvt-h-asked-today">
-        {rows.length === 0 && <p className="lvt-h-asked-today__none">{L('ui.leve.home.noOneAskedForAnythingToday')}</p>}
+        <Waiting status={day.status} text={L('ui.leve.done.readingTheHistory')} retry={day.retry} className="lvt-h-asked-today__none" />
+        {rows.length === 0 && !day.status && <p className="lvt-h-asked-today__none">{L('ui.leve.home.noOneAskedForAnythingToday')}</p>}
         {rows.slice(0, 5).map((r) => (
           <div key={r.id} className="lvt-h-asked-today__row">
             <PersonFace id={r.id} name={personName(names, r.id)} size={28} />

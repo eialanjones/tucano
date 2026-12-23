@@ -773,8 +773,9 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   }
   // A line that went quiet without closing (the computer slept, the Wi-Fi changed) never says so:
   // the server beats every 25 s, and a minute without anything means it's gone. Until the first state
-  // has arrived, its beats wait behind it on the same line, and a slow network can take minutes to
-  // bring it: reloading then would only start it over, so the page waits five.
+  // has arrived, its beats wait behind it on the same line, and EventSource says nothing of a download
+  // under way: on a slow network it takes minutes, and reloading would start it over from zero. So the
+  // page waits fifteen; a state that was truly lost shows sooner (startOver, below).
   let heard = Date.now()
   let firstAsk = null
   let loaded = false
@@ -798,7 +799,14 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     setTimeout(() => !loaded && restart(), Math.min(1000 * 2 ** n, 30000))
   }
   let beatsSince = 0
-  const stale = () => client && Date.now() - heard > (loaded ? 60_000 : 300_000)
+  // Calls still without an answer, by id, with when each left. While one is on its way the beats wait behind
+  // it, so the long limit holds; one that never gets an answer stops counting after that same time.
+  const pending = new Map()
+  const answering = () => {
+    for (const [id, sent] of pending) if (Date.now() - sent > 900_000) pending.delete(id)
+    return pending.size > 0
+  }
+  const stale = () => client && Date.now() - heard > (loaded && !answering() ? 60_000 : 900_000)
   setInterval(() => stale() && restart(), 10_000)
   window.addEventListener('online', () => (reloader.nudge(), stale() && restart()))
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && (reloader.nudge(), stale() && restart()))
@@ -824,6 +832,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     es.onmessage = (e) => {
       heard = Date.now()
       const m = JSON.parse(e.data)
+      if (m) pending.delete(m.id)
       if (m && m.notify) return notify(m.notify)
       if (m && m.event && m.event.type === 'inbox') badge(m.event.inbox)
       if (!loaded && m && firstAsk !== null && m.id === firstAsk) {
@@ -844,9 +853,10 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       // request) doesn't: starting over would only loop.
       const first = !loaded && id === firstAsk
       const passing = (status) => status === 0 || status === 408 || status === 429 || status >= 500
-      const fail = (status) => ch.port2.postMessage({ id, transport: status })
+      const fail = (status) => (pending.delete(id), ch.port2.postMessage({ id, transport: status }))
       const body = JSON.stringify(m.data)
       if (body.length > 64 * 1024 * 1024 || new Blob([body]).size > 64 * 1024 * 1024) return fail(413)
+      if (id !== undefined) pending.set(id, Date.now())
       fetch('./rpc?c=' + encodeURIComponent(client), { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(first ? 20000 : 120000) }).then((r) => {
         if (!r.ok) fail(r.status)
         if (access.answer(r.status)) return es.close()

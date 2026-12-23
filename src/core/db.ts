@@ -1258,6 +1258,8 @@ function parseProgress(v: unknown): WorkProgress | undefined {
 // countedTokens, in SQL: cache reads count CACHE_READ_WEIGHT, and more of them than input came apart from it.
 const COUNTED = `(CASE WHEN cache_read_tokens > input_tokens THEN input_tokens + cache_read_tokens * ${CACHE_READ_WEIGHT} ELSE input_tokens - cache_read_tokens * ${1 - CACHE_READ_WEIGHT} END) + output_tokens`
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+// The reply a routine's request got: the first its agent wrote there after it (`asks`: the request's row).
+const ROUTINE_REPLY = "(SELECT r.id FROM messages r WHERE r.conversation_id = asks.conversation_id AND r.author_kind = 'agent' AND r.at > asks.at AND (asks.agent_id IS NULL OR r.author_id = asks.agent_id) ORDER BY r.at LIMIT 1)"
 // A JSON list of ids kept in a column; anything else reads as none.
 const idList = (v: unknown): string[] => {
   try {
@@ -2437,17 +2439,17 @@ export class Db {
     return (this.db.prepare(`SELECT * FROM messages WHERE conversation_id = ? AND COALESCE(json_extract(run, '$.endedAt'), at) > ? ORDER BY at`).all(conversationId, at) as Row[]).map((r) => this.toMessage(r))
   }
 
-  // What the window opens with: each conversation's latest `n` messages outside threads, the threads
-  // still going wherever they started, and every routine's request with its reply (Routines draws what
-  // ran), each with all its replies. `since`: per conversation with older ones left, from when it's whole.
-  openingMessages(n: number): { messages: Message[]; since: Record<string, number> } {
+  // Each of these conversations' latest `n` messages outside threads and the threads of its latest
+  // `threadReplies` replies, as the ids of their first messages. `cut`: per conversation with older ones
+  // left, from when it's whole.
+  private latestRoots(conversationIds: string[], n: number, threadReplies: number): { roots: Set<string>; cut: [string, number][] } {
     // Two bounded index walks per conversation. The extra timeline row tells us whether
     // to offer another page. Count recent replies before deduplicating their thread ids.
     const latest = this.db.prepare('SELECT id, at FROM messages WHERE conversation_id = ? AND thread_id IS NULL ORDER BY at DESC LIMIT ?')
     const threads = this.db.prepare('SELECT thread_id FROM messages WHERE conversation_id = ? AND thread_id IS NOT NULL ORDER BY at DESC LIMIT ?')
     const roots = new Set<string>()
     const cut: [string, number][] = []
-    for (const { id } of this.db.prepare('SELECT id FROM conversations').all() as { id: string }[]) {
+    for (const id of conversationIds) {
       const page = latest.all(id, n + 1) as { id: string; at: number }[]
       const extra = page.length > n ? page.pop() : undefined
       for (const m of page) roots.add(m.id)
@@ -2460,20 +2462,87 @@ export class Db {
         }
         if (extra.at < at || this.db.prepare('SELECT 1 FROM messages WHERE conversation_id = ? AND thread_id IS NULL AND at < ? LIMIT 1').get(id, at)) cut.push([id, at])
       }
-      for (const r of threads.all(id, n)) roots.add(str(r['thread_id']))
+      for (const r of threads.all(id, threadReplies)) roots.add(str(r['thread_id']))
     }
+    return { roots, cut }
+  }
+
+  // What the window opens with: each conversation's latest `n` messages outside threads, the threads
+  // still going wherever they started, and every routine's request with its reply (Routines draws what
+  // ran), each with all its replies. `since`: per conversation with older ones left, from when it's whole.
+  openingMessages(n: number): { messages: Message[]; since: Record<string, number> } {
+    const ids = (this.db.prepare('SELECT id FROM conversations').all() as { id: string }[]).map((c) => c.id)
+    const { roots, cut } = this.latestRoots(ids, n, n)
     const rows = this.db
       .prepare(
         `WITH asks AS MATERIALIZED (SELECT a.id, a.conversation_id, a.at, x.agent_id FROM messages a LEFT JOIN routines x ON x.id = a.author_id WHERE a.author_kind = 'routine'),
          roots(id) AS (
            SELECT value FROM json_each(?)
            UNION ALL SELECT id FROM asks
-           UNION ALL SELECT (SELECT r.id FROM messages r WHERE r.conversation_id = asks.conversation_id AND r.author_kind = 'agent' AND r.at > asks.at AND (asks.agent_id IS NULL OR r.author_id = asks.agent_id) ORDER BY r.at LIMIT 1) FROM asks
+           UNION ALL SELECT ${ROUTINE_REPLY} FROM asks
          )
          SELECT * FROM messages WHERE id IN (SELECT id FROM roots) OR thread_id IN (SELECT id FROM roots) ORDER BY at, rowid`
       )
       .all(JSON.stringify([...roots])) as Row[]
     return { messages: rows.map((r) => this.toMessage(r)), since: Object.fromEntries(cut) }
+  }
+
+  // What a page on a slow line opens with, of these conversations only (the ones its person sees): the
+  // latest `n` outside threads, the threads of the latest `threadReplies` replies, and what is still open
+  // (a reply at work or asking, a message with an approval waiting), each thread with all its replies (a
+  // screen reads a thread again only when its first message is missing). No routine history:
+  // routineRequests brings it when a screen shows it.
+  lightOpening(conversationIds: string[], n: number, threadReplies: number): { messages: Message[]; since: Record<string, number> } {
+    const { roots, cut } = this.latestRoots(conversationIds, n, threadReplies)
+    const seen = new Set(conversationIds)
+    const running = this.db.prepare("SELECT id, conversation_id, thread_id FROM messages WHERE run IS NOT NULL AND json_extract(run, '$.status') = ?")
+    const asking = this.db.prepare("SELECT m.id, m.conversation_id, m.thread_id FROM approvals a JOIN messages m ON m.id = a.message_id WHERE a.state = 'pending'")
+    for (const r of [...running.all('working'), ...running.all('waiting_input'), ...asking.all()] as Row[])
+      if (seen.has(str(r['conversation_id']))) roots.add(str(r['thread_id']) || str(r['id']))
+    // The last day's stopped work (the "stopped" cards, leve-data.needsOf), each with the agent's next reply
+    // that went on well, which is what puts its card away.
+    const stopped = this.db.prepare("SELECT id, conversation_id, thread_id, author_id, at FROM messages WHERE run IS NOT NULL AND json_extract(run, '$.status') = ? AND at > ?")
+    const wentOn = this.db.prepare("SELECT id, thread_id FROM messages WHERE conversation_id = ? AND at > ? AND author_id = ? AND run IS NOT NULL AND json_extract(run, '$.status') IN ('done', 'working') LIMIT 1")
+    const dayAgo = Date.now() - 24 * 3_600_000
+    for (const status of ['failed', 'limit_reached', 'interrupted'])
+      for (const r of stopped.all(status, dayAgo) as Row[]) {
+        const conversation = str(r['conversation_id'])
+        if (!seen.has(conversation)) continue
+        roots.add(str(r['thread_id']) || str(r['id']))
+        const next = wentOn.get(conversation, Number(r['at']), str(r['author_id'])) as Row | undefined
+        if (next) roots.add(str(next['thread_id']) || str(next['id']))
+      }
+    // What the replies here answer (a request, a routine's), when it fell off the page: who asked, the board
+    // and the runs are read from it.
+    const picked = JSON.stringify([...roots])
+    const answered = this.db
+      .prepare(
+        `WITH here AS (SELECT run FROM messages WHERE id IN (SELECT value FROM json_each(?)) OR thread_id IN (SELECT value FROM json_each(?)))
+         SELECT m.id, m.conversation_id, m.thread_id FROM here CROSS JOIN messages m ON m.id IN (json_extract(here.run, '$.replyTo'), json_extract(here.run, '$.routineAsk')) WHERE here.run IS NOT NULL`
+      )
+      .all(picked, picked) as Row[]
+    for (const r of answered) if (seen.has(str(r['conversation_id']))) roots.add(str(r['thread_id']) || str(r['id']))
+    const ids = JSON.stringify([...roots])
+    const rows = this.db.prepare('SELECT * FROM messages WHERE id IN (SELECT value FROM json_each(?)) OR thread_id IN (SELECT value FROM json_each(?)) ORDER BY at, rowid').all(ids, ids) as Row[]
+    return { messages: rows.map((r) => this.toMessage(r)), since: Object.fromEntries(cut) }
+  }
+
+  // Routines' requests in these conversations, the newest `limit` of them: one routine's, or those from
+  // `from` up to `to`. Each with its reply and the replies in the threads of both, oldest first.
+  routineRequests(f: { conversationIds: string[]; from?: number; to?: number; routineId?: string; limit: number }): Message[] {
+    const where = ["a.author_kind = 'routine'", 'a.conversation_id IN (SELECT value FROM json_each(?))']
+    const args: (string | number)[] = [JSON.stringify(f.conversationIds)]
+    if (f.routineId) where.push('a.author_id = ?'), args.push(f.routineId)
+    if (f.from !== undefined) where.push('a.at >= ?'), args.push(f.from)
+    if (f.to !== undefined) where.push('a.at < ?'), args.push(f.to)
+    const rows = this.db
+      .prepare(
+        `WITH asks AS MATERIALIZED (SELECT a.id, a.conversation_id, a.at, x.agent_id FROM messages a LEFT JOIN routines x ON x.id = a.author_id WHERE ${where.join(' AND ')} ORDER BY a.at DESC LIMIT ?),
+         roots(id) AS (SELECT id FROM asks UNION ALL SELECT ${ROUTINE_REPLY} FROM asks)
+         SELECT * FROM messages WHERE id IN (SELECT id FROM roots) OR thread_id IN (SELECT id FROM roots) ORDER BY at, rowid`
+      )
+      .all(...args, f.limit) as Row[]
+    return rows.map((r) => this.toMessage(r))
   }
 
   // Messages whose text has `q`, without accents or case (%, _ and \ are plain letters), newest first, in these

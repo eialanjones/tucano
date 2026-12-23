@@ -90,6 +90,8 @@ export const NEEDS: Record<Method, Need> = {
   typing: 'anyone',
   olderMessages: 'anyone',
   threadMessages: 'anyone',
+  openingRest: 'anyone', // filtered as the snapshot is
+  routineRuns: 'anyone', // only from the conversations the person sees
   runSteps: 'anyone', // each id is checked against what the person reaches (reachMessage)
   stepOutput: 'anyone', // whoever the reply was for, and admins (the core checks)
   stopRun: 'anyone',

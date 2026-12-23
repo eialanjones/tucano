@@ -8,7 +8,7 @@ import type { Method } from './rpc'
 
 export const SHAPES: Record<Method, Record<string, string>> = {
   markRead: { conversationId: 's' },
-  snapshot: {},
+  snapshot: { light: 'b?' },
   artifactText: { id: 's' },
   revealArtifact: { id: 's' },
   saveArtifact: { id: 's' },
@@ -16,6 +16,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   typing: { conversationId: 's', threadId: 's?', opened: 'b?' },
   olderMessages: { conversationId: 's', before: 'n', through: 's?' },
   threadMessages: { rootId: 's' },
+  openingRest: { part: '[memories,artifacts,delegations]' },
+  routineRuns: { from: 'n?', to: 'n?', routineId: 's?', limit: 'n?' },
   runSteps: { ids: 'S' },
   stepOutput: { messageId: 's', stepId: 's' },
   stopRun: { messageId: 's' },

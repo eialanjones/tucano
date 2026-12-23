@@ -7,6 +7,7 @@ import { taskPriority } from '../../../../shared/cards'
 import { MAX_TASK_NOTES, MAX_TASK_TITLE, type Task, type TaskInput } from '../../../../shared/types'
 import { taskKind } from '../../board'
 import { call } from '../../rpc'
+import { useThread } from '../../opening-rest'
 import { navigate, openThread, stopRun, toast, useStore } from '../../store'
 import { WhenBox } from '../BoardTasks'
 import { EpicFields } from '../epics/EpicFields'
@@ -46,6 +47,7 @@ export function SubtaskMore({ b, v, t, data, onAddDoc, onOpenDoc, onDecide }: { 
   const people = useStore((s) => s.people)
   const messages = useStore((s) => s.messages)
   const openWork = useOpenWork(t)
+  useThread(t.workMessageId)
   // Its agent's reply, while it is running.
   const talking = data.talk.find((c) => !!t.workMessageId && (c.requestId === t.workMessageId || c.id === `m:${t.workMessageId}` || c.replies.some((r) => r.id === t.workMessageId)))
   const running = t.state !== 'done' && talking?.column === 'doing' && talking.state === 'working' ? talking.last : undefined

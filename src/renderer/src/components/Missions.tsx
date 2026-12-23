@@ -1,11 +1,12 @@
 // Missões: what's worth trying after the first message, each one checking itself off when it
 // happens (as "Primeiros passos" did). On a new install each also brings a part of the sidebar,
 // which starts short; a part with something in it shows anyway, and "Mostrar tudo de uma vez" ends it.
+import { useEffect, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { freshParts, MISSIONS, missionsDone, partShows, shortSidebar, type MissionFacts, type MissionId, type SidebarPart } from '../../../shared/onboarding'
-import type { ReactNode } from 'react'
 import { getState, isTeam, makeWithTuca, navigate, openTuca, updateSettings, useStore, type State, type View } from '../store'
 import { Icon, TucaMark } from './ui'
+import { Later } from './Later'
 
 // Whether one of the team's agents (not the Tuca) finished a reply, and whether an agent's question
 // was answered: read once per change of the messages.
@@ -44,10 +45,30 @@ export function useMissions(): { facts: MissionFacts; done: Set<MissionId> } {
   return { facts, done: missionsDone(facts) }
 }
 
+const HAD_MEMORY = 'tucano.hasMemory'
+const hadMemory = (): boolean => {
+  try {
+    return localStorage.getItem(HAD_MEMORY) === '1'
+  } catch {
+    return false
+  }
+}
+
 // Which parts of the sidebar show, and which a mission just brought (tagged new until opened).
 export function useSidebarParts(): { shows: (p: SidebarPart) => boolean; fresh: (p: SidebarPart) => boolean; seen: (p: SidebarPart) => void } {
   const onboarding = useStore((s) => s.settings.onboarding)
-  const has = useStore((s) => `${s.memories.length > 0}|${s.routines.length > 0}|${s.skills.length > 0}|${s.connectors.length > 0}|${s.conversations.filter((c) => c.kind === 'channel').length > 1}`)
+  // While memories are still on their way, the part stays as it was last time: it doesn't pop in after.
+  const hasMemory = useStore((s) => (s.later.memories ? hadMemory() : s.memories.length > 0))
+  const memoriesHere = useStore((s) => !s.later.memories)
+  useEffect(() => {
+    if (!memoriesHere) return
+    try {
+      localStorage.setItem(HAD_MEMORY, hasMemory ? '1' : '0')
+    } catch {
+      // storage blocked: the part comes when the memories do
+    }
+  }, [memoriesHere, hasMemory])
+  const has = useStore((s) => `${hasMemory}|${s.routines.length > 0}|${s.skills.length > 0}|${s.connectors.length > 0}|${s.conversations.filter((c) => c.kind === 'channel').length > 1}`)
   const { done } = useMissions()
   const [memory, routines, skills, connectors, channels] = has.split('|').map((x) => x === 'true')
   const content: Partial<Record<SidebarPart, boolean>> = { memory, routines, skills, connectors, channels }
@@ -89,12 +110,15 @@ export function MissionsCard(): ReactNode {
   const name = useStore(agentName)
   const onboarding = useStore((s) => s.settings.onboarding)
   const active = useStore((s) => s.view?.kind === 'missions')
+  // What the team remembers counts as a mission: nothing is ticked, or unticked, before it's here.
+  const coming = useStore((s) => !!s.later.memories)
   const all = MISSIONS()
   const count = all.filter((m) => done.has(m.id)).length
   const next = all.find((m) => !done.has(m.id))
   const brought = freshParts(onboarding, done)
   const latest = [...all].reverse().find((m) => done.has(m.id) && m.unlocks.some((p) => brought.includes(p)))
   const line = latest ? L('ui.missions.youUnlockedUnlockname', { unlockName: latest.unlockName }) : next ? L('ui.missions.nextLower', { lower: lower(next.title(name)) }) : L('ui.missions.youKnowAllOfTucano')
+  if (coming) return null
   return (
     <button className={`missions-card ${active ? 'is-active' : ''} ${latest ? 'is-new' : ''}`} data-coach="missions" onClick={() => navigate({ kind: 'missions' })}>
       <span className="missions-ring" style={{ background: `conic-gradient(var(--m-accent) 0 ${(count / all.length) * 100}%, var(--m-track) ${(count / all.length) * 100}% 100%)` }} aria-hidden>
@@ -112,12 +136,14 @@ export function MissionsCard(): ReactNode {
 }
 
 export function MissionsPage(): ReactNode {
+  const coming = useStore((s) => !!s.later.memories)
   const { done } = useMissions()
   const name = useStore(agentName)
   const onboarding = useStore((s) => s.settings.onboarding)
   const all = MISSIONS()
   const next = all.find((m) => !done.has(m.id))
   const short = shortSidebar(onboarding)
+  if (coming) return <Later part="memories" />
   return (
     <div className="missions">
       <div className="missions__head">

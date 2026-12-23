@@ -9,6 +9,7 @@ import { call } from '../../rpc'
 import { artifactUrl, toast, useStore, type Agent } from '../../store'
 import { Face } from '../BoardTasks'
 import { ReplyText } from '../Conversation'
+import { Later } from '../Later'
 import { bytes, FileViewer } from '../FileViewer'
 import { act } from './epics'
 import { LeaveAsk, useLeaveAsk } from './LeaveAsk'
@@ -16,6 +17,7 @@ import { LeaveAsk, useLeaveAsk } from './LeaveAsk'
 function Files({ ids, who }: { ids: string[]; who: string }): ReactNode {
   const artifacts = useStore((s) => s.artifacts)
   const [at, setAt] = useState(0)
+  const coming = useStore((s) => s.later.artifacts)
   if (!ids.length) return null
   const list = ids.flatMap((id) => artifacts.find((a) => a.id === id) ?? [])
   const a = list[Math.min(at, list.length - 1)]
@@ -29,14 +31,16 @@ function Files({ ids, who }: { ids: string[]; who: string }): ReactNode {
         ) : a ? <b style={{ fontSize: 13 }}>{a.title || a.name}</b> : null}
         {a && <small>{bytes(a.size)}</small>}
       </div>
-      {a ? (
+      {!a && coming ? (
+        <div className="rv-gone"><Later part="artifacts" /></div>
+      ) : a ? (
         <div className="rv-body">
           <FileViewer key={a.id} url={artifactUrl(a)} kind={a.kind} name={a.name} title={a.title} size={a.size} loadText={() => call('artifactText', { id: a.id })} />
         </div>
       ) : (
         <div className="rv-gone">{L('ui.epics.deliveryPanel.fileIsntHereAnymoreAskFor', { who })}</div>
       )}
-      {list.length > 0 && list.length < ids.length && <div className="rv-gone">{L('ui.epics.deliveryPanel.oneOfTheFilesIsntHereAnymore')}</div>}
+      {!coming && list.length > 0 && list.length < ids.length && <div className="rv-gone">{L('ui.epics.deliveryPanel.oneOfTheFilesIsntHereAnymore')}</div>}
     </div>
   )
 }

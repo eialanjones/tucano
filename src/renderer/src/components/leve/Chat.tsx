@@ -100,13 +100,16 @@ export function LeveConversation({ id, focus }: { id: string; focus?: string }):
   // A colleague's own conversation: their face and name open their page, as a contact's do in a chat app.
   const colleague = useStore((s) => (conv?.kind === 'dm' && !isTuca ? s.agents.find((a) => conv.members.includes(a.id) && isTeam(a)) : undefined))
   useEffect(() => markRead(id), [id, messages.length])
+  // It shows only from where it's whole, as Completo does (timelineOf): older open work waits for the scroll.
+  const from = useStore((s) => s.history[id] ?? 0)
+  const whole = from ? messages.filter((m) => m.at >= from) : messages
   // Opened on a message from before what's here (found by ⌘K, say): it's fetched backwards, as in Completo.
-  const focusHere = !!focus && messages.some((m) => m.id === focus)
+  const focusHere = !!focus && whole.some((m) => m.id === focus)
   useEffect(() => {
     if (focus && !focusHere) void loadOlder(id, focus)
   }, [id, focus, focusHere])
   // The Tuca's hello opens every new request; once something was asked, it's only in the way.
-  const opening = isTuca && messages.length > 1 && messages[0]?.author.kind === 'agent' && !messages[0].run ? messages.slice(1) : messages
+  const opening = isTuca && !from && whole.length > 1 && whole[0]?.author.kind === 'agent' && !whole[0].run ? whole.slice(1) : whole
   // A colleague's study (src/core/specialty.ts) has a page of its own: its thread stays out of the conversation,
   // which gets only what came of it (the instructions it wrote, to approve).
   const study = colleague?.specialty?.threadId
@@ -144,7 +147,7 @@ export function LeveConversation({ id, focus }: { id: string; focus?: string }):
       </header>
       <div className="lv-chat__body">
         {/* Studying and nothing said yet: no "write what you need" over a field that isn't there. */}
-        {!(colleague && isStudying(colleague) && shown.length === 0) && <MessageList messages={shown} conversationId={id} focus={focus} />}
+        {!(colleague && isStudying(colleague) && shown.length === 0) && <MessageList messages={shown} older={!!from} conversationId={id} focus={focus} />}
       </div>
       <div className="lv-chat__compose">
         {/* Still studying: they answer no one until it's done, so there's nothing to write yet (src/core/specialty.ts). */}
@@ -178,6 +181,7 @@ export function NewColleague(): ReactNode {
   const [text, setText] = useState('')
   const tuca = useStore(tucaOf)
   const admin = useStore(amAdmin)
+  const older = useStore((s) => !!id && !!s.history[id])
   const hasStore = useStore(() => STORE.length > 0)
   const messages = useStore((s) => (id ? messagesIn(s, id) : []))
   const asked = messages.some((m) => m.author.kind === 'person')
@@ -247,7 +251,7 @@ export function NewColleague(): ReactNode {
             )}
           </div>
         ) : (
-          id && <MessageList messages={messages.length > 1 && messages[0]?.author.kind === 'agent' && !messages[0].run ? messages.slice(1) : messages} conversationId={id} />
+          id && <MessageList messages={messages.length > 1 && messages[0]?.author.kind === 'agent' && !messages[0].run ? messages.slice(1) : messages} older={older} conversationId={id} />
         )}
       </div>
       {id && asked && (

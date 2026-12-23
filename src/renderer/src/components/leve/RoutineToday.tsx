@@ -8,6 +8,8 @@ import { L, locale } from '../../../../shared/lang'
 import { nextRun, type Agent, type Routine } from '../../../../shared/types'
 import { navigate, retryRun, runRoutine, toast, useStore } from '../../store'
 import { AgentAvatar, agentHex, Icon } from '../ui'
+import { useRoutineRuns } from '../../opening-rest'
+import { Waiting } from '../Later'
 import { useNow } from './hooks'
 import { clock, dayStart } from './leve-data'
 import { addDays, familyName, hoursOf, pastRuns, tally, type HourChip, type HourRow, type Run } from './routine-tracks'
@@ -103,6 +105,8 @@ export function RoutineToday({ onOpen }: { onOpen: (agentId: string, family: str
 
   // What ran today is worked out when messages change, not every minute the clock ticks.
   const past = useMemo(() => pastRuns(Object.values(messages).flat(), routines, start, end, () => 0), [messages, routines, start, end])
+  const history = useRoutineRuns({ from: start, to: end })
+  const waiting = <Waiting status={history.status} text={L('ui.later.loadingRuns')} retry={history.retry} className="lv-calm" />
   const runs = useMemo(() => [...past, ...coming.filter((r) => r.at > now)], [past, coming, now])
 
   const agent = (id: string): Agent | undefined => agents.find((a) => a.id === id)
@@ -112,7 +116,7 @@ export function RoutineToday({ onOpen }: { onOpen: (agentId: string, family: str
     // Nothing runs today. A calm line, and when the schedules know the next one, which it is; no routines
     // that run on the clock at all and the page says its own line.
     const live = routines.filter((r) => !r.trigger && r.enabled)
-    if (!live.length) return null
+    if (!live.length && !history.status) return null
     let upcoming: { r: Routine; at: number } | undefined
     for (const r of live) {
       const at = nextRun(r.schedule, now)
@@ -127,10 +131,14 @@ export function RoutineToday({ onOpen }: { onOpen: (agentId: string, family: str
             <small>{date}</small>
           </h2>
         </header>
-        <p className="lv-calm">
-          {L('ui.leve.routineToday.nothingSetForToday')}
-          {upcoming && ` ${L('ui.leve.routineToday.nextOneIsFamilynameDayAt', { familyName: familyName(upcoming.r.name), day, clock: clock(upcoming.at) })}`}
-        </p>
+        {history.status ? (
+          waiting
+        ) : (
+          <p className="lv-calm">
+            {L('ui.leve.routineToday.nothingSetForToday')}
+            {upcoming && ` ${L('ui.leve.routineToday.nextOneIsFamilynameDayAt', { familyName: familyName(upcoming.r.name), day, clock: clock(upcoming.at) })}`}
+          </p>
+        )}
       </section>
     )
   }
@@ -186,6 +194,7 @@ export function RoutineToday({ onOpen }: { onOpen: (agentId: string, family: str
           )}
         </span>
       </header>
+      {waiting}
 
       {alerts.map((f, i) => (
         <Failure key={`${f.routine.id}-${f.at}-${f.reply?.id ?? i}`} run={f} agent={agent(f.routine.agentId)} />

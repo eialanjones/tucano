@@ -172,7 +172,7 @@ import { isTheme, workspaceLabel, workspaceParts } from '../shared/workspaces'
 import { companyNetwork } from './network'
 import { flushTelemetry, operationEngines, otelConfig, reloadTelemetry, stopTelemetry, takeOtelEnv, testTelemetry, tracedEngines, tracesWanted, tracing, type OtelConfig } from './telemetry'
 import { endpointError, NO_TRACES, parseHeaders, screenConfig, tracesUrl, type StoredTraces } from './traces-settings'
-import { briefSteps } from '../shared/run-brief'
+import { briefSteps, lightSteps } from '../shared/run-brief'
 import { callMiniApp, dataMiniApp, miniAppDir, removeMiniAppPagesIn } from './mini-apps'
 import { readMiniAppDataOp } from '../shared/mini-app-kit'
 import { BUILD_SECRET, consentOf, usageLock, usageTransport, UsageTelemetry } from './usage-telemetry'
@@ -3248,6 +3248,13 @@ function undoDraft(ctx: Ctx, messageId: string): void {
 }
 
 const PAGE = 100 // messages outside threads per conversation, per page sent to the window
+// What a light snapshot opens with, per conversation: messages outside threads, and replies whose threads come.
+const LIGHT_PAGE = 10
+const LIGHT_THREAD_REPLIES = 5
+// What one routineRuns takes: a range of weeks (the newest of them, past that many), or one routine's latest.
+const RUNS_RANGE_MS = 6 * 7 * 86_400_000
+const RUNS_RANGE_MAX = 2000
+const RUNS_LATEST_MAX = 50
 
 // Each method gets who is asking: every human action is that person's.
 type Handlers = { [M in Method]: (p: Params<M>, ctx: Ctx) => ReturnType<Api[M]> }
@@ -3553,18 +3560,23 @@ const api: Handlers = {
 
   // Finished replies' steps go in brief (src/shared/run-brief.ts): the inbox and the rest are worked out
   // from the whole messages first, and runSteps brings the details when someone opens them.
-  snapshot: (_, ctx) => {
+  // `light`: a page on a slow line. Only the latest of each conversation, and what grows with time
+  // (memories, files, ended delegations, routine history) left for openingRest and routineRuns.
+  snapshot: (p, ctx) => {
+    const light = !!p?.light
+    const conversations = people.conversationsFor(ctx.person)
     const snap = people.snapshotFor(ctx.person, {
       storeCatalog: onlineStore.items,
       webhookPort: runtimePorts.webhook,
       defaultWorkspace,
       settings: settings(),
       agents: db.agents(),
-      ...db.openingMessages(PAGE), // each conversation's latest: the rest come as the scroll gets there
+      // Each conversation's latest: the rest come as the scroll gets there.
+      ...(light ? db.lightOpening(conversations.map((c) => c.id), LIGHT_PAGE, LIGHT_THREAD_REPLIES) : db.openingMessages(PAGE)),
       connectors: connectors.list(),
       approvals: db.approvals(),
-      memories: db.memories(),
-      artifacts: db.artifacts(),
+      memories: light ? [] : db.memories(),
+      artifacts: light ? [] : db.artifacts(),
       miniApps: db.miniApps(),
       computers: db.agents().map((a) => computers.info(a)),
       browsers: browser.list(),
@@ -3577,8 +3589,35 @@ const api: Handlers = {
       isolatedComputers: !serverMode || onPath('docker'),
       compactOutput: { linux: compactAvailable('linux'), mac: compactAvailable('mac') },
       demoServer: existsSync(demoPath) ? { command: 'node', args: [demoPath] } : undefined
-    }, { server: serverMode })
-    return { ...snap, messages: snap.messages.map(briefSteps) }
+    }, { server: serverMode, light, conversations })
+    if (!light) return { ...snap, messages: snap.messages.map(briefSteps) }
+    return { ...snap, messages: snap.messages.map(lightSteps), delegations: snap.delegations?.filter((d) => d.state === 'open'), partial: true as const }
+  },
+  // Synchronous, as routineRuns: the answer is posted in the same tick it is read, on the one ordered
+  // stream the live events use, so the page can put it in place of what it has.
+  openingRest: ({ part }, ctx) => {
+    if (part === 'delegations') return { delegations: people.delegations(ctx.person) }
+    if (part === 'memories') return { memories: people.memoriesFor(ctx.person, db.memories()) }
+    return { artifacts: people.artifactsFor(ctx.person, db.artifacts(), new Set(people.conversationsFor(ctx.person).map((c) => c.id))) }
+  },
+  routineRuns: (p, ctx) => {
+    // An optional field may come as null.
+    const from = p.from ?? undefined
+    const to = p.to ?? undefined
+    const { routineId, limit } = p
+    if (!routineId && from === undefined) return []
+    const end = to ?? (from === undefined ? undefined : from + RUNS_RANGE_MS)
+    const found = db.routineRequests({
+      conversationIds: people.conversationsFor(ctx.person).map((c) => c.id),
+      ...(routineId ? { routineId } : {}),
+      ...(from !== undefined ? { from: Math.max(from, end! - RUNS_RANGE_MS) } : {}),
+      ...(end !== undefined ? { to: end } : {}),
+      limit: from === undefined ? Math.min(Math.max(1, Math.floor(limit ?? 5)), RUNS_LATEST_MAX) : RUNS_RANGE_MAX
+    })
+    // pageFor reads one conversation's page at a time (its boundary line).
+    const by = new Map<string, Message[]>()
+    for (const m of found) by.set(m.conversationId, [...(by.get(m.conversationId) ?? []), m])
+    return [...by.values()].flatMap((list) => people.pageFor(ctx.person, list)).map(briefSteps)
   },
   // The whole of what one step got back. A message's steps go to everyone who reads the conversation;
   // this is what a command printed or a tool returned (a file of someone's computer, rows of a

@@ -8,6 +8,7 @@ import { openImageMenu } from '../image-menu'
 import { call } from '../rpc'
 import { Icon, ownColor, type IconName } from './ui'
 import { PanelResize } from './SidebarResize'
+import { Later } from './Later'
 import { bytes, FileViewer, parseCsv } from './FileViewer'
 import { SaveToDocs } from './docs/SaveToDocs'
 import { VideoCard } from './VideoCard'
@@ -57,7 +58,7 @@ export function ArtifactCard({ id, plain = false }: { id: string; plain?: boolea
     ro.observe(el)
     return () => ro.disconnect()
   }, [a?.title, a?.name, a?.kind, a?.size])
-  if (!a) return null
+  if (!a) return <Later part="artifacts" />
   const save = canSave && (
     <button className="artifact-card__open" title={a.name} onClick={() => saveArtifact(a)}>
       {saveLabel()}
@@ -135,6 +136,7 @@ export function ArtifactGallery({ ids }: { ids: string[] }): ReactNode {
   const cells = galleryLayout(images.length)
   return (
     <>
+      {picked.length < ids.length && <Later part="artifacts" />}
       {cells.length === 0 ? (
         images.map((a) => <ArtifactCard key={a.id} id={a.id} />)
       ) : (
@@ -626,6 +628,7 @@ export function SidePanel(): ReactNode {
   const [rawMd, setRawMd] = useState(false)
   const wide = useStore((s) => s.panelWide)
   const under = useStore((s) => !!s.panelUnder)
+  const filesComing = useStore((s) => s.later.artifacts)
   useEffect(() => setRawMd(false), [artifact?.id])
   if (!panel || panel.kind === 'thread') return null // a thread is drawn by its conversation
 
@@ -683,7 +686,7 @@ export function SidePanel(): ReactNode {
           ) : (
             <p className="empty">{L('ui.panel.thisServiceStoppedAskThe')}</p>
           ))}
-        {panel.kind === 'artifact' && !artifact && <p className="empty">{L('ui.panel.thisFileNoLongerExistsAsk')}</p>}
+        {panel.kind === 'artifact' && !artifact && (filesComing ? <Later part="artifacts" className="empty" /> : <p className="empty">{L('ui.panel.thisFileNoLongerExistsAsk')}</p>)}
         {panel.kind === 'browser' && <BrowserPanel agentId={panel.agentId} />}
       </div>
     </aside>

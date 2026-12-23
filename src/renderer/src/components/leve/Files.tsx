@@ -15,6 +15,7 @@ import { childFolders, countIn, folderColor, liveDocs, pathText, useActors, useD
 import { useInboxUpload, ACCEPT } from '../docs/upload'
 import { WikiView } from '../Wiki'
 import { Icon } from '../ui'
+import { Later } from '../Later'
 import { Face } from './Home'
 import { ago } from './leve-data'
 import { useNow } from './hooks'
@@ -227,6 +228,7 @@ function FilesHome({ q: asked }: { q?: string }): ReactNode {
 function Knows({ page }: { page?: string }): ReactNode {
   const you = useStore((s) => s.you)
   const memories = useStore((s) => s.memories)
+  const coming = useStore((s) => s.later.memories)
   const agents = useStore((s) => s.agents)
   const wikiRev = useStore((s) => s.wikiRev)
   const now = useNow()
@@ -288,7 +290,8 @@ function Knows({ page }: { page?: string }): ReactNode {
           </div>
         ))}
         <div className="lv-list">
-          {about.length === 0 && <p className="lv-calm">{L('ui.leve.files.nothingYetWhatYouTeachAnd')}</p>}
+          <Later part="memories" className="lv-calm" />
+          {about.length === 0 && !coming && <p className="lv-calm">{L('ui.leve.files.nothingYetWhatYouTeachAnd')}</p>}
           {about.map((m) => (
             <div key={m.id} className="lv-fact">
               <span className="grow">{m.text}</span>

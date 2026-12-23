@@ -9,6 +9,8 @@ import { L, locale } from '../../../../shared/lang'
 import { nextRun, type Agent, type Routine } from '../../../../shared/types'
 import { navigate, runRoutine, saveRoutine, toast, useStore } from '../../store'
 import { AgentAvatar, agentHex, Icon } from '../ui'
+import { useRoutineRuns } from '../../opening-rest'
+import { Waiting } from '../Later'
 import { useNow } from './hooks'
 import { clock, dayStart } from './leve-data'
 import { RoutineToday } from './RoutineToday'
@@ -190,6 +192,7 @@ export function RoutineTracks(): ReactNode {
 
   // What ran this week is worked out when messages change, not every minute the clock ticks.
   const past = useMemo(() => pastRuns(Object.values(messages).flat(), routines, monday, end, (at) => dayIndex(monday, at)), [messages, routines, monday, end])
+  const history = useRoutineRuns(monday <= now ? { from: monday, to: end } : null)
 
   const rows = useMemo(() => {
     const runs = [...past, ...coming.filter((r) => r.at > now)]
@@ -282,8 +285,9 @@ export function RoutineTracks(): ReactNode {
           )
         })}
       </div>
+      <Waiting status={history.status} text={L('ui.later.loadingRuns')} retry={history.retry} className="lv-calm" />
       <section className="lv-card lv-trk" aria-label={L('ui.leve.routineTracks.routinesWeekByColleague')}>
-        {rows.length === 0 && routines.length > 0 ? (
+        {rows.length === 0 && routines.length > 0 && !history.status ? (
           <p className="lv-calm lv-trk__empty">{onlyTriggered ? L('ui.leve.routineTracks.thisWeekOnlyRoutinesThat') : L('ui.leve.routineTracks.noRoutineRunsThisWeekUse')}</p>
         ) : (
           <>

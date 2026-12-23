@@ -21,6 +21,7 @@ import {
   personScope
 } from '../store'
 import { Sheet } from './Pages'
+import { Later } from './Later'
 import { ago, AgentAvatar, Icon } from './ui'
 
 const norm = (s: string): string =>
@@ -31,7 +32,18 @@ const norm = (s: string): string =>
 
 type Tab = 'all' | 'me' | 'review' | 'forgotten' | string // or an agent id
 
+// Nothing is said about what the team remembers before it's here.
 export function MemoryPage(): ReactNode {
+  const coming = useStore((s) => s.later.memories)
+  if (!coming) return <Memories />
+  return (
+    <Sheet title={L('ui.memory.memory')} lede={L('ui.memory.whatTheAgentsKnowAboutYou')}>
+      <Later part="memories" />
+    </Sheet>
+  )
+}
+
+function Memories(): ReactNode {
   const memories = useStore((s) => s.memories)
   const agents = useStore((s) => s.agents.filter(isTeam))
   const me = useStore((s) => s.me.name)
