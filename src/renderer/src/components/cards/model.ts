@@ -137,6 +137,12 @@ export function buildBoard(input: BoardModelInput): Board {
   return { views, all, you, now, asked, queued }
 }
 
+// A done task the board no longer lists (finished before today, with no card), as a card of one: for a link to it.
+export function cardOfOne(t: Task, you: string): CardView {
+  const other = isForeign(t, you)
+  return { key: `t:${t.id}`, title: t.title, ...(t.epicId && !other ? { epicId: t.epicId } : {}), priority: taskPriority(t), position: t.createdAt, tasks: [t], column: 'done', docs: [], notes: [], ...(other ? { foreign: true as const } : {}) }
+}
+
 // ---------- one task ----------
 
 export function standing(b: Board, t: Task): Standing {
@@ -145,6 +151,8 @@ export function standing(b: Board, t: Task): Standing {
   if (b.queued.has(t.id)) return 'check'
   return standingOf(t, b.all, b.now, b.asked.has(t.id))
 }
+// A delivery the person has to decide. One still on its way to the reviewing agent (queued) is not theirs yet.
+export const reviewWithPerson = (b: Board, t: Task): boolean => t.state === 'review' && !b.queued.has(t.id) && t.reviewStage !== 'agent'
 export const free = (b: Board, t: Task): boolean => !isForeign(t, b.you) && isFree(t, b.all, b.now)
 export const blockerIn = (b: Board, t: Task): Task | undefined => (t.blockedBy ? b.all.find((x) => x.id === t.blockedBy && x.state !== 'done') : undefined)
 // Who holds it: an agent's or a person's id. Something I do myself with no one named is mine.

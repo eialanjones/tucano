@@ -115,8 +115,8 @@ export function Subtasks(p: Props): ReactNode {
     const lines = linesOf(draft)
     if (!lines.length) return
     setDraft('')
-    // A list that couldn't be saved comes back to the box.
-    void addSubtasks(v, lines, v.tasks.find((t) => t.agentId && data.agents.has(t.agentId))?.agentId ?? '').then((ok) => ok || setDraft((now) => now || lines.join('\n')))
+    // Only the lines that couldn't be saved come back to the box, in front of anything typed meanwhile.
+    void addSubtasks(v, lines, v.tasks.find((t) => t.agentId && data.agents.has(t.agentId))?.agentId ?? '').then((left) => left.length && setDraft((now) => [...left, now].filter(Boolean).join('\n')))
   }
   const n = picking.sel?.length ?? 0
   return (

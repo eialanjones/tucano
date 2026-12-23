@@ -58,6 +58,8 @@ export function BoardView({ b, data, filters, onOpen, onNew, onClear }: { b: Boa
     onMenu: (el, v) => setMenu(menuFrom(el, v.title, moveItems(b, v, data, onOpen)))
   }
   const none = filtered && !shown.length
+  // The train strip lists every prepared task of the person's own cards, filters or not.
+  const prepared = b.views.filter((v) => !v.foreign).flatMap((v) => v.tasks.filter((t) => onTrain(t))).map((t) => t.id)
   // The box stays in the tree with or without a filter, so its touch listener stays on it.
   return (
     <div className={`cq-cols ${none ? 'is-none' : ''}`} ref={box}>
@@ -70,7 +72,6 @@ export function BoardView({ b, data, filters, onOpen, onNew, onClear }: { b: Boa
       {!none && COLUMNS.map((col) => {
         const list = shown.filter((v) => v.column === col.id)
         const max = limit[col.id] ? list.length : PAGE
-        const prepared = col.id === 'wait' ? list.flatMap((v) => v.tasks.filter((t) => onTrain(t) && !v.foreign)).map((t) => t.id) : []
         const name = col.name()
         return (
           <section key={col.id} className={`cq-col is-${col.id}`} data-cq-col={col.id} aria-label={name}>
@@ -85,7 +86,7 @@ export function BoardView({ b, data, filters, onOpen, onNew, onClear }: { b: Boa
                 {L('ui.cards.newCard')}
               </button>
             )}
-            {prepared.length > 0 && <div className="bd cq-bd"><TrainStrip taskIds={prepared} /></div>}
+            {col.id === 'wait' && prepared.length > 0 && <div className="bd cq-bd"><TrainStrip taskIds={prepared} /></div>}
             {list.slice(0, max).map((v) => <CardTile key={v.key} b={b} v={v} data={data} h={h} />)}
             {list.length > max && <button className="cq-more" onClick={() => setLimit({ ...limit, [col.id]: true })}>{L('ui.cards.seeMore', { n: list.length - max })}</button>}
             {!list.length && <p className="cq-empty">{filtered ? L('ui.cards.nothingWithFilter') : col.empty()}</p>}

@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { liveStep, type BoardCard } from '../../board'
 import { navigate, useStore } from '../../store'
+import { DelegationActions } from '../DelegationActions'
 import type { AgentWait } from './agentsWork'
 import { AskBody, seeConversation } from './AskBody'
 import { CqIcon, Face } from './ui'
@@ -25,6 +26,8 @@ function Wait({ item, open, onToggle, data }: { item: AgentWait; open: boolean; 
         <span className="cq-sub-t"><b>{title}</b><small className="is-warn">{agent ? `${agent} · ${why}` : why}</small></span>
         <CqIcon name="chev" />
       </button>
+      {/* A request still out can be cancelled here, as on the board. Beside the row, never inside its button. */}
+      {card?.delegation?.state === 'open' && <div className="bd cq-bd"><DelegationActions delegation={card.delegation} board /></div>}
       {open && (
         <div className="cq-ag-b">
           <AskBody {...(card ? { card } : {})} {...(approval ? { approval } : {})} {...(question ? { question } : {})} stuck={stuck} data={data} />
@@ -50,6 +53,7 @@ function Rows({ title, list, data, line }: { title: string; list: BoardCard[]; d
               <span className="cq-sub-t"><b>{c.title}</b><small>{line(c)}</small></span>
               <CqIcon name="chev" />
             </button>
+            {c.delegation?.state === 'open' && <div className="bd cq-bd"><DelegationActions delegation={c.delegation} board /></div>}
           </li>
         ))}
       </ul>

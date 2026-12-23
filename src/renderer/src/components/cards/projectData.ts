@@ -16,12 +16,18 @@ export interface ProjectData {
   due?: number
 }
 
-export function projectData(b: Board, epics: Epic[], cards: Card[]): ProjectData[] {
+// The tasks of a project: its own (task.epicId) and those of its cards (the card's epicId). Each task once: the filter
+// is over the list, so a task that counts both ways is still one. Shared by every project count.
+export function epicTasks(list: Task[], cards: Card[], epicId: string): Task[] {
   const cardProject = new Map(cards.flatMap((c) => (c.epicId ? [[c.id, c.epicId] as const] : [])))
+  return list.filter((t) => t.epicId === epicId || (!!t.cardId && cardProject.get(t.cardId) === epicId))
+}
+
+export function projectData(b: Board, epics: Epic[], cards: Card[]): ProjectData[] {
   const mine = b.all.filter((t) => !isForeign(t, b.you) && !t.suggestedBy)
   return epics
     .map((epic) => {
-      const tasks = mine.filter((t) => t.epicId === epic.id || (!!t.cardId && cardProject.get(t.cardId) === epic.id))
+      const tasks = epicTasks(mine, cards, epic.id)
       const open = tasks.filter((t) => t.state !== 'done')
       const due = open.flatMap((t) => (t.dueAt ? [t.dueAt] : [])).sort((a, z) => a - z)[0]
       return {

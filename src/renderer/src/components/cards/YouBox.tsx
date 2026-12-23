@@ -8,7 +8,7 @@ import { WorkActions, WorkStatus } from '../epics/WorkStatus'
 import { PersonActions } from '../PersonTask'
 import { acceptSuggestion, dismissSuggestion, run } from './actions'
 import { AskBody } from './AskBody'
-import { standing, type Board, type CardView } from './model'
+import { reviewWithPerson, standing, type Board, type CardView } from './model'
 import { Clamp } from './SubtaskMore'
 import { Face } from './ui'
 import type { CardsData } from './useCards'
@@ -35,7 +35,7 @@ export function YouBox({ b, v, data, onDecide }: { b: Board; v: CardView; data: 
   const agent = data.agents.get(asked?.card.agentId ?? t.agentId ?? '')
   const q = asked?.question
   const last = asked?.card.last
-  const review = t.state === 'review' && t.reviewStage !== 'agent'
+  const review = reviewWithPerson(b, t)
   const mine = !!b.you && t.personId === b.you
   const heading = asked && !asked.stuck && agent ? L('ui.cards.nameWaitsForYou', { name: agent.name }) : L('ui.cards.thisIsWithYou')
   const stuckRun = asked?.stuck ? last?.run : undefined

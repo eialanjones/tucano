@@ -97,7 +97,8 @@ function Bars({ rows, total }: { rows: { key: string; text: string; n: number; i
 
 // Where the open work of the board is right now.
 function nowRows(b: Board, who: string): { key: string; text: string; n: number }[] {
-  const open = b.views.filter((v) => !v.foreign).flatMap((v) => v.tasks).filter((t) => t.state !== 'done' && (!who || holderOf(b, t) === who))
+  // Suggestions an agent left are not work yet: they are left out, as the board's numbers do (statRows).
+  const open = b.views.filter((v) => !v.foreign).flatMap((v) => v.tasks).filter((t) => t.state !== 'done' && !t.suggestedBy && (!who || holderOf(b, t) === who))
   const by = new Map<string, number>()
   for (const t of open) {
     const s = standing(b, t)

@@ -52,7 +52,7 @@ export function agentsWork(b: Board, talk: BoardCard[], approvals: Map<string, A
   for (const t of b.all) {
     if (t.routineId) routines.add(t.routineId)
     const id = t.workMessageId ? workCardId(t.workMessageId, byId, byReply) : undefined
-    if (id) for (const part of familyOf(talk, id)) covered.add(part)
+    if (id) for (const part of familyOf(talk, id, byId)) covered.add(part)
   }
   // Routine runs would bury the rest: only the ones working on a task stay (their asks are above, whatever they are).
   const other = (c: BoardCard): boolean => !covered.has(c.id) && (c.by.kind !== 'routine' || routines.has(c.by.id ?? ''))

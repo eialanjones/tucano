@@ -137,6 +137,7 @@ export function resumeBatchText(tasks: Task[], me: string): string {
 // ---------- what an agent reads about the card it works on ----------
 
 const MAX_DONE_LINES = 5
+const MAX_NOTE_LINES = 8 // the latest of what people wrote on the card
 
 // Undefined for a task with no card. `docs`: unset when this reply has no documents tool.
 export function cardBriefing(db: Db, docs: Docs | undefined, task: Task, agent: Agent, requester: Requester): string | undefined {
@@ -152,10 +153,16 @@ export function cardBriefing(db: Db, docs: Docs | undefined, task: Task, agent: 
       const said = oneLine((t.result ?? t.delivery?.text ?? '').split('\n').find((l) => l.trim()) ?? '', 140)
       return `- ${oneLine(t.title, 80)}${who ? ` (${who})` : ''}${said ? `: ${said}` : ''}`
     })
+  const notes = db.board
+    .notes(card.owner)
+    .filter((n) => n.cardId === card.id)
+    .slice(-MAX_NOTE_LINES)
+    .map((n) => `- ${db.person(n.by)?.name ?? db.agent(n.by)?.name ?? ''}: ${oneLine(n.text, 500)}`)
   const hung = docs ? agentDocsFor(db, docs, task, agent, requester) : undefined
   const data = [
     `${L('core.batch.card')}: ${card.title}`,
     card.description ?? '',
+    notes.length ? `${L('core.batch.writtenOnTheCard')}:\n${notes.join('\n')}` : '',
     delivered.length ? `${L('core.batch.alreadyDeliveredOnThisCard')}:\n${delivered.join('\n')}` : '',
     hung?.docs.length ? `${L('core.batch.documentsOfTheCard')}:\n${hung.docs.map((d) => `- ${d.path}${d.summary ? `: ${oneLine(d.summary, 140)}` : ''}`).join('\n')}` : '',
     hung?.links.length ? `${L('core.batch.linksOfTheCard')}:\n${hung.links.map((l) => `- ${oneLine(l.name, 80)}: ${l.url}`).join('\n')}` : ''

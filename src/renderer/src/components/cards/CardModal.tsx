@@ -9,7 +9,7 @@ import { ago } from '../ui'
 import { addNote, claim, join, removeNote, renameCard, saveDescription, setCardPriority, setProject, archive, type CardDocTarget } from './actions'
 import { moveItems } from './BoardView'
 import { AddDocDialog, DocSection, DocSheet, useAttach } from './CardDocs'
-import { ShareDialog } from './Dialogs'
+import { JoinDialog, ShareDialog } from './Dialogs'
 import { crewOf, doneCount, dueOf, dueSoon, dueWords, openTasks, type Board, type CardView, projectColor } from './model'
 import { Clamp } from './SubtaskMore'
 import { Subtasks } from './Subtasks'
@@ -155,6 +155,7 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
   const [pane, setPane] = useState<'subs' | 'talk'>('subs')
   const [sel, setSel] = useState<string[] | null>(null)
   const [share, setShare] = useState(false)
+  const [joining, setJoining] = useState(false)
   const [adding, setAdding] = useState<CardDocTarget | null>(null)
   const [docId, setDocId] = useState<string | null>(null)
   const [menu, setMenu] = useState<MenuAt | null>(null)
@@ -172,8 +173,7 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
   }
   const others = b.views.filter((x) => x.key !== v.key && !x.foreign && x.column !== 'done')
   const more = (el: Element): void => {
-    const joinInto = (): void =>
-      setMenu(menuFrom(el, L('ui.cards.joinWith'), others.slice(0, 20).map((x) => ({ key: x.key, label: x.title, run: () => (onClose(), void join(v, x)) }))))
+    const joinInto = (): void => setJoining(true)
     const items = [
       ...moveItems(b, v, data, onOpen).filter((i) => i.key !== 'open' && i.key !== 'up' && i.key !== 'down' && !/^p\d$/.test(i.key) && i.key !== 'archive'),
       ...(!v.foreign && others.length ? [{ key: 'join', label: L('ui.cards.joinWithAnother'), run: () => queueMicrotask(joinInto) }] : []),
@@ -263,6 +263,7 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
       </div>
       {menu && <Menu at={menu} onClose={() => setMenu(null)} />}
       {share && <ShareDialog b={b} v={v} data={data} onClose={() => setShare(false)} />}
+      {joining && <JoinDialog others={others} onPick={(x) => (setJoining(false), onClose(), void join(v, x))} onClose={() => setJoining(false)} />}
       {adding && <AddDocDialog to={{ view: v, ...(adding.taskId ? { taskId: adding.taskId } : {}) }} onClose={() => setAdding(null)} />}
       {doc && <DocSheet d={doc} v={v} onClose={() => setDocId(null)} />}
     </Modal>

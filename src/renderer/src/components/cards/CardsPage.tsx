@@ -8,7 +8,7 @@ import { AgentsView } from './AgentsView'
 import { BoardView, type Filters } from './BoardView'
 import { CardModal } from './CardModal'
 import { NewCardDialog } from './Dialogs'
-import { holderOf, type CardView } from './model'
+import { cardOfOne, holderOf, type CardView } from './model'
 import { ProjectsView } from './ProjectsView'
 import { StatsView } from './StatsView'
 import { TeamView } from './TeamView'
@@ -26,6 +26,8 @@ export function CardsPage(): ReactNode {
   const [filters, setFilters] = useState<Filters>({ q: '', project: '', who: '' })
   // The open card is remembered by one of its tasks too: a card of one gets its real id while it is open.
   const [open, setOpen] = useState<{ key: string; task?: string } | null>(null)
+  // A done task the board doesn't list, opened from a link: shown as a card of one while it is open.
+  const [orphan, setOrphan] = useState<CardView | null>(null)
   const [row, setRow] = useState<string | null>(null)
   const [creating, setCreating] = useState<{ project: string } | null>(null)
   const [deciding, setDeciding] = useState<Task | null>(null)
@@ -35,7 +37,7 @@ export function CardsPage(): ReactNode {
     setOpen({ key: v.key, ...((task ?? v.tasks[0]?.id) ? { task: task ?? v.tasks[0]!.id } : {}) })
     setRow(task ?? null)
   }, [])
-  const current = b && open ? (b.views.find((v) => v.key === open.key) ?? b.views.find((v) => v.tasks.some((t) => t.id === open.task))) : undefined
+  const current = b && open ? (b.views.find((v) => v.key === open.key) ?? b.views.find((v) => v.tasks.some((t) => t.id === open.task)) ?? (orphan?.key === open.key ? orphan : undefined)) : undefined
   useEffect(() => {
     // Follow the card to its new id, and close it when it is gone.
     if (current && open && current.key !== open.key) setOpen({ ...open, key: current.key })
@@ -48,9 +50,12 @@ export function CardsPage(): ReactNode {
   useEffect(() => {
     if (!b || !asked?.task) return
     const found = b.views.find((v) => v.tasks.some((t) => t.id === asked.task))
-    if (found) {
+    const task = found ? undefined : b.all.find((t) => t.id === asked.task)
+    const card = found ?? (task ? cardOfOne(task, b.you) : undefined)
+    if (card) {
       setTab('board')
-      show(found, asked.task)
+      if (!found) setOrphan(card)
+      show(card, asked.task)
     } else toast(L('ui.personTask.notHereAnymore'))
     navigate({ kind: 'board', ...(asked.tab ? { tab: asked.tab } : {}), ...(asked.epic ? { epic: asked.epic } : {}) })
   }, [b, asked, show])

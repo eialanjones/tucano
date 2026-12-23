@@ -14,7 +14,7 @@ import { ClockLine, useOpenWork, WorkActions, WorkStatus } from '../epics/WorkSt
 import { PersonActions } from '../PersonTask'
 import { ago } from '../ui'
 import { acceptSuggestion, dismissSuggestion, removeTask, run, said, saveTask, setDue, setTaskPriority, setWho, splitOut, start, type CardDocTarget } from './actions'
-import { blockerIn, dueWords, standing, type Board, type CardView } from './model'
+import { blockerIn, dueWords, reviewWithPerson, standing, type Board, type CardView } from './model'
 import { DocChips } from './CardDocs'
 import { CqIcon, Face, PriorityMenu } from './ui'
 import type { CardsData } from './useCards'
@@ -60,6 +60,7 @@ export function SubtaskMore({ b, v, t, data, onAddDoc, onOpenDoc, onDecide }: { 
   const who = t.personId ? `p:${t.personId}` : (t.agentId ?? '')
   const made = t.createdBy ?? t.acceptedFrom
   const madeBy = made ? data.agents.get(made)?.name : undefined
+  const deliveryHere = t.state === 'review' && !reviewWithPerson(b, t) ? (t.delivery?.text ?? t.result) : undefined
 
   // Saves what was typed; nothing to do when it is the same.
   const words = (): void => {
@@ -137,7 +138,9 @@ export function SubtaskMore({ b, v, t, data, onAddDoc, onOpenDoc, onDecide }: { 
       {returnedWork(t) && t.progress?.text && (
         <div className="cq-last"><b>{L('ui.cards.stoppedHere')}</b><Clamp text={t.progress.text} /></div>
       )}
-      {t.result && <div className="cq-last"><b>{L('ui.cards.result')}</b><Clamp text={t.result} /></div>}
+      {/* A delivery the agent reviews (or is queued for) is read here; the person's own one is in YouBox. */}
+      {deliveryHere && <div className="cq-last"><b>{L('ui.cards.delivery')}</b><Clamp text={deliveryHere} /></div>}
+      {t.result && t.result !== deliveryHere && <div className="cq-last"><b>{L('ui.cards.result')}</b><Clamp text={t.result} /></div>}
 
       {/* Where the work stands, with the ways to push it along. */}
       {mine && kind === 'working' && !person && (
@@ -239,7 +242,7 @@ export function SubtaskMore({ b, v, t, data, onAddDoc, onOpenDoc, onDecide }: { 
           {mine && !person && kind === 'todo' && !t.agentId && !t.suggestedBy && !blocker && (
             <button className="cq-btn is-sm" onClick={() => void run(() => saveTask(t, { state: 'doing' }), { say: L('ui.cards.youStarted'), undo: () => saveTask(t, { state: 'todo' }) })}>{L('ui.cards.illDoIt')}</button>
           )}
-          {mine && t.state === 'review' && t.reviewStage === 'agent' && <button className="cq-btn is-sm" onClick={() => onDecide(t)}>{L('ui.cards.decideMyself')}</button>}
+          {mine && t.state === 'review' && !reviewWithPerson(b, t) && <button className="cq-btn is-sm" onClick={() => onDecide(t)}>{L('ui.cards.decideMyself')}</button>}
           {mine && onTrain(t) && <button className="cq-btn is-sm" onClick={() => void run(() => call('setTrainWait', { taskId: t.id, on: false }), { say: L('ui.cards.backInDoing'), undo: () => call('setTrainWait', { taskId: t.id, on: true }) })}>{L('ui.cards.stopWaitingTrain')}</button>}
           {mine && !person && standing(b, t) === 'doing' && !!t.workMessageId && !onTrain(t) && (
             <button className="cq-btn is-sm" onClick={() => void call('setTrainWait', { taskId: t.id, on: true }).then(() => toast(L('ui.cards.nowWaitingTrain')), (e: unknown) => toast(said(e, L('ui.cards.couldntDoThat'))))}>{L('ui.cards.waitForTrain')}</button>

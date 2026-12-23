@@ -289,8 +289,8 @@ export function runStep(run: Run | undefined): string | undefined {
 export const liveStep = (c: BoardCard): string | undefined => runStep(c.last?.run)
 
 // The family of a card: the request and every part of it (for the hover that lights them up).
-export function familyOf(cards: BoardCard[], id: string): Set<string> {
-  const byId = new Map(cards.map((c) => [c.id, c]))
+// `byId`: the same cards by id, when the caller already has them that way (one lookup each, over one list).
+export function familyOf(cards: BoardCard[], id: string, byId = new Map(cards.map((c) => [c.id, c]))): Set<string> {
   let root = byId.get(id)
   for (let i = 0; root?.parent && i < 5; i++) root = byId.get(root.parent) ?? root
   const out = new Set<string>()

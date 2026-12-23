@@ -28,6 +28,9 @@ const hostOf = (url: string): string => {
   }
 }
 const day = (at: number): string => new Date(at).toLocaleDateString(locale(), { day: 'numeric', month: 'short' })
+// The folder a document is in, by its folder id: the card keeps the folder's name, which the library does not check.
+// Undefined when the library doesn't have the document: then the name is shown as text, with no lock.
+const folderIdOf = (tree: { docs: Doc[] } | null | undefined, d: CardDoc): string | undefined => (d.kind === 'doc' ? tree?.docs.find((x) => x.id === d.docId)?.folderId : undefined)
 
 function Tile({ d, shut, onOpen }: { d: CardDoc; shut: boolean; onOpen: (id: string) => void }): ReactNode {
   const name = d.kind === 'restricted' ? L('ui.cards.restrictedDocument') : d.name
@@ -46,7 +49,10 @@ function Tile({ d, shut, onOpen }: { d: CardDoc; shut: boolean; onOpen: (id: str
 export function DocSection({ v, onAdd, onOpen }: { v: CardView; onAdd: () => void; onOpen: (id: string) => void }): ReactNode {
   const [all, setAll] = useState(false)
   const { tree } = useDocs()
-  const shut = (d: CardDoc): boolean => d.kind === 'doc' && !!tree && !tree.forAll.includes(d.folder)
+  const shut = (d: CardDoc): boolean => {
+    const fid = folderIdOf(tree, d)
+    return !!tree && fid !== undefined && !tree.forAll.includes(fid)
+  }
   const list = all ? v.docs : v.docs.slice(0, SHOWN)
   if (v.foreign && !v.docs.length) return null
   return (
@@ -203,6 +209,7 @@ export function DocSheet({ d, v, onClose }: { d: CardDoc; v: Pick<CardView, 'tit
   const [viewing, setViewing] = useState(false)
   const doc = d.kind === 'doc' ? tree?.docs.find((x) => x.id === d.docId) : undefined
   const folder = doc && tree ? folderOf(tree, doc.folderId) : undefined
+  const fid = folderIdOf(tree, d)
   const task = 'taskId' in d ? v.tasks.find((t) => t.id === d.taskId) : undefined
   const off = (): void => {
     unhang(d)
@@ -220,7 +227,7 @@ export function DocSheet({ d, v, onClose }: { d: CardDoc; v: Pick<CardView, 'tit
       : d.kind === 'doc'
         ? [
             [L('ui.cards.type'), doc ? kindWords(doc.kind) : L('ui.cards.document')],
-            [L('ui.cards.folder'), tree ? <>{pathText(tree, d.folder)}{!tree.forAll.includes(d.folder) && <span className="cq-lockt"><CqIcon name="lock" size={12} />{L('ui.cards.restricted')}</span>}</> : '…'],
+            [L('ui.cards.folder'), tree ? (fid === undefined ? d.folder : <>{pathText(tree, fid)}{!tree.forAll.includes(fid) && <span className="cq-lockt"><CqIcon name="lock" size={12} />{L('ui.cards.restricted')}</span>}</>) : '…'],
             [L('ui.cards.updated'), day(d.updatedAt)],
             [L('ui.cards.version'), String(d.version)],
             [L('ui.cards.file'), d.name]

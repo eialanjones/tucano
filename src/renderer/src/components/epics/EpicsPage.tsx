@@ -2,10 +2,12 @@
 // that lead there, as rows on the board's own four tracks. With no goal yet it is one sentence and one button.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
-import { tasksOfGoal, type Epic, type Goal } from '../../../../shared/goals'
+import type { Card } from '../../../../shared/cards'
+import { type Epic, type Goal } from '../../../../shared/goals'
 import type { Task } from '../../../../shared/types'
 import { call } from '../../rpc'
 import { isTeam, loadGoals, loadTasks, navigate, toast, useStore } from '../../store'
+import { epicTasks } from '../cards/projectData'
 import { BoardSeg } from './BoardSeg'
 import { BurnCard } from './Burn'
 import { DeliveryPanel } from './DeliveryPanel'
@@ -19,6 +21,11 @@ import { GoalMenu } from './GoalMenu'
 import { burnOutlook, climbOutlook } from './outlook'
 
 const NO_TASKS: Task[] = []
+const NO_CARDS: Card[] = []
+
+// A goal's tasks: those of its projects, counted the way a project counts them (its own, or its card's), each once.
+const goalTasksOf = (list: Task[], cards: Card[], goals: Parameters<typeof epicsOf>[0], goalId: string): Task[] =>
+  [...new Set(epicsOf(goals, goalId).flatMap((e) => epicTasks(list, cards, e.id)))]
 
 const Ring = ({ f }: { f: number }): ReactNode => (
   <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
@@ -49,6 +56,9 @@ export function EpicsPage({ embedded }: { embedded?: boolean } = {}): ReactNode 
 
   const team = useMemo(() => agentsAll.filter(isTeam), [agentsAll])
   const agents = useMemo(() => new Map(agentsAll.map((a) => [a.id, a])), [agentsAll])
+  const cardList = useStore((s) => s.cards?.cards) ?? NO_CARDS
+  // Suggestions an agent left are not counted, as on the board's projects.
+  const mine = useMemo(() => tasks.filter((t) => !t.suggestedBy), [tasks])
   const list = useMemo(() => (goals ? goalsShown(goals) : []), [goals])
   const goal = list.find((g) => g.id === pick) ?? list[0]
   const now = Date.now()
@@ -113,7 +123,7 @@ export function EpicsPage({ embedded }: { embedded?: boolean } = {}): ReactNode 
     )
   } else {
     const epics = epicsOf(goals, goal.id)
-    const goalTasks = tasksOfGoal(tasks, goals.epics, goal.id)
+    const goalTasks = goalTasksOf(mine, cardList, goals, goal.id)
     const readings = readingsOf(goals, goal.id)
     const waiting = waitingTasks(goalTasks)
     const fed = goal.measure.how === 'number' && goal.measure.source === 'feed'
@@ -127,7 +137,7 @@ export function EpicsPage({ embedded }: { embedded?: boolean } = {}): ReactNode 
       <>
         <div className="ep-goals" role="group" aria-label={L('ui.epics.epicsPage.goals')}>
           {list.map((g) => {
-            const s = standing(g, tasksOfGoal(tasks, goals.epics, g.id), readingsOf(goals, g.id), goals.feeds?.[g.id])
+            const s = standing(g, goalTasksOf(mine, cardList, goals, g.id), readingsOf(goals, g.id), goals.feeds?.[g.id])
             return (
               <button key={g.id} className="ep-chip" aria-pressed={g.id === goal.id} onClick={() => choose(g)}>
                 <Ring f={s.fraction} />
@@ -150,7 +160,7 @@ export function EpicsPage({ embedded }: { embedded?: boolean } = {}): ReactNode 
           {epics.length > 0 && <button className="bd-btn soft sm" onClick={() => setEpicPanel({})}>+ {L('ui.epics.epicsPage.newEpic')}</button>}
         </div>
         {epics.length ? epics.map((e, i) => (
-          <EpicRow key={e.id} n={i + 1} epic={e} goal={goal} tasks={tasks.filter((t) => t.epicId === e.id)} readings={readings} agent={e.agentId ? agents.get(e.agentId) : undefined} onOpen={() => navigate({ kind: 'board', tab: 'epics', epic: e.id })} />
+          <EpicRow key={e.id} n={i + 1} epic={e} goal={goal} tasks={epicTasks(mine, cardList, e.id)} readings={readings} agent={e.agentId ? agents.get(e.agentId) : undefined} onOpen={() => navigate({ kind: 'board', tab: 'epics', epic: e.id })} />
         )) : (
           <div className="ep-empty slim">
             <p>{L('ui.epics.epicsPage.thisGoalHasNoEpicsYetAnEpic')}</p>
