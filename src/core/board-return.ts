@@ -220,7 +220,9 @@ export function resumeReturned(deps: DeliveryDeps, served: ReadonlySet<string>, 
   const byId = new Map(tasks.map((t) => [t.id, t]))
   for (const [id, r] of Object.entries(tries)) {
     const t = byId.get(id)
-    if (!t || t.state === 'done' || movedSince(t, r.at)) delete tries[id]
+    if (!t || t.state === 'done') delete tries[id]
+    // News starts the count over; the gap since the last resume still holds.
+    else if (movedSince(t, r.at)) r.n = 0
   }
   const save = (): void => {
     const next = JSON.stringify(tries)
