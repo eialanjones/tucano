@@ -1648,7 +1648,7 @@ export class Runner {
   // Returns whether it did.
   private stopIfCancelled(msg: Message): boolean {
     if (!msg.run) return false
-    if (!this.workOfCancelled(msg) && !(msg.run.job && this.jobOf(msg.run.job)?.state === 'stopped')) return false
+    if (this.requestWorkedOn(msg)?.state !== 'cancelled' && !(msg.run.job && this.jobOf(msg.run.job)?.state === 'stopped')) return false
     this.update(msg, { run: { ...msg.run, status: 'stopped', cancelled: true, retryAt: undefined, endedAt: Date.now() } })
     return true
   }
@@ -2759,7 +2759,7 @@ export class Runner {
     // why, so it says so in a sentence instead of spending a call on each tool to find out.
     let computerOff = computers ? await computers.unavailable?.(agent) : undefined
     // The request it works on was cancelled meanwhile: it ends here as stopped, like the cancel does to a reply already running.
-    if (this.workOfCancelled(msg)) {
+    if (this.requestWorkedOn(msg)?.state === 'cancelled') {
       save({ run: { ...msg.run!, status: 'stopped', cancelled: true, endedAt: Date.now(), steps: closeThinking('error', L('core.runs.stopped')) } })
       return msg
     }
@@ -6955,12 +6955,6 @@ ${note}`,
     const { db } = this.deps
     const d = msg.run?.handed ? db.delegation(msg.run.handed) : msg.threadId ? db.delegationAt(msg.threadId) : undefined
     return d && msg.author.kind === 'agent' && msg.author.id === d.to ? d : undefined
-  }
-
-  // Whether this reply's request was cancelled, so it has nothing to do. A board task may live in the thread of a request
-  // cancelled long ago: what the board calls its agent for there (a clock, a pull request, going on) is the task's work.
-  private workOfCancelled(msg: Pick<Message, 'threadId' | 'run' | 'author'>): boolean {
-    return this.requestWorkedOn(msg)?.state === 'cancelled' && !(msg.run?.origin === 'board' && !msg.run.handed)
   }
 
   // The last reply of whoever does a request, in the thread it is worked in, since it was asked.

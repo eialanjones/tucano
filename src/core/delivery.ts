@@ -97,7 +97,10 @@ export function tellAuthor(deps: DeliveryDeps, task: Task, body: string, who: 'b
   const id = randomUUID()
   if (sent) sent.id = id // for the dispatcher, which waits for the answer to this very message
   // Hangs on the agent's own reply (it started the work itself): moves once, to the first ask; later asks go in its thread.
-  const reroot = moved || db.message(root)?.author.kind === 'agent'
+  // In the thread of a request to this agent that was cancelled, a reply ends at once as part of it (runs.ts): the work goes on from this message.
+  const request = db.delegationAt(db.message(root)?.threadId ?? root)
+  const dead = request?.state === 'cancelled' && request.to === holder.id
+  const reroot = moved || dead || db.message(root)?.author.kind === 'agent'
   const saved: Task = { ...task, ...(reroot ? { workMessageId: id } : {}), ...(asking ? { askedAt: Date.now() } : {}) }
   const changed = saved.workMessageId !== task.workMessageId || asking
   const keep = (t: Task): void => {
@@ -112,7 +115,7 @@ export function tellAuthor(deps: DeliveryDeps, task: Task, body: string, who: 'b
       const before = conv.kind === 'dm' ? conv.name : undefined
       const passed = boardNote(task, { by: who, kind: 'passed', ...(before ? { from: before } : {}), ...(task.notes?.trim() ? { body: task.notes } : {}) })
       deps.send(dmWith(deps, holder.id, task.owner), `${handover(db, task, root, conversationId, before)}${body}`, undefined, task.owner, { ...sendOpts, board: passed })
-    } else deps.send(conversationId, `${conv?.kind === 'channel' ? `@${holder.handle} ` : ''}${body}`, root, task.owner, { ...sendOpts, board: boardNote(task, { by: who, ...note }) })
+    } else deps.send(conversationId, `${conv?.kind === 'channel' ? `@${holder.handle} ` : ''}${body}`, dead ? undefined : root, task.owner, { ...sendOpts, board: boardNote(task, { by: who, ...note }) })
   } catch (e) {
     if (changed) keep(task)
     throw e
