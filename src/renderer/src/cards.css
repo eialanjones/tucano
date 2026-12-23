@@ -57,7 +57,7 @@
 .cq-filters { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 10px 28px 0; }
 .cq-main { flex: 1; min-height: 0; overflow: auto; margin-top: 12px; }
 .cq-soon { padding: 40px 28px; text-align: center; }
-.cq-none-found { display: grid; place-items: center; gap: 12px; margin: 0 auto; padding: 90px 20px; }
+.cq-none-found { text-align: center; display: grid; place-items: center; gap: 12px; margin: 0 auto; padding: 90px 20px; }
 .cq-none-found h2 { font-size: 17px; }
 .cq-empty { color: var(--text-3); font-size: 13px; padding: 10px 6px; text-wrap: pretty; }
 .cq-hint { color: var(--text-2); }
@@ -348,6 +348,7 @@ body.cq-dragging, body.cq-dragging * { cursor: grabbing !important; }
   .cq-head { padding: 16px 16px 0; }
   .cq-head .cq-new { display: none; }
   .cq-tabs { padding: 10px 16px 0; gap: 18px; overflow-x: auto; }
+  .cq-tabs, .cq-filters { scrollbar-width: none; }
   .cq-filters { justify-content: flex-start; padding: 10px 16px 2px; overflow-x: auto; }
   .cq-filters > * { flex: none; }
   .cq .cq-field input { width: 90px; }
@@ -385,6 +386,10 @@ body.cq-dragging, body.cq-dragging * { cursor: grabbing !important; }
   .cq-lotbar > div { flex-wrap: nowrap; overflow-x: auto; }
   .cq-doc-grid, .cq-two { grid-template-columns: 1fr; }
   .cq-like { flex-direction: column; align-items: flex-start; }
+}
+/* The app's menu button floats over the page's corner here. */
+@media (max-width: 760px) {
+  .cq-head { padding: 14px 16px 0 58px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .cq, .cq *, .form-modal.cq-modal, .cq-dropline { animation: none !important; transition: none !important; }

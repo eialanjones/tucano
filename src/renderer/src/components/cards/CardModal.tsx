@@ -10,7 +10,7 @@ import { addNote, claim, join, removeNote, renameCard, saveDescription, setCardP
 import { moveItems } from './BoardView'
 import { AddDocDialog, DocSection, DocSheet, useAttach } from './CardDocs'
 import { ShareDialog } from './Dialogs'
-import { crewOf, doneCount, dueOf, dueSoon, dueWords, openTasks, type Board, type CardView } from './model'
+import { crewOf, doneCount, dueOf, dueSoon, dueWords, openTasks, type Board, type CardView, projectColor } from './model'
 import { Clamp } from './SubtaskMore'
 import { Subtasks } from './Subtasks'
 import { Bar, CqIcon, Face, Menu, menuFrom, PriorityMenu, type MenuAt } from './ui'
@@ -205,7 +205,7 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
           <div className="cq-cd-top">
             {!v.foreign && (
               <label className="cq-prop">
-                <span className="cq-label" style={{ ['--l' as string]: 'var(--c-graphite)' }}>{project?.title ?? L('ui.cards.noProject')}</span>
+                <span className="cq-label" style={{ ['--l' as string]: projectColor(project?.id) }}>{project?.title ?? L('ui.cards.noProject')}</span>
                 <CqIcon name="chev" size={13} />
                 <select value={v.epicId ?? ''} aria-label={L('ui.cards.project')} onChange={(e) => setProject(v, e.target.value, data.epics.find((x) => x.id === e.target.value)?.title ?? '')}>
                   <option value="">{L('ui.cards.noProject')}</option>
