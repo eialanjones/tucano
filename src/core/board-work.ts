@@ -14,7 +14,7 @@ import { backToDoing } from './board-return'
 import { columnOf, fenced, findTask, notFound, taskRef } from './board-sight'
 import { personStarted, whereItGoes } from './task-thread'
 import { cleanTaskText, taskBody } from './task-tools'
-import { blockerError, MAX_ABOUT, normAbout, outsideNotice, WAIT_KIND_OF, type Notify } from './board-wait'
+import { blockerError, MAX_ABOUT, normAbout, WAIT_KIND_OF, type Notify } from './board-wait'
 import { handToPerson } from './human-tasks'
 import { trainPrsFor } from './train-prs'
 
@@ -251,7 +251,6 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   const keepsWait = !kind && !waits && !!prev && (blockedStill || (until !== undefined && !!prev.kind) || onTrain(t))
   db.saveTask({ ...t, ...(kind && t.blockedBy ? { blockedBy: undefined } : {}), progress: keepsWait ? { ...carriedBack(prev), since: prev!.since ?? prev!.at, ...(prev!.auto ? { auto: prev!.auto } : {}), text, at: now, ...(until !== undefined ? { until } : {}), ...(prev!.waitingOn ? { waitingOn: prev!.waitingOn } : {}), ...(prev!.kind ? { kind: prev!.kind } : {}), ...(prev!.about ? { about: prev!.about } : {}), ...(prev!.kind === 'train' && prev!.prs?.length ? { prs: prev!.prs } : {}), ...(prev!.rounds !== undefined ? { rounds: prev!.rounds } : {}) } : progressFor(waitingOn, until) })
   emit({ type: 'tasks', for: ownerId })
-  if (kind === 'outside' && waitingOn && !sameWait(kind, about)) outsideNotice(db, notice, t, agent.name, about, waitingOn)
   if (dropped) return { task: t, reply: L('core.boardWork.notedAndTitleCameOffTheClock', { title: t.title }) }
   // Waiting on a teammate: if the work itself is theirs, this card is only a watcher's copy of it.
   const mate = waitingOn ? others.find((a) => namesAgent(waitingOn, a.name)) : undefined

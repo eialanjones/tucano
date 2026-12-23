@@ -8,7 +8,9 @@ import { join } from 'node:path'
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import { MAX_EPIC_NOTE, MAX_REVIEW_ROUNDS, type Delivery } from '../shared/goals'
-import { askPending, carriedBack, MAX_PROGRESS_TEXT, onClock } from '../shared/board-work'
+import { askPending, carriedBack, MAX_PROGRESS_TEXT, onClock, prLabel } from '../shared/board-work'
+import { headOf } from '../shared/org'
+import { agentsFor } from './access-policy'
 import type { NoticeInput } from '../shared/attention'
 import { isTeam, MAX_TASK_RESULT, type Agent, type Artifact, type BoardNote, type Task } from '../shared/types'
 import { artifactKind } from './computer'
@@ -16,7 +18,7 @@ import type { Db } from './db'
 import { addNote, dmWith, epicBriefing, settle, type GoalDeps } from './goals'
 import { raiseHandHint } from './raise-hand'
 import { holderBusy, liveWork, returnToDo, type Live } from './board-return'
-import { countWake } from './board-wait'
+import { countWake, tellStuck } from './board-wait'
 import { cleanTaskText, taskBody } from './task-tools'
 import { boardNote, noteReviewOutcome, type NoteInput } from './board-message'
 
@@ -27,7 +29,7 @@ export interface DeliveryDeps extends GoalDeps {
   // `opts.board`: what a person reads of it (src/core/board-message.ts): the screens draw a card or a line from it, not the whole text.
   send: (conversationId: string, text: string, threadId: string | undefined, by: string, opts?: { id?: string; fresh?: boolean; origin?: 'board'; board?: BoardNote }) => void
   dataDir?: string | undefined
-  // Tells the person something (src/core/attention.ts): a wait that got stuck, or one on someone outside the team.
+  // Tells the person something (src/core/attention.ts): a wait that got stuck with no head to take it.
   notice?: ((n: NoticeInput) => void) | undefined
 }
 
@@ -62,6 +64,15 @@ export function reviewedTask(db: Db, owner: string, agentId: string, keys: { thr
   const at = [keys.threadId, keys.replyTo].filter((k): k is string => !!k)
   if (!at.length) return undefined
   return db.tasks(owner).find((t) => t.state === 'review' && t.reviewStage === 'agent' && t.reviewerAgentId === agentId && !!t.delivery?.requestId && at.includes(t.delivery.requestId))
+}
+
+// Who takes, before a person does, what stops on this task: the head of its agent's area, when the task's owner sees it.
+// None for a head's own task, or for an agent that answers to no one.
+export function areaHead(db: Db, task: Task): Agent | undefined {
+  const author = task.agentId ? db.agent(task.agentId) : undefined
+  const head = author ? headOf(db.agents(), author) : undefined
+  const owner = db.person(task.owner)
+  return head && !head.archived && isTeam(head) && owner && agentsFor(db, owner, [head]).length ? head : undefined
 }
 
 // ---------- talking to the author ----------
@@ -148,9 +159,9 @@ export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = 
   // The message goes out through the runner, which sends in the background: a failure there is logged by it and the
   // wake is lost, so the task shows as work in Fazendo again (and goes "quiet" after a day, like any other).
   // The wait's kind, about and rounds stay (src/core/board-wait.ts): only the clock's own time counts a round, and a wait
-  // that reached its limit wakes no one: the person is told instead.
-  const counted = countWake(deps, task, now, why === 'time')
-  if (counted.stuck) return counted.task
+  // that reached its limit wakes no one: the head of the agent's area takes it, or the person is told.
+  const counted = countWake(task, now, why === 'time')
+  if (counted.stuck) return takeStuck(deps, counted.task, now)
   // A train that left ends the wait whole: kind, about and rounds go too, so the agent's next word starts a fresh one.
   const off: Task = why === 'train' ? { ...counted.task, progress: { ...carriedBack(p), text: counted.task.progress?.text ?? '', at: now } } : counted.task
   const keep = (t: Task): void => {
@@ -186,6 +197,24 @@ export function wakeClock(deps: DeliveryDeps, task: Task, why: ClockWake, now = 
     keep(task)
     throw e
   }
+}
+
+// A wait that reached its limit: the head of the agent's area gets the task as work with no hand-in, and its verdict
+// closes it, sends it back with guidance or takes it to the person. The wait is cleared, so the agent is woken and its
+// clock works again if it goes back. With no head, or if it can't be handed over, the person is told.
+function takeStuck(deps: DeliveryDeps, task: Task, now: number): Task {
+  const head = areaHead(deps.db, task)
+  const p = task.progress!
+  if (head)
+    try {
+      const who = deps.db.agent(task.agentId!)?.name ?? L('core.delivery.agent')
+      // The pull requests of a train wait go in the text: the cleared progress no longer holds them.
+      const text = L('core.delivery.whoWaitedRoundsAndNothingMoved', { who, rounds: p.rounds ?? 0, waitingOn: p.waitingOn ?? p.text, hasPrs: !!p.prs?.length, prs: (p.prs ?? []).map(prLabel).join(', ') })
+      return escalateWork(deps, { ...task, progress: { ...carriedBack(p), text: p.text, at: now } }, head.id, now, text)
+    } catch (e) {
+      console.error('[wait] head', task.id, e)
+    }
+  return tellStuck(deps, task)
 }
 
 // `done` was accepted: the tasks of the same owner that waited on it (blockedBy) are free. One still in "A fazer" is only
@@ -301,7 +330,7 @@ function accept(deps: DeliveryDeps, task: Task, by: string): Task {
 function route(deps: DeliveryDeps, handed: Task, again = false): Task {
   const { db, emit } = deps
   // Handed in, the wait is over: a clock left on it would come back if the work is sent back for an adjustment.
-  const task: Task = handed.progress?.until !== undefined ? { ...handed, progress: { text: handed.progress.text, at: handed.progress.at } } : handed
+  const task: Task = handed.progress?.until !== undefined ? { ...handed, progress: { ...carriedBack(handed.progress), text: handed.progress.text, at: handed.progress.at } } : handed
   const reviewer = task.reviewerAgentId ? db.agent(task.reviewerAgentId) : undefined
   const asks = !!reviewer && !reviewer.archived && isTeam(reviewer)
   // A reviewer configured but gone (deleted, archived, no longer on the team) can't look: the person decides instead.
@@ -334,15 +363,30 @@ function route(deps: DeliveryDeps, handed: Task, again = false): Task {
 }
 
 // The reviewer answered a request without a verdict (or never answered): the dispatcher asks once more, from a new
-// request, and after that hands the delivery to the person, so one silent review never holds the ones behind it.
+// request, and after that hands the delivery to the head of the author's area (to the person when the silent one is the
+// head, or there is none), so one silent review never holds the ones behind it.
 export function askReviewerAgain(deps: DeliveryDeps, task: Task): Task {
   return route(deps, { ...task, reviewStage: undefined }, true)
 }
 export function reviewerSilent(deps: DeliveryDeps, task: Task): Task {
-  const saved: Task = { ...task, reviewStage: 'person', reviewNote: L('core.delivery.reviewerGaveNoVerdictOnThis') }
+  const head = areaHead(deps.db, task)
+  // A note an earlier reviewer left is kept for whoever decides.
+  const withNote = (said: string): string => [said, task.reviewNote].filter(Boolean).join('\n')
+  if (head && head.id !== task.reviewerAgentId) {
+    const name = (task.reviewerAgentId ? deps.db.agent(task.reviewerAgentId)?.name : undefined) ?? L('core.delivery.anotherAgent')
+    return passToHead(deps, task, head, withNote(L('core.delivery.nameGaveNoVerdict', { name })))
+  }
+  const saved: Task = { ...task, reviewStage: 'person', reviewNote: withNote(L('core.delivery.reviewerGaveNoVerdictOnThis')) }
   deps.db.saveTask(saved)
   deps.emit({ type: 'tasks', for: task.owner })
   return saved
+}
+
+// A delivery the reviewer can't settle goes to the head of the author's area before any person. The head stays the
+// task's reviewer from here on, so a later hand-in comes to it too instead of bouncing between the two. `note`: what
+// it reads about why it got this one. The person's ok, when asked, still stands.
+function passToHead(deps: DeliveryDeps, task: Task, head: Agent, note: string): Task {
+  return route(deps, { ...task, reviewerAgentId: head.id, reviewStage: undefined, reviewNote: note })
 }
 
 // A delivery that waits for the person goes to a reviewer agent instead (the dispatcher's, chosen after the task was
@@ -354,7 +398,8 @@ export function sendToReviewer(deps: DeliveryDeps, task: Task, reviewerId: strin
 // The dispatcher gave up asking the agent about a task (asked more than once, nothing moved): the reviewer looks at
 // it as a delivery "without a hand-in", and its verdict says what happens: closes, goes back to the agent, or goes up
 // to the person. The reviewer's own request carries the plain meaning of each verdict here.
-export function escalateWork(deps: DeliveryDeps, task: Task, reviewerId: string, now = Date.now()): Task {
+// `stuck`: what it waited on (takeStuck): the text of the delivery, and the given head reviews whoever did before.
+export function escalateWork(deps: DeliveryDeps, task: Task, reviewerId: string, now = Date.now(), stuck?: string): Task {
   const { db } = deps
   const agent = task.agentId ? db.agent(task.agentId) : undefined
   const who = agent?.name ?? L('core.delivery.agent')
@@ -363,11 +408,12 @@ export function escalateWork(deps: DeliveryDeps, task: Task, reviewerId: string,
   const last = root && conversationId ? lastSaid(db, conversationId, root, task.agentId) : undefined
   // What people read on the card and in the task's result: plain, no tool names. What the reviewer is asked to do
   // with it is in the request it gets (reviewRequest).
-  const text = L('core.delivery.whoStoppedWithoutHanding', { who, hasLast: !!last, last })
+  const text = stuck ?? L('core.delivery.whoStoppedWithoutHanding', { who, hasLast: !!last, last })
   const delivery: Delivery = { text, artifactIds: [], at: now, unfinished: true }
-  // The task's own reviewer stays. The person's ok is not asked: every task an agent started used to carry that flag,
-  // so it says nothing about what the person wanted, and the reviewer sends up what is theirs to decide.
-  return route(deps, { ...task, reviewerAgentId: task.reviewerAgentId ?? reviewerId, personOk: undefined, reviewStage: undefined, delivery, reviewNote: undefined, askedAt: undefined })
+  // The task's own reviewer stays, and the person's ok is not asked: every task an agent started used to carry that
+  // flag, so it says nothing about what the person wanted, and the reviewer sends up what is theirs to decide. A stuck
+  // wait is different on both: the head reviews it, and a person's ok the task has still stands.
+  return route(deps, { ...task, reviewerAgentId: stuck ? reviewerId : (task.reviewerAgentId ?? reviewerId), personOk: stuck ? task.personOk : undefined, reviewStage: undefined, delivery, reviewNote: undefined, askedAt: undefined })
 }
 
 // The automatic request the reviewer reads: the epic's briefing, the task and what was delivered.
@@ -385,6 +431,7 @@ function reviewRequest(db: Db, task: Task, reviewer: Agent): string {
     epicBriefing(db, task, 'reviewer') ?? '',
     `${L('core.delivery.task')}\n${taskBody(task)}`,
     `${L('core.delivery.delivery')}\n${task.delivery?.text ?? ''}`,
+    task.reviewNote ? L('core.delivery.whyThisReviewCameToYou', { note: task.reviewNote }) : '',
     files.length ? `${L('core.delivery.filesDelivered')}: ${files.join(', ')}` : ''
   ]
     .filter(Boolean)
@@ -426,27 +473,42 @@ export function handIn(deps: DeliveryDeps, task: Task, agent: Agent, args: { res
 
 // ---------- looking at it ----------
 
-// Sent back to the agent for changes; from the 2nd refusal by the reviewer it goes up to the person.
+// Sent back to the agent for changes; from the 2nd refusal by the reviewer it goes up to the head of the author's area,
+// and to the person only with no head. With the head reviewing, its 'ajustar' goes back to the agent until the task has
+// MAX_REVIEW_ROUNDS + HEAD_ROUNDS refusals in all (whoever made them); the one that reaches it goes to the person.
 // 'pessoa': the work is right but the final call is the person's (money, something only they can release).
 export type Verdict = 'passou' | 'ajustar' | 'pessoa'
+const HEAD_ROUNDS = 2
 
 // A task an agent started by itself, sent back for changes, says so in its progress: otherwise it would be
-// "sem notícia" right away. An epic's task has no startedBy and keeps what it had.
+// "sem notícia" right away. An epic's task has no startedBy and keeps its note. Any wait left from before (waitingOn,
+// kind, rounds, stuckAt) goes, so the agent is really woken and its clock starts over.
 function adjustedProgress(task: Task, note: string, now: number): Partial<Task> {
-  if (!task.startedBy) return {}
-  return { progress: { text: oneLine(`Voltou com pedido de ajuste: ${firstLine(note)}`, MAX_PROGRESS_TEXT), at: now } }
+  const p = task.progress
+  if (!task.startedBy && !p) return {}
+  const text = task.startedBy ? oneLine(`Voltou com pedido de ajuste: ${firstLine(note)}`, MAX_PROGRESS_TEXT) : p!.text
+  return { progress: { ...carriedBack(p), text, at: now } }
 }
 
 // `revisar_entrega`: the reviewer's answer.
 export function reviewVerdict(deps: DeliveryDeps, task: Task, reviewer: Agent, verdict: Verdict, note: string): Task {
   const { db, emit } = deps
   if (task.state !== 'review' || task.reviewStage !== 'agent' || task.reviewerAgentId !== reviewer.id) throw new UserError(L('core.delivery.thisDeliveryIsNotWaiting'))
-  // The request's card says how the reviewer answered, as soon as it did. A verdict that sends it up after the bounces ran out is still "adjust".
-  const mark = (outcome: 'passed' | 'adjust' | 'person'): void => {
+  // The request's card says how the reviewer answered, as soon as it did, and where it went when the bounces ran out.
+  const mark = (outcome: NonNullable<BoardNote['outcome']>): void => {
     const req = task.delivery?.requestId ? noteReviewOutcome(db, task.delivery.requestId, outcome) : undefined
     if (req) emit({ type: 'message', message: req })
   }
+  // Who takes it before the person does: the head of the author's area, when someone else is reviewing.
+  const head = areaHead(db, task)
+  const byHead = head?.id === reviewer.id
+  const up = byHead ? undefined : head
+  const signed = `${reviewer.name}: ${note}`
   if (verdict === 'pessoa') {
+    if (up) {
+      mark('head')
+      return passToHead(deps, task, up, signed)
+    }
     mark('person')
     const saved: Task = { ...task, reviewStage: 'person', reviewNote: note }
     db.saveTask(saved)
@@ -464,9 +526,12 @@ export function reviewVerdict(deps: DeliveryDeps, task: Task, reviewer: Agent, v
     return accept(deps, { ...task, reviewNote: note }, reviewer.id)
   }
   const round = (task.reviewRound ?? 0) + 1
-  mark(round >= MAX_REVIEW_ROUNDS ? 'person' : 'adjust')
-  if (round >= MAX_REVIEW_ROUNDS) {
-    // No more bouncing between agents: the person decides, with the reviewer's note in front of them.
+  // Counted across the whole task (a stuck takeover keeps it), so head and agent can't go round forever either.
+  const spent = round >= MAX_REVIEW_ROUNDS + (byHead ? HEAD_ROUNDS : 0)
+  mark(spent ? (up ? 'head' : 'person') : 'adjust')
+  if (spent) {
+    // No more bouncing between agents: the head decides, or with none the person, with the reviewer's note in front.
+    if (up) return passToHead(deps, { ...task, reviewRound: round }, up, signed)
     const saved: Task = { ...task, reviewStage: 'person', reviewRound: round, reviewNote: note }
     db.saveTask(saved)
     emit({ type: 'tasks', for: task.owner })

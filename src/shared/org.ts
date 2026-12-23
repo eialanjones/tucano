@@ -25,6 +25,17 @@ export function bossOf<T extends Node>(agents: T[], a: Node): T | undefined {
   return undefined
 }
 
+// The head of `a`'s area: the top of its reportsTo tree. None when it answers to no one (it is a head, or loose).
+export function headOf<T extends Node>(agents: T[], a: Node): T | undefined {
+  const seen = new Set([a.id])
+  let head: T | undefined
+  for (let at = bossOf(agents, a); at && !seen.has(at.id); at = bossOf(agents, at)) {
+    seen.add(at.id)
+    head = at
+  }
+  return head
+}
+
 // Those who answer straight to `id`, as they were made.
 export const directReports = <T extends Node>(agents: T[], id: string): T[] => agents.filter((a) => !a.archived && a.id !== id && bossOf(agents, a)?.id === id)
 

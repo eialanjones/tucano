@@ -5,7 +5,7 @@ import type { BoardKind, BoardNote, Message, Task } from '../shared/types'
 import type { Db } from './db'
 
 const KINDS: readonly BoardKind[] = ['start', 'again', 'review', 'nudge', 'clock', 'train', 'adjust', 'free', 'passed', 'ask', 'other']
-const OUTCOMES = ['passed', 'adjust', 'person'] as const
+const OUTCOMES = ['passed', 'adjust', 'person', 'head'] as const
 const MAX_BODY = 8_000
 
 // What a caller says about a message; the task, its title and who pressed it are filled in by `boardNote`.

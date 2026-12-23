@@ -13,7 +13,7 @@ import { syncAskWaits } from './board-asks'
 import { liveWork, queuedFor, queueNow, resumeWork, returnExtra, returnToDo, runningOn, sweepStalled, type Live } from './board-return'
 import { fenced, startableTasks, taskRef } from './board-sight'
 import type { Db } from './db'
-import { askReviewerAgain, escalateWork, nudgeWork, ownerName, reviewerSilent, sendToReviewer, type DeliveryDeps } from './delivery'
+import { areaHead, askReviewerAgain, escalateWork, nudgeWork, ownerName, reviewerSilent, sendToReviewer, type DeliveryDeps } from './delivery'
 import { boardNote } from './board-message'
 import { dmWith } from './goals'
 import { raiseHandHint } from './raise-hand'
@@ -22,7 +22,7 @@ import { taskBody } from './task-tools'
 
 const MIN = 60_000
 const REVIEW_WAIT = 60 * MIN // a review request the reviewer never got to (its DM is busy) is asked again after this
-const REVIEW_ASKS = 3 // asked again this many times; then the delivery goes to the person
+const REVIEW_ASKS = 3 // asked again this many times; then the delivery goes to the area's head, or the person
 const ANSWER_WAIT = 15 * MIN // a start or a nudge with no answer after this counts as a strike
 const BROKEN_REST = 30 * MIN // after a reply that broke, before the app tries that agent again
 const MAX_STRIKES = 3 // asks in a row that changed nothing: with a nudge every 2 minutes at the fast pace, about 10 minutes of no movement
@@ -54,7 +54,7 @@ interface AgentMem {
 interface Mem {
   agents: Record<string, AgentMem>
   from: Record<string, string> // task id -> the agent whose queue it was taken from
-  reviews?: Record<string, { n: number; at: number }> // task id -> how many times the reviewer was asked again for its verdict, and when last
+  reviews?: Record<string, { n: number; at: number }> // `task id:reviewer id` -> how many times the reviewer was asked again for its verdict, and when last
 }
 
 // ---------- the dispatcher's notes ----------
@@ -382,7 +382,10 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     const live = liveWork(db, now)
     syncAskWaits(deps, live, now)
     sweepStalled(deps, settings, new Set(dispatching ? servedAgents(db, settings).map((a) => a.id) : []), live, now)
-    if (!dispatching || inQuietHours(settings.quietHours)) return
+    if (inQuietHours(settings.quietHours)) return
+    // Before the dispatcher's own notes are read below: this reads and saves them by itself.
+    chaseReviews(deps, dispatching ? checkersOf(db, reviewerOf(db, settings)) : [], now)
+    if (!dispatching) return
     const speed = pace(settings.rhythm)
     const served = servedAgents(db, settings)
     const mem = load(db)
@@ -470,39 +473,8 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     // count: a reviewer that also merges and deploys is rarely idle, and the request waits its turn in its DM.
     // Never one the reviewer already saw.
     const reviewer = reviewerOf(db, settings)
-    // Its own boss checks what the reviewer hands in, and is held to the same rules.
-    const checkers = reviewer ? [reviewer, bossOfReviewer(db, reviewer)].filter((a): a is Agent => !!a) : []
+    const checkers = checkersOf(db, reviewer)
     const everyTask = reviewer ? people.flatMap((p) => db.tasks(p.id)) : []
-    // A request the reviewer answered without a verdict (it replied about something else), or never got to in an hour,
-    // would hold every delivery behind it for good: it is asked once more, then the delivery goes to the person.
-    if (reviewer) {
-      const held = everyTask.filter((t) => t.state === 'review' && t.reviewStage === 'agent' && checkers.some((c) => c.id === t.reviewerAgentId) && !!t.delivery?.requestId)
-      const reviews = (mem.reviews ??= {})
-      const queued = inLine(db, now, true)
-      for (const id of Object.keys(reviews)) if (!held.some((t) => t.id === id)) delete reviews[id]
-      for (const t of held) {
-        if (queued.has(t.id)) continue // the reviewer's turn hasn't come yet
-        const req = db.message(t.delivery!.requestId!)
-        const conv = req ? db.messageConversation(req.id) : undefined
-        const answers = req && conv ? db.recentMessages(conv, 200).filter((m) => m.author.kind === 'agent' && m.author.id === t.reviewerAgentId && (m.run?.replyTo === req.id || m.threadId === req.id)) : []
-        if (answers.some((m) => m.run?.status === 'working' || m.run?.status === 'waiting_approval' || m.run?.status === 'waiting_input' || !!m.run?.retryAt)) continue
-        // No answer yet, or only replies that broke: the wait counts from the last ask (the request itself may still be on
-        // its way to the DM).
-        if (!answers.some((m) => m.run?.status === 'done') && now - Math.max(req?.at ?? 0, reviews[t.id]?.at ?? 0, req ? 0 : t.delivery!.at) < REVIEW_WAIT) continue
-        try {
-          if ((reviews[t.id]?.n ?? 0) >= REVIEW_ASKS) {
-            reviewerSilent(deps, t)
-            delete reviews[t.id]
-          } else {
-            reviews[t.id] = { n: (reviews[t.id]?.n ?? 0) + 1, at: now }
-            askReviewerAgain(deps, t)
-          }
-        } catch (e) {
-          console.error('[dispatch] review again', t.id, e)
-        }
-        break
-      }
-    }
     // Every team agent's delivery counts, not only the served ones'. The reviewer's own deliveries go to its boss.
     const team = new Set(db.agents().filter(isTeam).map((a) => a.id))
     for (const checker of checkers) {
@@ -525,6 +497,68 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
   } catch (e) {
     console.error('[dispatch]', e)
   }
+}
+
+// ---------- reviews with no verdict ----------
+
+// The configured reviewer and its own boss, which checks what the reviewer hands in and is held to the same rules.
+const checkersOf = (db: Db, reviewer: Agent | undefined): Agent[] => (reviewer ? [reviewer, bossOfReviewer(db, reviewer)].filter((a): a is Agent => !!a) : [])
+
+// A request the reviewer answered without a verdict (it replied about something else), or never got to in an hour, would
+// hold every delivery behind it for good: it is asked once more, then the delivery goes on up (reviewerSilent).
+// Deliveries waiting on the head of their author's area are followed the same way, with no reviewer configured and
+// whatever the pace: nothing else would bring them back. So is one whose reviewer is gone (passed on at once), and one
+// the app had passed up (it has a note) to someone who no longer heads the area. A reviewer someone chose by hand is left be.
+function chaseReviews(deps: DeliveryDeps, checkers: Agent[], now: number): void {
+  const { db } = deps
+  const mem = load(db)
+  const gone = (t: Task): boolean => {
+    const a = t.reviewerAgentId ? db.agent(t.reviewerAgentId) : undefined
+    return !a || a.archived === true || !isTeam(a)
+  }
+  const followed = (t: Task): boolean => gone(t) || !!t.reviewNote || checkers.some((c) => c.id === t.reviewerAgentId) || areaHead(db, t)?.id === t.reviewerAgentId
+  const held = db.people().flatMap((p) => db.tasks(p.id)).filter((t) => t.state === 'review' && t.reviewStage === 'agent' && !!t.delivery?.requestId && followed(t))
+  if (!held.length && !mem.reviews) return
+  const reviews = (mem.reviews ??= {})
+  // By task and reviewer: one that passes to another starts that one's count from zero.
+  const keyOf = (t: Task): string => `${t.id}:${t.reviewerAgentId}`
+  const keys = new Set(held.map(keyOf))
+  const queued = inLine(db, now, true)
+  for (const id of Object.keys(reviews)) if (!keys.has(id)) delete reviews[id]
+  for (const t of held) {
+    const lost = gone(t)
+    if (!lost && queued.has(t.id)) continue // the reviewer's turn hasn't come yet
+    const key = keyOf(t)
+    const req = db.message(t.delivery!.requestId!)
+    const conv = req ? db.messageConversation(req.id) : undefined
+    const answers = req && conv ? db.recentMessages(conv, 200).filter((m) => m.author.kind === 'agent' && m.author.id === t.reviewerAgentId && (m.run?.replyTo === req.id || m.threadId === req.id)) : []
+    if (!lost) {
+      if (answers.some((m) => m.run?.status === 'working' || m.run?.status === 'waiting_approval' || m.run?.status === 'waiting_input' || !!m.run?.retryAt)) continue
+      // Answered with no verdict: it may still be on it (it asked someone to check and waits for that), so it gets a
+      // while from the last ask or answer. No answer yet, or only replies that broke: the wait counts from the last ask
+      // (the request itself may still be on its way to the DM).
+      const done = answers.filter((m) => m.run?.status === 'done')
+      // What it asked others from those answers: nothing is re-asked while one is open, and the while counts from its end
+      // too, when the reviewer is being woken to give the verdict.
+      const sent = done.flatMap((m) => db.delegationsFrom(t.reviewerAgentId!, conv!, m.threadId ?? req!.id).filter((d) => d.originMessageId === m.id))
+      if (sent.some((d) => d.state === 'open')) continue
+      const since = Math.max(req?.at ?? 0, reviews[key]?.at ?? 0, req ? 0 : t.delivery!.at, ...done.map((m) => m.run!.endedAt ?? m.at), ...sent.map((d) => d.endedAt ?? 0))
+      if (now - since < (done.length ? ANSWER_WAIT : REVIEW_WAIT)) continue
+    }
+    try {
+      if (lost || (reviews[key]?.n ?? 0) >= REVIEW_ASKS) {
+        reviewerSilent(deps, t)
+        delete reviews[key]
+      } else {
+        reviews[key] = { n: (reviews[key]?.n ?? 0) + 1, at: now }
+        askReviewerAgain(deps, t)
+      }
+      break // one per tick; one that fails doesn't hold the others back
+    } catch (e) {
+      console.error('[dispatch] review again', t.id, e)
+    }
+  }
+  save(db, mem)
 }
 
 // ---------- what the board shows ----------

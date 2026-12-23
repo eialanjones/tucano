@@ -169,7 +169,7 @@ export const MAX_EPIC_TITLE = 200
 export const MAX_EPIC_TEXT = 2_000 // why, doneWhen, outOfScope
 export const MAX_EPIC_NOTE = 600
 export const MAX_BRIEF_NOTES = 8 // how many of an epic's latest notes go in an agent's briefing
-export const MAX_REVIEW_ROUNDS = 2 // refusals by the agent reviewer before it goes up to the person
+export const MAX_REVIEW_ROUNDS = 2 // refusals by the agent reviewer before it goes up (to the area's head, or with none the person)
 
 // ---------- progress ----------
 

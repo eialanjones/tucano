@@ -111,6 +111,8 @@ export function reviewWork(deps: DeliveryDeps, task: Task | undefined, reviewer:
         ? L('core.deliveryTools.reviewRecordedItPassedAnd')
         : saved.state === 'doing'
           ? L('core.deliveryTools.reviewRecordedTheTaskWent')
+          : saved.reviewStage === 'agent'
+            ? L('core.deliveryTools.reviewRecordedItWentToName', { name: deps.db.agent(saved.reviewerAgentId!)?.name ?? '' })
           : verdict === 'pessoa'
             ? L('core.deliveryTools.sentToThePersonToDecideWith', { name: deps.db.person(task.owner)?.name, hasName: deps.db.person(task.owner)?.name != null })
             : L('core.deliveryTools.reviewRecordedTheDecision')

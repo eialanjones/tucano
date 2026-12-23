@@ -1,9 +1,9 @@
 // "Dispensar o que não é decisão": everything on the person's "Precisa de você" list that only asks them to look
-// (a delivery to check, a wait, a failure, a goal, a limit, a raised hand) leaves the list at once.
+// (a failure, a goal, a cover's nudge about a wait) leaves the list at once.
 // It is the same "seen" the list already knows (attention-items.ts): the row is acted on while its key stays, so the
 // item stays out until it goes away and comes back as a new episode (a new delivery, a new failure).
-// A task given to them stays until it is done, handed back or passed on. Decisions stay: approvals, questions, suggested tasks, what waits for their approval, and a stuck wait (it waits on a
-// choice: one more day, or back to To do).
+// A task given to them stays until it is done, handed back or passed on. What has something to do stays: approvals, questions, suggested tasks, what waits for their approval, deliveries, a
+// raised hand ("Já resolvi" takes it off) and a stuck wait (it waits on a choice: one more day, or back to To do).
 import { randomUUID } from 'node:crypto'
 import { DECISION_TYPES } from '../shared/attention'
 import { attentionItems, type ItemsDeps } from './attention-items'

@@ -80,6 +80,7 @@ function workChip(note: BoardNote, message: Message, task: Task | undefined, rep
     if (note.outcome === 'passed') return chip('is-done', L('ui.boardRows.approved'))
     if (note.outcome === 'adjust') return chip('is-warn', L('ui.boardRows.askedForChanges'))
     if (note.outcome === 'person') return chip('', L('ui.boardRows.passedToYou'))
+    if (note.outcome === 'head') return chip('', L('ui.boardRows.passedToTheBoss'))
     if (waiting) return chip('is-warn', L('ui.requestRows.waitingForAnAnswer'))
     return endChip(replies) ?? answered
   }

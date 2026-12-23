@@ -491,7 +491,7 @@ export interface DispatchState {
 // src/core/board-train.ts). The person is never a kind: that is a question to them.
 export type WaitKind = 'task' | 'event' | 'teammate' | 'outside' | 'decision' | 'train'
 // `kind`/`about`: what the wait depends on and who, in a few words. `rounds`: clock wakes in a row on the same kind and
-// about; at WAIT_MAX_ROUNDS the app stops waking the agent, sets `stuckAt` and tells the person.
+// about; at WAIT_MAX_ROUNDS the app stops waking the agent, sets `stuckAt`; the head of its area takes the task, or with none the person is told.
 // A pull request a prepared card waits for: the repo's short name ("web", "aluno") and its number.
 export type TrainPr = { repo: string; n: number }
 // `since`: when this wait began, carried over while the same wait is renewed. `back`: the task was taken off "Fazendo" back
@@ -847,7 +847,7 @@ export interface BoardNote {
   title?: string // the task's title
   by?: 'board' | 'person' // 'person': they pressed it just now
   from?: string // an agent id: who delivered (review), who held the task before (passed), or who reviewed (adjust)
-  outcome?: 'passed' | 'adjust' | 'person' // a review's verdict, written on the request when the reviewer answers
+  outcome?: 'passed' | 'adjust' | 'person' | 'head' // a review's verdict, written on the request when the reviewer answers ('head': passed to the area's head)
   body?: string // what a person should read, when it is shorter than the full text
 }
 

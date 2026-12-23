@@ -1055,7 +1055,6 @@ let dispatchCache: { at: number; state: ReturnType<typeof dispatchState> } | und
 const itemsDeps: ItemsDeps = {
   db,
   people,
-  settings,
   // A nudge again (":again") or to whoever covers (":cover") carries its reason. A cover is told only the kinds they can
   // act on (COVER_KINDS; an account limit only when they are an admin); anything else is not sent to the cover at all.
   notice: (n) => {
@@ -1081,19 +1080,10 @@ people.needsFor = (person) => attentionItems(itemsDeps, person.id)
 // The attention RPCs' helpers (attention-rpc.ts): each person's own rows only.
 const attentionDeps: attentionRpc.RpcDeps = { db, people, prefsOf: (personId) => attention.prefsOf(personId), available: () => channelsOn() }
 // A notice is read when its person opens its conversation (suggestions count how quickly). A hand an agent raised
-// there is answered by going to it: it leaves the "needs you" list and is not nudged again.
+// there stays on the "needs you" list until they say it is done ("Já resolvi"): looking is not settling it.
 const readNotices = (personId: string, conversationId: string): void => {
   try {
-    const now = Date.now()
-    db.noticeActedByConversation(personId, conversationId, now)
-    let acted = false
-    for (const r of db.openNeeds(personId)) {
-      if (r.type !== 'raised_hand' || r.conversationId !== conversationId) continue
-      db.noticeActed(personId, r.key ?? r.id, now)
-      acted = true
-    }
-    // The row left the person's "needs you" list: the open screens read it again.
-    if (acted) emit({ type: 'inbox' })
+    db.noticeActedByConversation(personId, conversationId, Date.now())
   } catch (e) {
     console.error('[attention]', e instanceof Error ? e.message : 'failed')
   }
@@ -5627,7 +5617,7 @@ const api: Handlers = {
   },
   noticeWhy: (p, ctx) => attentionRpc.why(attentionDeps, ctx.person, p),
   // Something opened from the list with nothing left to do about it but look (settledByOpening: a limit, a goal, a
-  // routine problem, a board wait, a raised hand...): it leaves the list until it goes away and comes back
+  // routine problem, a board wait...; a raised hand only by its "Já resolvi" button): it leaves the list until it goes away and comes back
   // (attention-items.ts). The other kinds leave when their thing is done. Only the person's own rows: the item and its
   // "again" nudge, or the cover's own copy when they open that one. True when a row left the list.
   noticeSeen: ({ key }, ctx) => {
@@ -5638,7 +5628,7 @@ const api: Handlers = {
     for (const k of key === base ? [base, `${base}:again`] : [key]) {
       const r = db.noticeByKey(ctx.person.id, k)
       if (!r || r.actedAt) continue
-      db.noticeActed(ctx.person.id, r.id, now)
+      db.noticeActed(ctx.person.id, k, now)
       acted = true
     }
     if (acted) emit({ type: 'inbox' })

@@ -51,7 +51,7 @@ const taskOf = (item: AttentionItem): string | undefined => {
   return (m?.[1] ?? m?.[2]) || undefined
 }
 // The kinds that may leave the list when opened (the core says which rows really do: noticeSeen).
-const LOOK_KINDS: readonly NoticeType[] = ['account_limit', 'goal_alert', 'task_waiting', 'raised_hand', 'failed']
+const LOOK_KINDS: readonly NoticeType[] = ['account_limit', 'goal_alert', 'task_waiting', 'failed']
 
 // How many rows show before "Ver mais".
 const FIRST = 5
@@ -164,7 +164,22 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
       )
       .finally(() => setBusy(null))
   }
-  // What has nothing to do but look (a limit, a goal, a wait, a raised hand...): opening it takes it off the list, until
+  // "Já resolvi" on a raised hand: what the agent called about is done, so the row leaves without going there.
+  const resolved = (n: AttentionItem): void => {
+    if (busy) return
+    setBusy(n.id)
+    call('noticeSeen', { key: n.id })
+      .then(
+        // false: it was already handled somewhere else, so the row goes all the same.
+        () => {
+          setGone((g) => new Set(g).add(n.id))
+          toast(L('ui.attention.needsYou.takenOffYourList'))
+        },
+        () => toast(L('ui.attention.needsYou.iCouldntTakeItOffTryAgain'))
+      )
+      .finally(() => setBusy(null))
+  }
+  // What has nothing to do but look (a limit, a goal, a wait...): opening it takes it off the list, until
   // it comes back. The core decides which rows those are; the row only leaves here once it took it.
   const go = (n: AttentionItem): void => {
     if (LOOK_KINDS.includes(n.type)) {
@@ -238,6 +253,11 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
               {n.type === 'task_suggested' && (
                 <button className="btn btn--sm" disabled={busy === n.id} onClick={() => notNow(n)}>
                   {L('ui.attention.needsYou.notNow')}
+                </button>
+              )}
+              {n.type === 'raised_hand' && (
+                <button className="btn btn--sm" disabled={busy === n.id} onClick={() => resolved(n)}>
+                  {L('ui.attention.needsYou.alreadyResolved')}
                 </button>
               )}
               <button className="btn btn--sm btn--primary" disabled={busy === n.id} onClick={() => (n.type === 'task_suggested' ? accept(n) : go(n))}>

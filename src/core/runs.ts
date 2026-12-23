@@ -8,7 +8,7 @@ import { NODE_APPROVED, NODE_BASH, NODE_TOOLS } from './node-server'
 import { approvalKind } from './watch'
 import type { NoticeInput, Origin } from '../shared/attention'
 import { originOf } from './origin'
-import { ACIONAR_PESSOA, DAILY_RAISES, RAISE_REASON_MAX, raiseHandHint, startOfDay } from './raise-hand'
+import { ACIONAR_PESSOA, RAISE_REASON_MAX, raiseHandHint, raiseLimit, startOfDay } from './raise-hand'
 import { nodeOf } from '../shared/node-link'
 import type { CoreEvent } from '../shared/rpc'
 import { ErrorCode, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
@@ -74,7 +74,7 @@ import { Followups, replyKey } from './followups'
 import { APP_NO_CONNECTOR, appPrompt, appRefusal, appScoped, cardConfirmed, webGuardRefusal, type AppRunHooks } from './app-channel/run-scope'
 import { sessionConfig, Sessions, type SessionPlan, type Shown } from './sessions'
 import { formatAnswers, MAX_DESCRIPTION_LENGTH, MAX_LABEL_LENGTH, MAX_OPTIONS, MAX_QUESTION_LENGTH, MAX_QUESTIONS, MAX_STEPS, MIN_OPTIONS, hasOpenSteps, isNextSteps, parseNextSteps, questionEnded, looksSecret, parseQuestions, questionHeadline, questionsAsText, questionsOf, type Answer, type AskContext as QuestionContext, type Decision } from '../shared/questions'
-import { askerOf, askFirstSchema, follow, asksTakeover, headForPerson, heldForBoss, isBelow, onePerson, readAskFirst, sameAsk, sweepStale, typedBy, wakeFollowers, wakePending, withTentei, type AskFirstHost } from './ask-first'
+import { askerOf, askFirstSchema, follow, asksTakeover, headForPerson, heldForBoss, heldRaise, isBelow, onePerson, readAskFirst, sameAsk, sweepStale, typedBy, wakeFollowers, wakePending, withTentei, type AskFirstHost } from './ask-first'
 import { askForContext, checkContext, clarifyEnded, contextSchema, explainQuestion, EXPLICAR_PERGUNTA, questionBody, redirectQuestion, seesConversation, type AskHost } from './ask-context'
 import { classifierFor, providerSpec, type ClassifierJob, type ClassifierConfig } from '../shared/classifiers'
 import { JEV_MODEL, routeJev } from './jev'
@@ -99,7 +99,7 @@ import { during, inReplyTool, traceReply, tracing, type ReplyText, type ReplyTra
 import { askMessage, askTask, followMessage, followTask, fromPlace, byCode, wantsDm, inPlace, placeOf, CANCEL_DELEGATION, ORIENTAR_PEDIDO, channelNamed, codeOf, DELEGATION_TOOL_NAMES, DELEGATION_TOOLS, MAX_DELEGATIONS_PER_REPLY, parseAsk, DELEGATE, ANSWER_DELEGATION, returnTask, teamMember, teammateNote, teamSection, type AskContext, type Returned } from './delegations'
 import { fromBoard, isP0BoardWork, isP0Delegation, openLimitRefusal } from './request-priority'
 import { absorbParked, askerMessages, unansweredAsk } from './request-followups'
-import { anyoneOf, askKind, channelsOf, entriesOf, headsOf, MAX_CHAIN, sectorName, sectorOf } from '../shared/org'
+import { anyoneOf, askKind, bossOf, channelsOf, entriesOf, headsOf, MAX_CHAIN, sectorName, sectorOf } from '../shared/org'
 import type { BoardNote, Delegation, DelegationRef } from '../shared/types'
 import type { Requester } from '../shared/doc-access'
 import { canContinue, isWorkless, workedOn } from '../shared/run-progress'
@@ -2745,6 +2745,7 @@ export class Runner {
     // reply, and what it asks is asked of them.
     const boss = handed && !handed.private ? db.agent(handed.from) : undefined
     const delegated: DelegationRef[] = [] // each request this reply made or went on with, once: what the person sees under it
+    const delegateRefused = new Set<string>() // whom the last delegate of this reply did not reach (acionar_pessoa)
     let asks = 0 // how many times it asked in this reply, follow-ups too: what the cap counts
     let steered = 0 // directions this reply sent with orientar_pedido
     const followed = new Set<string>() // requests it went on with in this reply: one follow-up each, the rest is noise
@@ -3500,6 +3501,7 @@ ${note}`,
           // This reply is itself a request's work: nothing goes back to whoever is already waiting on it, and it only stacks so far.
           const chain = this.chainOf(this.handedIn(msg))
           if (chain.some((c) => c.from === to.id)) return textResult(L('core.runs.nameIsAlreadyWaitingOnThis', { name: to.name }), true)
+          delegateRefused.add(to.id) // until the request goes through, below
           if (chain.length >= MAX_CHAIN) return textResult(L('core.runs.thisWorkHasAlreadyGoneThrough', { maxChain: MAX_CHAIN }), true)
           if (this.paused) return textResult(L('core.runs.agentsArePausedNoRequest'), true)
           if (job.state === 'stopped') return textResult(L('core.runs.thisWorkStoppedOnItsBrakes'), true)
@@ -3554,6 +3556,7 @@ ${note}`,
           if (before) followed.add(before.id)
           // A follow-up on a request this same reply made is still that one request: one line, not two.
           const went = passed.files.length ? this.lastPassed : []
+          delegateRefused.delete(d.to)
           if (!delegated.some((x) => x.id === d.id)) delegated.push(refOf(d))
           msg.run = { ...msg.run!, delegations: [...delegated] }
           // The same request to the same agent coming around again is the work going in circles (src/core/jobs.ts).
@@ -4310,8 +4313,14 @@ ${note}`,
           // A reply tried again: its notice (same key) is already there, so the person is not called twice and the
           // budget is not counted against it again.
           const told = db.noticeByKey(requester.id, `raise:${msg.id}`) !== undefined
+          // An agent with a boss takes it there first (src/core/ask-first.ts): nothing is raised or counted.
+          // Unless it asked its boss in this reply and delegate refused: then the matter must not stay with nobody.
+          const bossId = bossOf(db.agents(), agent)?.id
+          const refused = !!bossId && delegateRefused.has(bossId)
+          const held = told || refused ? undefined : heldRaise({ agent, agents: db.agents(), team, chain: this.chainOf(handed) })
+          if (held) return textResult(held)
           // Past the day's budget the person is not called at all: the model is told so and writes the rest in the reply.
-          if (!told && count >= DAILY_RAISES) return textResult(L('core.runs.youHaveAlreadyCalledCount', { count }))
+          if (!told && count >= raiseLimit(db.agents(), agent.id)) return textResult(L('core.runs.youHaveAlreadyCalledCount', { count }))
           const urgent = args['urgente'] === true
           msg.run = { ...msg.run!, raised: { reason, ...(urgent ? { urgent: true } : {}), at: now } }
           addSteps({ id: randomUUID(), label: L('core.runs.calledYou'), detail: reason, card: true, status: 'done' })

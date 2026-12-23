@@ -76,7 +76,7 @@ export function ReviewCard({ t, focus, onOpen, agents, tag, queued }: CardProps 
       {tag}
       {mine ? (
         <>
-          {reviewer && t.reviewNote && <div className="ep-rv"><Face agent={reviewer} size={18} /><span><b>{reviewer.name}</b> {L('ui.epics.epicCards.reviewedItAndLeftANote')}</span></div>}
+          {reviewer && t.reviewNote && t.reviewStage !== 'agent' && <div className="ep-rv"><Face agent={reviewer} size={18} /><span><b>{reviewer.name}</b> {L('ui.epics.epicCards.reviewedItAndLeftANote')}</span></div>}
           <div className="bd-acts" onClick={stop}><button className="bd-btn ink sm" onClick={onOpen}>{L('ui.epics.epicCards.seeAndDecide')}</button></div>
         </>
       ) : queued ? (

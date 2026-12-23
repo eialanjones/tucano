@@ -10,7 +10,7 @@ import type { NotifyMeta } from '../shared/watch'
 import { RemoteDelivery, batchSummary, legacyKind, mergeDevices, whyOf, type AttentionDeps, type RemoteExtra } from './attention-deliver'
 import { dmOwner } from './people'
 import { isAdmin } from './policy-people'
-import { DAILY_RAISES } from './raise-hand'
+import { raiseLimit } from './raise-hand'
 
 export type { AttentionDeps, ToMainNotice } from './attention-deliver'
 
@@ -137,7 +137,7 @@ export class Attention {
     if (n.type === 'raised_hand' && n.agentId) {
       const day = new Date(now)
       day.setHours(0, 0, 0, 0)
-      overBudget = db.raisesToday(n.agentId, personId, day.getTime()) >= DAILY_RAISES
+      overBudget = db.raisesToday(n.agentId, personId, day.getTime()) >= raiseLimit(db.agents(), n.agentId)
     }
     const device = this.deviceOf(personId)
     const d = decide({

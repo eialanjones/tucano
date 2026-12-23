@@ -7,7 +7,7 @@
 //    says the same thing is offered; the agent that agrees waits on it ("follower") and is woken with the answer.
 //  - sweepStale: a question open for days closes and its agent is woken to settle it with its boss (one per sweep).
 import { L } from '../shared/lang'
-import { bossOf, directReports, reportsOf } from '../shared/org'
+import { bossOf, directReports, MAX_CHAIN, reportsOf } from '../shared/org'
 import { INTERNAL_BROWSER_LINK, MAX_CONTEXT_LENGTH, questionHeadline, questionsAsText, questionsOf, type AskContext } from '../shared/questions'
 import type { CoreEvent } from '../shared/rpc'
 import type { AlsoFor, Agent, Conversation, Delegation, Message, Person, Run } from '../shared/types'
@@ -54,6 +54,23 @@ export function typedBy(db: Db, msg: Pick<Message, 'run'>): string | undefined {
 
 const inTree = (agents: Agent[], a: Agent): boolean => !!bossOf(agents, a) || directReports(agents, a.id).length > 0
 
+// The boss a matter goes to before a person: one already waiting on this work (`waiting`), or one the agent can reach.
+function bossFirst(i: { agent: Agent; agents: Agent[]; team: Agent[]; chain: Delegation[] }): { boss: Agent; waiting: boolean } | undefined {
+  const boss = bossOf(i.agents, i.agent)
+  if (!boss) return undefined
+  const waiting = i.chain.some((c) => c.from === boss.id)
+  return waiting || i.team.some((a) => a.id === boss.id) ? { boss, waiting } : undefined
+}
+
+// The same for a raised hand (acionar_pessoa): what the agent is told when its boss comes first. A head, a loose agent
+// or one whose boss is out of reach calls the person; so does one that can't delegate any further.
+export function heldRaise(i: { agent: Agent; agents: Agent[]; team: Agent[]; chain: Delegation[] }): string | undefined {
+  const at = i.agent.kind === 'tuca' ? undefined : bossFirst(i)
+  if (!at) return undefined
+  if (at.waiting) return L('core.raiseHand.yourBossWaitsOnThisWork', { name: at.boss.name })
+  return i.chain.length >= MAX_CHAIN ? undefined : L('core.raiseHand.takeItToYourBoss', { name: at.boss.name, handle: at.boss.handle })
+}
+
 // Whether a question for a person is held, and what the agent is told then. `team`: the agents the requester sees;
 // `chain`: the work this reply is part of, nearest first, whose askers are already waiting on it. Undefined lets the
 // question through.
@@ -63,13 +80,14 @@ export function heldForBoss(i: { agent: Agent; agents: Agent[]; team: Agent[]; c
   const boss = bossOf(i.agents, agent)
   const cases = L('core.askFirst.cases')
   if (!boss) return args.soPessoa ? undefined : L('core.askFirst.asHead', { cases })
-  if (i.chain.some((c) => c.from === boss.id)) {
+  const first = bossFirst(i)
+  if (!first) return args.soPessoa ? undefined : L('core.askFirst.bossAway', { name: boss.name, cases })
+  if (first.waiting) {
     // Without `to`, ask_user reaches the boss only when the boss handed this work itself (Runner's `boss`).
     const direct = i.chain[0]?.from === boss.id && !i.chain[0].private
     return L('core.askFirst.bossBusy', { name: boss.name, direct, cases })
   }
-  if (i.team.some((a) => a.id === boss.id)) return L('core.askFirst.toBoss', { name: boss.name, handle: boss.handle, cases })
-  return args.soPessoa ? undefined : L('core.askFirst.bossAway', { name: boss.name, cases })
+  return L('core.askFirst.toBoss', { name: boss.name, handle: boss.handle, cases })
 }
 
 // The head of an area with a decision only a person can make: it goes to that person even from inside work someone
