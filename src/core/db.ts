@@ -1526,6 +1526,7 @@ export class Db {
     // A crash after COMMIT but before retiring finish.json must not repeat adoption.
     if (this.meta('restoreId') === id) return Number(this.meta('restoredRoutines'))
     this.ownerCache = ''
+    this.monthUse.clear()
     if (previous) this.db.prepare('ATTACH DATABASE ? AS old').run(previous)
     try {
       return this.tx(() => {
@@ -1750,11 +1751,18 @@ export class Db {
     this.db.prepare('UPDATE agents SET folders = ? WHERE id = ?').run(JSON.stringify(folders), agentId)
   }
 
+  // Kept until the agent's next receipt (addReceipt) or the next month: every read of an agent asks for it, and adding up
+  // a month of receipts each time held everything else up.
+  private monthUse = new Map<string, { since: number; used: number }>()
   usedThisMonth(agentId: string): number {
-    const r = this.db
+    const since = monthStart()
+    const kept = this.monthUse.get(agentId)
+    if (kept?.since === since) return kept.used
+    const { used } = this.db
       .prepare(`SELECT COALESCE(ROUND(SUM(${COUNTED})), 0) AS used FROM receipts WHERE agent_id = ? AND at >= ?`)
-      .get(agentId, monthStart()) as { used: number }
-    return r.used
+      .get(agentId, since) as { used: number }
+    this.monthUse.set(agentId, { since, used })
+    return used
   }
 
   // ---------- conversations ----------
@@ -2673,6 +2681,7 @@ export class Db {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(r.messageId, r.agentId, r.engine, r.model, r.inputTokens, r.cacheReadTokens, r.outputTokens, r.ms, r.apiCostUsd ?? null, r.at, r.work ?? null)
+    this.monthUse.delete(r.agentId)
   }
 
   // Every receipt since `since`, oldest first: agent replies, and the router's and memory's turns.
