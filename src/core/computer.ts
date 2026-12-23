@@ -255,8 +255,17 @@ export function dockerProblem(stderr: string, late = false): string | undefined 
 // The sweep runs in the background, after the command has answered: in a folder with millions of
 // files (clones with node_modules) it takes minutes, and waiting on it killed every command at its
 // limit. One sweep at a time (flock); a command that ends during a sweep is caught by the next one.
-export function ownedBack(command: string, dirs: string[], uid: number, gid: number): string {
-  return `${command}; s=$?; (flock -n 9 || exit 0; nice -n 10 find ${dirs.map(q).join(' ')} -xdev -uid 0 -exec chown -h ${uid}:${gid} {} +) 9>/tmp/tucano-owned.lock </dev/null >/dev/null 2>&1 & exit $s`
+// The agent's own folder (`work`), where the clones pile up, waits at least 10 minutes between sweeps:
+// back to back, they kept the disk of a server with many agents busy. A command that ends meanwhile
+// leaves a mark (.due), and whoever holds the lock sweeps once more. Lent folders, where the person
+// works, are swept after every command.
+export function ownedBack(command: string, work: string, lent: string[], uid: number, gid: number): string {
+  const f = '/tmp/tucano-owned'
+  const sweep = (dirs: string[]): string => `nice -n 10 find ${dirs.map(q).join(' ')} -xdev -uid 0 -exec chown -h ${uid}:${gid} {} +`
+  const quiet = '</dev/null >/dev/null 2>&1 &'
+  const now = lent.length ? ` (flock -n 9 || exit 0; ${sweep(lent)}) 9>${f}-lent.lock ${quiet}` : ''
+  const later = `(touch ${f}.due; while [ -e ${f}.due ] && flock -n 9; do while [ -n "$(find ${f}.done -mmin -10)" ]; do sleep 30; done; rm -f ${f}.due; ${sweep([work])}; touch ${f}.done; flock -u 9; done) 9>${f}.lock ${quiet}`
+  return `${command}; s=$?;${now} ${later} exit $s`
 }
 export const badName = (): string => L('core.computer.invalidNameUseLettersNumbers')
 export const portTaken = (port: number, name: string): string => L('core.computer.portPortAlreadyBelongsTo', { port, name })
@@ -724,13 +733,13 @@ export class Computers {
     // `timeout` runs inside, so the command stops even if the docker client is killed.
     const run = ['timeout', '-k', '5', String(t), 'bash', '-lc', command]
     const owner = await this.hostOwner(agentId)
-    const args = owner ? [...head, 'bash', '-c', ownedBack(run.map(q).join(' '), this.shared(agentId), owner.uid, owner.gid)] : [...head, ...run]
+    const args = owner ? [...head, 'bash', '-c', ownedBack(run.map(q).join(' '), WORK, this.lent(agentId), owner.uid, owner.gid)] : [...head, ...run]
     return docker(args, { timeoutMs: (t + 15) * 1000, signal: opts.signal, stdin: opts.stdin, env: opts.env })
   }
 
-  // The folders this computer writes into that are also the person's: /work and what's lent.
-  private shared(agentId: string): string[] {
-    return [WORK, ...(this.deps.db.agent(agentId)?.folders ?? []).filter((f) => !f.readOnly).map((f) => `${PROJECTS_DIR}/${f.name}`)]
+  // The person's folders this computer writes into, besides /work.
+  private lent(agentId: string): string[] {
+    return (this.deps.db.agent(agentId)?.folders ?? []).filter((f) => !f.readOnly).map((f) => `${PROJECTS_DIR}/${f.name}`)
   }
 
   // Whether files root creates in the container belong to root on this computer
