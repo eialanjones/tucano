@@ -77,11 +77,11 @@ const CHANGES: Record<string, 'mentor' | 'mentorId'> = {
   gerenciarTimeDoMentor: 'mentorId'
 }
 
-// Too much to do on a call: what deletes, and what reaches many at once. It is never run from here: the agent lists
+// Too much to do on a call: what deletes or takes an access away, and what reaches many at once. It is never run from here: the agent lists
 // it to the person by message and does it once they confirmed in writing.
 export function heavy(name: string, args: Record<string, unknown>): boolean {
   if (/^bulk/i.test(name) || args['allProducts'] === true) return true
-  if (/^(delete|merge|removeModules|removeStep)$/.test(String(args['action'] ?? ''))) return true
+  if (/^(delete|merge|removeModules|removeStep|unassignStudents|revoke|expire)$/.test(String(args['action'] ?? ''))) return true
   return ['clientIds', 'studentIds', 'productIds'].some((k) => Array.isArray(args[k]) && (args[k] as unknown[]).length > 1)
 }
 
@@ -156,13 +156,6 @@ export function clientLookups(deps: LookupDeps, agentId: string, client: Client,
       }
     ]
   })
-}
-
-// What the agent itself may use of the connectors while it helps on a client's call (Runner's `within`): the plain
-// reads of that account's own content. The rest it does through the lists above, or passes on to the team.
-export function withinAccount(client: { id: string }): { tool(c: Connector, name: string): boolean; call(c: Connector, name: string, args: Record<string, unknown>): boolean } {
-  const tool = (c: Connector, name: string): boolean => CRM.test(c.url ?? '') && c.scope !== 'person' && Object.hasOwn(OWN, name) && !OWN[name]!.keep
-  return { tool, call: (c, name, args) => tool(c, name) && args[OWN[name]!.field] === client.id && WHOSE.every((k) => k === OWN[name]!.field || args[k] === undefined) }
 }
 
 export function clientChanges(deps: LookupDeps, agentId: string, client: Client, head: string): Lookup[] {

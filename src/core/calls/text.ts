@@ -49,13 +49,12 @@ export function callTask(c: CallCard, noAudio: boolean): string {
   const block = `<call>\n${safe(c.person)} · ${when} · ${duration(c.seconds ?? 0)}\n${parts.join('\n\n')}\n</call>`
   const told = L(noAudio ? 'core.calls.task.noAudio' : 'core.calls.task.ended', { person: safe(c.person), number: safe(c.numberName), numberId: c.numberId, chat: c.chat, block })
   if (!c.toConfirm?.length) return told
-  // Kept out of the block above: these came from the program, tied to the caller's own account.
-  const items = c.toConfirm.map((x, i) => `${i + 1}. ${safe(clip(x.summary, 300))}\n   ${x.change} ${safe(x.args)}`).join('\n')
-  return `${told}\n\n${L('core.calls.task.toConfirm', { items })}`
+  // The fields are the program's, tied to the caller's own account; the words beside them came from the call.
+  const items = c.toConfirm.map((x, i) => `${i + 1}. ${x.change} ${safe(x.args)}\n   ${JSON.stringify(safe(clip(x.summary, 300)))}`).join('\n')
+  return `${told}\n\n${L('core.calls.task.toConfirm', { items: `<call>\n${items}\n</call>` })}`
 }
 
 // What the agent reads when it is asked for help in the middle of a call. Its reply goes back to the voice.
 export function helpTask(a: HelpAsk, person: string): string {
-  const who = a.team ? L('core.calls.task.helpTeam') : a.client ? L('core.calls.task.helpClient', { name: safe(a.client.name), email: safe(a.client.email), id: a.client.id }) : ''
-  return L('core.calls.task.help', { person: safe(person), who, block: `<call>\n${safe(a.request)}\n</call>` })
+  return L('core.calls.task.help', { person: safe(person), who: L('core.calls.task.helpTeam'), block: `<call>\n${safe(a.request)}\n</call>` })
 }

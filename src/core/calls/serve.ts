@@ -21,8 +21,6 @@ export interface HelpAsk {
   numberId: string
   chat: string
   request: string
-  team: boolean // someone of the team, who may hear anything the agent reads
-  client?: { id: string; name: string; email: string }
 }
 
 export interface ServeDeps {
@@ -37,7 +35,7 @@ export interface ServeDeps {
 }
 
 // Anything like a no after a change was read out drops it, whatever else was said with it: asking again costs little.
-const NO = /(?<![\p{L}])(n[ãa]o|nunca|jamais|nem|cancel\p{L}*|esper[ae]|calma|peraí|don['’]?t|not|wait|stop|hay[ıi]r)(?![\p{L}])|^\s*no(?=\s*([,.!?]|$))/iu
+const NO = /(?<![\p{L}])(n[ãa]o|nunca|jamais|nem|cancel\p{L}*|esper[ae]|calma|negativo|pare|deixa (?:pra|para|como|quieto)|peraí|don['’]?t|not|wait|stop|hay[ıi]r)(?![\p{L}])|^\s*no(?=\s*([,.!?]|$))/iu
 
 export class CallDesk {
   constructor(private deps: ServeDeps) {}
@@ -82,9 +80,10 @@ export class CallDesk {
     return clientChanges(this.deps.lookups, call.row.agentId, c, this.title('core.calls.prompt.theirAccount'))
   }
 
-  // Whether the agent itself may be asked for help during this call: it can do what the lists here can't.
+  // Whether the agent itself may be asked for help during this call: the team's callers only. It works with all its
+  // tools, and nothing holds it to a client's own account: what a client needs beyond the lists is answered by message.
   mayHelp(s: CallSettings, call: Live): boolean {
-    return this.team(s, call.row.chat) || this.mayChange(s, call).length > 0
+    return this.team(s, call.row.chat)
   }
 
   // Something was said: what a change that waits for a yes goes by.
@@ -153,7 +152,7 @@ export class CallDesk {
       case 'confirmar_mudanca':
         return this.confirm(call, s ? this.mayChange(s, call) : [])
       case 'pedir_ajuda':
-        return s && this.mayHelp(s, call) ? this.help(call, this.team(s, row.chat), arg('pedido').slice(0, 1_000)) : { text: L('core.calls.tool.noHelp') }
+        return s && this.mayHelp(s, call) ? this.help(call, arg('pedido').slice(0, 1_000)) : { text: L('core.calls.tool.noHelp') }
       case 'anotar_recado': {
         const note = arg('texto').slice(0, TEXT_MAX)
         if (!note) return { text: L('core.calls.tool.sayWhat') }
@@ -223,17 +222,21 @@ export class CallDesk {
 
   // The agent itself, with all it can do, while the conversation goes on. What it doesn't finish in time it goes on
   // doing, and answers by message.
-  private async help(call: Live, team: boolean, request: string): Promise<{ text: string; isError?: boolean }> {
+  private async help(call: Live, request: string): Promise<{ text: string; isError?: boolean }> {
     if (!request) return { text: L('core.calls.tool.sayWhat') }
     if (call.helping) return { text: L('core.calls.tool.helpBusy') }
     if ((call.helped = (call.helped ?? 0) + 1) > HELPS_PER_CALL) return { text: L('core.calls.tool.noHelp') }
     call.helping = request
     call.late = false
     // Until the agent is done with it, however long: a second request never runs beside it.
+    let settled = false
     const asked = this.deps
-      .help({ agentId: call.row.agentId, numberId: call.row.numberId, chat: call.row.chat, request, team, ...(call.client ? { client: call.client } : {}) })
+      .help({ agentId: call.row.agentId, numberId: call.row.numberId, chat: call.row.chat, request })
       .catch((e: unknown) => void log(e))
-      .finally(() => (call.helping = undefined))
+      .finally(() => {
+        settled = true
+        call.helping = undefined
+      })
     let timer: NodeJS.Timeout | undefined
     const said = await Promise.race([
       asked,
@@ -247,7 +250,7 @@ export class CallDesk {
     if (said?.trim()) return { text: `${L('core.calls.tool.helpSaid')}\n${said.trim().slice(0, HELP_MAX)}` }
     call.helping ??= request
     this.owed(call)
-    if (said !== undefined) call.helping = undefined
+    if (settled) call.helping = undefined
     this.deps.updated(call)
     return { text: L('core.calls.tool.helpLater') }
   }

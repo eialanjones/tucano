@@ -110,7 +110,6 @@ import { Telegram } from './telegram'
 import { chatKey, lineOf, tidyName, WhatsApp, type Inbound } from './whatsapp'
 import { DmNotes } from './whatsapp/dm-notes'
 import { Calls } from './calls'
-import { withinAccount } from './calls/client-account'
 import { callLine, callTask, helpTask } from './calls/text'
 import { ignorePrefill } from '../shared/whatsapp-ignore'
 import { AgentVoices } from './agent-voices'
@@ -2204,9 +2203,9 @@ const calls = new Calls({
     const conv = agent && !agent.archived ? db.conversation(dmWith(ask.agentId, db.ownerId())) : undefined
     if (!agent || !conv) return undefined
     const chat = whatsapp.callsPort().chat(ask.numberId, ask.chat)
-    const name = chat?.name ?? ask.client?.name ?? L('core.calls.prompt.someone')
+    const name = chat?.name ?? L('core.calls.prompt.someone')
     const title = `WhatsApp · ${whatsapp.callsPort().number(ask.numberId)?.name ?? ''} · ${name}`
-    const reply = await runner.runInbound(agent, conv, `${title}: ${L('core.calls.helpNote')}`, helpTask(ask, name), chatKey(ask.numberId, ask.chat), title, undefined, ask.team || !ask.client ? {} : { within: withinAccount(ask.client) })
+    const reply = await runner.runInbound(agent, conv, `${title}: ${L('core.calls.helpNote')}`, helpTask(ask, name), chatKey(ask.numberId, ask.chat), title, undefined, true)
     return reply?.run?.status === 'done' ? reply.text : undefined
   },
   say: async (agentId, numberId, chat, text) => {
