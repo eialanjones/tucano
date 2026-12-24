@@ -1,5 +1,6 @@
 // Domain types shared by the core (utility process) and the renderer.
 import type { Priority } from './cards'
+import type { GuideSource, PersonGuide } from './person-guide'
 import type { WaNote } from './whatsapp-ignore'
 import type { UplinkStatus } from './node-link'
 import type { AvatarDefinition } from 'open-bot-avatar'
@@ -444,6 +445,9 @@ export interface Task {
   // reached them, for the reminders. A person's task never has blockedBy.
   personId?: string
   assignedAt?: number
+  guide?: PersonGuide // how and where the person does it, given by the agent that asked
+  guideFrom?: GuideSource // where the request came from: never sent to the assignee (forAssignee)
+  agentWaits?: boolean // only on the view of the person it was given to: an agent's work waits on it
   reviewerAgentId?: string // the agent that looks at the delivery before the person
   personOk?: boolean // the person has to say ok too
   reviewStage?: 'agent' | 'person' // who the delivery waits on

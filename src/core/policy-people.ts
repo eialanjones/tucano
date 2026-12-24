@@ -145,6 +145,10 @@ export const NEEDS: Record<Method, Need> = {
   decideDelivery: 'anyone',
   deliverTask: 'anyone',
   myTaskDone: 'anyone',
+  openGuide: 'anyone', // each checks that the task is theirs, and the browser's own rules
+  leaveGuide: 'anyone',
+  finishGuide: 'anyone',
+  askGuideAgain: 'anyone',
   myTaskCant: 'anyone',
   myTaskPass: 'anyone',
   myTaskMove: 'anyone',

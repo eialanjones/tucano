@@ -12,6 +12,7 @@ import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
 import type { AttentionPrefs, Channel, DeviceAttention, NoticeRow, NoticeType } from './attention'
 import type { HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
+import type { GuideFinished, GuideOpened } from './person-guide'
 import type { BackupSummary, RestorePreview, WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
 import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion, FolderAccess } from './docs'
 import type { AppProvider, CatalogCategory, CatalogView, OwnAppGuide } from './connector-catalog'
@@ -149,6 +150,10 @@ export interface Api {
   decideDelivery(p: { taskId: string; decision: 'accepted' | 'adjust'; note?: string }): void // the person accepts a delivery or sends it back
   deliverTask(p: { taskId: string }): void // the person counts a finished task as delivered
   myTaskDone(p: { taskId: string; note?: string }): void // the person a task was given to (personId) marks it done, with an optional note for who asked
+  openGuide(p: { taskId: string }): GuideOpened // opens the place of a task given to me (agent_browser and conversation), and hands me the browser
+  leaveGuide(p: { taskId: string }): void // I left the browser without finishing: it is the agent's again
+  finishGuide(p: { taskId: string; note?: string }): GuideFinished // hands the browser back, then marks the task done
+  askGuideAgain(p: { taskId: string }): void // the place would not open: asks the agent to open it again
   myTaskCant(p: { taskId: string; reason: string }): void // they can't do it now: it goes back to the board's owner with the reason
   myTaskPass(p: { taskId: string; personId: string }): void // they pass it to another person
   takeTask(p: { taskId: string }): void // the board's owner takes back a task another person holds: it is theirs again, in A fazer
