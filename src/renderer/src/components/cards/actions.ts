@@ -233,7 +233,7 @@ export interface NewSub {
   personId?: string
 }
 // A card checked on the new-card screen, whole. `start`: its agents get their subtasks now, not only on the list.
-export async function makeCard(p: { title: string; description: string; epicId: string; priority: Priority; dueAt?: number; subtasks: NewSub[]; start: boolean }): Promise<string | undefined> {
+export async function makeCard(p: { title: string; description: string; epicId: string; priority: Priority; dueAt?: number; subtasks: NewSub[]; given: { name: string; data?: string; docId?: string }[]; start: boolean }): Promise<string | undefined> {
   let id: string | undefined
   await run(
     async () => {
@@ -244,6 +244,14 @@ export async function makeCard(p: { title: string; description: string; epicId: 
         if (s.agentId) byAgent.set(s.agentId, [...(byAgent.get(s.agentId) ?? []), t.id])
       }
       if (p.priority !== 2) await call('setPriority', { kind: 'card', id: cardId, priority: p.priority })
+      // On the card before anyone starts: whoever takes it reads them.
+      for (const g of p.given) {
+        try {
+          await call('linkDoc', { cardId, docId: g.docId ?? (await call('docInboxAdd', { name: g.name, data: g.data! })).id })
+        } catch {
+          toast(L('ui.newCard.couldntAttach', { name: g.name }))
+        }
+      }
       if (p.start) for (const [agentId, taskIds] of byAgent) await call('claimTasks', { taskIds, agentId })
       id = cardId
     },

@@ -84,6 +84,15 @@ export interface CardDraft {
   subtasks: { title: string; agentId?: string; personId?: string }[]
 }
 
+// One turn of putting a card together: how it stands, what whoever helps says of it and, when an answer would change it,
+// one question.
+export interface DraftTurn {
+  card: CardDraft
+  say: string
+  question?: string
+  options?: string[]
+}
+
 export const MAX_CARD_TITLE = 200
 export const MAX_CARD_TEXT = 8_000
 export const MAX_CARD_NOTE = 2_000

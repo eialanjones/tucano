@@ -7,10 +7,12 @@ import { CLIENT_METADATA_PATH } from '../shared/oauth-client'
 import { MAX_AUDIO_BASE64, ModelDownload, Transcriber, VOICE_MODELS, voiceStatus, warmUp } from './transcribe'
 import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import type { TurnImage } from './engines/types'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { isLimited, localUrl, resolveLocal, type LocalReach } from './local-paths'
-import { basename, join, resolve, sep } from 'node:path'
+import { basename, join, resolve, sep, extname } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { MessagePortMain } from 'electron'
 import { L, inLang, isLang, lang, langOf, locale, setLang, type Lang } from '../shared/lang'
@@ -1938,7 +1940,7 @@ const backgroundReady = (): boolean => {
   return !!st && st.installed && st.loggedIn
 }
 // Heavy (waits for room replies don't need): the wiki's own reading. Light: documents, specialties, and what a person asked the wiki to keep.
-const backgroundLlm = async (system: string, prompt: string, tag: 'wiki' | 'docs' | 'specialty' | 'card', timeoutMs = 180_000, now = false): Promise<string> => {
+const backgroundLlm = async (system: string, prompt: string, tag: 'wiki' | 'docs' | 'specialty' | 'card', timeoutMs = 180_000, now = false, images: TurnImage[] = []): Promise<string> => {
   await enginesReady
   const model = backgroundModel()!
   const st = settings().engines[model.engine]
@@ -1948,7 +1950,7 @@ const backgroundLlm = async (system: string, prompt: string, tag: 'wiki' | 'docs
   mkdirSync(cwd, { recursive: true })
   const started = Date.now()
   let text = ''
-  for await (const ev of (tag === 'wiki' && !now ? wikiEngines : wikiLightEngines)[model.engine].run({ model: model.id, effort: 'low', system, prompt, cwd, signal: AbortSignal.timeout(timeoutMs) })) {
+  for await (const ev of (tag === 'wiki' && !now ? wikiEngines : wikiLightEngines)[model.engine].run({ model: model.id, effort: 'low', system, prompt, cwd, ...(images.length ? { images } : {}), signal: AbortSignal.timeout(timeoutMs) })) {
     if (ev.type === 'text') text += ev.delta
     else if (ev.type === 'done') {
       text = ev.text || text
@@ -4336,14 +4338,38 @@ const api: Handlers = {
   splitTask: ({ taskId }, ctx) => splitTask(deliveryDeps, taskId, ctx.person.id),
   mergeCards: ({ from, into }, ctx) => mergeCards(deliveryDeps, from, into, ctx.person.id),
   setPriority: (p, ctx) => setPriority(deliveryDeps, p, ctx.person.id),
-  draftCard: ({ text, today }, ctx) =>
-    draftCard((system, prompt) => backgroundLlm(system, prompt, 'card', 60_000), text, {
-      me: ctx.person,
-      agents: agentsFor(db, ctx.person, db.agents()).filter((a) => !a.deleted && isTeam(a)),
-      people: db.people(),
-      epics: db.epics(ctx.person.id).filter((e) => e.state !== 'done'),
-      today
-    }),
+  draftCard: async ({ text, today, agentId, files, docIds, card, said }, ctx) => {
+    const agents = agentsFor(db, ctx.person, db.agents()).filter((a) => !a.deleted && isTeam(a))
+    const helper = agentId ? agents.find((a) => a.id === agentId) : undefined
+    if (agentId && !helper) throw new Error(L('core.index.thatAgentNoLongerExists'))
+    const dir = mkdtempSync(join(tmpdir(), 'tucano-card-'))
+    try {
+      const given: { name: string; text?: string; image?: true }[] = []
+      const images: TurnImage[] = []
+      for (const f of (files ?? []).slice(0, 8)) {
+        const data = Buffer.from(f.data, 'base64')
+        const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }[extname(f.name).toLowerCase()]
+        if (mime) {
+          const path = join(dir, `${images.length}${extname(f.name).toLowerCase()}`)
+          writeFileSync(path, data)
+          images.push({ block: 0, path, mime })
+          given.push({ name: f.name, image: true })
+        } else given.push({ name: f.name, text: await extractFile(f.name, data).catch((e: unknown) => (e instanceof Error ? e.message : '')) })
+      }
+      for (const id of (docIds ?? []).slice(0, 8)) given.push({ name: viaDocs(() => docs.docFor(ctx.person, id)).name, text: (await viaDocsAsync(() => docs.text(ctx.person, id))).text })
+      return await draftCard((system, prompt) => backgroundLlm(system, prompt, 'card', 90_000, false, images), { text, ...(card ? { card } : {}), ...(said ? { said: said as { by: 'me' | 'helper'; text: string }[] } : {}) }, {
+        me: ctx.person,
+        ...(helper ? { helper } : {}),
+        agents,
+        people: db.people(),
+        epics: db.epics(ctx.person.id).filter((e) => e.state !== 'done'),
+        given,
+        today
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  },
   placeCard: (p, ctx) => placeCard(deliveryDeps, p, ctx.person.id),
   addCardNote: (p, ctx) => askCard(deliveryDeps, p, ctx.person, { paused: !!settings().paused, docs }),
   removeCardNote: ({ id }, ctx) => removeCardNote(deliveryDeps, id, ctx.person.id),
