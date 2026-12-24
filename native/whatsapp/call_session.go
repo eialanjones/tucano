@@ -80,6 +80,9 @@ type callSession struct {
 	lastFrame    time.Time
 	longestGap   time.Duration
 	gaps         int
+	yield        yielder
+	greeting     bool // the greeting is being said
+	greeted      bool // it has been said: from here on the voice gives way
 	readyMs      int64
 	sorryAt      time.Time // the apology is playing
 	voiceDoneAt  time.Time // the voice service closed normally
@@ -88,7 +91,7 @@ type callSession struct {
 
 func newCallSession(c *callCenter, cli *whatsmeow.Client, call *meowcaller.Call) *callSession {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &callSession{center: c, cli: cli, call: call, id: call.ID(), ctx: ctx, cancel: cancel, done: make(chan struct{}), rangAt: time.Now(), readyMs: -1}
+	return &callSession{center: c, cli: cli, call: call, id: call.ID(), ctx: ctx, cancel: cancel, done: make(chan struct{}), rangAt: time.Now(), readyMs: -1, yield: newYielder()}
 }
 
 // end records why the call is over. The first reason wins; it never blocks.
@@ -281,6 +284,12 @@ func (k *callSink) WriteFrame(frame []float32) error {
 	// The person's sound goes up only once the greeting can be heard: an early "Alô?" would interrupt it.
 	if s.open {
 		s.voice.mic.push(frame)
+		speaking := !s.voice.speech.empty()
+		s.greeting = s.greeting || speaking
+		s.greeted = s.greeted || (s.greeting && !speaking)
+		if till := s.yield.heard(levelDb(frame), speaking && s.greeted && s.voiceDoneAt.IsZero() && s.sorryAt.IsZero(), now); !till.IsZero() {
+			s.voice.speech.quiet(till)
+		}
 	}
 	return nil
 }
@@ -335,7 +344,17 @@ func (s *callSession) canBeHeard(now time.Time) bool {
 // ---------- what the voice service says ----------
 
 func (s *callSession) voiceTurn(who, text string, fix bool) {
+	if who == "person" {
+		s.personSpoke()
+	}
 	s.tell(callTurnEvent{Event: "call_turn", Call: s.id, Who: who, Text: text, Fix: fix})
+}
+
+// personSpoke: the service heard them. What it pauses for next starts afresh.
+func (s *callSession) personSpoke() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.yield.spoke()
 }
 
 func (s *callSession) voiceTool(id, name string, args json.RawMessage) {
@@ -528,9 +547,10 @@ func (s *callSession) hangUp() {
 
 // metrics: s.mu held.
 func (s *callSession) metrics() callMetrics {
-	m := callMetrics{Frames: s.frames, FirstFrameMs: -1, LastFrameMs: -1, LongestGapMs: s.longestGap.Milliseconds(), Gaps: s.gaps, VoiceReadyMs: s.readyMs}
+	m := callMetrics{OverDb: -99, Frames: s.frames, FirstFrameMs: -1, LastFrameMs: -1, LongestGapMs: s.longestGap.Milliseconds(), Gaps: s.gaps, VoiceReadyMs: s.readyMs}
 	if s.voice != nil {
 		m.LateMaxMs = s.voice.lateMax.Load()
+		m.Pauses, m.PausesKept, m.OverDb = s.yield.pauses, s.yield.kept, int(s.yield.overDb)
 	}
 	if s.frames > 0 && !s.answeredAt.IsZero() {
 		m.FirstFrameMs = max(0, s.firstFrame.Sub(s.answeredAt).Milliseconds())

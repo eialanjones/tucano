@@ -9,13 +9,14 @@ import { UserError } from '../../shared/errors'
 
 const API = 'https://api.elevenlabs.io/v1/convai'
 const NAME = 'Tucano · atendente'
-const VERSION = 5 // bumped when the attendant's configuration below changes: it is then made again
+const VERSION = 6 // bumped when the attendant's configuration below changes: it is then made again
 const TIMEOUT_MS = 20_000
 const SIGNED_URL_TIMEOUT_MS = 4_000
 export const RETENTION_DAYS = 30
 // What a person says just to show they are listening: it must not cut the agent's sentence. Said while the agent
-// is quiet, it is an answer like any other.
-const LISTENING = ['aham', 'uhum', 'hum', 'tá', 'tá bom', 'certo', 'beleza', 'ok', 'okay', 'sei', 'entendi', 'isso', 'uh huh', 'mm hmm', 'yeah', 'right', 'got it', 'i see']
+// is quiet, it is an answer like any other. Only sounds: words like "isso", "certo" or "ok" often start a correction,
+// and with them here the agent talked over it.
+const LISTENING = ['aham', 'uhum', 'hum', 'hm', 'uh huh', 'mm hmm']
 
 export const voiceKey = (): string | undefined => process.env['ELEVENLABS_API_KEY']?.trim() || undefined
 

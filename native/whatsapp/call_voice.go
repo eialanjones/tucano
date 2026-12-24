@@ -29,6 +29,7 @@ const (
 // voiceEvents is what the call hears from the socket. None of these may block.
 type voiceEvents interface {
 	voiceTurn(who, text string, fix bool)
+	personSpoke()
 	voiceTool(id, name string, args json.RawMessage)
 	voiceClosed(normal bool) // the service or the network ended it (never after close)
 	voicePanic(what string, r any)
@@ -160,6 +161,7 @@ func (v *voiceBridge) handle(m voiceMessage) {
 		}
 	case "interruption":
 		v.speech.interrupt(m.Interruption.EventID)
+		v.events.personSpoke()
 	case "ping":
 		v.send(map[string]any{"type": "pong", "event_id": m.Ping.EventID})
 	case "user_transcript":

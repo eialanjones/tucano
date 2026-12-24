@@ -30,8 +30,9 @@ type speechQueue struct {
 	mu          sync.Mutex
 	buf         []byte
 	open        bool
-	dropThrough int64 // audio of an interrupted turn (event_id up to this) is thrown away
-	sealed      bool  // only the apology plays from here on
+	dropThrough int64     // audio of an interrupted turn (event_id up to this) is thrown away
+	sealed      bool      // only the apology plays from here on
+	quietTill   time.Time // the person is talking: nothing is taken out before this
 	lastPush    time.Time
 }
 
@@ -55,7 +56,7 @@ func (q *speechQueue) interrupt(eventID int64) {
 	if !q.open || q.sealed {
 		return
 	}
-	q.buf = nil
+	q.buf, q.quietTill = nil, time.Time{}
 	q.dropThrough = max(q.dropThrough, eventID)
 }
 
@@ -65,6 +66,13 @@ func (q *speechQueue) only(pcm []byte) {
 	defer q.mu.Unlock()
 	q.buf = append([]byte(nil), pcm...)
 	q.sealed, q.open = true, true
+}
+
+// quiet holds what is waiting to be said until then.
+func (q *speechQueue) quiet(till time.Time) {
+	q.mu.Lock()
+	q.quietTill = till
+	q.mu.Unlock()
 }
 
 func (q *speechQueue) release() {
@@ -83,7 +91,7 @@ func (q *speechQueue) empty() bool {
 func (q *speechQueue) next() []byte {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if !q.open || len(q.buf) == 0 {
+	if !q.open || len(q.buf) == 0 || (!q.sealed && time.Now().Before(q.quietTill)) {
 		return nil
 	}
 	// A tail shorter than a frame waits a moment for the rest of its sentence.

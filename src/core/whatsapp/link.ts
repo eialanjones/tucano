@@ -117,6 +117,9 @@ export interface LinkCallMetrics {
   longestGapMs: number
   gaps: number // over 200 ms
   lateMaxMs: number
+  pauses?: number // times the voice went quiet because the person talked over it
+  pausesKept?: number // of those, the ones that were speech
+  overDb?: number // the loudest the person was while the voice spoke
   voiceReadyMs: number // -1: the voice service was never ready
 }
 

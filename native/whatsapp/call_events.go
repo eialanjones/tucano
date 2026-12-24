@@ -68,6 +68,9 @@ type callMetrics struct {
 	LongestGapMs int64 `json:"longestGapMs"`
 	Gaps         int   `json:"gaps"` // over 200 ms
 	LateMaxMs    int64 `json:"lateMaxMs"`
+	Pauses       int   `json:"pauses"`       // times the voice went quiet for the person
+	PausesKept   int   `json:"pausesKept"`   // of those, the ones that were speech
+	OverDb       int   `json:"overDb"`       // the loudest the person was while the voice spoke
 	VoiceReadyMs int64 `json:"voiceReadyMs"` // -1: the voice service was never ready
 }
 

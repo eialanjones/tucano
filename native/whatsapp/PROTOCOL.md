@@ -280,4 +280,6 @@ service dropped), `not_answered` (it stopped ringing, or the person picked it up
 `disconnected`, `failed`.
 
 `metrics`: `frames`, `firstFrameMs`, `lastFrameMs` (since answering, -1: none), `longestGapMs`,
-`gaps` (over 200 ms), `lateMaxMs`, `voiceReadyMs`.
+`gaps` (over 200 ms), `lateMaxMs`, `voiceReadyMs`, `pauses` (times the voice went quiet because the
+person started talking over it), `pausesKept` (of those, the ones that were speech), `overDb` (the
+loudest the person was while the voice spoke, in dBFS; -99: never heard).
