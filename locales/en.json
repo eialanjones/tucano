@@ -13520,7 +13520,7 @@
   "ui.personGuide.noteLabel": "Note for {name}",
   "ui.personGuide.notePlaceholder": "Write anything worth knowing",
   "ui.personGuide.told": "I told {name}.",
-  "ui.personGuide.toldLater": "I told {name}. They go on as soon as they finish what they are doing.",
+  "ui.personGuide.toldLater": "I told {name}. The work is in line and goes on when its turn comes.",
   "ui.personGuide.finished": "Done.",
   "ui.personGuide.couldntFinish": "Couldn’t finish it. Try again.",
   "ui.personGuide.couldntOpen": "Couldn’t open it. Try again.",
