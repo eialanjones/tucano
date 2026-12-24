@@ -29,6 +29,11 @@ export interface CardNote {
   at: number
   by: string // the person's or the agent's id
   text: string
+  // Asked of an agent (src/core/card-talk.ts): who, the message in the person's DM with them, and the thread it is in,
+  // where the answers are. Unset: a plain note, from before the card's conversation was answered.
+  agentId?: string
+  messageId?: string
+  threadId?: string // read off the message, not kept
 }
 // Where a document hangs: a card, one of its tasks, or a project.
 export type DocPlace = { cardId: string } | { taskId: string } | { epicId: string }

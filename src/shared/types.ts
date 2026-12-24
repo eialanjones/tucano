@@ -854,10 +854,11 @@ export interface Message {
 
 // What a message the Quadro sent is, so the screens can draw it as a card (src/renderer/src/components/BoardRows.tsx) instead of a long bubble
 // the person never wrote. `Message.text` is what the agent reads, whole; this is what a person reads.
-export type BoardKind = 'start' | 'again' | 'review' | 'nudge' | 'clock' | 'train' | 'adjust' | 'free' | 'passed' | 'ask' | 'other'
+export type BoardKind = 'start' | 'again' | 'review' | 'nudge' | 'clock' | 'train' | 'adjust' | 'free' | 'passed' | 'ask' | 'question' | 'other' // 'question': a person asked it on a card (`cardId`)
 export interface BoardNote {
   kind: BoardKind
   taskId?: string
+  cardId?: string // 'question': the card it was asked on; `title` is the card's
   title?: string // the task's title
   by?: 'board' | 'person' // 'person': they pressed it just now
   from?: string // an agent id: who delivered (review), who held the task before (passed), or who reviewed (adjust)
