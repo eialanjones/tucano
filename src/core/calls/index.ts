@@ -325,6 +325,7 @@ export class Calls {
         return
       case 'call_skipped':
         this.stamps.set(numberId, Date.now())
+        console.log('[calls]', `left ringing on the phone: ${String(e.reason)}`)
         return
       default:
         this.during(numberId, e)
@@ -354,7 +355,7 @@ export class Calls {
         return
       case 'call_ended':
         // Numbers only: no name, no phone, nothing that was said.
-        console.log('[calls]', `ended: ${String(e.reason)} after ${Number(e.seconds) || 0}s ${JSON.stringify(e.metrics ?? {})}`)
+        console.log('[calls]', `ended: ${String(e.reason)}${e.detail ? ` (${String(e.detail).replace(/\d{6,}/g, '…').slice(0, 120)})` : ''} after ${Number(e.seconds) || 0}s ${JSON.stringify(e.metrics ?? {})}`)
         this.end(numberId, call, e.reason, Number(e.seconds) || 0)
     }
   }
@@ -384,11 +385,17 @@ export class Calls {
   private async answer(numberId: string, e: Extract<CallEvent, { event: 'call_ringing' }>): Promise<void> {
     const rang = Date.now()
     const n = this.deps.port.number(numberId)
-    if (!n || this.live.has(numberId) || !voiceKey() || !this.voice.ready) return
+    if (!n || this.live.has(numberId) || !voiceKey() || !this.voice.ready) {
+      console.log('[calls]', `left ringing on the phone: ${this.live.has(numberId) ? 'busy' : 'the voice is not ready'}`)
+      return
+    }
     const input = this.input(n)
     const agentId = answeringAgent(input, e.chat)
     const agent = agentId ? this.deps.agent(agentId) : undefined
-    if (!agent) return
+    if (!agent) {
+      console.log('[calls]', 'left ringing on the phone: not allowed any more')
+      return
+    }
     const settings = input.settings
     const call: Live = { id: e.call, row: { id: e.call, numberId, chat: e.chat, agentId: agent.id, direction: 'in', state: 'live', startedAt: rang, seconds: 0, agreed: [], turns: [] }, shown: false, shownAt: 0 }
     if (this.store.call(e.call)) call.row.id = `${e.call}:${randomUUID()}` // never written over an earlier call
