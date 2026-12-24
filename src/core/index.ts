@@ -2201,7 +2201,11 @@ const calls = new Calls({
     agent: (id) => db.agent(id),
     admin: (id) => { const p = db.person(id); return !!p && isAdmin(p) },
     connectors: () => connectors.list(),
-    up: (c, person) => connectionUp((person ? connectors.accountStatus(c.id, person)?.status : c.status) ?? 'disconnected'),
+    // No account of theirs: not up. (A 'disconnected' one is: it connects at its first use.)
+    up: (c, person) => {
+      const status = person ? connectors.accountStatus(c.id, person)?.status : c.status
+      return !!status && connectionUp(status)
+    },
     tools: (id) => db.tools(id),
     call: (id, tool, args, person) => connectors.call(id, tool, args, person ? { person } : {}),
     text: (r) => (r.isError ? errorReason(r) : contentText(r))
