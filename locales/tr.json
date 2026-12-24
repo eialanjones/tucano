@@ -9584,5 +9584,6 @@
   "ui.cards.seeEarlier": "Önceki {n} mesajı gör",
   "ui.personGuide.goesOnFromHere": "{name} aldı ve buradan devam ediyor.",
   "ui.personGuide.youWrote": "Notun",
-  "ui.newCard.stop": "Durdur ve beklemeden devam et"
+  "ui.newCard.stop": "Durdur ve beklemeden devam et",
+  "core.boardWork.onlyThePersonStartsIt": "kişi bu kartı başlatmadan oluşturdu; Pano'daki düğmeyle kendisi başlatır"
 }

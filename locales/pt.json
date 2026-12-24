@@ -13766,5 +13766,6 @@
   "ui.cards.worksTitle": "Trabalhos em andamento",
   "ui.cards.aboutWork": "Sobre “{title}”: {words}",
   "ui.personGuide.handedTo": "Você devolveu para {name}",
-  "ui.newCard.stop": "Parar e seguir sem esperar"
+  "ui.newCard.stop": "Parar e seguir sem esperar",
+  "core.boardWork.onlyThePersonStartsIt": "a pessoa criou este cartão sem começar, e quem começa é ela, no botão do Quadro"
 }

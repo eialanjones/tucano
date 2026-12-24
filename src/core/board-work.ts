@@ -77,7 +77,7 @@ export function startWork(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ow
   if (!resumed && columnOf(t) !== 'todo') return { reply: L('core.boardWork.titleIsNotInToDo', { title: t.title }), error: true }
   if (onClock(t, now)) return { reply: L('core.boardWork.titleIsOnTheClockUntilClockwords', { title: t.title, clockWords: clockWords(t.progress!.until!) }), error: true }
   const again = resumed || returnedWork(t)
-  const why = t.epicId && !again ? L('core.boardWork.itBelongsToAnEpicThePerson') : t.routineId ? L('core.boardWork.routineAlreadyWorksOnIt') : t.blockedBy && tasks.some((x) => x.id === t.blockedBy) ? L('core.boardWork.itWaitsOnAnotherTask') : undefined
+  const why = t.epicId && !again ? L('core.boardWork.itBelongsToAnEpicThePerson') : t.routineId ? L('core.boardWork.routineAlreadyWorksOnIt') : t.blockedBy && tasks.some((x) => x.id === t.blockedBy) ? L('core.boardWork.itWaitsOnAnotherTask') : t.autoStart === false && !again ? L('core.boardWork.onlyThePersonStartsIt') : undefined
   if (why) return { reply: L('core.boardWork.cantStartTitleWhy', { title: t.title, why }), error: true }
   const own = new Set(batchWith(db, t).map((x) => x.id)) // its batch is the same work, not another
   const held = startedBy(tasks, agent.id)
@@ -111,7 +111,7 @@ function startSeveral(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerI
   for (const ref of refs) {
     const t = findTask(tasks, ref)
     if (!t) return { reply: notFound(tasks, ref), error: true }
-    if (t.agentId !== agent.id || columnOf(t) !== 'todo' || onClock(t, now) || returnedWork(t) || t.epicId || t.routineId || (t.blockedBy && tasks.some((x) => x.id === t.blockedBy && x.state !== 'done')))
+    if (t.agentId !== agent.id || columnOf(t) !== 'todo' || onClock(t, now) || returnedWork(t) || t.epicId || t.routineId || t.autoStart === false || (t.blockedBy && tasks.some((x) => x.id === t.blockedBy && x.state !== 'done')))
       return { reply: L('core.batch.titleCantStartWithTheOthers', { title: t.title }), error: true }
     if (!found.some((x) => x.id === t.id)) found.push(t)
   }

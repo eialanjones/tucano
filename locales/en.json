@@ -13766,5 +13766,6 @@
   "ui.cards.worksTitle": "Work going on",
   "ui.cards.aboutWork": "About “{title}”: {words}",
   "ui.personGuide.handedTo": "You gave it back to {name}",
-  "ui.newCard.stop": "Stop and go on without waiting"
+  "ui.newCard.stop": "Stop and go on without waiting",
+  "core.boardWork.onlyThePersonStartsIt": "the person made this card without starting it, and starts it with the button on the Board"
 }
