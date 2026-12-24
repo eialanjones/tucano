@@ -387,7 +387,7 @@ function CallPicker({ n, have, onClose, onAdd }: { n: WhatsAppNumber; have: stri
     })
   const empty = query ? L('ui.whatsAppAdd.nothingWithThatNameTryAnother') : people.length > 0 ? L('ui.calls.allChosen') : n.status !== 'connected' ? L('ui.whatsAppAdd.thisNumberIsntConnectedYet') : L('ui.whatsAppAdd.noConversationHasShownUp')
   return (
-    <Modal title={L('ui.calls.pickerTitle')} onClose={onClose} className="wa-modal">
+    <Modal usage="whatsapp_calls" title={L('ui.calls.pickerTitle')} onClose={onClose} className="wa-modal">
       <div className="wa-modal__body wa-picker">
         <input autoFocus type="search" value={q} placeholder={L('ui.whatsAppAdd.searchAContact')} aria-label={L('ui.whatsAppAdd.searchAContact')} onChange={(e) => setQ(e.target.value)} />
         <div className="member-list wa-picker__list">

@@ -17,7 +17,7 @@ O **Contexto** em **Configurações › Geral** é outra coisa: um texto fixo qu
 - **Ainda valem?**: memórias sem confirmação há muito tempo. Continuam no prompt até você decidir (**Ainda vale** ou **Esquecer**).
 - Cada memória pode ser editada ou esquecida. **Esquecidas** saem do prompt, e o registro impede que sejam aprendidas de novo; **Apagar de vez** remove até ele.
 - Também dá pra pedir no chat: "esquece que eu prefiro X". O agente esquece (a mensagem mostra **Esqueceu da memória**) do mesmo jeito que o botão, menos com a memória dele em **Só lê**.
-- Memórias mais antigas podem ficar fora do prompt; os agentes acham com uma busca quando precisam.
+- Memórias mais antigas podem ficar fora do prompt. As que têm a ver com a sua mensagem (até 3) voltam sozinhas naquela resposta, comparando as palavras; o resto os agentes acham com uma busca quando precisam.
 
 ## Resumo das conversas
 O modelo da memória também resume o que sai da janela das conversas longas (roda a cada ~20 mensagens numa conversa longa) e, de uma thread que fica parada alguns minutos, tira um resumo próprio. Veja o botão **Resumo** em cada conversa (página **conversas**).

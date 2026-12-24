@@ -130,7 +130,7 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
   }
   const project = data.epics.find((e) => e.id === v.epicId)
   return (
-    <Modal title={v.title} onClose={onClose} variant="form" className="cq-modal">
+    <Modal usage="board_card" title={v.title} onClose={onClose} variant="form" className="cq-modal">
       <div
         className={`cq cq-cd ${staged ? 'is-guiding' : ''}`}
         onDragOver={(e) => {

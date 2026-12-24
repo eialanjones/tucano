@@ -5,6 +5,7 @@
 // devices and how the app looks to them) and "Da empresa", which only whoever looks after the Tucano sees.
 import { useEffect, useState, type ReactNode } from 'react'
 import { L, LANGS, langName } from '../../../../shared/lang'
+import { REACH_PER_DAY } from '../../../../shared/types'
 import { windowNow } from '../../../../shared/quota-window'
 import { windowless, amAdmin, amOwner, browserSessions, isPersonal, myAccountOn, navigate, setMyName, setViewMode, sharesConnectors, teamMode, toast, updateSettings, useStore, vaultLogins, youPerson } from '../../store'
 import { message as errorText } from '../Invite'
@@ -159,6 +160,12 @@ function SoundRow(): ReactNode {
   )
 }
 
+// Whether a colleague may write first, about something stopped on this person (src/core/reach.ts).
+function ReachRow(): ReactNode {
+  const on = useStore((s) => s.settings.reachOut)
+  return <Row icon="thread" color="var(--c-indigo)" title={L('ui.leve.leveSettings.teamWritesToYouFirst')} sub={L('ui.leve.leveSettings.atMostNADay', { n: REACH_PER_DAY })} right={<Toggle on={on !== false} label={L('ui.leve.leveSettings.teamWritesToYouFirst')} onChange={(v) => updateSettings({ reachOut: v })} />} />
+}
+
 function ThemeRow(): ReactNode {
   const theme = useStore((s) => s.settings.theme ?? 'system')
   return (
@@ -290,6 +297,7 @@ function SoloSettings(): ReactNode {
 
       <Group title={L('ui.leve.leveSettings.notifications')}>
         <SoundRow />
+        <ReachRow />
       </Group>
 
       <Group title={L('ui.leve.leveSettings.appearance')}>
@@ -492,6 +500,7 @@ function TeamSettings(): ReactNode {
         <EditRow icon="user" color="#8e8e93" title={L('ui.leve.leveSettings.name')} sub={L('ui.leve.leveSettings.whatTheTeamAndTheOtherPeople')} value={name} save={rename} />
         <LanguageRow />
         <SoundRow />
+        <ReachRow />
         <ThemeRow />
         <Row
           icon="laptop"

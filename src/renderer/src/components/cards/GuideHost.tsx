@@ -15,7 +15,7 @@ export function GuideHost({ children }: { children: ReactNode }): ReactNode {
     <GuideHostContext.Provider value={{ openStage: setStage }}>
       {children}
       {t && (
-        <Modal title={t.title} onClose={close} variant="form" className="cq-modal">
+        <Modal usage="board_guide" title={t.title} onClose={close} variant="form" className="cq-modal">
           <div className="cq cq-cd is-guiding">
             <header className="cq-cd-h">
               <div className="cq-cd-top">

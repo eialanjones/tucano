@@ -47,7 +47,7 @@ export function NoticeWhy({ id, onClose }: { id: string; onClose: () => void }):
     onClose()
   }
   return (
-    <Modal title={L('ui.attention.noticeWhy.whyDidIGetThis')} onClose={onClose}>
+    <Modal usage="notice_why" title={L('ui.attention.noticeWhy.whyDidIGetThis')} onClose={onClose}>
       {failed ? (
         <div className="att-error">
           <p>{L('ui.attention.noticeWhy.iCouldntReadThis')}</p>

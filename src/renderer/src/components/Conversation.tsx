@@ -6,9 +6,10 @@ import { L, lang, locale } from '../../../shared/lang'
 import { overMonthlyLimit } from '../../../shared/limits'
 import { sectorName } from '../../../shared/org'
 import { actionLabel, innerActions, isRunner } from '../../../shared/composio'
-import { neverAllowedForGood, ruleTool, runnerRules } from '../../../shared/classify'
+import { alwaysRules, whatsappAlways } from '../../../shared/always'
+import { ruleTool, runnerRules } from '../../../shared/classify'
 import { kindLabel, actionVerb, COMPUTADOR, shellActions } from '../../../shared/actions'
-import { isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode } from 'react'
+import { isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
 import { StreamingMarkdown } from './StreamingMarkdown'
 import Markdown, { type ExtraProps } from 'react-markdown'
 import { StudyScreen } from './SpecialtyParts'
@@ -22,7 +23,7 @@ import { youtubeIds } from '../../../shared/video-preview'
 import { YouTubePreviewCard } from './VideoPreview'
 import { remarkLocalPaths } from '../../../shared/path-text'
 import { remarkMentions, splitMentions } from '../../../shared/mention-text'
-import { MAX_IMAGES_PER_MESSAGE, asSaid, saidAt, type Run } from '../../../shared/types'
+import { MAX_IMAGES_PER_MESSAGE, asSaid, saidAt, type Run, type SkillChange } from '../../../shared/types'
 import { CUT, isWorkless, canContinue } from '../../../shared/run-progress'
 import { countedOutput, doingNow, failedRows, lastSaid, recentRows, stepsSummary, stepViews, type StepRowView } from '../../../shared/step-view'
 import { localLinkFor } from './LocalLink'
@@ -32,9 +33,10 @@ import remarkGfm from 'remark-gfm'
 import { KeepInWiki, WikiChip, WikiLink, wikiLinks } from './Wiki'
 import { WorkDrawer } from './WorkDrawer'
 import { useDesktopLayout } from './DesktopBar'
+import { useWho, WhoButton, WhoColumn } from './Who'
 import { FeedbackDraftCard } from './Feedback'
 import { lentComputersOf } from '../lent'
-import { canEditChannel,
+import { archiveSkill, archiveThread, canEditChannel, restoreSkill,
   agentById,
   approvalsIn,
   askerIn,
@@ -124,6 +126,7 @@ import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScre
 import { WaNoteLine } from './WhatsAppNoteLine'
 import { CallMessage } from './CallCard'
 import { runStep } from '../board'
+import { ReachNote } from './Reach'
 import { ResultCard } from './ResultCard'
 import { RequestRelay } from './RequestRelay'
 import { MiniAppCard } from './MiniApp'
@@ -131,14 +134,14 @@ import { LeveAnswered, LeveApproval, LeveArranged, LeveHanded, LeveThinking, Lev
 import { LeveReplyLink } from './leve/team/ReplyLink'
 import { PersonFace } from './leve/team/bits'
 import { PersonAvatar } from './PersonPicture'
-import { AgentAvatar, Icon, type IconName, MeAvatar, ago, ownColor, duration, time, tokens, usd, useJustEnded } from './ui'
-import { WhatsAppBody, WhatsAppTitle, whatsappCanAlways } from './WhatsAppApproval'
+import { AgentAvatar, Icon, type IconName, MeAvatar, ago, ownColor, duration, roughly, time, tokens, usd, useJustEnded } from './ui'
+import { WhatsAppBody, WhatsAppTitle } from './WhatsAppApproval'
 import { WebhookBody, WebhookRoutineLink } from './WebhookApproval'
 import { MuteButton } from './attention/MuteMenu'
 import { KeyRequestCard } from './Vault'
 import { ConnectAccountCard, isConnectRequest } from './ConnectorStore'
 import { historyStatus } from '../approval-history'
-import { COFRE, COFRE_CHAVE, COFRE_LOGIN, ROTINA_WEBHOOK } from '../../../shared/vault'
+import { COFRE, COFRE_CHAVE, COFRE_LOGIN, heldInVault, ROTINA_WEBHOOK } from '../../../shared/vault'
 import { PanelResize } from './SidebarResize'
 import { canRecord, NoSound, record, type Recording } from '../voice'
 import { useVoice, VoicePopover } from './VoiceSetup'
@@ -161,6 +164,10 @@ import { FollowChip, FollowMessageBits, type FollowChipState } from './FollowBit
 import { addressedPerson, followCandidate, hasMention } from '../../../shared/continuation'
 import { DelegationActions } from './DelegationActions'
 import { HandedCard } from './HandedCard'
+import { BackstageLine, WorkLine, lineOf, partsOfDelegations, partsOfSteps, useMine } from './Backstage'
+import { foldBackstage, onlyWords, resultsIn, spokenIn, workIn } from '../backstage'
+import { ArchivedThread, Edited, EditMessage, MessageMenu } from './MessageMenu'
+import { firstSentence, plainText } from '../plain'
 import { toolName } from '../../../shared/tool-aliases'
 
 // Something exact a person may want to check (the raw error, a tool's arguments), folded until asked.
@@ -214,7 +221,6 @@ function until(at: number): string {
 
 export function ConversationView({ id }: { id: string }): ReactNode {
   const conv = useStore((s) => s.conversations.find((c) => c.id === id))
-  const editsChannel = useStore((s) => !!conv && canEditChannel(s, conv))
   const title = useStore((s) => (conv ? conversationTitle(s, conv) : ''))
   // An archived agent stays in the channel for when it comes back, but it isn't in
   // the room: out of the stack, the count and the @ list. A DM still shows whose it is.
@@ -261,6 +267,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
   const [showSummary, setShowSummary] = useState(false)
   const [studyOpen, setStudyOpen] = useState(false)
   const layout = useDesktopLayout()
+  const who = useWho(conv?.kind === 'channel' && !conv.pair)
   const platform = useStore((s) => s.platform)
   const firstChannel = useStore((s) => s.conversations.find((c) => c.kind === 'channel'))
   // The DM's agent's routines that post here: a way to them from the top, instead of each run's prompt in the conversation.
@@ -355,28 +362,13 @@ export function ConversationView({ id }: { id: string }): ReactNode {
             {conv.topic && <span className="topbar__topic">{conv.topic}</span>}
           </div>
           <div className="topbar__actions">
-            {conv.kind === 'channel' && !conv.pair && (
-              <div className="stack" title={L('ui.conversation.agentsInTheChannel')}>
-                {members.map((a) => (
-                  <AgentCardButton key={a.id} agentId={a.id} below className="stack__item" title={a.name}>
-                    <AgentAvatar agent={a} size={24} />
-                  </AgentCardButton>
-                ))}
-                <span className="stack__count">{members.length} {L('ui.conversation.agents', { membersCount: members.length })}</span>
-                {editsChannel && (
-                  <button className="icon-btn stack__add" title={L('ui.conversation.addOrRemoveAgents')} onClick={() => openDialog({ kind: 'members', id })}>
-                    <Icon name="plus" size={14} />
-                  </button>
-                )}
-              </div>
-            )}
             {dmAgent && routinesHere > 0 && (
               <button className="btn btn--ghost" title={L('ui.conversation.nameSRoutinesThatPostHere', { name: dmAgent.name })} onClick={() => navigate({ kind: 'routines' })}>
                 <Icon name="clock" size={14} /> {L('ui.conversation.routineshereRoutines', { routinesHere })}
               </button>
             )}
             <MuteButton conversationId={id} name={dmAgent?.name ?? (conv.pair ? title : `#${title}`)} />
-            <button className={`btn btn--ghost ${showSummary ? 'is-active' : ''}`} title={L('ui.conversation.whatThisConversationHasCovered')} onClick={() => setShowSummary(!showSummary)}>
+            <button data-use="conversation_summary" className={`btn btn--ghost ${showSummary ? 'is-active' : ''}`} title={L('ui.conversation.whatThisConversationHasCovered')} onClick={() => setShowSummary(!showSummary)}>
               <Icon name="book" size={14} /> {L('ui.conversation.summary')}
             </button>
             {dmAgent && (
@@ -384,6 +376,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
                 <Icon name="gear" size={16} />
               </button>
             )}
+            {conv.kind === 'channel' && !conv.pair && <WhoButton who={who} />}
             {layout && (
               <>
                 <button
@@ -434,6 +427,7 @@ export function ConversationView({ id }: { id: string }): ReactNode {
         )}
       </section>
       {thread ? <ThreadPanel rootId={thread} focusId={target?.focus} focusKey={target?.token} conv={conv} title={conv.kind === 'channel' ? `#${title}` : title} members={members} onJump={onJump} {...(jump && jump.rootId === thread ? { focusId: jump.id, focusKey: jump.n } : {})} /> : <SidePanel />}
+      {who.open && !layout?.focus && <WhoColumn conv={conv} agents={members} onClose={who.close} />}
     </div>
   )
 }
@@ -493,6 +487,7 @@ const NO_REPLIES: Message[] = []
 const isDmOf = (s: State, conversationId: string): boolean => s.conversations.find((c) => c.id === conversationId)?.kind === 'dm'
 const NO_CHAIN = { hidden: new Set<string>(), earlier: new Map<string, Message[]>() }
 const NO_DELEGATIONS: Delegation[] = []
+const NOBODY = new Set<string>()
 
 // `replies`: a timeline with threads, where each message can start one (its replies by its id).
 // `older`: there's more before the first message, loaded as the scroll gets near the top.
@@ -555,7 +550,11 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   const messages = useMemo(() => asShown(all, cardAnswers(everything)).filter((m) => !m.run?.contextTurn), [all, everything])
   // A routine's message rides on its reply, and its runs with nothing new fold into one line (routine-runs.ts).
   const routines = useStore((s) => s.routines)
-  const shown = useMemo(() => shownMessages(messages, routines, replies ? (mid) => !!replies.get(mid)?.length : undefined), [messages, routines, replies])
+  const whole = useMemo(() => shownMessages(messages, routines, replies ? (mid) => !!replies.get(mid)?.length : undefined), [messages, routines, replies])
+  // In a thread, what the agents asked of each other and did about it is one line (backstage.ts).
+  const leveRows = useStore(isLeve) // Leve draws its own replies: nothing folds there
+  const delegations = useStore((s) => (rootId && !leveRows ? s.delegations : NO_DELEGATIONS))
+  const { rows: shown, said } = useMemo(() => (rootId && !leveRows ? foldBackstage(whole, rootId, delegations) : { rows: whole, said: NOBODY }), [whole, rootId, leveRows, delegations])
   // The newest reply reads whole; the ones before it fold when long (ReadingText).
   const latestReply = useMemo(() => {
     for (let i = shown.length - 1; i >= 0; i--) {
@@ -566,8 +565,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
   }, [shown])
   // Replies that go on from one before (an approval decided, handed work back) read as one message: the last
   // says it, the ones before it go into its activity (continuations).
-  const leveRows = useStore(isLeve) // Leve draws its own replies: nothing folds there
-  const chain = useMemo(() => (leveRows ? NO_CHAIN : continuations(shown)), [shown, leveRows])
+  const chain = useMemo(() => (leveRows ? NO_CHAIN : continuations(shown, said)), [shown, leveRows, said])
   // The router's note when its pick was the obvious one (the agent already answering here, or the only one
   // in the conversation): the face that starts working says who it is. A change of agent keeps its line.
   const agents = useStore((s) => s.agents)
@@ -801,8 +799,11 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       {windowed.top > 0 && <div aria-hidden="true" className="row-space" style={{ height: windowed.top }} />}
       {visible.map((item, i) => {
         if (item.kind === 'no-news') return <NoNewsLine key={item.key} line={item} focus={holder === item ? focus : undefined} replies={replies} />
+        if (item.kind === 'backstage') return <BackstageLine key={item.key} line={item} focus={holder === item ? focus : undefined} row={backstageRow} />
         const m = item.message
         if (obvious.has(m.id) || chain.hidden.has(m.id)) return null
+        const shelved = replies && (m.threadArchivedAt ? m : item.ask?.threadArchivedAt ? item.ask : undefined)
+        if (shelved) return <ArchivedThread key={m.id} root={shelved} rowId={m.id} />
         const above = shown[windowed.from + i - 1]
         const prev = above?.kind === 'message' ? above.message : undefined
         const grouped =
@@ -925,6 +926,11 @@ function ReadingText({ fold, children }: { fold: boolean; children: ReactNode })
 }
 
 // `plain`: as a thread's own heading, where a request reads whole.
+// Work a reply handed on that is done in the thread the reply is in.
+const workedHere = (m: Message, d: DelegationRef): boolean => !!m.threadId && d.threadId === m.threadId
+// A step's messages, opened from its line.
+const backstageRow = (message: Message): ReactNode => <MessageRow message={message} grouped={false} plain fold />
+
 // `fold`: a long reply shows its start and "Read all" (every reply in the timeline but the newest one).
 // `plain`: as a thread's own heading, where a request reads whole.
 // `earlier`: the replies this one goes on from (continuations), shown in its activity instead of on their own.
@@ -961,6 +967,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   // A reply that only handed work on says what's going on in the line under it, not in words: whatever it
   // wrote anyway is in its activity, and the agent speaks when the work comes back.
   const [showAsk, setShowAsk] = useState(false)
+  const [editing, setEditing] = useState(false)
   // (One that carried on in its DM with whoever asked speaks: no answer of its comes back here to say it instead.)
   const handing = message.author.kind === 'agent' && !!message.run?.delegations?.some((d) => !d.private) && message.run.status === 'done' && questionsOf(message.run).length === 0
   // Each request once: a reply saved before follow-ups stopped being listed again may hold one twice.
@@ -969,7 +976,8 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   const endedKey = useStore((s) => handedTo.filter((d) => s.delegations.some((x) => x.id === d.id && x.state !== 'open')).map((d) => d.id).join(','))
   const ended = useMemo(() => (endedKey ? endedKey.split(',') : []), [endedKey])
   // (One carried on in someone's DM stays: that line is all the others ever get of it.)
-  const stillOut = handedTo.filter((d) => d.private || !ended.includes(d.id))
+  // (Work done in this very thread has its line here already, BackstageLine.)
+  const stillOut = handedTo.filter((d) => d.private || (!ended.includes(d.id) && !workedHere(message, d)))
   // While the work it handed on is out, the line under it says what's going on and its words wait in its activity;
   // once it's all back, a reply that wasn't followed by another speaks again (never an empty message).
   const quiet = handing && stillOut.some((d) => !d.private)
@@ -1035,8 +1043,10 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
       const own = text.replace(/^(Quero alguém novo no time|I want someone new on the team): /, '')
       return (
         <div className="lvm lvm--me" data-id={message.id}>
-          {own && (
+          {editing && <EditMessage message={message} onDone={() => setEditing(false)} />}
+          {own && !editing && (
             <div className="lvm__bubble">
+              <MessageMenu message={message} alone onEdit={() => setEditing(true)} />
               <div className="md lvm__text">
                 <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={PLAIN_PLUGINS} components={plainMarkdown}>{wikiLinks(own.charAt(0).toLocaleUpperCase(locale()) + own.slice(1))}</MessageMarkdown>
               </div>
@@ -1050,6 +1060,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             </div>
           )}
           <FollowMessageBits message={message} />
+          {!editing && <Edited message={message} />}
           {replies && <LeveReplyLink message={message} replies={replies} />}
         </div>
       )
@@ -1058,6 +1069,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
     const working = run?.status === 'working'
     return (
       <div className={`lvm ${grouped ? 'lvm--grouped' : ''}`} data-id={message.id}>
+        <MessageMenu message={message} alone onEdit={() => setEditing(true)} />
         <span className="lvm__face">{!grouped && (agent ? <AgentAvatar agent={agent} size={among ? 36 : 32} still /> : message.author.kind === 'person' ? <PersonFace id={message.author.id} size={36} /> : <MeAvatar initials={other ? initials(other) : 'A'} size={32} />)}</span>
         <div className="lvm__body">
           {other && !grouped && (
@@ -1078,6 +1090,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           {approval && approval.state !== 'pending' && <LeveApproval approval={approval} agent={agent} />}
           {words}
           {handedTo.length > 0 && <LeveHanded refs={handedTo} />}
+          {run?.reach && <ReachNote message={message} />}
           {run?.result && <ResultCard message={message} />}
           {run?.appId && <MiniAppCard appId={run.appId} />}
           {questionsOf(run).length > 0 && (hasOpenSteps(run) ? <NextStepsCard message={message} agentName={agent?.name} /> : run?.stepsReplaced ? null : run?.status === 'waiting_input' ? <AnswersSummary message={message} agentName={agent?.name} /> : <LeveAnswered message={message} />)}
@@ -1154,6 +1167,8 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           ))}
       </div>
       <div className="msg__body">
+        {/* On a run with a thread of its own, it rides beside the way into the thread (below). */}
+        {!editing && !(message.run && replies) && <MessageMenu message={message} alone={!replies} onEdit={() => setEditing(true)} />}
         {!grouped && (
           <div className="msg__head">
             {agent?.deleted ? (
@@ -1181,6 +1196,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
           replies ? (
             <div className="msg__anchor">
               <div className="msg__anchor-pin">
+                <MessageMenu message={message} alone={false} onEdit={() => setEditing(true)} />
                 <ThreadButton message={message} />
               </div>
               <RunBlock message={message} />
@@ -1191,12 +1207,15 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         ) : message.run && replies ? (
           <div className="msg__anchor">
             <div className="msg__anchor-pin">
+              <MessageMenu message={message} alone={false} onEdit={() => setEditing(true)} />
               <ThreadButton message={message} />
             </div>
           </div>
         ) : null}
         {/* A reply that only handed work on doesn't speak: the line under it says what's going on, and what it wrote is in its activity. */}
-        {text && quiet ? null : text ? (
+        {editing ? (
+          <EditMessage message={message} onDone={() => setEditing(false)} />
+        ) : text && quiet ? null : text ? (
           <ReadingText fold={fold && message.author.kind === 'agent' && message.run?.status !== 'working'}>
             {agent && message.run?.status !== 'working' ? (
               <MessageMarkdown source={message} urlTransform={safeUrl} remarkPlugins={AGENT_PLUGINS} components={agentMarkdown}>{wikiLinks(readable(text))}</MessageMarkdown>
@@ -1210,6 +1229,8 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
             )}
           </ReadingText>
         ) : null}
+        {message.run?.reach && <ReachNote message={message} />}
+        {!editing && <Edited message={message} />}
         {message.run?.result && <ResultCard message={message} />}
         {message.run?.appId && <MiniAppCard appId={message.run.appId} />}
         {attached.length > 0 && (
@@ -1242,6 +1263,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         {(message.run?.agentDraft || proposalsOf(message.run).length > 0) && <Proposals message={message} />}
         {message.run?.feedbackDraft && <FeedbackDraftCard message={message} />}
         {message.run?.memoryIds?.length ? <MemoryNotes ids={message.run.memoryIds} /> : null}
+        {message.run?.skillChanges?.length ? <SkillNotes changes={message.run.skillChanges} /> : null}
         {message.run?.routineIds?.length ? <RoutineNotes ids={message.run.routineIds} /> : null}
         <HandedFromHere message={message} handedTo={stillOut} from={agent?.id} />
         {message.run?.delegation && message.conversationId !== message.run.delegation.conversationId && <DelegationChip at={message.run.delegation} from={agent?.id} />}
@@ -1312,17 +1334,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   )
 })
 
-function threadPreviewText(raw: string): string {
-  return readable(raw)
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/[*_~>]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
+const threadPreviewText = (raw: string): string => plainText(readable(raw))
 
 // Left-aligned ping-pong card for the team's thread response and delegations under a person's message.
 // Keeps the user's bubble on the right and brings the team's answer/activity to the left, with a
@@ -1339,7 +1351,26 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
   const mine = (a: Author): boolean => isMine({ you }, a)
   const someone = (id: string): string => personName({ you, people, me, former }, id)
 
-  const said = replies.filter((m) => m.author.kind !== 'system' && !isQuadro(m))
+  // What the agents did between themselves for it is one line, here as in the thread; the rest is said to the person.
+  const steps = useMemo(() => workIn(replies, message.id, asked), [replies, message.id, asked])
+  const spoken = useMemo(() => (steps.length ? spokenIn(replies, message.id, asked) : replies), [steps, replies, message.id, asked])
+  const team = useStore(teamMode)
+  const inbox = useStore((s) => s.inbox)
+  const mineToAnswer = useMine()
+  const elsewhere = useMemo(() => asked.filter((d) => d.threadId !== message.id), [asked, message.id])
+  const line = useMemo(() => {
+    const pending = (d: Delegation): 'you' | 'other' | undefined => {
+      const asks = d.asking && !d.askingTold ? d.asking : undefined
+      const approval = d.approval && approvals.some((a) => a.id === d.approval && a.state === 'pending') ? d.approval : undefined
+      if (!asks && !approval) return undefined
+      return !team || inbox.questions.some((q) => q.id === asks) || inbox.approvals.some((a) => a.id === approval) ? 'you' : 'other'
+    }
+    const parts = [...partsOfSteps(steps, mineToAnswer), ...partsOfDelegations(elsewhere, pending)]
+    return parts.length ? lineOf(parts, (id) => agents.find((a) => a.id === id)?.name ?? L('ui.conversation.agent')) : undefined
+  }, [steps, elsewhere, approvals, agents, team, inbox, mineToAnswer])
+  const [showSteps, setShowSteps] = useState(false)
+
+  const said = spoken.filter((m) => m.author.kind !== 'system' && !isQuadro(m))
   const done = said.filter((m) => m.run?.status !== 'working')
   const working = said.filter((m) => m.run?.status === 'working')
   const nameOf = (m: Message): string => {
@@ -1347,13 +1378,18 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
     return a.kind === 'agent' ? (agents.find((x) => x.id === a.id)?.name ?? L('ui.conversation.agent')) : a.kind === 'person' ? (mine(a) ? L('ui.conversation.you') : someone(a.id)) : L('ui.conversation.routine')
   }
   const busy = [...new Set(working.map(nameOf))]
+  const atWork = busy.length > 0 || line?.tone === 'is-live'
   const asks = said.findLast((m) => m.run?.status === 'waiting_input' || m.run?.status === 'waiting_approval')
   const last = done.at(-1)
-  const lastWithText = [...done].reverse().find((m) => threadPreviewText(saidText(m)).length > 0)
+  // What the work came to, by whoever asked for it; a thread with none shows the last thing said.
+  const worded = done.filter((m) => threadPreviewText(saidText(m)).length > 0)
+  const closing = steps.length ? resultsIn(worded, steps) : []
+  const lastWithText = worded.at(-1)
   const fresh = open ? 0 : done.filter((m) => !mine(m.author) && saidAt(m) > seen).length
 
   // Lead speaker: prefer the currently working agent, else the latest agent who spoke, else latest author, else delegator.
-  const leadMsg = working.findLast((m) => m.author.kind === 'agent') ?? said.findLast((m) => m.author.kind === 'agent') ?? said.at(-1)
+  // (On work done between agents, the one that brings the result, whoever else spoke after it.)
+  const leadMsg = working.findLast((m) => m.author.kind === 'agent') ?? closing.at(-1) ?? said.findLast((m) => m.author.kind === 'agent') ?? said.at(-1)
   const leadAuthor = leadMsg?.author
   const leadAgent =
     leadAuthor?.kind === 'agent'
@@ -1364,7 +1400,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
   const leadName = leadAgent?.name ?? (leadMsg ? nameOf(leadMsg) : L('ui.conversation.team'))
   const leadBusy = !!leadAgent && working.some((m) => m.author.kind === 'agent' && m.author.id === leadAgent.id)
   const liveStep = working.length === 1 ? runStep(working[0]!.run) : undefined
-  const preview = lastWithText ? threadPreviewText(saidText(lastWithText)) : ''
+  const preview = (closing.length ? closing : lastWithText ? [lastWithText] : []).map((m) => threadPreviewText(saidText(m))).join(' ')
 
   const pendingApprovals = asked
     .map((d) => (d.state === 'open' && d.approval ? approvals.find((a) => a.id === d.approval && a.state === 'pending') : undefined))
@@ -1375,7 +1411,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
   const unfinished = asked.some((d) => d.state === 'failed')
   const standing = asks || pendingApprovals.length > 0
     ? { tone: 'is-warn', text: asks?.run?.status === 'waiting_input' ? L('ui.conversation.workNeedsYou') : L('ui.conversation.workWaitingApproval') }
-    : busy.length > 0 || anyOpen
+    : atWork || anyOpen
       ? { tone: 'is-live', text: L('ui.conversation.workUnderWay') }
       : unfinished
         ? { tone: 'is-warn', text: L('ui.conversation.workNotFinished') }
@@ -1384,7 +1420,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
         : asked.length > 0 || done.length > 0
           ? { tone: 'is-done', text: L('ui.conversation.workDone') }
           : null
-  const steps = useMemo(() => [...asked].sort((a, b) => a.createdAt - b.createdAt), [asked])
+  const tags = useMemo(() => [...asked].sort((a, b) => a.createdAt - b.createdAt), [asked])
 
   const go = (): void => openThread(message.id)
   const aria = done.length > 0 ? L('ui.conversation.openTheThreadReplieslabel', { repliesLabel: repliesLabel(done.length) }) : L('ui.conversation.openTheThread')
@@ -1417,7 +1453,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
             <span className="thread-reply__head">
               {fresh > 0 && <span className="thread-link__dot" aria-label={L('ui.conversation.freshNew', { fresh })} />}
               <span className="thread-reply__name">{leadName}</span>
-              {!busy.length && last && <span className="thread-reply__ago">{ago(saidAt(last))}</span>}
+              {!atWork && last && <span className="thread-reply__ago">{ago(saidAt(last))}</span>}
               {!message.title && standing && (
                 <span className={`work-state ${standing.tone}`}>
                   <i />
@@ -1438,7 +1474,8 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
                 <Icon name="chevron" size={12} />
               </span>
             </span>
-            {asks ? (
+            {/* (A step that waits on the person says so on the work's line, right below.) */}
+            {line?.waitsOnYou && (!asks || steps.some((x) => x.replies.includes(asks))) ? null : asks ? (
               <span className="thread-reply__status is-asking">
                 {asks.run!.status === 'waiting_input'
                   ? asks.run!.askedTo && asks.run!.askedTo !== you
@@ -1446,7 +1483,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
                     : L('ui.conversation.nameofAskedYouSomething', { nameOf: nameOf(asks) })
                   : L('ui.conversation.nameofAsksForApproval', { nameOf: nameOf(asks) })}
               </span>
-            ) : busy.length > 0 ? (
+            ) : busy.length > 0 && line?.tone !== 'is-live' ? (
               <span className="thread-reply__status is-live">
                 <i className="thread-reply__live-dot" aria-hidden />
                 <span className="shimmer">
@@ -1460,15 +1497,20 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
             ) : null}
           </span>
         </button>
-        {steps.length > 0 && (
-          <ol className="thread-reply__dels asked-here work-steps">
-            {steps.map((d) => (
-              <li className="delegation-row" key={d.id}>
-                <DelegationTag d={d} />
-                <DelegationActions delegation={d} />
-              </li>
-            ))}
-          </ol>
+        {line && (
+          <div className="thread-reply__work">
+            <WorkLine line={line} open={showSteps} {...(tags.length ? { onToggle: () => setShowSteps(!showSteps) } : {})} />
+            {showSteps && (
+              <ol className="thread-reply__dels asked-here work-steps">
+                {tags.map((d) => (
+                  <li className="delegation-row" key={d.id}>
+                    <DelegationTag d={d} />
+                    <DelegationActions delegation={d} />
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
         )}
         {pendingApprovals.map((a) => (
           <div key={a.id} className="thread-reply__approval">
@@ -1481,11 +1523,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
 }
 
 // What a request asked, in a few words, when it has no title yet: its first sentence, without the "@x, um pedido:".
-function askedInShort(text: string): string {
-  const plain = text.replace(/^@\S+?,\s*(um pedido|a request):\s*/i, '').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim()
-  const first = plain.split(/(?<=[.!?:])\s/)[0] ?? plain
-  return first.length > 70 ? `${first.slice(0, 68).trimEnd()}…` : first
-}
+const askedInShort = (text: string): string => firstSentence(text.replace(/^@\S+?,\s*(um pedido|a request):\s*/i, ''), 70)
 
 function DelegationTag({ d }: { d: Delegation }): ReactNode {
   const to = useStore((s) => agentById(s, d.to))
@@ -1936,7 +1974,8 @@ function TeamWorkStrip({ agent }: { agent: Agent }): ReactNode {
 // last of them: `hidden` are the ones folded, `earlier` what each shown reply carries in its activity. Only a
 // reply with nothing of its own left to show folds (no card, no question, no files), only by the same agent in
 // the same place, and never across a message of a person's: what was said between them keeps its order.
-function continuations(shown: Shown[]): { hidden: Set<string>; earlier: Map<string, Message[]> } {
+// `said`: replies that already speak to the person in a thread where agents work: nothing folds those.
+function continuations(shown: Shown[], said: Set<string>): { hidden: Set<string>; earlier: Map<string, Message[]> } {
   const hidden = new Set<string>()
   const earlier = new Map<string, Message[]>()
   const latest = new Map<string, Message>() // a chain's first reply → its newest
@@ -1952,7 +1991,7 @@ function continuations(shown: Shown[]): { hidden: Set<string>; earlier: Map<stri
     if (m.author.kind !== 'agent' || !m.run) continue
     const head = m.run.continues ? (chainOf.get(m.run.continues) ?? m.run.continues) : undefined
     const prev = head ? latest.get(head) : undefined
-    if (head && prev && !personSince.has(head) && prev.author.kind === 'agent' && prev.author.id === m.author.id && prev.threadId === m.threadId && foldsAway(prev)) {
+    if (head && prev && !personSince.has(head) && prev.author.kind === 'agent' && prev.author.id === m.author.id && prev.threadId === m.threadId && !said.has(prev.id) && onlyWords(prev)) {
       hidden.add(prev.id)
       earlier.set(m.id, [...(earlier.get(prev.id) ?? []), prev])
       earlier.delete(prev.id)
@@ -1964,10 +2003,6 @@ function continuations(shown: Shown[]): { hidden: Set<string>; earlier: Map<stri
     chainOf.set(m.id, m.id)
   }
   return { hidden, earlier }
-}
-const foldsAway = (m: Message): boolean => {
-  const run = m.run
-  return !!run && run.status === 'done' && !run.result && !run.appId && !run.agentDraft && !run.feedbackDraft && !proposalsOf(run).length && !questionsOf(run).length && !run.artifactIds?.length && !run.services?.length && !run.memoryIds?.length && !run.routineIds?.length
 }
 
 // Steps that errored: red only when the reply itself didn't end well. On one that did, they were part of
@@ -2013,7 +2048,7 @@ function Activity({ message, earlier, quiet, ended }: { message: Message; earlie
 
 function ActivityTurn({ message, said, ended }: { message: Message; said: boolean; ended?: string[] }): ReactNode {
   const agentId = message.author.kind === 'agent' ? message.author.id : undefined
-  const handed = (message.run?.delegations ?? []).filter((d, i, all) => all.findIndex((x) => x.id === d.id) === i && !d.private && (!ended || ended.includes(d.id)))
+  const handed = (message.run?.delegations ?? []).filter((d, i, all) => all.findIndex((x) => x.id === d.id) === i && !d.private && !workedHere(message, d) && (!ended || ended.includes(d.id)))
   const components = useMemo(() => ({ pre: CodeBlock, a: localLinkFor(message.id), span: MentionSpan }), [message.id])
   const hasSteps = stepViews(message.run?.steps ?? []).some((v) => v.kind === 'step')
   if (!hasSteps && !(said && message.text.trim()) && !handed.length) return null
@@ -2241,8 +2276,12 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   }, [rootId, !root])
   const agents = useStore((s) => s.agents)
   const [showSummary, setShowSummary] = useState(false)
-  const said = replies.filter((m) => m.author.kind !== 'system' && !isQuadro(m) && m.run?.status !== 'working').length // the Quadro's own lines are not replies
-  const replying = [...new Set(replies.flatMap((m) => (m.run?.status === 'working' && m.author.kind === 'agent' ? [m.author.id] : [])))].map((id) => agents.find((a) => a.id === id)?.name ?? L('ui.conversation.agent3'))
+  const delegations = useStore((s) => s.delegations)
+  const leve = useStore(isLeve)
+  // Agents at work for each other are on their line (BackstageLine), not in the count or in who is replying.
+  const spoken = useMemo(() => (leve ? replies : spokenIn(replies, rootId, delegations)), [leve, replies, rootId, delegations])
+  const said = spoken.filter((m) => m.author.kind !== 'system' && !isQuadro(m) && m.run?.status !== 'working').length // the Quadro's own lines are not replies
+  const replying = [...new Set(spoken.flatMap((m) => (m.run?.status === 'working' && m.author.kind === 'agent' ? [m.author.id] : [])))].map((id) => agents.find((a) => a.id === id)?.name ?? L('ui.conversation.agent3'))
   // Open, the thread is seen as it goes; closed, up to when it closed.
   const latest = replies.at(-1)?.at
   useEffect(() => {
@@ -2292,6 +2331,16 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
             onClick={() => setShowSummary(!showSummary)}
           >
             <Icon name="book" size={14} />
+          </button>
+        )}
+        {root && replies.length > 0 && (
+          <button
+            className={`icon-btn ${root.threadArchivedAt ? 'is-active' : ''}`}
+            title={root.threadArchivedAt ? L('ui.messageMenu.bringTheThreadBack') : L('ui.messageMenu.archiveTheThread')}
+            aria-label={root.threadArchivedAt ? L('ui.messageMenu.bringTheThreadBack') : L('ui.messageMenu.archiveTheThread')}
+            onClick={() => void archiveThread(root.id, !root.threadArchivedAt)}
+          >
+            <Icon name="archive" size={14} />
           </button>
         )}
         <WidenButton />
@@ -2625,6 +2674,40 @@ export function MemoryNotes({ ids }: { ids: string[] }): ReactNode {
           </div>
         ))}
     </>
+  )
+}
+
+// The skills this reply made or changed on its own (Agent.skillsAuto), under one pill: what each is for, and Desfazer
+// for an admin while nothing changed it since.
+export function SkillNotes({ changes }: { changes: SkillChange[] }): ReactNode {
+  const all = useStore((s) => s.skills)
+  const admin = useStore(amAdmin)
+  const shown = changes.flatMap((c) => all.filter((k) => k.id === c.id).map((k) => ({ c, k }))) // one deleted since drops out
+  if (!shown.length) return null
+  return (
+    <NotePill icon="spark" label={shown.length === 1 ? L('ui.conversation.savedTheSkillName', { name: shown[0]!.k.name, isNew: shown[0]!.c.version === undefined }) : L('ui.conversation.savedNSkills', { n: shown.length })}>
+      {shown.map(({ c, k }) => (
+        <div key={k.id} className="note-pop__item">
+          <p className="note-pop__text">
+            <strong>{k.name}</strong> · {k.description}
+          </p>
+          <span className="row">
+            <button className="link" onClick={() => navigate({ kind: 'skills' })}>
+              {L('ui.conversation.seeInSkills')}
+            </button>
+            {k.state !== 'active' || k.updatedAt !== c.at ? (
+              <span className="muted small">{k.state === 'archived' ? L('ui.conversation.archivedSkill') : L('ui.conversation.changedSince')}</span>
+            ) : (
+              admin && (
+                <button className="link" onClick={() => (c.version === undefined ? archiveSkill(k.id, true) : restoreSkill(k.id, c.version))}>
+                  {L('ui.conversation.undo')}
+                </button>
+              )
+            )}
+          </span>
+        </div>
+      ))}
+    </NotePill>
   )
 }
 
@@ -2977,11 +3060,14 @@ function TeamAsk({ id, agentName, agentId, askedTo, decisions, answers, answered
   const waiting = useStore((s) => s.inbox.questions.find((q) => q.id === id))
   const target = useStore((s) => personById(s, askedTo ?? waiting?.askedTo))
   const answerer = useStore((s) => (answeredBy && answeredBy !== s.you ? personById(s, answeredBy) : undefined))
+  const leve = useStore(isLeve)
   const [answering, setAnswering] = useState(false)
   const who = agentName ?? L('ui.conversation.agent4')
   const card = { id, questions: decisions, saved: answers, ...(context ? { context } : {}), agentName: who, agentId, conversationId }
   if (cancelled) return <AskCard {...card} mode="done" badge={staleClosed ? L('ui.decisions.closedStale') : L('ui.conversation.cancelled2')} cancelled {...(staleClosed ? { closedAs: L('ui.decisions.closedStale') } : {})} />
-  if (!team || !target) return <AskCard {...card} mode={answered ? 'done' : 'answer'} badge={answered ? L('ui.conversation.answered2') : L('ui.conversation.waitingForYou')} answeredInText={!!answeredInText} />
+  // Leve keeps its own short words over the card.
+  const toAnswer = leve ? L('ui.conversation.waitingForYou') : L('ui.conversation.whoNeedsYourAnswer', { who })
+  if (!team || !target) return <AskCard {...card} mode={answered ? 'done' : 'answer'} badge={answered ? L('ui.conversation.answered2') : toAnswer} answeredInText={!!answeredInText} />
   const toMe = target.id === you
   const asked = toMe ? L('ui.conversation.whoAsksYou', { who }) : L('ui.conversation.whoAsksName', { who, name: target.name })
   if (answered)
@@ -3006,7 +3092,7 @@ function TeamAsk({ id, agentName, agentId, askedTo, decisions, answers, answered
         </div>
       </AskCard>
     )
-  if (waiting || (admin && answering)) return <AskCard {...card} mode="answer" badge={waiting ? L('ui.conversation.waitingForYou') : L('ui.conversation.answeringForName', { name: target.name })} byline={asked} />
+  if (waiting || (admin && answering)) return <AskCard {...card} mode="answer" badge={waiting ? toAnswer : L('ui.conversation.answeringForName', { name: target.name })} {...(leve || !waiting || !toMe ? { byline: asked } : {})} />
   return (
     <AskCard {...card} mode="view" badge={L('ui.conversation.waitingForName', { name: target.name })} byline={asked}>
       {admin && !inbox && (
@@ -3254,7 +3340,6 @@ export function RunSteps({ message, initiallyOpen = false }: { message: Message;
 const lowerFirst = (t: string): string => (/^\p{Lu}\p{Ll}/u.test(t) ? t.charAt(0).toLocaleLowerCase(locale()) + t.slice(1) : t)
 
 // How long a finished reply took, to the minute once it's over one: "2 min", "40s".
-const roughly = (ms: number): string => (ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : duration(ms))
 
 // How close to the end of the block counts as reading its end: a little over one line, so a wheel's
 // fraction of a line and a subpixel scroll still count as the end.
@@ -3636,13 +3721,13 @@ function UseRequestCard({ approval, compact }: { approval: Approval; compact?: b
   }
   const command = typeof approval.args['command'] === 'string' ? approval.args['command'] : JSON.stringify(approval.args, null, 2)
   return (
-    <div className={`access-ask ${compact ? 'access-ask--compact' : ''}`} data-approval={approval.id}>
+    <div className={`access-ask ticket ${compact ? 'access-ask--compact' : ''}`} data-approval={approval.id}>
       <h3 className="access-ask__title" tabIndex={-1}>{L('ui.conversation.nameWantsToUseConnector', { name, connector: approval.connectorName })}</h3>
       {approval.why && <p className="access-ask__why">{approval.why}</p>}
       <Details label={L('ui.conversation.seeDetails')}>
         <pre className="access-ask__run">{command}</pre>
       </Details>
-      <div className="access-ask__actions">
+      <div className="access-ask__actions ticket__foot">
         <button className="btn btn--primary" disabled={asking} onClick={() => decide('approved')}>
           {L('ui.conversation.allowThisOnce')}
         </button>
@@ -3682,7 +3767,7 @@ function AccessRequestCard({ approval, compact }: { approval: Approval; compact?
     })
   }
   return (
-    <div className={`access-ask ${compact ? 'access-ask--compact' : ''}`} data-approval={approval.id}>
+    <div className={`access-ask ticket ${compact ? 'access-ask--compact' : ''}`} data-approval={approval.id}>
       <h3 className="access-ask__title" tabIndex={-1}>{L('ui.conversation.nameWantsToUseConnector', { name, connector: approval.connectorName })}</h3>
       {approval.why && <p className="access-ask__why">{approval.why}</p>}
       {both ? (
@@ -3690,7 +3775,7 @@ function AccessRequestCard({ approval, compact }: { approval: Approval; compact?
       ) : (
         <p className="access-ask__level">{rw ? L('ui.conversation.toLookAndToChangeThere', { connector: approval.connectorName }) : L('ui.conversation.onlyToLookChangesNothing')}</p>
       )}
-      <div className="access-ask__actions">
+      <div className="access-ask__actions ticket__foot">
         {rw ? (
           <>
             <button className="btn btn--primary" disabled={asking} onClick={() => decide('approved', true)}>
@@ -3779,14 +3864,16 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   // A command on a lent computer goes as one on this computer's: only its kind of action is ever allowed for good.
   const command = onComputer || approval.tool === 'node_bash'
   const kinds = command ? shellActions(String(approval.args['command'] ?? '')) : []
-  // "Sempre permitir": a connector tool for good, or, for a command or a PR, that kind of action on the agent's page.
+  // "Sempre permitir": a connector tool for good, or, for a command, that kind of action on that computer.
   // A WhatsApp send: shown as the message itself. "Always" means that conversation's sends go alone, never for a first contact.
   const whatsapp = approval.connectorId === 'whatsapp'
   // An automatic alert has a body of its own (WebhookApproval): no rows, raw details or "always".
   const webhook = approval.connectorId === ROTINA_WEBHOOK
+  // A login or a key to keep in the vault: what it is and for whom, in rows of its own.
+  const held = heldInVault(approval.connectorId)
   // It changes who answers alone on the number, which is the admins' to set (Configurações › Celular).
   const admin = useStore(amAdmin)
-  const canAlways = !approval.account && approval.tool !== ACCESS_REQUEST && approval.tool !== 'open_pr' && approval.connectorId !== COFRE_LOGIN && approval.connectorId !== COFRE_CHAVE && approval.connectorId !== 'navegador' && approval.connectorId !== 'apps' && !webhook && !runner && !neverAllowedForGood(approval.tool) && (!command || kinds.length > 0) && !(whatsapp && !(admin && whatsappCanAlways(approval)))
+  const canAlways = whatsapp ? admin && whatsappAlways(approval) : !runner && alwaysRules(approval).length > 0
   // The agent answers every conversation of the number: "always" lets it answer all of them alone, and says so.
   const everyChat = whatsapp && approval.args['every_chat'] === true
   const alwaysTitle = everyChat
@@ -3799,7 +3886,7 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   const face = approvalFace(approval)
   const status = approvalStatus(approval, mayDecide)
   const idArg = typeof approval.args['id'] === 'string' || typeof approval.args['id'] === 'number' ? String(approval.args['id']) : ''
-  // The same target without the quotation marks, with its id: "what exactly" in the metadata row.
+  // The same target without the quotation marks, with its id: what exactly, on the line under the title.
   // A login's card says the host in its headline, so its target row carries only the user.
   // A key's card says its name in the headline; its row says who will use it: the agent asking and whoever it names.
   const keyUsers = approval.connectorId === COFRE_CHAVE ? [agent?.name, ...(Array.isArray(approval.args['com']) ? approval.args['com'].filter((c): c is string => typeof c === 'string') : [])].filter(Boolean).join(', ') : ''
@@ -3812,26 +3899,38 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
     L('ui.conversation.approvalCoversOnlyThisCall'),
     approval.state === 'pending' ? until(approval.expiresAt) : ''
   ].filter(Boolean).join(' ')
+  const mine = !decided && mayDecide
+  // An ordinary connector call leads with the reason, in the agent's words, and says the action and its target
+  // right under it. Where the action is what must be read first (high risk, a command, a click, a runner, an
+  // access), it is the title and the reason comes under it.
+  const plain = !approval.highRisk && !webhook && !held && !whatsapp && !runner && !command && approval.tool !== ACCESS_REQUEST && approval.connectorId !== 'apps' && approval.connectorId !== 'navegador'
+  // A long reason is a paragraph, not a title.
+  const why = approval.why?.trim() ?? ''
+  const reason1st = plain && !!why && why.length <= 140 && !why.includes('\n')
+  const showArgs = !webhook && !held && approval.tool !== ACCESS_REQUEST && approval.connectorId !== 'apps' && approval.connectorId !== 'navegador' && !whatsapp && !runner && !onComputer && summary.shown.length > 0
+  // The rest waits behind "Ver detalhes", except when nothing on the card says what it is done to.
+  const [open, setOpen] = useState(!decided && (approval.highRisk || (showArgs && !targetMeta)))
+  const route = (team || !!approval.account) && <ApprovalRoute approval={approval} agent={agent} requester={requester} decider={decider} you={you} {...(approval.account ? { account: accountOf?.name ?? L('ui.conversation.someoneElse') } : {})} />
+  // Mine to decide and asked by me: who it goes to is no news. Anything else is said on the card.
+  const routeFolded = mine && !approval.account && !approval.behalf && approval.requestedBy === you
 
   return (
-    <div className={`approval approval--${approval.state} ${status.tone === 'error' ? 'approval--error' : ''} ${approval.result === 'not_run' ? 'approval--not-run' : ''} ${compact ? 'approval--compact' : ''}`} data-approval={approval.id}>
+    <div className={`approval approval--${approval.state} ${mine ? 'ticket' : ''} ${status.tone === 'error' ? 'approval--error' : ''} ${approval.result === 'not_run' ? 'approval--not-run' : ''} ${compact ? 'approval--compact' : ''}`} data-approval={approval.id}>
       <div className="approval__head">
         <span className="approval__badge">
-          <Icon name="shield" size={13} />
-          {status.text}
+          <Icon name="shield" size={mine ? 17 : 13} />
+          {mine && agent ? L('ui.conversation.nameWaitsForYourApproval', { name: agent.name }) : status.text}
         </span>
-        {agent && <span className="approval__who">{agent.name}</span>}
+        {agent && !mine && <span className="approval__who">{agent.name}</span>}
         <span className="approval__grow" />
         {approval.highRisk && <span className="tag tag--danger">{L('ui.conversation.highRisk')}</span>}
-        {/* What every approval says the same way waits behind a "?": the card leads with this one's own. */}
-        <span className="approval__help" tabIndex={0} role="note" aria-label={bound} title={bound}>
-          ?
-        </span>
       </div>
       {/* The heading is what Review focuses: it's where the decision starts. */}
       <h3 className="approval__title" tabIndex={-1}>
         {whatsapp ? (
           <WhatsAppTitle approval={approval} agent={agent?.name ?? L('ui.conversation.agent')} />
+        ) : reason1st ? (
+          why.replace(/\.$/, '')
         ) : (
           <>
             {face.action}
@@ -3844,7 +3943,7 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
           </>
         )}
       </h3>
-      {approval.why && !webhook && <p className="approval__why">{approval.why}</p>}
+      {approval.why && !reason1st && !webhook && <p className="approval__why">{approval.why}</p>}
       {approval.checked && <p className="approval__why">{approval.checked}</p>}
       {approval.sources?.length ? (
         <p className="approval__meta">
@@ -3865,16 +3964,11 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
           </span>
         </p>
       ) : null}
-      {!webhook && (!onComputer || targetMeta) && (
+      {held && (
         <p className="approval__meta">
-          {!onComputer && approval.connectorId !== COFRE_LOGIN && approval.connectorId !== COFRE_CHAVE && (
-            <span>
-              <span className="muted">{L('ui.conversation.connector')}</span> {approval.connectorName}
-            </span>
-          )}
           {targetMeta && (
             <span>
-              <span className="muted">{approval.connectorId === COFRE_LOGIN ? L('ui.conversation.user') : approval.connectorId === COFRE_CHAVE ? L('ui.conversation.whoWillUseIt') : L('ui.conversation.target')}</span> {targetMeta}
+              <span className="muted">{approval.connectorId === COFRE_LOGIN ? L('ui.conversation.user') : L('ui.conversation.whoWillUseIt')}</span> {targetMeta}
             </span>
           )}
           {approval.connectorId === COFRE_CHAVE && typeof approval.args['arquivo'] === 'string' && (
@@ -3902,31 +3996,54 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
       )}
       {whatsapp && <WhatsAppBody approval={approval} />}
       {webhook && <WebhookBody approval={approval} />}
-      {(team || approval.account) && <ApprovalRoute approval={approval} agent={agent} requester={requester} decider={decider} you={you} {...(approval.account ? { account: accountOf?.name ?? L('ui.conversation.someoneElse') } : {})} />}
-      {/* The title already says it all for an access request, an app or the browser. */}
+      {/* A command is what is being approved: it shows in full, not behind a click. */}
       {onComputer && <pre className="approval__command">{String(approval.args['command'] ?? '')}</pre>}
-      {approval.tool !== ACCESS_REQUEST && approval.connectorId !== 'apps' && approval.connectorId !== 'navegador' && approval.connectorId !== COFRE_LOGIN && approval.connectorId !== COFRE_CHAVE && !whatsapp && !webhook && !runner && !onComputer && summary.shown.length > 0 && (
-        <div className="approval__args small">
-          {summary.shown.map(([k, v], i) => (
-            <p key={i}>
-              <span className="muted">{k}:</span> {v}
-            </p>
-          ))}
-          {summary.more && <p className="muted">{L('ui.conversation.theresMoreInTheExactDetails')}</p>}
+      {!routeFolded && route}
+      {!webhook && <div className="approval__ref">
+        <Icon name={onComputer ? 'terminal' : 'plug'} size={16} />
+        <span>
+          {approval.connectorName}
+          {reason1st && ` · ${face.action}`}
+          {targetMeta && !held && (
+            <>
+              {reason1st ? ' ' : ' · '}
+              <strong>{targetMeta}</strong>
+            </>
+          )}
+        </span>
+        <button type="button" className="approval__more" data-use="ticket_details" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {L('ui.conversation.seeDetails')}
+          <Icon name="caret" size={13} />
+        </button>
+      </div>}
+      {open && !webhook && (
+        <div className="approval__details">
+          {showArgs && (
+            <div className="approval__args">
+              {summary.shown.map(([k, v], i) => (
+                <p key={i}>
+                  <span className="muted">{k}:</span> {v}
+                </p>
+              ))}
+              {summary.more && !approval.highRisk && <p className="muted">{L('ui.conversation.theresMoreInTheExactDetails')}</p>}
+            </div>
+          )}
+          {routeFolded && route}
+          {/* High risk: the exact call shows in full from the start. */}
+          {approval.connectorId !== COFRE_CHAVE && (!onComputer || approval.highRisk) && (
+            <Details label={L('ui.conversation.seeExactDetails')} initiallyOpen={approval.highRisk && !decided}>
+              <div className="approval__call">
+                <code>
+                  {approval.connectorName} · {approval.tool}
+                </code>
+                <pre>{JSON.stringify(approval.args, null, 2)}</pre>
+              </div>
+            </Details>
+          )}
+          <p className="approval__bound">{bound}</p>
         </div>
       )}
-      {/* High risk: what is being approved shows in full, not behind a click. */}
-      {approval.connectorId !== COFRE_CHAVE && !webhook && (!onComputer || approval.highRisk) && (
-        <Details label={L('ui.conversation.seeExactDetails')} initiallyOpen={approval.highRisk && !decided}>
-          <div className="approval__call">
-            <code>
-              {approval.connectorName} · {approval.tool}
-            </code>
-            <pre>{JSON.stringify(approval.args, null, 2)}</pre>
-          </div>
-        </Details>
-      )}
-      {/* Only whose it is to decide stays in words on the card: the rest is the "?" above. */}
+      {/* Only whose it is to decide stays in words on the card. */}
       {approval.account === you && !decided && <p className="approval__bound">{L('ui.conversation.noAdminAndNotTheAgentsOwner', { name: agent?.name, hasName: agent?.name != null })}</p>}
 
       {decided ? (
@@ -3949,7 +4066,7 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
         </div>
       ) : refusing ? (
         <form
-          className="approval__refuse"
+          className="approval__refuse ticket__foot"
           onSubmit={(e) => {
             e.preventDefault()
             decide('refused', reason.trim() || undefined)
@@ -3973,7 +4090,7 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
           {unconfirmed && <span className="approval__unconfirmed">{L('ui.conversation.couldntConfirmTheDecision')}</span>}
         </form>
       ) : (
-        <div className="approval__actions">
+        <div className="approval__actions ticket__foot">
           {approval.highRisk ? (
             // The hold can't depend on the pointer staying inside the button: taking capture makes
             // the browser fire pointerout/pointerleave on the button at once, and a cursor that drifts
@@ -4358,6 +4475,37 @@ export function RecordingClock({ since }: { since: number }): ReactNode {
 const FIELD_SIZING = typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content')
 const TYPE = ['font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'word-spacing', 'tab-size', 'text-transform', 'text-indent', 'padding']
 
+// Whether what the selector finds in this field's own list of messages is on the screen now. The list draws only
+// the rows near what is read, so the card is looked for again as it scrolls and as rows come and go.
+function useInSight(field: RefObject<HTMLElement | null>, selector: string | undefined): boolean {
+  const [seen, setSeen] = useState(false)
+  useEffect(() => {
+    const list = field.current?.closest('.conversation, .side-panel')?.querySelector<HTMLElement>('.messages')
+    if (!selector || !list || typeof ResizeObserver === 'undefined' || typeof MutationObserver === 'undefined') return setSeen(false)
+    let frame = 0
+    const look = (): void => {
+      frame = 0
+      const card = list.querySelector(selector)?.getBoundingClientRect()
+      const view = list.getBoundingClientRect()
+      setSeen(!!card && card.height > 0 && card.top < view.bottom - 60 && card.bottom > view.top + 60)
+    }
+    const ask = (): void => void (frame ||= requestAnimationFrame(look))
+    const sizes = new ResizeObserver(ask)
+    const rows = new MutationObserver(ask)
+    sizes.observe(list)
+    rows.observe(list, { childList: true, subtree: true })
+    list.addEventListener('scroll', ask, { passive: true })
+    look()
+    return () => {
+      cancelAnimationFrame(frame)
+      sizes.disconnect()
+      rows.disconnect()
+      list.removeEventListener('scroll', ask)
+    }
+  }, [field, selector])
+  return seen
+}
+
 // `threadId`: it answers in the thread that message started, not in the conversation.
 // `tools`: a screen's own control in the bar (the Tuca's model, on his builder screen), in place of the hint.
 // notice: one quiet line tucked above the field (a computer its agent uses is off).
@@ -4390,7 +4538,6 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   const waiting = useStore((s) => approvalsIn(s, conversationId, threadId))
   // In a DM whose last word is the agent's, the card is right there at the end: no strip saying it again.
   const cardInView = useStore((s) => isDmOf(s, conversationId) && !threadId && messagesIn(s, conversationId).at(-1)?.author.kind === 'agent')
-  const reminding = waiting.length > 0 && !plain && !cardInView
   const waitingName = useStore((s) => (waiting[0] ? agentById(s, waiting[0].agentId)?.name : undefined))
   // With a team, only a question my message would answer (mine, or one I may answer) asks me here.
   // The message itself, not just the name: the strip above the field needs what was asked.
@@ -4413,6 +4560,13 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   })
   const threadAsker = useStore((s) => (inThreads?.q.author.kind === 'agent' ? agentById(s, inThreads.q.author.id)?.name : undefined))
   const strip = asked ? { q: asked, who: asker, n: 1 } : inThreads && { q: inThreads.q, who: threadAsker, n: inThreads.n }
+  // The strip is the way back to a card that is out of sight: with the card on the screen it only repeats it.
+  const wrap = useRef<HTMLDivElement>(null)
+  const leve = useStore(isLeve)
+  const calling = waiting.length > 0 && !plain && !cardInView
+  const approvalInSight = useInSight(wrap, !leve && calling && waiting.length === 1 ? `[data-approval="${waiting[0]!.id}"]` : undefined)
+  const askInSight = useInSight(wrap, !leve && !calling && asked && !plain ? `[data-id="${asked.id}"] .ask--answer` : undefined)
+  const reminding = calling && !approvalInSight
 
   // Following without an @ (src/shared/continuation.ts): who may reply to what's typed, shown before sending.
   // Esc (or a click on the line) keeps this message among the people. A person's name at the start of the
@@ -4601,13 +4755,13 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
   }
 
   return (
-    <div className="composer-wrap">
+    <div className="composer-wrap" ref={wrap}>
       {/* The work this conversation is carrying, attached to the field it belongs to. A thread has
           no drawer of its own: what runs inside one is a row of its conversation's. */}
       {/* One strip over the field at a time, the most pressing: an approval of mine, then a question, then the
           work this conversation carries. Three stacked bars read as a wall, and each says less. */}
       {/* (In a DM the chat itself is the list: what runs shows live where it'll answer.) */}
-      {!threadId && !plain && !isDm && !reminding && !(strip && onJump) && (
+      {!threadId && !plain && !isDm && !calling && !(strip && onJump) && (
         <WorkDrawer
           key={conversationId}
           conversationId={conversationId}
@@ -4668,7 +4822,7 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
       )}
       {notice}
       {/* Only where it can take you to the card: the intro's short chats have it in plain sight. */}
-      {strip && onJump && !reminding && !cardInView && <AskStrip asked={strip.q} who={strip.who} inThread={!asked && !isDm} more={strip.n - 1} onOpen={() => onJump(strip.q.id, strip.q.threadId)} />}
+      {strip && onJump && !calling && !cardInView && !askInSight && <AskStrip asked={strip.q} who={strip.who} inThread={!asked && !isDm} more={strip.n - 1} onOpen={() => onJump(strip.q.id, strip.q.threadId)} />}
       <VideoNoteLine note={videoNote} onDismiss={dismissVideoNote} />
       <FollowChip chip={chip} onToggle={() => canQuiet && setQuiet(!quiet)} />
       <div className={`composer ${plain ? 'composer--plain' : ''}`}>

@@ -50,7 +50,7 @@ struct ApprovalSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Theme.sunk, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .padding(.top, 14)
-                } else if approval.tool != "request_webhook" { // asked every time: nothing to stop asking
+                } else if approval.canAlways, approval.tool != "request_webhook" { // that one is asked every time
                     Toggle(isOn: $always) {
                         Text("Não perguntar mais pra \(approval.toolWords)").font(.system(size: 14)).foregroundStyle(Theme.text)
                     }
@@ -205,7 +205,7 @@ struct ApprovalSheet: View {
         error = nil
         Task {
             do {
-                try await store.decide(approval, approve: approve, reason: approve ? nil : reason.trimmingCharacters(in: .whitespacesAndNewlines), always: approve && always && !approval.highRisk)
+                try await store.decide(approval, approve: approve, reason: approve ? nil : reason.trimmingCharacters(in: .whitespacesAndNewlines), always: approve && always && approval.canAlways && !approval.highRisk)
                 if approve && !approval.highRisk { UINotificationFeedbackGenerator().notificationOccurred(.success) }
                 busy = false
                 dismiss()

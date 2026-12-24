@@ -164,7 +164,7 @@ export function NewCard({ b, data, project, onClose, onDone }: { b: Board; data:
   const preview = card?.title.trim() || form.text.trim()
 
   return (
-    <Modal title={L('ui.cards.newCard')} variant="form" onClose={close} className={`cq-nc is-${screen}`}>
+    <Modal usage="board_card_new" title={L('ui.cards.newCard')} variant="form" onClose={close} className={`cq-nc is-${screen}`}>
       <div
         className="cq cq-nc-in"
         onKeyDown={go}

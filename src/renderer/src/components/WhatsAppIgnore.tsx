@@ -281,7 +281,7 @@ export function IgnoredList({ n, ruleId, chat, onClose }: { n: WhatsAppNumber; r
   }
 
   return (
-    <Modal title={L('ui.whatsAppIgnore.ignoredMessages')} onClose={onClose} className="wa-ign-modal">
+    <Modal usage="whatsapp_ignore" title={L('ui.whatsAppIgnore.ignoredMessages')} onClose={onClose} className="wa-ign-modal">
       <p className="muted small wa-ign-keep">{L('ui.whatsAppIgnore.keptFor30Days')}</p>
       {n.ignore.length > 1 && (
         <div className="segmented wa-ign-filter" role="radiogroup" aria-label={L('ui.whatsAppIgnore.filterByRule')}>

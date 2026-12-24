@@ -19,6 +19,10 @@ export const GUIDE_EN: Record<string, { title: string; summary: string }> = {
     title: 'Notices',
     summary: 'When Tucano calls you and when it stays quiet in the list: the three levels, the packages, silencing, quiet hours, batching, "Needs you", "Why did I get this?", agents calling you, the daily summary, and what the phone and watch receive.'
   },
+  autonomia: {
+    title: 'Autonomy',
+    summary: 'How far each agent goes on its own: the levels, what still asks with No guardrails, the guard against outside text.'
+  },
   backup: {
     title: 'Team, import and backups',
     summary: 'Exporting and importing the team as a .md file, bringing agents over from OpenBot, Grok Bot or Hermes, and the database backups.'
@@ -49,7 +53,7 @@ export const GUIDE_EN: Record<string, { title: string; summary: string }> = {
   },
   conversas: {
     title: 'Conversations, channels and threads',
-    summary: 'Channels, direct messages, threads, mentions, who answers, work that goes on until it is done, who joins on their own, stop and try again, images and dictation.'
+    summary: 'Channels, direct messages, threads, mentions, who answers, editing and deleting messages, who joins on their own, stop and try again, images and dictation.'
   },
   harnesses: {
     title: 'Harnesses (MCP)',
@@ -106,6 +110,10 @@ export const GUIDE_EN: Record<string, { title: string; summary: string }> = {
   rede: {
     title: 'Company network, proxy and antivirus',
     summary: "A connector that only fails on one network: a certificate that isn't accepted (a proxy or antivirus inspecting HTTPS), proxy, DNS, firewall, and what to do in each case."
+  },
+  'puxar-conversa': {
+    title: 'Agents that write first',
+    summary: 'An agent writes to you first about a deadline, an open question or a failing routine: when, how much, and how to turn it off.'
   },
   rotinas: {
     title: 'Routines',

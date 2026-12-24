@@ -149,7 +149,7 @@ export function AddDocDialog({ to, onClose }: { to: DocTarget; onClose: () => vo
   }
   const searching = !!words && !url && hits === null && !failed
   return (
-    <Modal title={L('ui.cards.addDocument')} onClose={onClose} className="cq-dlg">
+    <Modal usage="board_documents" title={L('ui.cards.addDocument')} onClose={onClose} className="cq-dlg">
       <div className="cq cq-dlg-in">
         <p className="cq-hint">{L('ui.cards.whoTakesItGetsIt')}</p>
         <label className="cq-field">
@@ -217,7 +217,7 @@ export function DocSheet({ d, v, onClose }: { d: CardDoc; v: Pick<CardView, 'tit
   }
   if (viewing && doc && folder && tree)
     return (
-      <Modal title={doc.name} onClose={() => setViewing(false)} className="cq-doc-view">
+      <Modal usage="board_documents" title={doc.name} onClose={() => setViewing(false)} className="cq-doc-view">
         <DocView key={doc.id} tree={tree} doc={doc} folder={folder} words={words} />
       </Modal>
     )
@@ -234,7 +234,7 @@ export function DocSheet({ d, v, onClose }: { d: CardDoc; v: Pick<CardView, 'tit
           ]
         : []
   return (
-    <Modal title={d.kind === 'restricted' ? L('ui.cards.restrictedDocument') : d.name} onClose={onClose} className="cq-dlg">
+    <Modal usage="board_documents" title={d.kind === 'restricted' ? L('ui.cards.restrictedDocument') : d.name} onClose={onClose} className="cq-dlg">
       <div className="cq cq-dlg-in">
         {d.kind === 'restricted' ? (
           <p className="cq-hint">{L('ui.cards.youDontHaveAccess')}</p>

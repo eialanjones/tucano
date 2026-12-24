@@ -47,7 +47,7 @@ export function PickDocument({ has, onPick, onClose }: { has: string[]; onPick: 
   const recent = [...(tree?.docs ?? [])].filter((d) => !d.trashedAt).sort((a, b) => b.updatedAt - a.updatedAt)
   const list = (hits ?? recent).filter((d) => !has.includes(d.id)).slice(0, 6)
   return (
-    <Modal title={L('ui.newCard.pickDocument')} onClose={onClose} className="cq-dlg">
+    <Modal usage="board_card_new" title={L('ui.newCard.pickDocument')} onClose={onClose} className="cq-dlg">
       <div className="cq cq-dlg-in">
         <label className="cq-field">
           <CqIcon name="search" />

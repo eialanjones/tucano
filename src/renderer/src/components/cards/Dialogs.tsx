@@ -11,7 +11,7 @@ export function ShareDialog({ b, v, data, onClose }: { b: Board; v: CardView; da
   const plan = sharePlan(b, v, data.team)
   const titles = plan.reduce((n, [, l]) => n + l.length, 0)
   return (
-    <Modal title={plan.length ? L('ui.cards.splitAmongCount', { n: plan.length }) : L('ui.cards.splitAmongAgents')} onClose={onClose} className="cq-dlg">
+    <Modal usage="board_card_ask" title={plan.length ? L('ui.cards.splitAmongCount', { n: plan.length }) : L('ui.cards.splitAmongAgents')} onClose={onClose} className="cq-dlg">
       <div className="cq cq-dlg-in">
         <p className="cq-hint">{plan.length ? L('ui.cards.eachTakesItsPart') : L('ui.cards.pickWhoFirst')}</p>
         {plan.map(([id, list]) => (
@@ -38,7 +38,7 @@ export function JoinDialog({ others, onPick, onClose }: { others: CardView[]; on
   const [q, setQ] = useState('')
   const found = others.filter((x) => fold(x.title).includes(fold(q.trim()))).slice(0, 20)
   return (
-    <Modal title={L('ui.cards.joinWith')} onClose={onClose} className="cq-dlg">
+    <Modal usage="board_card_ask" title={L('ui.cards.joinWith')} onClose={onClose} className="cq-dlg">
       <div className="cq cq-dlg-in">
         <label className="cq-field">
           <CqIcon name="search" />
