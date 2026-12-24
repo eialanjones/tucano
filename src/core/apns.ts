@@ -57,6 +57,7 @@ export function categoryOf(meta: NotifyMeta): ApnsCategory | undefined {
     case 'failed':
     case 'account_limit': return 'FAIL'
     case 'goal_alert': return 'GOAL'
+    case 'card_done':
     case 'done_mine':
     case 'done_auto':
     case 'routine_result': return 'DONE'

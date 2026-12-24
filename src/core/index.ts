@@ -58,8 +58,8 @@ import { Push, pushUrl } from './push'
 import { Apns } from './apns'
 import { Attention } from './attention'
 import { dismissNonDecisions, restoreDismissed } from './attention-dismiss'
-import { attentionItems, COVER_KINDS, escalateNeeds, runDigests, settledByOpening, sweepNeeds, type ItemsDeps, type RoutineProblem } from './attention-items'
-import { needsPersonJudge, type NeedsPersonDeps } from './attention-jev'
+import { attentionItems, COVER_KINDS, escalateNeeds, runDigests, settledByOpening, sweepNeeds, tellFinishedCards, type ItemsDeps, type RoutineProblem } from './attention-items'
+import type { NeedsPersonDeps } from './attention-jev'
 import * as attentionRpc from './attention-rpc'
 import type { Level, NoticeType } from '../shared/attention'
 import { digestReply, digestSpeech, watchGate, watchQuestionGate, watchState } from './watch'
@@ -1004,7 +1004,7 @@ const attention = new Attention({
   push,
   apns,
   telegram: () => telegram,
-  needsPerson: needsPersonJudge(jevDeps),
+  // No needsPerson: automatic work never calls anyone, however it reads. An agent that needs a person asks or calls them.
   watchAsk: (meta, conversationId, to) => {
     const note = withAsk(db, meta, conversationId, to)
     // The server starts making the spoken brief the watch asks for next.
@@ -2516,6 +2516,7 @@ void ready.then(async () => {
     })
     step('escalate', () => escalateNeeds(itemsDeps, now))
     step('digest', () => runDigests(itemsDeps, now))
+    step('cards', () => tellFinishedCards(itemsDeps, now))
     step('card-drafts', () => cardDrafts.settleLost())
     workspaceSummary()
   }, 60_000).unref()

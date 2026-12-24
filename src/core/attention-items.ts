@@ -541,3 +541,20 @@ export function runDigests(deps: ItemsDeps, now: number): void {
   }
   if (sentToday.size > 200) sentToday.clear()
 }
+
+// A card whose every step is done is told once, some minutes after the last one: agents often add the next step right
+// after closing one. The steps themselves are the agents' own work, and tell no one.
+const CARD_SETTLES = 5 * 60_000
+export function tellFinishedCards(deps: ItemsDeps, now: number): void {
+  for (const c of deps.db.board.finished(now - HOUR, now - CARD_SETTLES)) {
+    deps.notice({
+      type: 'card_done',
+      origin: 'board',
+      title: L('core.attentionItems.cardDone', { title: c.title }),
+      body: c.steps === 1 ? L('core.attentionItems.cardDoneOne') : L('core.attentionItems.cardDoneSteps', { n: c.steps }),
+      ...(c.conversationId ? { conversationId: c.conversationId, ...(c.threadId ? { threadId: c.threadId } : {}) } : {}),
+      to: [c.owner],
+      key: `card_done:${c.id}:${c.doneAt}`
+    })
+  }
+}

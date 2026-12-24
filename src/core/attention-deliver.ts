@@ -52,7 +52,7 @@ export function legacyKind(type: NoticeType): 'approval' | 'question' | 'done' |
   if (type === 'question') return 'question'
   // A skill or a document waiting for approval was 'approval' for the desktop click handler; so are the admin proposals.
   if (type === 'review_for_me') return 'approval'
-  if (type === 'done_mine' || type === 'done_auto') return 'done'
+  if (type === 'card_done' || type === 'done_mine' || type === 'done_auto') return 'done'
   return undefined
 }
 

@@ -12,7 +12,7 @@ export const NEVER_OFF: readonly NoticeType[] = ['approval_risk', 'question']
 const GROUPS = (): { title: string; types: NoticeType[] }[] => [
   { title: L('ui.attention.attentionTypes.needsYou'), types: ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_suggested', 'raised_hand', 'task_waiting', 'task_for_me'] },
   { title: L('ui.attention.attentionTypes.wentWrong'), types: ['failed', 'goal_alert'] },
-  { title: L('ui.attention.attentionTypes.finished'), types: ['done_mine', 'done_auto', 'routine_result'] },
+  { title: L('ui.attention.attentionTypes.finished'), types: ['card_done', 'done_mine', 'done_auto', 'routine_result'] },
   { title: L('ui.attention.attentionTypes.conversation'), types: ['mention', 'direct_message'] },
   { title: L('ui.attention.attentionTypes.summary'), types: ['digest'] }
 ]
@@ -23,6 +23,7 @@ const SUB = (t: NoticeType): string | undefined => {
     case 'raised_hand': return L('ui.attention.attentionTypes.agentRaisesAHandWhenItNeeds')
     case 'task_for_me': return L('ui.attention.attentionTypes.someoneGaveYouATaskItSits')
     case 'task_waiting': return L('ui.attention.attentionTypes.taskWaitedThreeTimesForThe')
+    case 'card_done': return L('ui.attention.attentionTypes.everyStepOfTheCard')
     case 'done_auto': return L('ui.attention.attentionTypes.boardReviewAndRequestsBetween')
     case 'routine_result': return L('ui.attention.attentionTypes.nothingNewNeverNotifies')
     case 'approval_risk': return L('ui.attention.attentionTypes.neverSwitchedOff')

@@ -7,10 +7,10 @@ import type { NotifyMeta } from './watch'
 export type Origin = 'person' | 'board' | 'routine' | 'agent' | 'outside'
 export type NoticeType =
   | 'approval_risk' | 'approval' | 'question' | 'review_for_me' | 'delivery_for_me' | 'task_suggested'
-  | 'raised_hand' | 'failed' | 'goal_alert' | 'account_limit' | 'mention' | 'direct_message' | 'done_mine' | 'done_auto' | 'routine_result' | 'digest' | 'task_waiting' | 'task_for_me'
+  | 'raised_hand' | 'failed' | 'goal_alert' | 'account_limit' | 'mention' | 'direct_message' | 'done_mine' | 'done_auto' | 'routine_result' | 'digest' | 'task_waiting' | 'task_for_me' | 'card_done'
 export const NOTICE_TYPES: readonly NoticeType[] = [
   'approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_suggested',
-  'raised_hand', 'failed', 'goal_alert', 'account_limit', 'mention', 'direct_message', 'done_mine', 'done_auto', 'routine_result', 'digest', 'task_waiting', 'task_for_me'
+  'raised_hand', 'failed', 'goal_alert', 'account_limit', 'mention', 'direct_message', 'done_mine', 'done_auto', 'routine_result', 'digest', 'task_waiting', 'task_for_me', 'card_done'
 ]
 // What waits on the person until they act (a key that stays open in their list).
 export const NEEDS_YOU_TYPES: readonly NoticeType[] = ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_suggested', 'raised_hand', 'failed', 'goal_alert', 'account_limit', 'task_waiting', 'task_for_me']
@@ -62,12 +62,12 @@ const preset = (call: NoticeType[], quiet: NoticeType[], rest: Level): Record<No
 }
 export const PRESETS: Record<Preset, Record<NoticeType, Level>> = {
   needs_me: preset(
-    ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_for_me', 'raised_hand', 'failed', 'account_limit', 'direct_message', 'mention', 'done_mine'],
+    ['approval_risk', 'approval', 'question', 'review_for_me', 'delivery_for_me', 'task_for_me', 'raised_hand', 'failed', 'account_limit', 'direct_message', 'mention', 'done_mine', 'card_done'],
     ['task_suggested', 'goal_alert', 'digest', 'task_waiting'],
     'off'
   ),
   everything: allAs('call'),
-  focus: { ...allAs('quiet'), approval_risk: 'call', question: 'call', raised_hand: 'call', done_auto: 'off', routine_result: 'off' }
+  focus: { ...allAs('quiet'), approval_risk: 'call', question: 'call', raised_hand: 'call', card_done: 'call', done_auto: 'off', routine_result: 'off' }
 }
 
 // ---------- cleaning what comes from outside (an RPC, the watch's PUT) ----------
@@ -393,6 +393,7 @@ export function typeLabel(t: NoticeType): string {
     case 'account_limit': return L('shared.attention.accountNearItsLimit')
     case 'mention': return L('shared.attention.mention')
     case 'direct_message': return L('shared.attention.directMessage')
+    case 'card_done': return L('shared.attention.cardDone')
     case 'done_mine': return L('shared.attention.finishedWhatYouAsked')
     case 'done_auto': return L('shared.attention.finishedAutomaticWork')
     case 'routine_result': return L('shared.attention.routineResult')

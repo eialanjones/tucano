@@ -71,6 +71,29 @@ export function cardStore(db: DatabaseSync, now = Date.now()) {
         .all(owner, now - DONE_KEEP_MS) as Row[]
       return rows.map(toCard)
     },
+    // The ones whose last open task was done in this stretch of time, with where that last one was worked on. A card
+    // closed only as repeated work finished nothing.
+    finished(from: number, to: number): { id: string; owner: string; title: string; steps: number; doneAt: number; conversationId?: string; threadId?: string }[] {
+      const rows = db
+        .prepare(
+          `SELECT c.id, c.owner, c.title, count(*) AS steps, max(t.done_at) AS done_at, t.conversation_id, t.work_message_id
+             FROM cards c JOIN tasks t ON t.card_id = c.id AND t.owner = c.owner
+            WHERE c.archived_at IS NULL
+              AND c.id IN (SELECT card_id FROM tasks WHERE done_at >= ?)
+            GROUP BY c.id
+           HAVING sum(t.state IS NULL OR t.state <> 'done') = 0 AND sum(t.closed_as IS NULL) > 0 AND max(t.done_at) BETWEEN ? AND ?`
+        )
+        .all(from, from, to) as Row[]
+      return rows.map((r) => ({
+        id: String(r['id']),
+        owner: String(r['owner']),
+        title: String(r['title']),
+        steps: Number(r['steps']),
+        doneAt: Number(r['done_at']),
+        ...(text(r['conversation_id']) ? { conversationId: text(r['conversation_id'])! } : {}),
+        ...(text(r['work_message_id']) ? { threadId: text(r['work_message_id'])! } : {})
+      }))
+    },
     card(id: string): Card | undefined {
       const r = db.prepare('SELECT * FROM cards WHERE id = ?').get(id) as Row | undefined
       return r && toCard(r)
