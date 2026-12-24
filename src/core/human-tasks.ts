@@ -84,7 +84,7 @@ export function forAssignee(db: Db, t: Task, viewer: Person): Task {
 // The agent that asked (who wrote the message the request came from): a person passing it on drops `createdBy`.
 export function guideAgent(db: Db, t: Task): Agent | undefined {
   const author = t.guideFrom?.messageId ? db.message(t.guideFrom.messageId)?.author : undefined
-  const id = (author?.kind === 'agent' ? author.id : undefined) ?? t.createdBy ?? db.tasks(t.owner).find((x) => x.blockedBy === t.id)?.agentId
+  const id = (author?.kind === 'agent' ? author.id : undefined) ?? t.createdBy ?? db.waitingOn(t.id)[0]?.agentId
   return id ? db.agent(id) : undefined
 }
 // What a guided request's screen says of who asked and gets it back: that agent, still.
@@ -94,7 +94,7 @@ const askedBy = (db: Db, t: Task, viewer: Person | undefined): Pick<Task, 'creat
 }
 
 // Whether an agent's work on the board waits on this task.
-export const agentWaitsOn = (db: Db, t: Task): boolean => db.tasks(t.owner).some((x) => x.blockedBy === t.id && x.state !== 'done')
+export const agentWaitsOn = (db: Db, t: Task): boolean => t.state !== 'done' && db.waitingOn(t.id).length > 0
 
 // A task of the person's own board as their screen reads it: a request made to them too, without where it came from.
 export function ownView(db: Db, t: Task, viewerId: string): Task {

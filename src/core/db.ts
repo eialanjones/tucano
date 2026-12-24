@@ -1198,6 +1198,7 @@ const INDEXES_AFTER_COLUMNS = [
   'CREATE INDEX IF NOT EXISTS tasks_by_work ON tasks (work_message_id) WHERE work_message_id IS NOT NULL',
   'CREATE INDEX IF NOT EXISTS tasks_by_card ON tasks (card_id) WHERE card_id IS NOT NULL',
   'CREATE INDEX IF NOT EXISTS tasks_by_person ON tasks (person_id) WHERE person_id IS NOT NULL',
+  'CREATE INDEX IF NOT EXISTS tasks_by_blocker ON tasks (blocked_by) WHERE blocked_by IS NOT NULL',
   // The board's messages with no note yet (backfillBoardNotes): empty once they are marked, so the pass at each start costs nothing.
   'CREATE INDEX IF NOT EXISTS messages_board_unmarked ON messages (at) WHERE origin = \'board\' AND board_note IS NULL',
   // The few replies still open among every message ever sent (messagesWithRun, liveRuns): asked for many times a minute.
@@ -4326,6 +4327,11 @@ export class Db {
   // `doneSince`: also what they finished since then, for the board's Feito.
   assignedTo(personId: string, doneSince = Number.MAX_SAFE_INTEGER): Task[] {
     return (this.db.prepare("SELECT * FROM tasks WHERE person_id = ? AND (state IS NULL OR state <> 'done' OR done_at >= ?) ORDER BY assigned_at, created_at").all(personId, doneSince) as Row[]).map((r) => this.toTask(r))
+  }
+
+  // The open tasks held by this one. Asked for each request on a screen, so it never reads the whole board.
+  waitingOn(taskId: string): Task[] {
+    return (this.db.prepare("SELECT * FROM tasks WHERE blocked_by = ? AND (state IS NULL OR state <> 'done')").all(taskId) as Row[]).map((r) => this.toTask(r))
   }
 
   // Every open task given to a person, on any board: what the reminders sweep reads.
