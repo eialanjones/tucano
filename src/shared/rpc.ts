@@ -1,5 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
-import type { Card, CardDraft, CardDoc, DraftTurn, CardNote, CardsState, Metric, Priority, StatRow } from './cards'
+import type { Card, CardDraft, CardDoc, CardDraftState, DraftUnread, CardNote, CardsState, Metric, Priority, StatRow } from './cards'
 import type { Answer } from './questions'
 import type { MiniApp } from './types'
 
@@ -138,7 +138,16 @@ export interface Api {
   setTaskCard(p: { taskIds: string[]; cardId: string | null }): void // puts my tasks on a card, or takes them off (null)
   splitTask(p: { taskId: string }): Card // the task gets a card of its own, in the same project
   mergeCards(p: { from: string; into: string }): void // from's tasks, documents and notes go to into; from is archived
-  draftCard(p: { text: string; today: string; agentId?: string; files?: FileUpload[]; docIds?: string[]; card?: CardDraft; said?: { by: 'me' | 'helper'; text: string }[] }): Promise<DraftTurn> // what the person wrote and gave, put as a card with an agent's help; saves nothing
+  // ---------- a new card, put together with an agent or the app (src/core/card-drafts.ts); each on one's own draft ----------
+  cardDraft(): CardDraftState | null // the one open, if any
+  cardDraftSave(p: { text?: string; helper?: string | null; card?: CardDraft | null }): CardDraftState // what the person changed; opens one when there is none
+  cardDraftAttach(p: { name?: string; data?: string; docId?: string }): Promise<CardDraftState> // a file (data: base64) or a document they see
+  cardDraftDetach(p: { fileId: string }): CardDraftState
+  cardDraftFile(p: { fileId: string }): { mime: string; data: string } // a picture, to show it again after a reload
+  cardDraftAsk(p: { text?: string; today: string }): Promise<CardDraftState> // puts it together, or changes it as asked. The app: resolves with the answer. An agent: comes back 'working', and the rest arrives as 'card-draft' events
+  cardDraftCheck(): DraftUnread[] // who on it could not open what comes with it
+  cardDraftMake(p: { start: boolean; share?: string[] }): Promise<Card> // makes it whole or not at all, and the draft is gone. `share`: files to put where the team reads them
+  cardDraftDrop(): void
   setPriority(p: { kind: 'card' | 'task' | 'epic'; id: string; priority: Priority | null }): void // null: back to what it takes by itself
   placeCard(p: { id: string; above?: string; below?: string }): Card // dragged between two neighbours (card ids or loose tasks' ids)
   addCardNote(p: { cardId: string; text: string; agentId?: string }): CardNote // asked of an agent (shared/card-talk.ts whoAnswers; `agentId`: the one picked); throws when paused or no one can answer
@@ -545,6 +554,7 @@ export type Result<M extends Method> = Awaited<ReturnType<Api[M]>>
 export type CoreEvent =
   | { type: 'voice' } // dictation's model: downloading, done, removed
   | { type: 'tasks'; for: string } // someone's to-dos changed: they read them again
+  | { type: 'card-draft'; for: string; draft: CardDraftState | null } // a card being put together changed; only to that person
   | { type: 'goals'; for: string } // someone's goals, epics or readings changed: they read them again
   | { type: 'follow_offer'; for: string; conversationId: string; messageId: string; agentId: string } // a message of theirs may go on with an agent: only they hear it, and choose
   | { type: 'node'; info: NodeInfo } // this computer's lines to the servers it's lent to, as they change

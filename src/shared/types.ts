@@ -440,9 +440,11 @@ export interface Task {
   workMessageId?: string // the message that opened the work: the agent's card is `m:<id>`
   startedAt?: number
   blockedBy?: string // the task that has to be accepted first
+  autoStart?: true // its card was made to start at once: freed, it starts by itself (or reaches its person)
   // A person who does it (src/core/human-tasks.ts), never with agentId: the task stays on its owner's board and also
   // shows on that person's ("Comigo"). Never the owner itself, except a request an agent made to the owner. `assignedAt`: when it
-  // reached them, for the reminders. A person's task never has blockedBy.
+  // reached them, for the reminders. One waiting on another task (blockedBy, only on its owner's own board) has not reached
+  // them yet.
   personId?: string
   assignedAt?: number
   guide?: PersonGuide // how and where the person does it, given by the agent that asked

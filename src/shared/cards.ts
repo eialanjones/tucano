@@ -81,16 +81,53 @@ export interface CardDraft {
   epicId?: string
   priority: Priority
   due?: string
-  subtasks: { title: string; agentId?: string; personId?: string }[]
+  subtasks: DraftSubtask[]
+}
+// `after`: the place in the list of the one it waits on, always before its own; unset, it starts right away.
+export interface DraftSubtask {
+  title: string
+  agentId?: string
+  personId?: string
+  after?: number
 }
 
-// One turn of putting a card together: how it stands, what whoever helps says of it and, when an answer would change it,
-// one question.
-export interface DraftTurn {
-  card: CardDraft
-  say: string
+// What comes with a card before it exists. 'image' and 'file' are the person's, kept with the draft; 'doc' is one the team has.
+export interface DraftFile {
+  id: string
+  kind: 'image' | 'file' | 'doc'
+  name: string
+  docId?: string
+}
+// One turn of putting it together. A question comes only when its answer would change the card, with answers ready to tap.
+export interface DraftSaid {
+  by: 'me' | 'helper'
+  text: string
+  at: number
+  agentId?: string // which agent said it; unset: the app
   question?: string
   options?: string[]
+}
+// A card being put together (src/core/card-drafts.ts): one at a time per person, theirs alone, kept until it is made or dropped.
+// `card` is unset until someone puts it together (or the person starts by hand). `helper`: the agent helping; unset: the app.
+// `stand`: 'working' while an answer is on its way; 'needs': the agent waits on the person in its conversation; 'failed'.
+export interface CardDraftState {
+  id: string
+  text: string
+  helper?: string
+  files: DraftFile[]
+  card?: CardDraft
+  said: DraftSaid[]
+  stand?: 'working' | 'needs' | 'failed'
+  error?: string
+  conversationId?: string // where the agent's side of it is, once one helped
+  threadId?: string
+  updatedAt: number
+}
+// Someone on the card who could not open one of its files. `canShare`: it can go where the whole team reads it.
+export interface DraftUnread {
+  fileId: string
+  who: string[] // agents' and people's ids
+  canShare: boolean
 }
 
 export const MAX_CARD_TITLE = 200
