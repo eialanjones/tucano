@@ -12,7 +12,7 @@ import { isTeam, saidAt, type Message, type Person, type Task } from '../shared/
 import { agentsFor, hiddenAgentError } from './access-policy'
 import { liveWork, openOn, runningOn, type Live } from './board-return'
 import { taskRef } from './board-sight'
-import { listCards, liveCard, noteView } from './cards'
+import { hungDocs, liveCard } from './cards'
 import type { DeliveryDeps } from './delivery'
 import type { Docs } from './docs'
 import { dmWith } from './goals'
@@ -31,7 +31,7 @@ const MAX_OPEN_TASK = 900
 const MAX_DONE_TASK = 160
 
 // What people and agents wrote: it can't close the block it is quoted in, nor call anyone with @.
-const safe = (s: string): string => s.replace(/[<>]{3,}/g, ' ').replace(/(^|[^\w@])@(?=[a-z0-9])/gi, '$1')
+const safe = (s: string): string => s.replace(/[<>]{3,}/g, ' ').replace(/(^|[^\w@/])@(?=[a-z0-9])/gi, '$1')
 
 interface Cut {
   cut: boolean
@@ -51,8 +51,9 @@ export function askCard(deps: DeliveryDeps, p: { cardId: string; text: string; a
   const agents = agentsFor(db, person, db.agents()).filter((a) => !a.deleted && isTeam(a))
   // Someone picked who this person can't reach: refused, never swapped for another.
   if (p.agentId && !agents.some((a) => a.id === p.agentId)) throw new Error(hiddenAgentError())
-  const notes = db.board.notes(person.id).filter((n) => n.cardId === card.id).map((n) => noteView(db, n))
-  const tasks = db.allTasks(person.id).filter((t) => t.cardId === card.id)
+  const notes = db.board.notes(person.id).filter((n) => n.cardId === card.id)
+  const all = db.allTasks(person.id) // the one read of the whole board
+  const tasks = all.filter((t) => t.cardId === card.id)
   const who = whoAnswers({ text: words, ...(p.agentId ? { picked: p.agentId } : {}), notes, tasks, agents })
   if (!who) throw new UserError(L('core.cardTalk.noOne'))
   if (opts.paused) throw new UserError(L('core.cardTalk.paused'))
@@ -64,15 +65,14 @@ export function askCard(deps: DeliveryDeps, p: { cardId: string; text: string; a
   const root = before && (before.threadId ?? before.messageId)
   // With its first message gone, the send would open a new thread: it starts over, with the whole card.
   const thread = root && db.message(root) ? root : undefined
-  // A question the agent left waiting there: these words answer it, alone. Otherwise the message is never taken
-  // as the answer to something left open elsewhere in the DM (`fresh`).
-  const answering = !!thread && !!db.waitingQuestion(conversationId, thread)
-  const text = answering ? words : compose(deps, { card, tasks, notes, words, person, agentId: who.agentId, docs: opts.docs, ...(thread ? { since: before!.at, thread } : {}) })
+  const text = compose(deps, { card, tasks, all, notes, words, person, agentId: who.agentId, docs: opts.docs, ...(thread ? { since: before!.at, thread } : {}) })
   const id = randomUUID()
   // No origin: a person asked, so it has a person's priority.
   deps.send(conversationId, text, thread, person.id, {
     id,
-    ...(answering ? {} : { fresh: true }),
+    // Never taken as the answer to something the agent left open: "what do I have to do?" would close its question, or
+    // read as a no. That is answered where it was asked, and the card has the button to it.
+    fresh: true,
     board: { kind: 'question', cardId: card.id, title: card.title, by: 'person', body: words }
   })
   // The note is saved only once its message is: nothing points at a message that isn't there.
@@ -89,6 +89,7 @@ export function askCard(deps: DeliveryDeps, p: { cardId: string; text: string; a
 interface Ask {
   card: Card
   tasks: Task[]
+  all: Task[] // the person's whole board
   notes: CardNote[]
   words: string
   person: Person
@@ -109,13 +110,13 @@ function compose(deps: DeliveryDeps, ask: Ask): string {
   const head = `${L(follow ? 'core.cardTalk.followUp' : 'core.cardTalk.lead', { name, title: line(safe(ask.card.title), 200, c) })}\n<<<PERGUNTA\n${ask.words.replace(/[<>]{3,}/g, ' ')}\nPERGUNTA>>>`
   const rules = L(follow ? 'core.cardTalk.rulesShort' : 'core.cardTalk.rules', { name })
   const live = liveWork(db, now)
-  const all = db.allTasks(ask.person.id)
+  const { all } = ask
   const ordered = [...ask.tasks].sort(inCard)
   // One state line per open subtask comes before anything long, the talk included.
   const reserve = ordered.filter((t) => t.state !== 'done').reduce((n, t) => n + stateLine(deps, ask, t, all, live, now, c).length + 1, 0)
   const said = talk(deps, ask, c, Math.max(MIN_TALK, Math.min(MAX_TALK, MAX_TEXT - head.length - rules.length - reserve - DETAIL_ROOM)))
   const room = MAX_TEXT - head.length - rules.length - said.length - 600 // headers, fences and the cut note
-  const data = follow ? clip(stateLines(deps, ask, ordered, all, live, now, c), room, c) : clip(cardData(deps, ask, ordered, all, live, now, room, reserve, c), room, c)
+  const data = follow ? clip(`${safe(requests(ask, ordered, all, live, now, MAX_REQUESTS, c))}\n\n${stateLines(deps, ask, ordered, all, live, now, c)}`, room, c) : clip(cardData(deps, ask, ordered, all, live, now, room, reserve, c), room, c)
   return [
     head,
     `${L('core.cardTalk.data')}\n<<<CARTAO\n${data}\nCARTAO>>>`,
@@ -184,6 +185,12 @@ function requestBlock(t: Task, live: Live, c: Cut): string {
     .join('\n')
 }
 
+// What is open with the person, how to do it included.
+function requests(ask: Ask, tasks: Task[], all: Task[], live: Live, now: number, max: number, c: Cut): string {
+  const open = tasks.filter((t) => theirs(t, all, live, ask.person, now)).map((t) => requestBlock(t, live, c))
+  return `${L('core.cardTalk.requests')}:\n${open.length ? clip(open.join('\n'), max, c) : L('core.cardTalk.nothingOpen')}`
+}
+
 // Everything said about an open task after its state line, which a cut always keeps; `extra`: the room for the rest.
 function openBlock(t: Task, state: string, all: Task[], now: number, extra: number, c: Cut): string {
   const p = t.progress
@@ -204,7 +211,7 @@ function openBlock(t: Task, state: string, all: Task[], now: number, extra: numb
 
 function cardData(deps: DeliveryDeps, ask: Ask, tasks: Task[], all: Task[], live: Live, now: number, room: number, reserve: number, c: Cut): string {
   const { db } = deps
-  const { card, person } = ask
+  const { card } = ask
   const project = card.epicId ? db.epic(card.epicId)?.title : undefined
   // What the long parts share once the subtasks have their lines.
   const spare = Math.max(0, room - reserve - 500)
@@ -216,12 +223,11 @@ function cardData(deps: DeliveryDeps, ask: Ask, tasks: Task[], all: Task[], live
   ]
     .filter(Boolean)
     .join('\n')
-  const open = tasks.filter((t) => theirs(t, all, live, person, now)).map((t) => requestBlock(t, live, c))
-  const requests = `${L('core.cardTalk.requests')}:\n${open.length ? clip(open.join('\n'), share(0.55, MAX_REQUESTS), c) : L('core.cardTalk.nothingOpen')}`
+  const open = requests(ask, tasks, all, live, now, share(0.55, MAX_REQUESTS), c)
   const docs = docLines(deps, ask, tasks)
   const hung = docs.length ? `${L('core.cardTalk.documents')}:\n${clip(docs.join('\n'), share(0.1, MAX_DOCS), c)}` : ''
 
-  const left = room - intro.length - requests.length - hung.length - 100
+  const left = room - intro.length - open.length - hung.length - 100
   const done = tasks.filter((t) => t.state === 'done')
   const going = tasks.length - done.length
   const doneLines = new Map(
@@ -245,17 +251,15 @@ function cardData(deps: DeliveryDeps, ask: Ask, tasks: Task[], all: Task[], live
   if (kept.size < done.length) lines.push(L('core.cardTalk.moreDone', { count: done.length - kept.size }))
   const subtasks = `${L('core.cardTalk.subtasks')}:\n${lines.join('\n') || L('core.cardTalk.noSubtasks')}`
   // Requests before the subtasks: what depends on the person is the last thing a cut may take.
-  return safe([intro, requests, hung, subtasks].filter(Boolean).join('\n\n'))
+  return safe([intro, open, hung, subtasks].filter(Boolean).join('\n\n'))
 }
 
 // Only what the person may see (listCards): restricted and thrown-away ones are left out.
 function docLines(deps: DeliveryDeps, ask: Ask, tasks: Task[]): string[] {
   const ids = new Set(tasks.map((t) => t.id))
-  const names = listCards(deps.db, ask.docs, ask.person).docs.flatMap((d) => {
-    const here = 'cardId' in d ? d.cardId === ask.card.id : 'taskId' in d ? ids.has(d.taskId) : d.epicId === ask.card.epicId
-    if (!here) return []
-    return d.kind === 'doc' && !d.trashed ? [`- ${d.name}`] : d.kind === 'link' ? [`- ${d.name}: ${d.url}`] : []
-  })
+  const names = hungDocs(deps.db, ask.docs, ask.person, (at) => ('cardId' in at ? at.cardId === ask.card.id : 'taskId' in at ? ids.has(at.taskId) : at.epicId === ask.card.epicId)).flatMap((d) =>
+    d.kind === 'doc' && !d.trashed ? [`- ${d.name}`] : d.kind === 'link' ? [`- ${d.name}: ${d.url}`] : []
+  )
   return [...new Set(names)]
 }
 

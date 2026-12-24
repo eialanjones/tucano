@@ -4,7 +4,7 @@ import type { CardNote } from './cards'
 import { splitMentions } from './mention-text'
 import type { Agent, Task } from './types'
 
-export type AnswererWhy = 'mention' | 'picked' | 'talking' | 'doing' | 'queue' | 'delivered'
+export type AnswererWhy = 'mention' | 'picked' | 'talking' | 'doing' | 'queue' | 'asked' | 'delivered'
 export interface Answerer {
   agentId: string
   why: AnswererWhy
@@ -32,6 +32,11 @@ export function whoAnswers(p: { text?: string; picked?: string; notes: CardNote[
   if (doing) return { agentId: doing.agentId!, why: 'doing' }
   const next = first(theirs.filter((t) => t.state !== 'done'), (t) => t.position)
   if (next) return { agentId: next.agentId!, why: 'queue' }
+  // Only requests to a person are open: whoever asked knows what for.
+  const request = first(p.tasks.filter((t) => t.state !== 'done' && can(t.createdBy)), (t) => t.position)
+  if (request) return { agentId: request.createdBy!, why: 'asked' }
   const done = first(theirs, (t) => MAX_SPAN - (t.doneAt ?? 0))
-  return done && { agentId: done.agentId!, why: 'delivered' }
+  if (done) return { agentId: done.agentId!, why: 'delivered' }
+  const made = first(p.tasks.filter((t) => can(t.createdBy)), (t) => MAX_SPAN - (t.doneAt ?? 0))
+  return made && { agentId: made.createdBy!, why: 'asked' }
 }

@@ -14,6 +14,7 @@ import { questionHeadline, questionsOf, type Answer, type Decision } from '../sh
 import { L } from '../shared/lang'
 import { levelAllows, type HarnessKey, type HarnessLevel } from '../shared/harness-keys'
 import type { Method, Params, Result, Snapshot } from '../shared/rpc'
+import { saidText } from '../shared/said'
 import { channelName, MAX_AGENT_ROUTINES, QUIET_DAY_MAX, QUIET_IDLE_STOP, QUIET_MAX, QUIET_MIN, type Agent, type AgentColor, type Conversation, type Effort, type Message, type Routine, type RoutineInput, type Schedule } from '../shared/types'
 
 export interface McpCaller {
@@ -515,7 +516,7 @@ export class McpDoor {
               time: new Date(m.at).toISOString(),
               author: m.author.kind === 'person' ? personName(snap, m.author.id) : m.author.kind === 'agent' ? agentName(snap, m.author.id) : m.author.kind === 'routine' ? `routine ${m.routine?.name ?? ''}`.trim() : 'Tucano',
               ...(m.threadId ? { thread: m.threadId } : {}),
-              text: m.text,
+              text: saidText(m),
               ...(m.run && m.run.status !== 'done' ? { status: m.run.status } : {}),
               ...(m.run?.status === 'waiting_input' && questionsOf(m.run).length
                 ? { question: questionHeadline(questionsOf(m.run)), questions: questionsOf(m.run), ...(m.run.answers ? { answers: m.run.answers } : {}) }

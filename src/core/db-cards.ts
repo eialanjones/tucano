@@ -52,9 +52,10 @@ const toNote = (r: Row): CardNote => ({
   at: Number(r['at']),
   by: String(r['by']),
   text: String(r['text']),
-  ...(text(r['agent_id']) ? { agentId: text(r['agent_id'])! } : {}),
-  ...(text(r['message_id']) ? { messageId: text(r['message_id'])! } : {})
+  // Asked of an agent: the thread that holds the answers is read off its message; with the message gone it is a plain note.
+  ...(text(r['asked']) ? { agentId: String(r['agent_id']), messageId: text(r['asked'])!, threadId: text(r['asked_in']) ?? text(r['asked'])! } : {})
 })
+const NOTES = 'SELECT n.*, m.id AS asked, m.thread_id AS asked_in FROM card_notes n LEFT JOIN messages m ON m.id = n.message_id'
 
 export function cardStore(db: DatabaseSync, now = Date.now()) {
   return {
@@ -113,10 +114,10 @@ export function cardStore(db: DatabaseSync, now = Date.now()) {
     },
 
     notes(owner: string): CardNote[] {
-      return (db.prepare('SELECT n.* FROM card_notes n JOIN cards c ON c.id = n.card_id WHERE c.owner = ? AND c.archived_at IS NULL ORDER BY n.at').all(owner) as Row[]).map(toNote)
+      return (db.prepare(`${NOTES} JOIN cards c ON c.id = n.card_id WHERE c.owner = ? AND c.archived_at IS NULL ORDER BY n.at`).all(owner) as Row[]).map(toNote)
     },
     note(id: string): CardNote | undefined {
-      const r = db.prepare('SELECT * FROM card_notes WHERE id = ?').get(id) as Row | undefined
+      const r = db.prepare(`${NOTES} WHERE n.id = ?`).get(id) as Row | undefined
       return r && toNote(r)
     },
     addNote(n: CardNote): void {

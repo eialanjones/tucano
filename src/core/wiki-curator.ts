@@ -154,7 +154,7 @@ export class WikiCurator {
     if (!fresh.length) return all.length ? wiki.setMark(conversationId, saidAt(all.at(-1)!)) : undefined
     const stretch = fresh.slice(-MAX_MESSAGES)
     const last = stretch.at(-1)!
-    if (stretch.reduce((n, m) => n + m.text.length, 0) < MIN_CHARS) return wiki.setMark(conversationId, saidAt(last))
+    if (stretch.reduce((n, m) => n + saidText(m).length, 0) < MIN_CHARS) return wiki.setMark(conversationId, saidAt(last))
     await this.curate({ messages: stretch, kind: 'conversation', conversationId, force: false })
     wiki.setMark(conversationId, saidAt(last))
   }

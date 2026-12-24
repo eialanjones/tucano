@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { L } from '../shared/lang'
 import type { CoreEvent } from '../shared/rpc'
+import { saidText } from '../shared/said'
 import { ENGINES, personScope, scopePerson, usable, modelInfo, splitForPrompt, SUMMARY_MAX_AFTER, SUMMARY_WINDOW, type Agent, type Conversation, type EngineId, type Memory, type MemoryScope, type Message, type Person, type RunStatus, type Settings } from '../shared/types'
 import type { Db } from './db'
 import type { Engine } from './engines/types'
@@ -110,7 +111,7 @@ export function consolidationPrompt(opts: { summary?: string; messages: Message[
     '',
     thread ? L('core.memory.threadsMessagesSinceTheSummary') : L('core.memory.stretchAboutToLeaveTheWindow'),
     // In a conversation's stretch, thread replies are marked: each thread also has its own summary.
-    ...messages.map((m, i) => `(${i + 1}) [${author(m)}${!thread && m.threadId ? L('core.memory.inAThread') : ''}] ${m.text.trim().slice(0, 4000)}`),
+    ...messages.map((m, i) => `(${i + 1}) [${author(m)}${!thread && m.threadId ? L('core.memory.inAThread') : ''}] ${saidText(m).trim().slice(0, 4000)}`),
     '',
     L('core.memory.memoriesAboutMe', { me }),
     ...(memories.length ? memories.map((m) => `- [${m.id}] ${m.text}`) : [none]),

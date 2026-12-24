@@ -132,14 +132,15 @@ function Line({ id, name, at, data, mine, onDelete, children }: { id: string; na
   )
 }
 
-function Reply({ m, data, onSee, onExpand }: { m: Message; data: CardsData; onSee: () => void; onExpand: () => void }): ReactNode {
+// `last`: the newest answer is read whole, never cut in the middle of its steps.
+function Reply({ m, data, last, onSee, onExpand }: { m: Message; data: CardsData; last: boolean; onSee: () => void; onExpand: () => void }): ReactNode {
   const live = m.run?.status === 'working'
   const said = useLiveText(m, live ? 150 : 0)
   const [open, setOpen] = useState(live) // one that was read as it came stays open
   const text = readable(said).trim() || (m.run?.question ?? '')
   const files = !!m.run?.artifactIds?.length
   if (!text && m.run?.status !== 'done') return null
-  const long = !live && (text.length > 420 || text.split('\n').length > 8)
+  const long = !live && !last && (text.length > 420 || text.split('\n').length > 8)
   return (
     <Line id={m.author.kind === 'agent' ? m.author.id : ''} name={m.author.kind === 'agent' ? data.name(m.author.id) : ''} at={m.at} data={data}>
       {text && (
@@ -189,7 +190,7 @@ function standWords(s: State, data: CardsData): string {
 }
 
 // Keeps the end in view, unless the person scrolled up to read.
-function useStickToEnd(): { list: RefObject<HTMLDivElement | null>; inner: RefObject<HTMLDivElement | null>; stick: RefObject<boolean> } {
+function useStickToEnd(): { list: RefObject<HTMLDivElement | null>; inner: RefObject<HTMLDivElement | null>; stick: RefObject<boolean>; onScroll: () => void } {
   const list = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
@@ -204,7 +205,15 @@ function useStickToEnd(): { list: RefObject<HTMLDivElement | null>; inner: RefOb
     watch.observe(inner.current!)
     return () => watch.disconnect()
   }, [])
-  return { list, inner, stick }
+  // Only going up lets go of the end: the words may have grown since the scroll this event tells of.
+  const top = useRef(0)
+  const onScroll = (): void => {
+    const el = list.current!
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 40) stick.current = true
+    else if (el.scrollTop < top.current) stick.current = false
+    top.current = el.scrollTop
+  }
+  return { list, inner, stick, onScroll }
 }
 
 // One chip per agent working on the card, on the work they are doing now.
@@ -335,7 +344,7 @@ export function CardTalk({ b, v, data }: { b: Board; v: CardView; data: CardsDat
   const conversations = useStore((s) => s.conversations)
   const messages = useStore((s) => s.messages)
   const paused = useStore((s) => !!s.settings.paused)
-  const { list, inner, stick } = useStickToEnd()
+  const { list, inner, stick, onScroll } = useStickToEnd()
   const [asking, setAsking] = useState(false)
   const first = useMemo(() => whoAnswers({ notes: v.notes, tasks: v.tasks, agents: data.team }), [v.notes, v.tasks, data.team])
   const see: See = (threadId, agentId) => {
@@ -352,6 +361,7 @@ export function CardTalk({ b, v, data }: { b: Board; v: CardView; data: CardsDat
     await addNote(v, q.words, q.agentId, true)
     setAsking(false)
   }
+  const newest = items.findLast((it) => it.kind === 'reply')
   const under = (id: string): ReactNode => {
     const s = states.get(id)
     return s && <Standing s={s} data={data} held={asking || paused} onSee={() => see(s.q.threadId, s.q.agentId)} onAsk={() => void askAgain(s.q)} onLoad={() => again(s.q.threadId)} />
@@ -360,13 +370,13 @@ export function CardTalk({ b, v, data }: { b: Board; v: CardView; data: CardsDat
     <aside className="cq-talk">
       <h3>{L('ui.cards.conversation')}</h3>
       <TalkWith v={v} data={data} />
-      <div className="cq-talk-list" ref={list} onScroll={(e) => (stick.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 40)}>
+      <div className="cq-talk-list" ref={list} onScroll={onScroll}>
         <div ref={inner}>
           {!items.length && <p className="cq-empty">{v.foreign ? L('ui.cards.notesStayWithOwner') : first ? L('ui.cards.talkEmpty', { name: data.first(first.agentId) }) : L('ui.cards.talkEmptyChoose')}</p>}
           {items.map((it) => (
             <div key={it.key}>
               {it.kind === 'reply' ? (
-                <Reply m={it.m} data={data} onSee={() => see(it.m.threadId ?? it.m.id, it.m.author.kind === 'agent' ? it.m.author.id : undefined)} onExpand={() => (stick.current = false)} />
+                <Reply m={it.m} data={data} last={it === newest} onSee={() => see(it.m.threadId ?? it.m.id, it.m.author.kind === 'agent' ? it.m.author.id : undefined)} onExpand={() => (stick.current = false)} />
               ) : (
                 <Line
                   id={it.kind === 'note' ? it.note.by : it.by}

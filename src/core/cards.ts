@@ -251,16 +251,6 @@ export function placeCard(deps: CardDeps, p: { id: string; above?: string; below
 
 // ---------- notes ----------
 
-// A note as it is read. One asked of an agent (src/core/card-talk.ts) says which thread holds the answers, read off its
-// message; with the message gone it is a plain note again.
-export function noteView(db: Db, note: CardNote): CardNote {
-  if (!note.messageId) return note
-  const m = db.message(note.messageId)
-  if (m) return { ...note, threadId: m.threadId ?? m.id }
-  const { agentId: _a, messageId: _m, ...plain } = note
-  return plain
-}
-
 // Only one's own, on one's own board.
 export function removeCardNote(deps: CardDeps, id: string, owner: string): void {
   const note = deps.db.board.note(id)
@@ -310,14 +300,21 @@ function viewOf(docs: Docs, folders: ReturnType<typeof foldersOf>, row: DocRow):
   }
 }
 
+// The documents and links hung on these places, as this person may see them.
+export function hungDocs(db: Db, docs: Docs, person: Person, here: (at: DocPlace) => boolean): CardDoc[] {
+  const rows = db.board.docRows(person.id).filter(here)
+  if (!rows.length) return []
+  const folders = foldersOf(docs, person)
+  return rows.flatMap((row) => viewOf(docs, folders, row) ?? [])
+}
+
 export function listCards(db: Db, docs: Docs, person: Person): CardsState {
   const cards = db.board.cards(person.id)
   const on = new Set(cards.map((c) => c.id))
-  const folders = foldersOf(docs, person)
   return {
     cards,
-    docs: db.board.docRows(person.id).flatMap((row) => ('cardId' in row && !on.has(row.cardId) ? [] : (viewOf(docs, folders, row) ?? []))),
-    notes: db.board.notes(person.id).filter((n) => on.has(n.cardId)).map((n) => noteView(db, n)),
+    docs: hungDocs(db, docs, person, (at) => !('cardId' in at) || on.has(at.cardId)),
+    notes: db.board.notes(person.id).filter((n) => on.has(n.cardId)),
     targets: db.board.targets(person.id)
   }
 }

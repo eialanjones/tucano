@@ -13,7 +13,7 @@ import { nodeOf } from '../shared/node-link'
 import type { CoreEvent } from '../shared/rpc'
 import { ErrorCode, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { GrantLevel, LeaveAsk, TucaLeave } from '../shared/types'
-import { saidText } from '../shared/said'
+import { isAsked, saidText } from '../shared/said'
 import { ACCESS_REQUEST, QUIET_IDLE_STOP, inQuietHours, reservesOf, CONNECT_ACCOUNT, REQUEST_ACCOUNT, CONTINUE_IN_DM, CACHE_READ_WEIGHT, inChannel, isTeam, describeSchedule, workIn, ENGINES, ERRORS_STOP, usable, modelInfo, PENDING_WAIT_MINUTES, REPEAT_STOP, REPEAT_WARN, SAME_TOOL_STOP, SAME_TOOL_WARN, SLEEPS_FREE, SLEEPS_STOP, RUN_BUDGET_PCT, AUTO_CONTINUES, RUN_STALL_MINUTES, IMAGE_MIMES, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, type FileUpload, type Account, type Agent, type Approval, type Artifact, type ImageUpload, type Connector, type ConnectorTool, type Conversation, type EngineId, type Message, type Quota, type Receipt, type Person, type Proposal, type Question, type Routine, type Run, type RunStatus, type Settings, type Step, wikiAccess, MAX_PROPOSALS, proposalKey, proposalsOf, isAccessChange, onlyAccessChanges } from '../shared/types'
 import { SEARCH_THREADS, clock, HISTORY_LIMIT, READ_THREAD, liveContext, mentioned, NO_LIVE, snip, systemPrompt, transcript, transcriptBlocks, type GitHubAccess, type PromptOpts, type Waiting } from './context'
 import { SEARCH_MEMORIES, contextWindow, ESQUECER, REMEMBER, searchThreads, type Memories } from './memory'
@@ -628,7 +628,7 @@ type ReplyOpts = { routineCurrent?: () => boolean; study?: boolean; webhook?: bo
 // `agent`: the note came from the agent that asked for this work (`orientar_pedido`), not from a person.
 // `message`: a message the person wrote in the thread where this reply works (see `send`). That one is
 // posted, and if the reply ends before reading it, it gets a reply of its own.
-type SteerNote = { id: string; who: string; text: string; agent?: true; message?: string }
+type SteerNote = { id: string; who: string; text: string; shown?: string; agent?: true; message?: string } // `shown`: what people read of it, when it is less than the agent does
 // A reply waiting for its agent to finish there. Only a send the person marked as queued waits, and
 // what goes on with a reply the person is already reading (an approval's outcome, a question's
 // refusal, a browser hand-back): a message of theirs, a routine, a retry and a reply going on past
@@ -1072,7 +1072,7 @@ export class Runner {
     if (thread && !asked && pictures.length === 0 && docs.length === 0 && clips.length === 0 && body) {
       const into = responders.filter((a) => {
         const running = this.runningReply(a.id, conv.id, thread, writer.id)
-        return !!running && this.steerIn(conv.id, thread, { who: writer.name, text: body, message: mine.id }, running)
+        return !!running && this.steerIn(conv.id, thread, { who: writer.name, text: body, message: mine.id, ...(isAsked(mine) ? { shown: saidText(mine) } : {}) }, running)
       })
       if (into.length) {
         responders = responders.filter((a) => !into.includes(a))
@@ -1403,7 +1403,7 @@ export class Runner {
         id,
         kind: 'steer',
         label: note.agent ? L('core.runs.steerFromWho', { who: note.who }) : L('core.runs.steer'), // their words are the row's content; a person is obvious here, an agent is named
-        input: note.text,
+        input: note.shown ?? note.text,
         status: 'running'
       })
       this.update(c.msg, { run: { ...c.msg.run!, steps } })
