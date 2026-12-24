@@ -46,6 +46,7 @@ const RULES: Partial<Record<keyof Settings, { kind: Kind; max: number; nullable?
   rhythm: { kind: ['stop', 'normal', 'fast'], max: 20, nullable: true },
   rhythmAgents: { kind: 'array', max: 5_000, nullable: true },
   rhythmReviewer: { kind: 'string', max: 100, nullable: true },
+  rhythmSiteReviewer: { kind: 'string', max: 100, nullable: true },
   boardBatch: { kind: 'boolean', max: 10, nullable: true },
   quietHours: { kind: 'object', max: 200, nullable: true },
   harnesses: { kind: 'array', max: 1_000, nullable: true },

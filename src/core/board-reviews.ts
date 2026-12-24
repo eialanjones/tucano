@@ -13,6 +13,9 @@ const QUEUE_WAIT = 3 * 60 * MIN // a request still in the queue of replies is wa
 // The configured reviewer and its own boss, which checks what the reviewer hands in and is held to the same rules.
 export const checkersOf = (db: Db, reviewer: Agent | undefined): Agent[] => (reviewer ? [reviewer, bossOfReviewer(db, reviewer)].filter((a): a is Agent => !!a) : [])
 
+// Both reviewers and their bosses, each once.
+export const allCheckers = (db: Db, ...reviewers: (Agent | undefined)[]): Agent[] => [...new Map(reviewers.flatMap((r) => checkersOf(db, r)).map((a) => [a.id, a])).values()]
+
 // A request the reviewer answered without a verdict (it replied about something else), or never got to in an hour, would
 // hold every delivery behind it for good: it is asked once more, then the delivery goes on up (reviewerSilent).
 // Deliveries waiting on the head of their author's area are followed the same way, with no reviewer configured and

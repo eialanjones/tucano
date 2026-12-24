@@ -11,6 +11,7 @@ import { taskRef } from './board-sight'
 import type { Db } from './db'
 import { accept, areaHead, lastSaid, type DeliveryDeps } from './delivery'
 import { dmWith, epicBriefing } from './goals'
+import { splitReviews } from './review-split'
 import { taskBody } from './task-tools'
 
 // Where a delivery goes next. Neither a reviewer nor the person's ok: accepted at once. Otherwise it waits in "review".
@@ -20,7 +21,7 @@ export function routeAll(deps: DeliveryDeps, all: Task[], again = false): Task[]
   const { db, emit } = deps
   const out: Task[] = []
   const asked = new Map<string, { at: number; task: Task }[]>() // by owner and reviewer
-  all.forEach((given, at) => {
+  splitReviews(deps, all, again).forEach((given, at) => {
     // Accepting an earlier one may have freed this one meanwhile.
     const fresh = at ? db.task(given.id) : undefined
     const handed = fresh && fresh.blockedBy !== given.blockedBy ? { ...given, blockedBy: fresh.blockedBy, progress: fresh.progress } : given
@@ -90,7 +91,7 @@ export function reviewerSilent(deps: DeliveryDeps, tasks: Task[]): void {
     deps.db.saveTask({ ...task, reviewStage: 'person', reviewNote: withNote(L('core.delivery.reviewerGaveNoVerdictOnThis')) })
     deps.emit({ type: 'tasks', for: task.owner })
   }
-  if (up.length) routeAll(deps, up)
+  if (up.length) routeAll({ ...deps, settings: undefined }, up) // the head, on purpose: not split
 }
 
 // A delivery the reviewer can't settle goes to the head of the author's area before any person. The head stays the
@@ -101,7 +102,7 @@ export const passedToHead = (task: Task, head: Agent, note: string): Task => ({ 
 // A delivery that waits for the person goes to a reviewer agent instead (the dispatcher's, chosen after the task was
 // started): from there it follows the usual path, and reaches the person only if the reviewer sends it up.
 export function sendToReviewer(deps: DeliveryDeps, task: Task, reviewerId: string): Task {
-  return route(deps, { ...task, reviewerAgentId: reviewerId, personOk: undefined, reviewStage: undefined })
+  return route({ ...deps, settings: undefined }, { ...task, reviewerAgentId: reviewerId, personOk: undefined, reviewStage: undefined }) // the one asked for
 }
 
 // The dispatcher gave up asking the agent about a task (asked more than once, nothing moved): the reviewer looks at
@@ -113,7 +114,7 @@ export const escalateWork = (deps: DeliveryDeps, task: Task, reviewerId: string,
 export function escalateAll(deps: DeliveryDeps, tasks: Task[], reviewerId: string, now = Date.now(), stuck?: string): Task[] {
   const { db } = deps
   return routeAll(
-    deps,
+    stuck ? { ...deps, settings: undefined } : deps, // a stuck wait goes to the head given
     tasks.map((task) => {
       const agent = task.agentId ? db.agent(task.agentId) : undefined
       const who = agent?.name ?? L('core.delivery.agent')

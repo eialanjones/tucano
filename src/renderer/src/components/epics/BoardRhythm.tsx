@@ -118,6 +118,10 @@ function StuckActions({ a, task }: { a: DispatchAgent; task: Task | undefined })
 
 function Picker({ team, chosen }: { team: Agent[]; chosen: string[] }): ReactNode {
   const reviewer = useStore((s) => s.settings.rhythmReviewer) ?? null
+  const siteId = useStore((s) => s.settings.rhythmSiteReviewer) ?? null
+  const checks = team.some((a) => a.id === reviewer)
+  const siteOptions = team.filter((a) => (a.id === siteId || !chosen.includes(a.id)) && a.id !== reviewer)
+  const site = team.find((a) => a.id === siteId && a.id !== reviewer)
   const toggle = (id: string): void => {
     const next = chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]
     updateSettings({ rhythmAgents: next })
@@ -131,9 +135,19 @@ function Picker({ team, chosen }: { team: Agent[]; chosen: string[] }): ReactNod
       <b>{L('ui.epics.boardRhythm.whoChecksTheDeliveries')}</b>
       <div className="bd-q-chips">
         <button type="button" className="bd-q-chip" aria-pressed={reviewer === null || !team.some((a) => a.id === reviewer)} onClick={() => updateSettings({ rhythmReviewer: null })}>{L('ui.epics.boardRhythm.iDo')}</button>
-        {team.filter((a) => !chosen.includes(a.id)).map((a) => <button key={a.id} type="button" className="bd-q-chip" aria-pressed={reviewer === a.id} onClick={() => updateSettings({ rhythmReviewer: a.id })}><AgentAvatar agent={a} size={20} />{a.name}</button>)}
+        {team.filter((a) => !chosen.includes(a.id)).map((a) => <button key={a.id} type="button" className="bd-q-chip" aria-pressed={reviewer === a.id} onClick={() => updateSettings({ rhythmReviewer: a.id, ...(a.id === siteId ? { rhythmSiteReviewer: null } : {}) })}><AgentAvatar agent={a} size={20} />{a.name}</button>)}
       </div>
       <p className="bd-q-hint">{reviewer !== null && team.some((a) => a.id === reviewer) ? L('ui.epics.boardRhythm.checkerAcceptsTheDelivery') : L('ui.epics.boardRhythm.everyDeliveryWaitsForYour')}</p>
+      {checks && (
+        <>
+          <b>{L('ui.epics.boardRhythm.whoSharesTheChecking')}</b>
+          <div className="bd-q-chips">
+            <button type="button" className="bd-q-chip" aria-pressed={!site} onClick={() => updateSettings({ rhythmSiteReviewer: null })}>{L('ui.epics.boardRhythm.noOne')}</button>
+            {siteOptions.map((a) => <button key={a.id} type="button" className="bd-q-chip" aria-pressed={site?.id === a.id} onClick={() => updateSettings({ rhythmSiteReviewer: a.id })}><AgentAvatar agent={a} size={20} />{a.name}</button>)}
+          </div>
+          {site && <p className="bd-q-hint">{L('ui.epics.boardRhythm.siteDeliveriesGoTo', { name: site.name })}</p>}
+        </>
+      )}
     </div>
   )
 }

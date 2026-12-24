@@ -11,7 +11,8 @@ import { bossOf } from '../shared/org'
 import { agentsFor } from './access-policy'
 import { syncAskWaits } from './board-asks'
 import { batchNote, batchWith, goWith, newBatchId, nudgeBatchText, saveWithBatch, startBatchText, tidyBatches } from './board-batch'
-import { chaseReviews, checkersOf } from './board-reviews'
+import { allCheckers, chaseReviews } from './board-reviews'
+import { splitReviews } from './review-split'
 import { liveWork, queuedFor, queueNow, resumeReturned, resumeWork, returnExtra, returnToDo, runningOn, sweepStalled, type Live } from './board-return'
 import type { Card } from '../shared/cards'
 import { fenced, startableTasks, taskRef } from './board-sight'
@@ -91,9 +92,9 @@ export function servedAgents(db: Db, settings: Pick<Settings, 'rhythm' | 'rhythm
   return (settings.rhythmAgents ?? []).filter((id): id is string => typeof id === 'string').map((id) => db.agent(id)).filter((a): a is Agent => !!a && !a.archived && isTeam(a))
 }
 
-// The agent that reviews what the served agents hand in, when one is chosen and still on the team.
-function reviewerOf(db: Db, settings: Pick<Settings, 'rhythmReviewer'>): Agent | undefined {
-  const a = typeof settings.rhythmReviewer === 'string' ? db.agent(settings.rhythmReviewer) : undefined
+// The agent that reviews what the served agents hand in (or the second, for sites), when chosen and still on the team.
+function reviewerOf(db: Db, id: string | null | undefined): Agent | undefined {
+  const a = typeof id === 'string' ? db.agent(id) : undefined
   return a && !a.archived && isTeam(a) ? a : undefined
 }
 
@@ -103,13 +104,13 @@ export const bossOfReviewer = (db: Db, reviewer: Agent | undefined): Agent | und
   return boss && !boss.archived && isTeam(boss) ? boss : undefined
 }
 
-// Who checks what `agent` hands in: the dispatcher's reviewer; when the agent is the reviewer, its own boss, if the
-// owner sees it. None leaves the delivery to the person.
-export function checkerFor(db: Db, settings: Pick<Settings, 'rhythmReviewer'>, agent: Agent, owner?: Person): Agent | undefined {
-  const reviewer = reviewerOf(db, settings)
+// Who checks what `agent` hands in: the dispatcher's reviewer; when the agent is one of the two reviewers, its own boss,
+// if the owner sees it. None leaves the delivery to the person.
+export function checkerFor(db: Db, settings: Pick<Settings, 'rhythmReviewer' | 'rhythmSiteReviewer'>, agent: Agent, owner?: Person): Agent | undefined {
+  const reviewer = reviewerOf(db, settings.rhythmReviewer)
   if (!reviewer) return undefined
-  if (reviewer.id !== agent.id) return reviewer
-  const boss = bossOfReviewer(db, reviewer)
+  if (reviewer.id !== agent.id && settings.rhythmSiteReviewer !== agent.id) return reviewer
+  const boss = bossOfReviewer(db, agent)
   return boss && (!owner || agentsFor(db, owner, [boss]).length) ? boss : undefined
 }
 
@@ -422,7 +423,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     sweepStalled(deps, settings, new Set(dispatching ? servedAgents(db, settings).map((a) => a.id) : []), live, now)
     if (inQuietHours(settings.quietHours)) return
     // Before the dispatcher's own notes are read below: this reads and saves them by itself.
-    chaseReviews(deps, dispatching ? checkersOf(db, reviewerOf(db, settings)) : [], now)
+    chaseReviews(deps, dispatching ? allCheckers(db, reviewerOf(db, settings.rhythmReviewer), reviewerOf(db, settings.rhythmSiteReviewer)) : [], now)
     if (!dispatching) return
     const speed = pace(settings.rhythm)
     const served = servedAgents(db, settings)
@@ -438,7 +439,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     const busy = busyNow(db, roots, now, live.runs)
     const ends = lastEnds(db, now, roots)
     const people = db.people()
-    const reviewerNow = reviewerOf(db, settings)
+    const reviewerNow = reviewerOf(db, settings.rhythmReviewer)
     const ownersBy = new Map<string, Person[]>()
     const owners = (a: Agent): Person[] => ownersBy.get(a.id) ?? (ownersBy.set(a.id, people.filter((p) => agentsFor(db, p, [a]).length > 0)), ownersBy.get(a.id)!)
     for (const agent of served) {
@@ -523,20 +524,27 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     // left to look at, so a pile of them doesn't land on it at once. Whether it is busy with something else doesn't
     // count: a reviewer that also merges and deploys is rarely idle, and the request waits its turn in its DM.
     // Never one the reviewer already saw.
-    const reviewer = reviewerOf(db, settings)
-    const checkers = checkersOf(db, reviewer)
+    const reviewer = reviewerOf(db, settings.rhythmReviewer)
+    const site = reviewer && settings.rhythmSiteReviewer !== reviewer.id ? reviewerOf(db, settings.rhythmSiteReviewer) : undefined
+    const checkers = allCheckers(db, reviewer, site).filter((c) => c.id !== site?.id)
     const everyTask = reviewer ? people.flatMap((p) => db.tasks(p.id)) : []
-    // Every team agent's delivery counts, not only the served ones'. The reviewer's own deliveries go to its boss.
+    // Every team agent's delivery counts, not only the served ones'. A reviewer's own deliveries go to its boss.
     const team = new Set(db.agents().filter(isTeam).map((a) => a.id))
+    const free = (id: string): boolean => !everyTask.some((t) => t.state === 'review' && t.reviewStage === 'agent' && t.reviewerAgentId === id)
     for (const checker of checkers) {
-      if (everyTask.some((t) => t.state === 'review' && t.reviewStage === 'agent' && t.reviewerAgentId === checker.id)) continue
+      if (!free(checker.id) && !(checker.id === reviewer!.id && site && free(site.id))) continue
+      // The one it goes to (the second reviewer takes the sites') has to have none left.
       const waiting = everyTask
-        .filter((t) => queuedForReviewer(t, team, checker.id) && (checker.id === reviewer!.id || t.agentId === reviewer!.id))
+        .filter((t) => {
+          const own = [reviewer, site].find((r) => r && r.id === t.agentId)
+          return queuedForReviewer(t, team, checker.id) && (own ? bossOfReviewer(db, own)?.id : reviewer!.id) === checker.id && agentsFor(db, people.find((p) => p.id === t.owner)!, [checker]).length > 0
+        })
         .sort((a, b) => a.delivery!.at - b.delivery!.at)
-        .find((t) => agentsFor(db, people.find((p) => p.id === t.owner)!, [checker]).length)
+        .map((t) => splitReviews(deps, [{ ...t, reviewerAgentId: checker.id }], false)[0]!)
+        .find((t) => free(t.reviewerAgentId!))
       if (!waiting) continue
       try {
-        sendToReviewer(deps, waiting, checker.id)
+        sendToReviewer(deps, waiting, waiting.reviewerAgentId!)
       } catch (e) {
         console.error('[dispatch] review', waiting.id, e)
       }

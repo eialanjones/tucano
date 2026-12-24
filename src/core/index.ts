@@ -2270,6 +2270,7 @@ const runner = new Runner({
   feedbackOn: () => feedback.on,
   engines: engineImpls,
   settings: () => enginesReady.then(settings),
+  settingsNow: () => settings(),
   setRhythm: (rhythm) => {
     db.setSettings({ rhythm })
     emit({ type: 'settings', settings: settings() })
@@ -3503,6 +3504,7 @@ const deliveryDeps: DeliveryDeps = {
   emit,
   routines,
   dataDir,
+  settings: () => settings(),
   notice: (n) => attention.notice(n),
   send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }), 'delivery')
 }

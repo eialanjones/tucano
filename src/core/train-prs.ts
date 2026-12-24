@@ -12,7 +12,7 @@ import type { DeliveryDeps } from './delivery'
 // These repos go up by themselves at merge (the backend deploys on push), so no card waits for the train on them.
 export const DIRECT_DEPLOY: ReadonlySet<string> = new Set(['backend'])
 
-const ALIASES: Record<string, string> = { 'mentorfy-web-nextjs': 'web', 'mentorfy2.0-aluno': 'aluno', 'mentorfy-backend': 'backend', back: 'backend', api: 'backend' }
+export const ALIASES: Record<string, string> = { 'mentorfy-web-nextjs': 'web', 'mentorfy2.0-aluno': 'aluno', 'mentorfy-backend': 'backend', back: 'backend', api: 'backend' }
 const URL_RE = /github\.com\/[^/\s]+\/([^/\s#?]+)\/pull\/(\d+)/i
 // "web #718", "web 718", "PR web #718", "web PR #718", "owner/repo#718"; "pr" alone is never the repo.
 const REF_RE = /^(?:pr\s+)?(?:[\w.-]+\/)?(?!pr\s)([\w.-]+?)(?:\s+pr)?(?:\s*#\s*|\s+)(\d+)$/i

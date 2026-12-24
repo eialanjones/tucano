@@ -4519,6 +4519,12 @@ export class Db {
     return (this.db.prepare(BOARD_TASKS_SQL).all(owner, Date.now() - DONE_KEEP_MS, owner) as Row[]).map((r) => this.toTask(r))
   }
 
+  // How many deliveries wait on each reviewer agent, across every person's board.
+  reviewsWaiting(): Map<string, number> {
+    const rows = this.db.prepare("SELECT reviewer_agent_id, COUNT(*) AS n FROM tasks WHERE state = 'review' AND review_stage = 'agent' GROUP BY reviewer_agent_id").all() as Row[]
+    return new Map(rows.map((r) => [String(r['reviewer_agent_id']), Number(r['n'])]))
+  }
+
   // Every task there ever was on this board: what the indicators count.
   allTasks(owner: string): Task[] {
     return (this.db.prepare('SELECT * FROM tasks WHERE owner = ?').all(owner) as Row[]).map((r) => this.toTask(r))

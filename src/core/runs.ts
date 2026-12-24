@@ -437,6 +437,7 @@ export interface RunnerDeps {
   db: Db
   engines: Record<EngineId, Engine>
   settings: () => Promise<Settings> // resolves once engine detection is done
+  settingsNow?: () => Settings // without waiting: what a hand-in reads
   setRhythm?: (rhythm: 'normal' | 'fast') => void // the board's pace, changed by the head of the team it serves (src/core/board-rhythm.ts)
   emit: (e: CoreEvent) => void
   workDir: string // per-agent empty directories live here
@@ -7106,6 +7107,7 @@ ${note}`,
       emit,
       routines,
       dataDir,
+      settings: this.deps.settingsNow,
       notice: (n) => this.deps.notice?.(n),
       send: (conversationId, text, threadId, by, opts) => void this.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }).catch((e: unknown) => console.error('[core] delivery', e))
     }

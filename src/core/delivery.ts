@@ -12,7 +12,7 @@ import { askPending, carriedBack, MAX_PROGRESS_TEXT, onClock, prLabel } from '..
 import { headOf } from '../shared/org'
 import { agentsFor } from './access-policy'
 import type { NoticeInput } from '../shared/attention'
-import { isTeam, MAX_TASK_RESULT, type Agent, type Artifact, type BoardNote, type Task } from '../shared/types'
+import { isTeam, MAX_TASK_RESULT, type Agent, type Artifact, type BoardNote, type Settings, type Task } from '../shared/types'
 import { artifactKind } from './computer'
 import type { Db } from './db'
 import { addNote, dmWith, settle, type GoalDeps } from './goals'
@@ -34,6 +34,7 @@ export interface DeliveryDeps extends GoalDeps {
   // `opts.board`: what a person reads of it (src/core/board-message.ts): the screens draw a card or a line from it, not the whole text.
   send: (conversationId: string, text: string, threadId: string | undefined, by: string, opts?: { id?: string; fresh?: boolean; origin?: 'board'; board?: BoardNote }) => void
   dataDir?: string | undefined
+  settings?: (() => Settings) | undefined // the current ones: a hand-in may go to the second reviewer (src/core/review-split.ts)
   // Tells the person something (src/core/attention.ts): a wait that got stuck with no head to take it.
   notice?: ((n: NoticeInput) => void) | undefined
 }
@@ -496,7 +497,7 @@ export function reviewVerdicts(deps: DeliveryDeps, items: { task: Task; verdict:
     const req = noteReviewOutcome(db, requestId, worst)
     if (req) emit({ type: 'message', message: req })
   }
-  if (heads.length) routeAll(deps, heads.map((h) => h.task)).forEach((t, i) => (out[heads[i]!.at] = t))
+  if (heads.length) routeAll({ ...deps, settings: undefined }, heads.map((h) => h.task)).forEach((t, i) => (out[heads[i]!.at] = t))
   for (const [i, t] of sendBack(deps, back, reviewer)) out[i] = t
   return out
 }
