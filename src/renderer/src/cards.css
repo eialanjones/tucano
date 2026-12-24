@@ -306,8 +306,29 @@ body.cq-dragging, body.cq-dragging * { cursor: grabbing !important; }
 /* conversation */
 .cq-talk { display: flex; flex-direction: column; min-height: 0; background: var(--cq-soft); border-left: 1px solid var(--cq-line); }
 .cq .cq-talk > h3 { padding: 28px 20px 10px; }
-.cq-talk-with { flex: none; display: flex; gap: 8px; padding: 2px 20px 6px; overflow-x: auto; scrollbar-width: thin; }
-.cq-talk-with .cq-chip { flex: none; }
+.cq-talk[hidden] { display: none !important; }
+.cq-works { flex: none; max-height: 46%; overflow: auto; margin: 0 12px 6px; padding: 0 8px 8px; border-bottom: 1px solid var(--cq-line); }
+.cq-works h4 { margin: 0; font-size: 13px; font-weight: 600; }
+.cq .cq-works h4 button { display: flex; align-items: center; gap: 7px; width: calc(100% + 16px); min-height: 34px; margin: 0 -8px; padding: 0 8px; border-radius: 10px; color: var(--text-2); }
+.cq .cq-works h4 button:hover { background: var(--hover); }
+.cq-works h4 .cq-i { transition: transform 0.18s; color: var(--text-3); }
+.cq-works h4 [aria-expanded='true'] .cq-i { transform: rotate(90deg); }
+.cq-works h4 span { font-weight: 500; color: var(--text-3); }
+.cq-works ul { margin: 0 -8px; padding: 0; list-style: none; }
+.cq .cq-works li button { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 8px; border-radius: 12px; text-align: left; }
+.cq .cq-works li button:hover { background: var(--hover); }
+.cq-works li button > span:not(.cq-face) { flex: 1; min-width: 0; }
+.cq-works li b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; font-weight: 550; line-height: 1.35; }
+.cq-works li small { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--text-3); }
+.cq-works li small.is-warn { color: var(--cq-warn-ink); }
+.cq-works li button > .cq-i { flex: none; margin-top: 5px; color: var(--text-3); }
+.cq-work > header { padding: 14px 20px 12px; border-bottom: 1px solid var(--cq-line); }
+.cq-work > header > div { display: flex; align-items: flex-start; gap: 10px; margin-top: 8px; }
+.cq-work > header b { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-weight: 600; line-height: 1.4; }
+.cq .cq-work-back { margin-left: -11px; }
+.cq-work-back .cq-i { transform: rotate(180deg); }
+.cq .cq-work .cq-talk-list { padding-top: 16px; }
+.cq .cq-work-more { display: block; margin-bottom: 14px; }
 .cq-talk-list { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 12px; }
 .cq-talk-list .cq-empty { padding: 0; max-width: 32ch; }
 .cq-note { display: flex; gap: 10px; padding-bottom: 20px; }

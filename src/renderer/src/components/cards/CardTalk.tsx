@@ -5,7 +5,7 @@ import { L } from '../../../../shared/lang'
 import { whoAnswers } from '../../../../shared/card-talk'
 import { MAX_CARD_NOTE, type CardNote } from '../../../../shared/cards'
 import { readable } from '../../../../shared/reading'
-import { saidAt, type Message, type Task } from '../../../../shared/types'
+import { saidAt, type Message } from '../../../../shared/types'
 import { isQuadro, saidText } from '../../../../shared/said'
 import { amAdmin, loadThread, navigate, openThread, updateSettings, useLiveText, useStore, type Agent } from '../../store'
 import { ReplyText } from '../Conversation'
@@ -120,7 +120,7 @@ function useTalk(b: Board, v: CardView): { items: Item[]; states: Map<string, St
   return { items, states, latest, again }
 }
 
-function Line({ id, name, at, data, mine, onDelete, children }: { id: string; name: string; at: number; data: CardsData; mine?: boolean; onDelete?: () => void; children: ReactNode }): ReactNode {
+export function Line({ id, name, at, data, mine, onDelete, children }: { id: string; name: string; at: number; data: CardsData; mine?: boolean; onDelete?: () => void; children: ReactNode }): ReactNode {
   return (
     <div className={`cq-note ${mine ? 'is-mine' : ''}`}>
       <Face id={id} data={data} size={24} />
@@ -135,7 +135,7 @@ function Line({ id, name, at, data, mine, onDelete, children }: { id: string; na
 }
 
 // `last`: the newest answer is read whole, never cut in the middle of its steps.
-function Reply({ m, data, last, onSee, onExpand }: { m: Message; data: CardsData; last: boolean; onSee: () => void; onExpand: () => void }): ReactNode {
+export function Reply({ m, data, last, onSee, onExpand }: { m: Message; data: CardsData; last: boolean; onSee: () => void; onExpand: () => void }): ReactNode {
   const live = m.run?.status === 'working'
   const said = useLiveText(m, live ? 150 : 0)
   const [open, setOpen] = useState(live) // one that was read as it came stays open
@@ -216,32 +216,6 @@ function useStickToEnd(): { list: RefObject<HTMLDivElement | null>; inner: RefOb
     top.current = el.scrollTop
   }
   return { list, inner, stick, onScroll }
-}
-
-// One chip per agent working on the card, on the work they are doing now.
-function TalkWith({ v, data }: { v: CardView; data: CardsData }): ReactNode {
-  const conversations = useStore((s) => s.conversations)
-  const now = (t: Task): number => (t.state === 'doing' || t.state === 'review' ? 0 : 1)
-  const of = new Map<string, Task>()
-  for (const t of [...v.tasks].sort((x, y) => now(x) - now(y))) if (t.agentId && t.workMessageId && t.state !== 'done' && !of.has(t.agentId)) of.set(t.agentId, t)
-  const see = (t: Task): void => {
-    const card = data.talk.find((c) => c.requestId === t.workMessageId || c.threadId === t.workMessageId || c.id === t.workMessageId)
-    const conversationId = card?.conversationId ?? t.conversationId ?? conversations.find((c) => c.kind === 'dm' && c.members.includes(t.agentId ?? ''))?.id
-    if (!conversationId) return
-    navigate({ kind: 'conversation', id: conversationId, message: card?.threadId ?? t.workMessageId })
-    if (card?.threadId) openThread(card.threadId)
-  }
-  if (!of.size) return null
-  return (
-    <div className="cq-talk-with">
-      {[...of].map(([agentId, t]) => (
-        <button key={agentId} type="button" className="cq-chip" onClick={() => see(t)}>
-          <Face id={agentId} data={data} size={18} />
-          <span>{L('ui.cards.seeConversationWithName', { name: data.first(agentId) })}</span>
-        </button>
-      ))}
-    </div>
-  )
 }
 
 function Compose({ v, data, onSent }: { v: CardView; data: CardsData; onSent: () => void }): ReactNode {
@@ -341,7 +315,8 @@ function Compose({ v, data, onSent }: { v: CardView; data: CardsData; onSent: ()
   )
 }
 
-export function CardTalk({ b, v, data }: { b: Board; v: CardView; data: CardsData }): ReactNode {
+// `top`: what goes over the talk (the works going on). `hidden`: a work is being read in its place; what was typed stays.
+export function CardTalk({ b, v, data, top, hidden }: { b: Board; v: CardView; data: CardsData; top?: ReactNode; hidden?: boolean }): ReactNode {
   const { items, states, latest, again } = useTalk(b, v)
   const conversations = useStore((s) => s.conversations)
   const messages = useStore((s) => s.messages)
@@ -369,9 +344,9 @@ export function CardTalk({ b, v, data }: { b: Board; v: CardView; data: CardsDat
     return s && <Standing s={s} data={data} held={asking || paused} onSee={() => see(s.q.threadId, s.q.agentId)} onAsk={() => void askAgain(s.q)} onLoad={() => again(s.q.threadId)} />
   }
   return (
-    <aside className="cq-talk">
+    <aside className="cq-talk" hidden={hidden}>
       <h3>{L('ui.cards.conversation')}</h3>
-      <TalkWith v={v} data={data} />
+      {top}
       <div className="cq-talk-list" ref={list} onScroll={onScroll}>
         <div ref={inner}>
           {!items.length && <p className="cq-empty">{v.foreign ? L('ui.cards.notesStayWithOwner') : first ? L('ui.cards.talkEmpty', { name: data.first(first.agentId) }) : L('ui.cards.talkEmptyChoose')}</p>}

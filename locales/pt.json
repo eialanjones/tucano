@@ -13323,7 +13323,7 @@
   "ui.cards.moveUp": "Subir",
   "ui.cards.movedToDoing": "Foi para Fazendo",
   "ui.cards.nameAndMoreWorking": "{name} e mais {n} trabalhando",
-  "ui.cards.nameIsWorking": "{name} está trabalhando",
+  "ui.cards.nameIsWorking": "{name} está trabalhando…",
   "ui.cards.nameStarted": "{name} começou",
   "ui.cards.nameTook": "{n, plural, one {{name} pegou # subtarefa} other {{name} pegou # subtarefas}}",
   "ui.cards.nameTookTogether": "{n, plural, one {{name} pegou # junta} other {{name} pegou # juntas}}",
@@ -13399,7 +13399,6 @@
   "ui.cards.searchOrPaste": "Buscar ou colar um link",
   "ui.cards.seeAndAskForChange": "Ver ou pedir ajuste",
   "ui.cards.seeConversation": "Ver conversa",
-  "ui.cards.seeConversationWithName": "Conversa com {name}",
   "ui.cards.seeMore": "{n, plural, one {Ver mais #} other {Ver mais #}}",
   "ui.cards.seeOthers": "{n, plural, one {Ver o outro} other {Ver os outros #}}",
   "ui.cards.send": "Enviar",
@@ -13618,5 +13617,14 @@
   "ui.personGuide.handedTo": "Você devolveu para {name}",
   "ui.personGuide.goesOnFromHere": "{name} já recebeu e continua daqui.",
   "ui.personGuide.youWrote": "Seu recado",
-  "ui.personGuide.seeTheWork": "Ver o trabalho de {name}"
+  "ui.personGuide.seeTheWork": "Ver o trabalho de {name}",
+  "ui.cards.worksTitle": "Trabalhos em andamento",
+  "ui.cards.workingOnIt": "trabalhando agora",
+  "ui.cards.backToTalk": "Voltar para a conversa",
+  "ui.cards.workSaidNothing": "{name} ainda não escreveu nada neste trabalho.",
+  "ui.cards.seeEarlier": "Ver as {n} mensagens anteriores",
+  "ui.cards.openWhole": "Abrir na página de conversas",
+  "ui.cards.askNameAboutThis": "Pergunte a {name} sobre isto",
+  "ui.cards.aboutWork": "Sobre “{title}”: {words}",
+  "ui.cards.waitsYou": "espera você"
 }

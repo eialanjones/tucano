@@ -45,5 +45,6 @@ export function returnHeld(): void {
   void inTurn(taskId, () => call('leaveGuide', { taskId })).catch(() => {})
 }
 
-// Given by whoever can hold the stage: the open card, or Leve. `close` leaves the card for another screen.
-export const GuideHostContext = createContext<{ openStage: (taskId: string) => void; show?: (taskId: string) => void; close?: () => void } | null>(null)
+// Given by whoever can hold the stage: the open card, or Leve. `close` leaves the card for another screen;
+// `showWork` opens a subtask's conversation in the card.
+export const GuideHostContext = createContext<{ openStage: (taskId: string) => void; show?: (taskId: string) => void; showWork?: (taskId: string) => void; close?: () => void } | null>(null)

@@ -9135,7 +9135,7 @@
   "ui.cards.moveUp": "Yukarı taşı",
   "ui.cards.movedToDoing": "Yapılıyor’a taşındı",
   "ui.cards.nameAndMoreWorking": "{name} ve {n} kişi daha çalışıyor",
-  "ui.cards.nameIsWorking": "{name} çalışıyor",
+  "ui.cards.nameIsWorking": "{name} çalışıyor…",
   "ui.cards.nameStarted": "{name} başladı",
   "ui.cards.nameTook": "{n, plural, one {{name} # alt görev aldı} other {{name} # alt görev aldı}}",
   "ui.cards.nameTookTogether": "{n, plural, one {{name} # işi birlikte aldı} other {{name} # işi birlikte aldı}}",
@@ -9211,7 +9211,6 @@
   "ui.cards.searchOrPaste": "Arayın veya bağlantı yapıştırın",
   "ui.cards.seeAndAskForChange": "Gör veya düzeltme iste",
   "ui.cards.seeConversation": "Konuşmayı gör",
-  "ui.cards.seeConversationWithName": "{name} ile konuşma",
   "ui.cards.seeMore": "{n, plural, one {# tane daha gör} other {# tane daha gör}}",
   "ui.cards.seeOthers": "{n, plural, one {Diğerini gör} other {Diğer # tanesini gör}}",
   "ui.cards.send": "Gönder",
@@ -9436,5 +9435,14 @@
   "ui.personGuide.handedTo": "{name} için geri verdin",
   "ui.personGuide.goesOnFromHere": "{name} aldı ve buradan devam ediyor.",
   "ui.personGuide.youWrote": "Notun",
-  "ui.personGuide.seeTheWork": "{name} işini gör"
+  "ui.personGuide.seeTheWork": "{name} işini gör",
+  "ui.cards.worksTitle": "Süren işler",
+  "ui.cards.workingOnIt": "şu anda çalışıyor",
+  "ui.cards.backToTalk": "Konuşmaya dön",
+  "ui.cards.workSaidNothing": "{name} bu iş hakkında henüz bir şey yazmadı.",
+  "ui.cards.seeEarlier": "Önceki {n} mesajı gör",
+  "ui.cards.openWhole": "Konuşmalar sayfasında aç",
+  "ui.cards.askNameAboutThis": "{name} adlı ajana bunu sor",
+  "ui.cards.aboutWork": "“{title}” hakkında: {words}",
+  "ui.cards.waitsYou": "seni bekliyor"
 }

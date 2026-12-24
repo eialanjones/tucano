@@ -1,6 +1,6 @@
 // The open subtask: who, due date, priority, where it stands, and every action the task has. What is used less
 // sits under "Mais opções".
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
 import { onClock, onTrain, returnedWork, stuckWait } from '../../../../shared/board-work'
 import { taskPriority } from '../../../../shared/cards'
@@ -13,7 +13,7 @@ import { WhenBox } from '../BoardTasks'
 import { EpicFields } from '../epics/EpicFields'
 import { ClockLine, useOpenWork, WorkActions, WorkStatus } from '../epics/WorkStatus'
 import { PersonActions } from '../PersonTask'
-import { isGuided } from './guide'
+import { GuideHostContext, isGuided } from './guide'
 import { GuideLink } from './PersonGuide'
 import { ago } from '../ui'
 import { acceptSuggestion, dismissSuggestion, removeTask, run, said, saveTask, setDue, setTaskPriority, setWho, splitOut, start, type CardDocTarget } from './actions'
@@ -49,6 +49,7 @@ export function SubtaskMore({ b, v, t, data, onAddDoc, onOpenDoc, onDecide }: { 
   const people = useStore((s) => s.people)
   const messages = useStore((s) => s.messages)
   const openWork = useOpenWork(t)
+  const host = useContext(GuideHostContext)
   useThread(t.workMessageId)
   // Its agent's reply, while it is running.
   const talking = data.talk.find((c) => !!t.workMessageId && (c.requestId === t.workMessageId || c.id === `m:${t.workMessageId}` || c.replies.some((r) => r.id === t.workMessageId)))
@@ -251,7 +252,7 @@ export function SubtaskMore({ b, v, t, data, onAddDoc, onOpenDoc, onDecide }: { 
           {mine && !person && standing(b, t) === 'doing' && !!t.workMessageId && !onTrain(t) && (
             <button className="cq-btn is-sm" onClick={() => void call('setTrainWait', { taskId: t.id, on: true }).then(() => toast(L('ui.cards.nowWaitingTrain')), (e: unknown) => toast(said(e, L('ui.cards.couldntDoThat'))))}>{L('ui.cards.waitForTrain')}</button>
           )}
-          {mine && t.workMessageId && (hasThread || t.conversationId) && <button className="cq-btn is-sm" onClick={openWork}>{L('ui.cards.seeConversation')}</button>}
+          {mine && t.workMessageId && (hasThread || t.conversationId) && <button className="cq-btn is-sm" onClick={() => (host?.showWork && t.agentId ? host.showWork(t.id) : openWork())}>{L('ui.cards.seeConversation')}</button>}
           {mine && running && <button className="cq-btn is-sm is-danger" onClick={() => stopRun(running.id)}>{L('ui.cards.stop')}</button>}
           <span className="cq-gap" />
           <small className="cq-fact">{t.state === 'done' && t.doneAt ? L('ui.cards.doneAgo', { ago: ago(t.doneAt) }) : L('ui.cards.createdOn', { date: new Date(t.createdAt).toLocaleDateString(locale(), { day: 'numeric', month: 'short' }) })}</small>

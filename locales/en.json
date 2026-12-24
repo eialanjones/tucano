@@ -13323,7 +13323,7 @@
   "ui.cards.moveUp": "Move up",
   "ui.cards.movedToDoing": "Moved to Doing",
   "ui.cards.nameAndMoreWorking": "{name} and {n} more are working",
-  "ui.cards.nameIsWorking": "{name} is working",
+  "ui.cards.nameIsWorking": "{name} is working…",
   "ui.cards.nameStarted": "{name} started",
   "ui.cards.nameTook": "{n, plural, one {{name} took # subtask} other {{name} took # subtasks}}",
   "ui.cards.nameTookTogether": "{n, plural, one {{name} took # together} other {{name} took # together}}",
@@ -13399,7 +13399,6 @@
   "ui.cards.searchOrPaste": "Search or paste a link",
   "ui.cards.seeAndAskForChange": "See it or ask for a change",
   "ui.cards.seeConversation": "See conversation",
-  "ui.cards.seeConversationWithName": "Conversation with {name}",
   "ui.cards.seeMore": "{n, plural, one {See # more} other {See # more}}",
   "ui.cards.seeOthers": "{n, plural, one {See the other one} other {See the other #}}",
   "ui.cards.send": "Send",
@@ -13618,5 +13617,14 @@
   "ui.personGuide.handedTo": "You gave it back to {name}",
   "ui.personGuide.goesOnFromHere": "{name} has it now and goes on from here.",
   "ui.personGuide.youWrote": "Your note",
-  "ui.personGuide.seeTheWork": "See {name}'s work"
+  "ui.personGuide.seeTheWork": "See {name}'s work",
+  "ui.cards.worksTitle": "Work going on",
+  "ui.cards.workingOnIt": "working now",
+  "ui.cards.backToTalk": "Back to the conversation",
+  "ui.cards.workSaidNothing": "{name} hasn't written anything on this work yet.",
+  "ui.cards.seeEarlier": "See the {n} earlier messages",
+  "ui.cards.openWhole": "Open in the conversations page",
+  "ui.cards.askNameAboutThis": "Ask {name} about this",
+  "ui.cards.aboutWork": "About “{title}”: {words}",
+  "ui.cards.waitsYou": "waiting for you"
 }

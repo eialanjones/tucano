@@ -18,6 +18,7 @@ import { YouBox, waitingOnYou } from './YouBox'
 import { GuideHostContext, isGuided } from './guide'
 import { GuideStage } from './GuideStage'
 import { CardTalk } from './CardTalk'
+import { WorkList, WorkTalk } from './CardWork'
 
 function Title({ v }: { v: CardView }): ReactNode {
   const [text, setText] = useState(v.title)
@@ -93,6 +94,8 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
   const [drop, setDrop] = useState(false)
   const attach = useAttach()
   const [stage, setStage] = useState<string | null>(null)
+  const [workId, setWorkId] = useState<string | null>(null)
+  const work = v.tasks.find((t) => t.id === workId && t.workMessageId && t.agentId)
   // Which of the tasks waiting on the person the box shows: the one the card was opened on, at first.
   const [shown, setShown] = useState<string | null>(openRow)
   const show = (taskId: string): void => {
@@ -189,7 +192,7 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
             onDone={() => setStage(null)}
           />
         ) : (
-        <GuideHostContext.Provider value={{ openStage: setStage, show, close: onClose }}>
+        <GuideHostContext.Provider value={{ openStage: setStage, show, showWork: (id) => (setWorkId(id), setPane('talk')), close: onClose }}>
         <div className="cq-cd-body" data-pane={pane}>
           <div className="cq-cd-main">
             {(guided || handed) && youBox}
@@ -214,7 +217,8 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
               </div>
             )}
           </div>
-          <CardTalk b={b} v={v} data={data} />
+          {work && <WorkTalk key={work.id} b={b} v={v} t={work} data={data} onBack={() => setWorkId(null)} />}
+          <CardTalk b={b} v={v} data={data} hidden={!!work} top={<WorkList b={b} v={v} data={data} onOpen={setWorkId} />} />
         </div>
         </GuideHostContext.Provider>
         )}
