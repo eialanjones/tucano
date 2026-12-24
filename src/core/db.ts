@@ -4525,6 +4525,12 @@ export class Db {
     return new Map(rows.map((r) => [String(r['reviewer_agent_id']), Number(r['n'])]))
   }
 
+  // Which of these two reviewer agents got the latest delivery, on any board.
+  lastReviewer(a: string, b: string): string | undefined {
+    const row = this.db.prepare("SELECT reviewer_agent_id FROM tasks WHERE reviewer_agent_id IN (?, ?) AND delivery IS NOT NULL ORDER BY json_extract(delivery, '$.at') DESC LIMIT 1").get(a, b) as Row | undefined
+    return row ? String(row['reviewer_agent_id']) : undefined
+  }
+
   // Every task there ever was on this board: what the indicators count.
   allTasks(owner: string): Task[] {
     return (this.db.prepare('SELECT * FROM tasks WHERE owner = ?').all(owner) as Row[]).map((r) => this.toTask(r))

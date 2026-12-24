@@ -6537,7 +6537,7 @@
   "ui.epics.boardRhythm.rhythm": "Ritmo",
   "ui.epics.boardRhythm.seeTheConversation": "Ver a conversa",
   "ui.epics.boardRhythm.seeTheQueue": "Ver a fila",
-  "ui.epics.boardRhythm.siteDeliveriesGoTo": "Entrega com PR de site ou app vai para {name}. Sem PR, vai para quem tem menos esperando.",
+  "ui.epics.boardRhythm.siteDeliveriesGoTo": "Entrega com PR de site ou app vai para {name}. Sem PR, vai para quem tem menos esperando. No empate, os dois se alternam.",
   "ui.epics.boardRhythm.stopped": "Parado.",
   "ui.epics.boardRhythm.stopped2": "Parado",
   "ui.epics.boardRhythm.stuck": "travado",

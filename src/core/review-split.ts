@@ -30,7 +30,7 @@ export function citedKinds(text: string): { backend: boolean; site: boolean } {
 }
 
 // Moves to the site reviewer the deliveries that are theirs. Tasks of one owner handed in together get one decision, so
-// they stay in one request. Any backend PR keeps them with the primary; no PR goes to whoever has fewer waiting.
+// they stay in one request. Any backend PR keeps them with the primary; no PR goes to whoever has fewer waiting, and in a tie to the one who did not get the last.
 export function splitReviews(deps: DeliveryDeps, tasks: Task[], again: boolean): Task[] {
   const settings = deps.settings?.()
   const primaryId = settings?.rhythmReviewer
@@ -46,6 +46,7 @@ export function splitReviews(deps: DeliveryDeps, tasks: Task[], again: boolean):
   const byOwner = new Map<string, Task[]>()
   for (const t of tasks) if (t.reviewerAgentId === primaryId) byOwner.set(t.owner, [...(byOwner.get(t.owner) ?? []), t])
   let waiting: Map<string, number> | undefined // read once, and only for a delivery that cites no PR
+  let last: string | undefined
   const moved = new Set<string>()
   for (const [ownerId, group] of byOwner) {
     const owner = db.person(ownerId)
@@ -55,9 +56,11 @@ export function splitReviews(deps: DeliveryDeps, tasks: Task[], again: boolean):
     let toSite = cited.site && !cited.backend
     if (!cited.site && !cited.backend) {
       waiting ??= db.reviewsWaiting()
-      toSite = (waiting.get(siteId) ?? 0) < (waiting.get(primaryId) ?? 0)
+      const ahead = (waiting.get(siteId) ?? 0) - (waiting.get(primaryId) ?? 0)
+      toSite = ahead ? ahead < 0 : (last ?? db.lastReviewer(primaryId, siteId)) === primaryId
     }
     const to = toSite ? siteId : primaryId
+    last = to
     waiting?.set(to, (waiting.get(to) ?? 0) + group.length)
     if (toSite) for (const t of group) moved.add(t.id)
   }

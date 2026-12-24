@@ -6537,7 +6537,7 @@
   "ui.epics.boardRhythm.rhythm": "Rhythm",
   "ui.epics.boardRhythm.seeTheConversation": "See the conversation",
   "ui.epics.boardRhythm.seeTheQueue": "See the queue",
-  "ui.epics.boardRhythm.siteDeliveriesGoTo": "A delivery with a site or app PR goes to {name}. With no PR, to whoever has fewer waiting.",
+  "ui.epics.boardRhythm.siteDeliveriesGoTo": "A delivery with a site or app PR goes to {name}. With no PR, to whoever has fewer waiting; in a tie, they take turns.",
   "ui.epics.boardRhythm.stopped": "Stopped.",
   "ui.epics.boardRhythm.stopped2": "Stopped",
   "ui.epics.boardRhythm.stuck": "stuck",
