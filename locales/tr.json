@@ -9432,5 +9432,9 @@
   "ui.cards.cardNotHereAnymore": "Bu kart artık panoda değil.",
   "ui.boardRows.youAskedOnCard": "{title} kartında sordunuz",
   "ui.boardRows.personAskedOnCard": "{person}, {title} kartında sordu",
-  "ui.cards.nameNeedsYou": "{name} sizden bir şey bekliyor"
+  "ui.cards.nameNeedsYou": "{name} sizden bir şey bekliyor",
+  "ui.personGuide.handedTo": "{name} için geri verdin",
+  "ui.personGuide.goesOnFromHere": "{name} aldı ve buradan devam ediyor.",
+  "ui.personGuide.youWrote": "Notun",
+  "ui.personGuide.seeTheWork": "{name} işini gör"
 }

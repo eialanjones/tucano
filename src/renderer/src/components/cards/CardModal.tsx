@@ -13,6 +13,7 @@ import { Clamp } from './SubtaskMore'
 import { Subtasks } from './Subtasks'
 import { Bar, CqIcon, Face, fit, Menu, menuFrom, PriorityMenu, type MenuAt } from './ui'
 import type { CardsData } from './useCards'
+import { Handed, handedOn } from './Handed'
 import { YouBox, waitingOnYou } from './YouBox'
 import { GuideHostContext, isGuided } from './guide'
 import { GuideStage } from './GuideStage'
@@ -102,7 +103,8 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
   const waiting = waitingOnYou(b, v)
   // A guided task goes first on the card; the rest waits where it always did.
   const guided = waiting.some((t) => isGuided(t, b.you))
-  const youBox = waiting.length > 0 && <YouBox b={b} v={v} data={data} onDecide={onDecide} shown={shown} onShow={setShown} />
+  const handed = waiting.length ? undefined : handedOn(b, v)
+  const youBox = handed ? <Handed b={b} t={handed} data={data} onOpen={onOpen} onClose={onClose} /> : waiting.length > 0 && <YouBox b={b} v={v} data={data} onDecide={onDecide} shown={shown} onShow={setShown} />
   const doc = v.docs.find((d) => d.id === docId)
   const due = dueOf(v)
   const crew = crewOf(b, v)
@@ -184,15 +186,15 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
             key={staged.id}
             t={staged}
             onBack={() => setStage(null)}
-            onDone={() => (setStage(null), waiting.every((t) => t.id === staged.id) && onClose())}
+            onDone={() => setStage(null)}
           />
         ) : (
         <GuideHostContext.Provider value={{ openStage: setStage, show, close: onClose }}>
         <div className="cq-cd-body" data-pane={pane}>
           <div className="cq-cd-main">
-            {guided && youBox}
+            {(guided || handed) && youBox}
             <Description v={v} />
-            {!guided && youBox}
+            {!guided && !handed && youBox}
             <DocSection v={v} onAdd={() => setAdding({ view: v })} onOpen={setDocId} />
             {attach.sending.length > 0 && <p className="cq-hint" role="status">{L('ui.cards.sendingName', { name: attach.sending[0]! })}</p>}
             <Subtasks b={b} v={v} data={data} picking={{ sel: chosen, set: setSel }} openRow={openRow} setOpenRow={setOpenRow} onShare={() => setShare(true)} onAddDoc={setAdding} onOpenDoc={setDocId} onDecide={onDecide} />

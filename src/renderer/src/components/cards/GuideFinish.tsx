@@ -3,9 +3,9 @@ import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import type { Task } from '../../../../shared/types'
 import { call } from '../../rpc'
-import { toast } from '../../store'
+import { getState, toast } from '../../store'
 import { useAsker, usePersonTask } from '../PersonTask'
-import { finishedWords, useAgentWaits } from './guide'
+import { finishedWords, handedTasks, useAgentWaits } from './guide'
 
 export function GuideFinish({ t, primary, onStart, onDone, onFail, id }: { t: Task; primary: boolean; onStart?: () => void; onDone?: () => void; onFail?: () => void; id?: string }): ReactNode {
   const { busy, run } = usePersonTask(t)
@@ -16,7 +16,9 @@ export function GuideFinish({ t, primary, onStart, onDone, onFail, id }: { t: Ta
   const finish = (): void => {
     onStart?.()
     const go = async (): Promise<void> => {
+      const workId = getState().tasks?.find((x) => x.blockedBy === t.id && x.state !== 'done')?.id
       const { told } = await call('finishGuide', { taskId: t.id, ...(note.trim() ? { note: note.trim() } : {}) })
+      handedTasks.set(t.id, { told, ...(workId ? { workId } : {}) })
       toast(finishedWords(told, name))
     }
     void run(go, undefined, L('ui.personGuide.couldntFinish')).then((ok) => (ok ? onDone?.() : onFail?.()))

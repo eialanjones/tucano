@@ -91,7 +91,7 @@ const Group = ({ title, n, children }: { title: string; n: number; children: Rea
 export function Subtasks(p: Props): ReactNode {
   const { b, v, data, picking } = p
   const [draft, setDraft] = useState('')
-  const [showDone, setShowDone] = useState(false)
+  const [showDone, setShowDone] = useState(() => v.tasks.length > 0 && v.tasks.every((t) => t.state === 'done')) // nothing else to see: open
   const choosing = picking.sel !== null
   const at = v.tasks.map((t) => ({ t, s: standing(b, t) }))
   const freeOnes = v.tasks.filter((t) => free(b, t))

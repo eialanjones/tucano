@@ -13614,5 +13614,9 @@
   "ui.cards.cardNotHereAnymore": "Este cartão não está mais no quadro.",
   "ui.boardRows.youAskedOnCard": "Você perguntou no cartão {title}",
   "ui.boardRows.personAskedOnCard": "{person} perguntou no cartão {title}",
-  "ui.cards.nameNeedsYou": "{name} precisa de você"
+  "ui.cards.nameNeedsYou": "{name} precisa de você",
+  "ui.personGuide.handedTo": "Você devolveu para {name}",
+  "ui.personGuide.goesOnFromHere": "{name} já recebeu e continua daqui.",
+  "ui.personGuide.youWrote": "Seu recado",
+  "ui.personGuide.seeTheWork": "Ver o trabalho de {name}"
 }

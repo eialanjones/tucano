@@ -13614,5 +13614,9 @@
   "ui.cards.cardNotHereAnymore": "This card is no longer on the board.",
   "ui.boardRows.youAskedOnCard": "You asked on the card {title}",
   "ui.boardRows.personAskedOnCard": "{person} asked on the card {title}",
-  "ui.cards.nameNeedsYou": "{name} needs you"
+  "ui.cards.nameNeedsYou": "{name} needs you",
+  "ui.personGuide.handedTo": "You gave it back to {name}",
+  "ui.personGuide.goesOnFromHere": "{name} has it now and goes on from here.",
+  "ui.personGuide.youWrote": "Your note",
+  "ui.personGuide.seeTheWork": "See {name}'s work"
 }

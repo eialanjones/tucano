@@ -20,6 +20,9 @@ export function finishedWords(told: GuideFinished['told'], name: string): string
   return L('ui.personGuide.finished')
 }
 
+// What was just given back here, for the card to say who has it now (Handed.tsx): `workId`, the agent's task that waited on it.
+export const handedTasks = new Map<string, { told: GuideFinished['told']; workId?: string }>()
+
 // The tasks whose place was already opened: going there may leave the card, and finishing is the next step on return.
 export const openedGuides = new Set<string>()
 

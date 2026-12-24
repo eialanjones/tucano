@@ -211,6 +211,12 @@ body.cq-dragging, body.cq-dragging * { cursor: grabbing !important; }
 
 /* waiting on the person */
 .cq-you { margin-bottom: 24px; padding: 18px; border-radius: 16px; background: var(--warn-soft); }
+.cq-handed { margin-bottom: 24px; padding: 18px; border-radius: 16px; background: var(--cq-soft); box-shadow: inset 0 0 0 1px var(--cq-line); }
+.cq-handed .cq-you-h b { color: var(--text); font-weight: 600; font-size: 15px; }
+.cq .cq-handed > p { margin: 8px 0 0 40px; color: var(--text-2); }
+.cq-handed-n { margin: 14px 0 0 40px; }
+.cq-handed-n small { display: block; margin-bottom: 3px; font-size: 12.5px; color: var(--text-3); }
+.cq-handed > .cq-acts { margin: 16px 0 0 40px; }
 .cq-you-h { display: flex; align-items: center; gap: 12px; }
 .cq-you-h b { color: var(--cq-warn-ink); font-weight: 550; font-size: 13px; }
 .cq .cq-you-h .cq-link { margin-left: auto; }
