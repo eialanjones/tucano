@@ -492,7 +492,7 @@ export interface Connectors {
 
 // A connection whose tools an agent may count on. Dropped for a moment, they stay: the next call connects again.
 // An error that needs the person (a refused token, a sign-in to finish) takes them away.
-const connectionUp = (status: Connector['status']): boolean => status === 'connected' || status === 'disconnected' || status === 'connecting'
+export const connectionUp = (status: Connector['status']): boolean => status === 'connected' || status === 'disconnected' || status === 'connecting'
 
 // `account`: the person whose own account the tool runs on, when the connector is each person's.
 type Exposed = { connector: Connector; tool: ConnectorTool & { inputSchema: Record<string, unknown> }; account?: string }

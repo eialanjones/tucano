@@ -9,7 +9,7 @@ import { UserError } from '../../shared/errors'
 
 const API = 'https://api.elevenlabs.io/v1/convai'
 const NAME = 'Tucano · atendente'
-const VERSION = 2 // bumped when the attendant's configuration below changes: it is then made again
+const VERSION = 3 // bumped when the attendant's configuration below changes: it is then made again
 const TIMEOUT_MS = 20_000
 const SIGNED_URL_TIMEOUT_MS = 4_000
 export const RETENTION_DAYS = 30
@@ -44,6 +44,10 @@ const tools = (): Record<string, unknown>[] => {
   return [
     client('consultar_wiki', "Searches the team's knowledge base. Use it before answering any question about products, prices, rules or how something works. Summarise in your own words; do not read it out.", true, { pergunta: text('What to look for, in a few words.') }),
     client('ver_conversa', "Shows this person's recent WhatsApp messages. Use it when they refer to something already discussed that is not in the messages you were given. Summarise in your own words; do not read it out.", true),
+    client('consultar_dados', "Looks something up in the team's systems (read only). Only with a name from the list of lookups in your instructions; with no list there, never call it. Say the answer in your own words, in one or two sentences; do not read it out.", true, {
+      consulta: text('The name of the lookup, exactly as in the list.'),
+      dados: text('Its fields as a JSON object, like {"action":"listar","mes":12}. Fields marked * are required. {} for none.')
+    }),
     client('anotar_recado', 'Writes down, in one clear sentence, each thing you promised or the person asked for, so it is done after the call. Call it once for each.', false, { texto: text('What was agreed.') })
   ]
 }

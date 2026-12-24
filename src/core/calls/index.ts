@@ -10,6 +10,7 @@ import { clampCallSettings, defaultCallSettings, TURN_TEXT_MAX, TURNS_MAX, type 
 import { ALL_CHATS, answererOf, dayStart, type WhatsAppAccess, type WhatsAppChat, type WhatsAppKind, type WhatsAppMessage, type WhatsAppSettings, type WhatsAppStatus } from '../../shared/whatsapp'
 import { ElevenLabs, initData, voiceKey } from './elevenlabs'
 import { answeringAgent, NOBODY, policyOf, type CallEndReason, type CallEvent, type CallsEvent, type PolicyInput } from './policy'
+import { lookupList, lookupsFor, runLookup, stillAllowed, type LookupDeps } from './lookups'
 import { braceSafe, buildPrompt, defaultGreeting } from './prompt'
 import { CallRecords, log, type Live } from './record'
 import { CallStore, callsWaiting } from './store'
@@ -52,6 +53,7 @@ export interface CallsDeps {
   agent(id: string): { id: string; name: string; role: string; instructions: string; archived?: boolean } | undefined
   voice(agentId: string): string | undefined // a voice id
   wiki(agentId: string, query: string): string // the agent's own wiki search, as text; '' when it has none
+  lookups: LookupDeps // what the agent reads in its connectors, for the callers allowed to ask
   teamPaused(): boolean // "Pausar tudo": the agents are paused
   language(): string
   workspace(): string
@@ -161,17 +163,21 @@ export class Calls {
   }
 
   // Answers only once calls are really on, or have failed (off again, with `problem` saying why).
-  update(numberId: string, patch: Partial<CallSettings>): Promise<CallsState> {
-    const run = (this.chains.get(numberId) ?? Promise.resolve()).then(() => this.apply(numberId, patch))
+  // `by`: the admin making the change, kept with each caller they allow to ask for data.
+  update(numberId: string, patch: Partial<CallSettings>, by: string): Promise<CallsState> {
+    const run = (this.chains.get(numberId) ?? Promise.resolve()).then(() => this.apply(numberId, patch, by))
     this.chains.set(numberId, run.catch(() => undefined))
     return run
   }
 
-  private async apply(numberId: string, patch: Partial<CallSettings>): Promise<CallsState> {
+  private async apply(numberId: string, patch: Partial<CallSettings>, by: string): Promise<CallsState> {
     const n = this.need(numberId)
     if (n.kind !== 'qr') throw new UserError(L('core.calls.onlyQr'))
     const cur = this.settingsOf(n)
     const given = Object.fromEntries(Object.entries(patch ?? {}).filter(([, v]) => v !== undefined)) as Partial<CallSettings>
+    // Whoever allowed a caller stays the one who did, while they are still an admin.
+    const keeper = (chat?: string): string | undefined => cur.lookups.find((x) => x.chat === chat && this.deps.lookups.admin(x.by))?.by
+    if (Array.isArray(given.lookups)) given.lookups = given.lookups.map((l) => ({ chat: l?.chat, by: keeper(l?.chat) ?? by }))
     const next = clampCallSettings({ ...cur, ...given, hours: given.hours ? { ...cur.hours, ...given.hours } : cur.hours, enabled: cur.enabled })
     this.problems.delete(numberId)
     this.deps.port.saveCalls(numberId, next)
@@ -352,7 +358,7 @@ export class Calls {
         return
       }
       case 'call_tool':
-        this.tool(numberId, call, e)
+        void this.tool(numberId, call, e)
         return
       case 'call_ended':
         // Numbers only: no name, no phone, nothing that was said.
@@ -409,8 +415,10 @@ export class Calls {
       const person = this.records.person(numberId, e.chat, e.phone)
       const voiceId = this.deps.voice(agent.id)
       const recent = this.recent(numberId, agent.id, e.chat, RECENT_MESSAGES).map((m) => ({ fromMe: m.fromMe, text: m.text }))
+      const by = settings.lookups.find((l) => l.chat === e.chat)?.by
+      const lookups = (call.lookups = by ? lookupsFor(this.deps.lookups, agent.id, by) : [])
       const words = inLang(language, () => ({
-        prompt: buildPrompt({ agent, team: this.deps.workspace(), person, numberName: n.name, recent, minutesPerCall: settings.minutesPerCall }),
+        prompt: buildPrompt({ agent, team: this.deps.workspace(), person, numberName: n.name, recent, minutesPerCall: settings.minutesPerCall, extra: settings.instructions, lookups: lookupList(lookups), zone: settings.hours.tz }),
         firstMessage: settings.greeting ? braceSafe(settings.greeting) : defaultGreeting(agent.name)
       }))
       if (this.live.get(numberId) !== call) return // it stopped ringing meanwhile
@@ -439,7 +447,7 @@ export class Calls {
   }
 
   // What the voice can do during a call: look up and write down. It always gets an answer it can speak.
-  private tool(numberId: string, call: Live, e: Extract<CallEvent, { event: 'call_tool' }>): void {
+  private async tool(numberId: string, call: Live, e: Extract<CallEvent, { event: 'call_tool' }>): Promise<void> {
     let result: string
     let isError = false
     try {
@@ -455,6 +463,13 @@ export class Calls {
           .filter((m) => m.text.trim())
           .map((m) => `${m.fromMe ? L('core.calls.prompt.us') : L('core.calls.person')}: ${m.text.trim().replace(/\s+/g, ' ').slice(0, 400)}`)
         result = lines.join('\n').slice(-ANSWER_MAX) || L('core.calls.tool.noMessages')
+      } else if (e.name === 'consultar_dados') {
+        const n = this.deps.port.number(numberId)
+        const by = n && this.settingsOf(n).lookups.find((l) => l.chat === call.row.chat)?.by
+        const now = by ? lookupsFor(this.deps.lookups, call.row.agentId, by) : []
+        const found = await runLookup(this.deps.lookups, stillAllowed(call.lookups ?? [], now), arg('consulta'), typeof e.args?.['dados'] === 'object' ? JSON.stringify(e.args['dados']) : arg('dados'))
+        result = found.text
+        isError = !!found.isError
       } else if (e.name === 'anotar_recado') {
         const note = arg('texto').slice(0, AGREED_TEXT_MAX)
         if (!note) result = L('core.calls.tool.sayWhat')

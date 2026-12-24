@@ -162,7 +162,7 @@ import { applyBoardProposal, checkBoardUndo, undoBoardProposal } from './board-s
 import { OutsideHooks } from './hooks-outside'
 import { cleanHeaders } from './hook-checks'
 import { relayBase } from './hook-relay'
-import { Runner } from './runs'
+import { connectionUp, resultText, Runner } from './runs'
 import { AppChannel } from './app-channel/channel'
 import { agentFromDraft, availableModels, freeHandle, tucaAgent, tucaHello, tucaUpToDate, tucaWelcome } from './tuca'
 import { freeChannelName as freeName } from '../shared/free-names'
@@ -2197,6 +2197,15 @@ const calls = new Calls({
   agent: (id) => db.agent(id),
   voice: (id) => agentVoices.voice(id)?.voiceId,
   wiki: callWiki,
+  lookups: {
+    agent: (id) => db.agent(id),
+    admin: (id) => { const p = db.person(id); return !!p && isAdmin(p) },
+    connectors: () => connectors.list(),
+    up: (c, person) => connectionUp((person ? connectors.accountStatus(c.id, person)?.status : c.status) ?? 'disconnected'),
+    tools: (id) => db.tools(id),
+    call: (id, tool, args, person) => connectors.call(id, tool, args, person ? { person } : {}),
+    text: resultText
+  },
   teamPaused: () => !!settings().paused,
   language: () => settings().language,
   workspace: () => settings().workspaceLabel ?? settings().workspaceName,
@@ -4775,7 +4784,7 @@ const api: Handlers = {
   },
   callsUpdate: async ({ id, settings: patch }, ctx) => {
     must(ctx.person, { kind: 'admin' })
-    const state = await calls.update(id, patch)
+    const state = await calls.update(id, patch, ctx.person.id)
     record(ctx, 'whatsapp.updated', id, { name: (await whatsapp.state()).numbers.find((n) => n.id === id)?.name, calls: state.settings.enabled })
     return state
   },

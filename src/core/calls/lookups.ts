@@ -1,0 +1,131 @@
+// What an agent can look up while it talks: the plain reads of the connectors it already has, for the callers an
+// admin allowed (CallSettings.lookups). Nothing here writes, and nothing asks: a tool that isn't a plain read
+// isn't on the list. A connector each person connects is read on the account of the admin who allowed the caller.
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { L } from '../../shared/lang'
+import type { Agent, Connector, ConnectorTool } from '../../shared/types'
+import { forReaders } from '../../shared/composio'
+import { nodeOf } from '../../shared/node-link'
+import { allowed } from '../policy'
+
+const ABOUT_MAX = 150 // of a tool's description, in the list
+const LIST_MAX = 30_000 // characters of the whole list: it goes with every sentence of the call
+const RESULT_MAX = 6_000
+const HELP_MAX = 3_000
+const NOT_LOOKUPS = /^(prepare|build|organize)[A-Z_]/ // marked as reads, but they set a card up instead of answering
+const WAIT_MS = 12_000 // under the link program's own wait for a tool
+
+type ReadTool = ConnectorTool & { inputSchema?: Record<string, unknown> }
+
+export interface LookupDeps {
+  agent(id: string): Agent | undefined
+  admin(personId: string): boolean
+  connectors(): Connector[]
+  up(c: Connector, personId?: string): boolean // connected; with a person, that person's own account
+  tools(connectorId: string): ReadTool[]
+  call(connectorId: string, tool: string, args: Record<string, unknown>, personId?: string): Promise<CallToolResult>
+  text(r: CallToolResult): string
+}
+
+export interface Lookup {
+  key: string // "1.listProducts": the connector's place in the list, since two may have a tool of the same name
+  connector: Connector
+  tool: ReadTool
+  account?: string
+}
+
+// `by`: the admin who allowed this caller. None left of them (removed, no longer an admin): no lookups.
+export function lookupsFor(deps: LookupDeps, agentId: string, by: string): Lookup[] {
+  const agent = deps.agent(agentId)
+  if (!agent || agent.archived || !deps.admin(by)) return []
+  const out: Lookup[] = []
+  let place = 0
+  for (const c of deps.connectors()) {
+    const account = c.scope === 'person' ? by : undefined
+    // A lent computer's commands are never for a call.
+    if (nodeOf(c.url) || !deps.up(c, account)) continue
+    const reads = deps.tools(c.id).filter((t) => t.cls === 'read' && !t.highRisk && !forReaders(c.url, t.name) && !NOT_LOOKUPS.test(t.name) && allowed(t, agent.grants[c.id]))
+    if (!reads.length) continue
+    place++
+    for (const tool of reads) out.push({ key: `${place}.${tool.name}`, connector: c, tool, ...(account ? { account } : {}) })
+  }
+  return out
+}
+
+interface Prop {
+  enum?: unknown[]
+  type?: unknown
+}
+
+// "action: listar|doCliente (required), ano": enough to ask right the first time.
+function fields(t: ReadTool): string {
+  const s = (t.inputSchema ?? {}) as { properties?: Record<string, Prop>; required?: string[] }
+  const needed = new Set(Array.isArray(s.required) ? s.required : [])
+  return Object.entries(s.properties ?? {})
+    .map(([k, p]) => `${k}${needed.has(k) ? '*' : ''}${Array.isArray(p?.enum) ? `=${p.enum.slice(0, 12).join('|')}` : ''}`)
+    .join(', ')
+}
+
+const short = (text: string): string => {
+  const one = text.replace(/\s+/g, ' ').trim()
+  return one.length > ABOUT_MAX ? `${one.slice(0, ABOUT_MAX - 1)}…` : one
+}
+
+// Of what the call was given when it was answered, what still holds: a permission taken back counts at once.
+export function stillAllowed(given: Lookup[], now: Lookup[]): Lookup[] {
+  return given.filter((l) => now.some((n) => n.connector.id === l.connector.id && n.tool.name === l.tool.name && n.account === l.account))
+}
+
+// The list the voice reads before the call, one line each.
+export function lookupList(lookups: Lookup[]): string {
+  const lines: string[] = []
+  let size = 0
+  let last = ''
+  for (const l of lookups) {
+    const head = l.connector.id === last ? '' : `${l.connector.name}:\n`
+    const line = `${head}- ${l.key}(${fields(l.tool)}): ${short(l.tool.description)}`
+    if ((size += line.length + 1) > LIST_MAX) break
+    lines.push(line)
+    last = l.connector.id
+  }
+  return lines.join('\n')
+}
+
+const help = (l: Lookup): string => `${l.key}: ${l.tool.description}\n${JSON.stringify(l.tool.inputSchema ?? {})}`.slice(0, HELP_MAX)
+
+export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: string, data: string): Promise<{ text: string; isError?: boolean }> {
+  const bare = name.trim()
+  const named = lookups.filter((l) => l.key === bare || l.tool.name === bare)
+  const l = named.find((x) => x.key === bare) ?? named[0]
+  if (!l) return { text: L('core.calls.tool.noSuchLookup'), isError: true }
+  let args: unknown
+  try {
+    args = data.trim() ? JSON.parse(data) : {}
+  } catch {
+    args = undefined
+  }
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return { text: `${L('core.calls.tool.badData')}\n${help(l)}`, isError: true }
+  let timer: NodeJS.Timeout | undefined
+  const started = Date.now()
+  try {
+    const r = await Promise.race([
+      deps.call(l.connector.id, l.tool.name, args as Record<string, unknown>, l.account),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), WAIT_MS)
+        timer.unref()
+      })
+    ])
+    // The lookup's name and time only: nothing asked, nothing found.
+    console.log('[calls]', `looked up ${l.tool.name} in ${Date.now() - started}ms${r ? (r.isError ? ' (refused)' : '') : ' (too slow)'}`)
+    if (!r) return { text: L('core.calls.tool.tooSlow'), isError: true }
+    const text = deps.text(r).trim()
+    if (r.isError) return { text: `${text.slice(0, 1_000)}\n${help(l)}`, isError: true }
+    return { text: text.length > RESULT_MAX ? `${text.slice(0, RESULT_MAX)}\n${L('core.calls.tool.cut')}` : text || L('core.calls.tool.nothingFound') }
+  } catch {
+    // Its reason may repeat what was asked: only the lookup's name is kept.
+    console.log('[calls]', `lookup ${l.tool.name} failed in ${Date.now() - started}ms`)
+    return { text: L('core.calls.tool.lookupFailed'), isError: true }
+  } finally {
+    clearTimeout(timer)
+  }
+}

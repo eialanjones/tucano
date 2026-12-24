@@ -12,12 +12,21 @@ export interface CallHours {
   tz?: string // the zone those hours are in ("America/Sao_Paulo"): the window's, since a server's own is often UTC
 }
 
+// A caller who may ask for data by voice, and the admin who allowed it: the core writes `by`, and a connector each
+// person connects is read on that admin's account.
+export interface CallLookup {
+  chat: string
+  by: string
+}
+
 // How one number takes calls. Kept with the number's other settings (WhatsAppSettings.calls).
 export interface CallSettings {
   enabled: boolean
   scope: 'chosen' | 'all' // which conversations are answered: only `chats`, or every one that has an agent that answers
   chats: string[] // 'chosen': conversation ids
   greeting: string // the first sentence; empty: the one Tucano writes from the agent's name
+  instructions: string // more for the agent to know on the phone, besides its own instructions
+  lookups: CallLookup[] // whoever may ask, on a call, for what the agent reads in its connectors
   hours: CallHours
   minutesPerDay: number
   minutesPerCall: number
@@ -25,12 +34,16 @@ export interface CallSettings {
 
 export const CALL_LIMITS = { minutesPerDay: 60, minutesPerDayMax: 1_440, minutesPerCall: 5, minutesPerCallMax: 30, chatsMax: 500 } as const
 export const GREETING_MAX = 300
+export const CALL_INSTRUCTIONS_MAX = 3_000
+export const CALL_LOOKUPS_MAX = 20
 
 export const defaultCallSettings = (): CallSettings => ({
   enabled: false,
   scope: 'chosen',
   chats: [],
   greeting: '',
+  instructions: '',
+  lookups: [],
   hours: { on: false, days: [1, 2, 3, 4, 5], from: '08:00', to: '20:00' },
   minutesPerDay: CALL_LIMITS.minutesPerDay,
   minutesPerCall: CALL_LIMITS.minutesPerCall
@@ -58,12 +71,17 @@ export function clampCallSettings(s: Partial<CallSettings> | undefined): CallSet
   const from = clock(h.from, d.hours.from)
   const to = clock(h.to, d.hours.to)
   const tz = validZone(h.tz)
-  const chats = Array.isArray(s?.chats) ? s.chats.filter((c): c is string => typeof c === 'string' && !!c && c.length <= 100 && !isGroupChat(c)) : []
+  const isChat = (c: unknown): c is string => typeof c === 'string' && !!c && c.length <= 100 && !isGroupChat(c)
+  const chats = Array.isArray(s?.chats) ? s.chats.filter(isChat) : []
+  const lookups = new Map<string, CallLookup>()
+  for (const l of Array.isArray(s?.lookups) ? s.lookups : []) if (l && isChat(l.chat)) lookups.set(l.chat, { chat: l.chat, by: typeof l.by === 'string' ? l.by : '' })
   return {
     enabled: s?.enabled === true,
     scope: s?.scope === 'all' ? 'all' : 'chosen',
     chats: [...new Set(chats)].slice(0, CALL_LIMITS.chatsMax),
     greeting: typeof s?.greeting === 'string' ? s.greeting.trim().slice(0, GREETING_MAX) : '',
+    instructions: typeof s?.instructions === 'string' ? s.instructions.trim().slice(0, CALL_INSTRUCTIONS_MAX) : '',
+    lookups: [...lookups.values()].slice(0, CALL_LOOKUPS_MAX),
     // Hours that end before they start, or no day at all, switch the limit off rather than closing the number for good.
     hours: { on: h.on === true && days.length > 0 && from < to, days: days.length ? days : d.hours.days, from, to, ...(tz ? { tz } : {}) },
     minutesPerDay: whole(s?.minutesPerDay, d.minutesPerDay, 1, CALL_LIMITS.minutesPerDayMax),

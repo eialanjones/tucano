@@ -3,7 +3,7 @@
 // Every change saves as soon as it is made, one save after another; a failure goes back and says why.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
-import { CALL_LIMITS, GREETING_MAX, clampCallSettings, type CallHours, type CallSettings, type CallsState } from '../../../shared/calls'
+import { CALL_INSTRUCTIONS_MAX, CALL_LIMITS, CALL_LOOKUPS_MAX, GREETING_MAX, clampCallSettings, type CallHours, type CallSettings, type CallsState } from '../../../shared/calls'
 import { ALL_CHATS, accessFor, answererOf, answerWith, isGroupChat, type WhatsAppAccess, type WhatsAppChat, type WhatsAppNumber } from '../../../shared/whatsapp'
 import { call } from '../rpc'
 import { isTeam, useStore, type Agent } from '../store'
@@ -188,11 +188,25 @@ function Answerer({ n, agents, chat, name, onAccess }: { n: WhatsAppNumber; agen
 
 function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agents: Agent[]; calls: Calls; s: CallSettings; onAccess: EditAccess }): ReactNode {
   const [picking, setPicking] = useState(false)
+  const [allowing, setAllowing] = useState(false)
   const chosen = s.scope === 'chosen'
   // The number's own list names only the conversations agents have; the rest are looked up.
-  const { chats } = useChats(n, '', 0, chosen && s.chats.some((id) => !n.chats.some((c) => c.id === id)))
+  const { chats } = useChats(n, '', 0, [...(chosen ? s.chats : []), ...s.lookups.map((l) => l.chat)].some((id) => !n.chats.some((c) => c.id === id)))
   const picked = useRef(new Map<string, WhatsAppChat>())
   const chatOf = (id: string): WhatsAppChat | undefined => n.chats.find((c) => c.id === id) ?? picked.current.get(id) ?? chats?.find((c) => c.id === id)
+  const nameOf = (id: string): string => chatOf(id)?.name ?? (id.endsWith('@s.whatsapp.net') ? phoneText(id.split('@')[0]) : L('ui.whatsAppParts.unnamedConversation'))
+  // The agent is told the time: in this zone, when the hours never set one.
+  const zone = (): Partial<CallSettings> => {
+    const hours = calls.current()?.hours
+    return hours && !hours.tz ? { hours: { ...hours, tz: browserZone() } } : {}
+  }
+  const allow = async (list: WhatsAppChat[]): Promise<void> => {
+    for (const c of list) picked.current.set(c.id, c)
+    setAllowing(false)
+    const ok = await confirmDialog({ title: L('ui.calls.lookupsConfirmTitle'), body: L('ui.calls.lookupsConfirmBody', { names: list.map((c) => c.name).join(', ') }), confirm: L('ui.calls.lookupsConfirm') })
+    // Who allowed it is the core's to write.
+    if (ok) calls.save({ lookups: [...(calls.current()?.lookups ?? []), ...list.map((c) => ({ chat: c.id, by: '' }))], ...zone() })
+  }
 
   const setScope = async (scope: CallSettings['scope']): Promise<void> => {
     if (scope === s.scope) return
@@ -241,7 +255,7 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
             <ul className="wa-calls__list">
               {s.chats.map((id) => {
                 const chat = chatOf(id)
-                const name = chat?.name ?? (id.endsWith('@s.whatsapp.net') ? phoneText(id.split('@')[0]) : L('ui.whatsAppParts.unnamedConversation'))
+                const name = nameOf(id)
                 return (
                   <li className="wa-chat" key={id}>
                     <div className="wa-chat__who">
@@ -285,6 +299,57 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
         <span className="hint">{L('ui.calls.greetingHint')}</span>
       </label>
 
+      <label className="field">
+        <span className="field__label">{L('ui.calls.instructions')}</span>
+        <DraftText
+          label={L('ui.calls.instructions')}
+          multiline
+          value={s.instructions}
+          maxLength={CALL_INSTRUCTIONS_MAX}
+          placeholder={L('ui.calls.instructionsPlaceholder')}
+          onCommit={(instructions) => calls.save({ instructions, ...zone() })}
+        />
+        <span className="hint">{L('ui.calls.instructionsHint')}</span>
+      </label>
+
+      <div className="field">
+        <span className="field__label">{L('ui.calls.lookups')}</span>
+        <span className="hint">{s.lookups.length ? L('ui.calls.lookupsHint') : L('ui.calls.lookupsNone')}</span>
+        {s.lookups.length > 0 && (
+          <ul className="wa-calls__list">
+            {s.lookups.map(({ chat: id }) => (
+              <li className="wa-chat" key={id}>
+                <div className="wa-chat__who">
+                  <ChatWho chat={chatOf(id)} />
+                  <div className="grow">
+                    <strong className="wa-chat__name">{nameOf(id)}</strong>
+                    {chatOf(id)?.phone && <div className="muted small">{phoneText(chatOf(id)?.phone)}</div>}
+                    {chosen && !s.chats.includes(id) && <div className="small wa-calls__nobody">{L('ui.calls.lookupsNotAnswered')}</div>}
+                  </div>
+                </div>
+                <div className="wa-chat__ctl">
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn--sm"
+                    title={L('ui.calls.lookupsRemove', { name: nameOf(id) })}
+                    aria-label={L('ui.calls.lookupsRemove', { name: nameOf(id) })}
+                    onClick={() => calls.save({ lookups: (calls.current()?.lookups ?? []).filter((l) => l.chat !== id) })}
+                  >
+                    <Icon name="x" size={14} />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {s.lookups.length < CALL_LOOKUPS_MAX && (
+          <button type="button" className="btn btn--sm btn--ghost wa-calls__add" onClick={() => setAllowing(true)}>
+            <Icon name="plus" size={14} />
+            {L('ui.calls.lookupsAdd')}
+          </button>
+        )}
+      </div>
+
       <div>
         <div className="key-row" role="group" aria-labelledby="wa-calls-hours">
           <div className="grow">
@@ -296,8 +361,11 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
         {s.hours.on && <Hours hours={s.hours} onSave={(hours) => calls.save({ hours })} />}
       </div>
 
+      {allowing && <CallPicker n={n} title={L('ui.calls.lookupsPickerTitle')} max={CALL_LOOKUPS_MAX} have={s.lookups.map((l) => l.chat)} onClose={() => setAllowing(false)} onAdd={(list) => void allow(list)} />}
       {picking && (
         <CallPicker
+          title={L('ui.calls.pickerTitle')}
+          max={CALL_LIMITS.chatsMax}
           n={n}
           have={s.chats}
           onClose={() => setPicking(false)}
@@ -366,7 +434,7 @@ function Hours({ hours, onSave }: { hours: CallHours; onSave: (h: CallHours) => 
 }
 
 // The same list as the one that allows conversations, to say whose calls are answered. Groups don't call.
-function CallPicker({ n, have, onClose, onAdd }: { n: WhatsAppNumber; have: string[]; onClose: () => void; onAdd: (chats: WhatsAppChat[]) => void }): ReactNode {
+function CallPicker({ n, title, max, have, onClose, onAdd }: { n: WhatsAppNumber; title: string; max: number; have: string[]; onClose: () => void; onAdd: (chats: WhatsAppChat[]) => void }): ReactNode {
   const [q, setQ] = useState('')
   const [query, setQuery] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -378,7 +446,7 @@ function CallPicker({ n, have, onClose, onAdd }: { n: WhatsAppNumber; have: stri
   }, [q])
   const people = (chats ?? []).filter((c) => !isGroupChat(c.id))
   const shown = people.filter((c) => !have.includes(c.id))
-  const room = CALL_LIMITS.chatsMax - have.length
+  const room = max - have.length
   const toggle = (c: WhatsAppChat): void =>
     setPicked((cur) => {
       const next = new Map(cur)
@@ -387,7 +455,7 @@ function CallPicker({ n, have, onClose, onAdd }: { n: WhatsAppNumber; have: stri
     })
   const empty = query ? L('ui.whatsAppAdd.nothingWithThatNameTryAnother') : people.length > 0 ? L('ui.calls.allChosen') : n.status !== 'connected' ? L('ui.whatsAppAdd.thisNumberIsntConnectedYet') : L('ui.whatsAppAdd.noConversationHasShownUp')
   return (
-    <Modal usage="whatsapp_calls" title={L('ui.calls.pickerTitle')} onClose={onClose} className="wa-modal">
+    <Modal usage="whatsapp_calls" title={title} onClose={onClose} className="wa-modal">
       <div className="wa-modal__body wa-picker">
         <input autoFocus type="search" value={q} placeholder={L('ui.whatsAppAdd.searchAContact')} aria-label={L('ui.whatsAppAdd.searchAContact')} onChange={(e) => setQ(e.target.value)} />
         <div className="member-list wa-picker__list">
