@@ -16968,6 +16968,8 @@ button.relay-node:hover,
 .wa-calls__none { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .wa-calls__list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
 .wa-calls__list .wa-chat:first-child { border-top: 0; }
+.wa-calls__answerer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.wa-calls__nobody { color: var(--warn); }
 .wa-calls__add { align-self: flex-start; }
 .wa-calls__limits { border-top: 1px solid var(--border); }
 .wa-calls__credits { margin: 0; }
@@ -16976,6 +16978,8 @@ button.relay-node:hover,
 }
 @media (max-width: 560px) {
   .wa-call-row { padding-left: 16px; padding-right: 16px; }
+  .wa-calls__answerer { flex: 1; }
+  .wa-calls__answerer .wa-select { flex: 1 1 100%; }
   .wa-call__select { max-width: none; }
 }
 

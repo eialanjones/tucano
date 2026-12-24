@@ -347,7 +347,7 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
       )}
 
       <AccessCard n={n} agents={agents} onAccess={(edit) => go(setAccess(edit))} onPick={setPickFor} onRevoke={revoke} />
-      <InboundCard n={n} onSettings={settings} extra={n.kind !== 'cloud' && <CallsRows n={n} agents={agents} calls={calls} />} />
+      <InboundCard n={n} onSettings={settings} extra={n.kind !== 'cloud' && <CallsRows n={n} agents={agents} calls={calls} onAccess={(edit) => go(setAccess(edit))} />} />
       <IgnoreCard n={n} onChanged={(next) => ((latest.current = next), replace(next))} />
       <LimitsCard n={n} onSettings={settings} extra={<CallLimits calls={calls} />} />
 

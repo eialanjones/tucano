@@ -4,12 +4,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../shared/lang'
 import { CALL_LIMITS, GREETING_MAX, clampCallSettings, type CallHours, type CallSettings, type CallsState } from '../../../shared/calls'
-import { ALL_CHATS, answererOf, isGroupChat, type WhatsAppChat, type WhatsAppNumber } from '../../../shared/whatsapp'
+import { ALL_CHATS, accessFor, answererOf, answerWith, isGroupChat, type WhatsAppAccess, type WhatsAppChat, type WhatsAppNumber } from '../../../shared/whatsapp'
 import { call } from '../rpc'
-import { useStore, type Agent } from '../store'
+import { isTeam, useStore, type Agent } from '../store'
 import { confirmDialog } from './Dialogs'
 import { Modal } from './Modal'
 import { Toggle } from './Pages'
+import { Select } from './Select'
 import { Icon } from './ui'
 import { useChats } from './WhatsAppAdd'
 import { ChatWho, DraftText, LimitRow, errText, phoneText } from './WhatsAppParts'
@@ -101,7 +102,9 @@ export function useCalls(n: WhatsAppNumber, onSaved: () => void): Calls {
 
 // ---------- in "when a message arrives" ----------
 
-export function CallsRows({ n, agents, calls }: { n: WhatsAppNumber; agents: Agent[]; calls: Calls }): ReactNode {
+type EditAccess = (edit: (rows: WhatsAppAccess[]) => WhatsAppAccess[]) => void
+
+export function CallsRows({ n, agents, calls, onAccess }: { n: WhatsAppNumber; agents: Agent[]; calls: Calls; onAccess: EditAccess }): ReactNode {
   const { state, loadError, error, preparing } = calls
   const on = state?.settings.enabled === true
   return (
@@ -134,7 +137,7 @@ export function CallsRows({ n, agents, calls }: { n: WhatsAppNumber; agents: Age
       )}
       {(error || state?.problem) && !preparing && <p className="note note--error" role="alert">{error || state?.problem}</p>}
       {on && state?.paused && <p className="muted small">{L('ui.calls.teamPaused')}</p>}
-      {on && state && <CallsBody n={n} agents={agents} calls={calls} s={state.settings} />}
+      {on && state && <CallsBody n={n} agents={agents} calls={calls} s={state.settings} onAccess={onAccess} />}
     </div>
   )
 }
@@ -144,7 +147,46 @@ const browserZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZo
 // "America/Sao_Paulo" shows as "Sao Paulo".
 const cityOf = (zone: string): string => (zone.split('/').pop() ?? zone).replace(/_/g, ' ')
 
-function CallsBody({ n, agents, calls, s }: { n: WhatsAppNumber; agents: Agent[]; calls: Calls; s: CallSettings }): ReactNode {
+// Who answers one conversation, by voice and by message: the same rule as "who can use it", changed from here.
+function Answerer({ n, agents, chat, name, onAccess }: { n: WhatsAppNumber; agents: Agent[]; chat: string; name: string; onAccess: EditAccess }): ReactNode {
+  const now = answererOf(n.access, chat)
+  // The select shows a pick at once; a new one keeps the real agent on screen until the change is confirmed.
+  const [round, setRound] = useState(0)
+  const box = useRef<HTMLDivElement>(null)
+  const team = agents.filter((a) => isTeam(a) || a.id === now)
+  const pick = async (id: string): Promise<void> => {
+    const agent = agents.find((a) => a.id === id)
+    if (!agent || id === now) return
+    setRound((v) => v + 1)
+    const before = agents.find((a) => a.id === now)?.name
+    const asks = accessFor(answerWith(n.access, id, chat), id, chat)?.send !== 'auto'
+    const ok = await confirmDialog({
+      title: L('ui.calls.answererConfirmTitle', { agent: agent.name, name }),
+      body: [L(asks ? 'ui.calls.answererConfirmAsks' : 'ui.calls.answererConfirmSends', { agent: agent.name }), ...(before ? [L('ui.calls.answererBefore', { agent: before })] : [])].join(' '),
+      confirm: L('ui.calls.answererConfirm')
+    })
+    box.current?.querySelector('button')?.focus() // the select was drawn again under the question
+    if (ok) onAccess((rows) => answerWith(rows, id, chat))
+  }
+  return (
+    <div className="wa-calls__answerer" ref={box}>
+      <span className={now ? 'muted small' : 'small wa-calls__nobody'}>{L(now ? 'ui.calls.answerer' : 'ui.calls.nobodyAnswers')}</span>
+      <div className="wa-select">
+        <Select
+          key={round}
+          aria-label={L('ui.calls.answererOf', { name })}
+          placeholder={L('ui.calls.answererPick')}
+          value={now ?? null}
+          disabled={team.length === 0}
+          onChange={(v) => v && void pick(v)}
+          options={team.map((a) => ({ value: a.id, label: a.name }))}
+        />
+      </div>
+    </div>
+  )
+}
+
+function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agents: Agent[]; calls: Calls; s: CallSettings; onAccess: EditAccess }): ReactNode {
   const [picking, setPicking] = useState(false)
   const chosen = s.scope === 'chosen'
   // The number's own list names only the conversations agents have; the rest are looked up.
@@ -172,7 +214,8 @@ function CallsBody({ n, agents, calls, s }: { n: WhatsAppNumber; agents: Agent[]
     </button>
   )
   // The greeting names the agent when only one can answer a call here.
-  const answerers = [...new Set(n.access.filter((a) => a.level === 'reply' && (!chosen || s.chats.includes(a.chat) || a.chat === ALL_CHATS)).map((a) => a.agentId))]
+  const answerers = [...new Set(chosen ? s.chats.flatMap((c) => answererOf(n.access, c) ?? []) : n.access.filter((a) => a.level === 'reply').map((a) => a.agentId))]
+  const everyone = agents.find((a) => a.id === answererOf(n.access, ALL_CHATS))?.name
   const only = answerers.length === 1 ? agents.find((a) => a.id === answerers[0])?.name : undefined
 
   return (
@@ -186,7 +229,7 @@ function CallsBody({ n, agents, calls, s }: { n: WhatsAppNumber; agents: Agent[]
         {!chosen ? (
           <p className="hint hint--warn">
             <Icon name="shield" size={13} />
-            {L('ui.calls.allHint')}
+            {L('ui.calls.allHint')} {everyone ? L('ui.calls.allAnswerer', { agent: everyone }) : L('ui.calls.allNobody')}
           </p>
         ) : s.chats.length === 0 ? (
           <div className="wa-calls__none">
@@ -209,7 +252,7 @@ function CallsBody({ n, agents, calls, s }: { n: WhatsAppNumber; agents: Agent[]
                       </div>
                     </div>
                     <div className="wa-chat__ctl">
-                      {!answererOf(n.access, id) && <span className="tag tag--warn">{L('ui.calls.nobodyAnswers')}</span>}
+                      <Answerer n={n} agents={agents} chat={id} name={name} onAccess={onAccess} />
                       <button
                         type="button"
                         className="icon-btn icon-btn--sm"

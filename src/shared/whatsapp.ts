@@ -217,6 +217,16 @@ export function replyHolder(access: readonly WhatsAppAccess[], agentId: string, 
   return access.find((a) => a.chat === chat && a.level === 'reply' && a.agentId !== agentId)?.agentId
 }
 
+// The list once `agentId` is the one that answers `chat`. Whoever had that very conversation keeps reading it; the
+// agent that answers every conversation stays as it is. A new one asks before each message it sends there.
+export function answerWith(access: readonly WhatsAppAccess[], agentId: string, chat: string): WhatsAppAccess[] {
+  const rows = access.map((a): WhatsAppAccess => (a.chat === chat && a.agentId !== agentId && a.level === 'reply' ? { ...a, level: 'read', send: 'ask' } : a))
+  if (answererOf(rows, chat) === agentId) return rows
+  return rows.some((a) => a.agentId === agentId && a.chat === chat)
+    ? rows.map((a) => (a.agentId === agentId && a.chat === chat ? { ...a, level: 'reply' } : a))
+    : [...rows, { agentId, chat, level: 'reply', send: 'ask' }]
+}
+
 // What an agent may do in a conversation: its own row there, else the number's "every conversation" row.
 // A 'reply' there counts only when this agent is the one that answers (answererOf): otherwise it reads.
 export function accessFor(access: readonly WhatsAppAccess[], agentId: string, chat: string): WhatsAppAccess | undefined {
