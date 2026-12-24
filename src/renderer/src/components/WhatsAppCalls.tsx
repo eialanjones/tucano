@@ -324,7 +324,7 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
                   <div className="grow">
                     <strong className="wa-chat__name">{nameOf(id)}</strong>
                     {chatOf(id)?.phone && <div className="muted small">{phoneText(chatOf(id)?.phone)}</div>}
-                    {chosen && !s.chats.includes(id) && <div className="small wa-calls__nobody">{L('ui.calls.lookupsNotAnswered')}</div>}
+                    {((chosen && !s.chats.includes(id)) || !answererOf(n.access, id)) && <div className="small wa-calls__nobody">{L('ui.calls.lookupsNotAnswered')}</div>}
                   </div>
                 </div>
                 <div className="wa-chat__ctl">

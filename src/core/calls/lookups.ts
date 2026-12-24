@@ -91,6 +91,29 @@ export function lookupList(lookups: Lookup[]): string {
   return lines.join('\n')
 }
 
+// An answer as the voice needs it: totals and other single values first, lists last (a long one is cut at its end),
+// with nothing empty and no links, which can't be said.
+function slim(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(slim).filter((x) => x !== undefined)
+  if (v && typeof v === 'object') {
+    const kept = Object.entries(v).map(([k, x]) => [k, slim(x)] as const).filter(([, x]) => x !== undefined)
+    const rank = (x: unknown): number => (Array.isArray(x) ? 2 : typeof x === 'object' ? 1 : 0)
+    return kept.length ? Object.fromEntries(kept.sort((a, b) => rank(a[1]) - rank(b[1]))) : undefined
+  }
+  return v === null || v === '' || (typeof v === 'string' && /^https?:\/\/\S+$/.test(v)) ? undefined : v
+}
+
+export function forVoice(text: string): string {
+  let out = text.trim()
+  try {
+    const data: unknown = JSON.parse(out)
+    if (data && typeof data === 'object') out = JSON.stringify(slim(data) ?? data)
+  } catch {
+    // Not JSON: as it came.
+  }
+  return out.length > RESULT_MAX ? `${out.slice(0, RESULT_MAX)}\n${L('core.calls.tool.cut')}` : out
+}
+
 const help = (l: Lookup): string => `${l.key}: ${l.tool.description}\n${JSON.stringify(l.tool.inputSchema ?? {})}`.slice(0, HELP_MAX)
 
 export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: string, data: string): Promise<{ text: string; isError?: boolean }> {
@@ -118,9 +141,9 @@ export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: strin
     // The lookup's name and time only: nothing asked, nothing found.
     console.log('[calls]', `looked up ${l.tool.name} in ${Date.now() - started}ms${r ? (r.isError ? ' (refused)' : '') : ' (too slow)'}`)
     if (!r) return { text: L('core.calls.tool.tooSlow'), isError: true }
-    const text = deps.text(r).trim()
+    const text = deps.text(r)
     if (r.isError) return { text: `${text.slice(0, 1_000)}\n${help(l)}`, isError: true }
-    return { text: text.length > RESULT_MAX ? `${text.slice(0, RESULT_MAX)}\n${L('core.calls.tool.cut')}` : text || L('core.calls.tool.nothingFound') }
+    return { text: forVoice(text) || L('core.calls.tool.nothingFound') }
   } catch {
     // Its reason may repeat what was asked: only the lookup's name is kept.
     console.log('[calls]', `lookup ${l.tool.name} failed in ${Date.now() - started}ms`)

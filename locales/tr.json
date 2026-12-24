@@ -2257,7 +2257,7 @@
   "ui.calls.instructionsHint": "Yalnızca aramalarda, temsilcinin kendi talimatlarıyla birlikte geçerlidir.",
   "ui.calls.lookups": "Aramada kim veri isteyebilir",
   "ui.calls.lookupsHint": "Temsilci bu kişiler için bağlayıcılarda (CRM gibi) zaten okuduklarına bakar. Yalnızca okuma.",
-  "ui.calls.lookupsNotAnswered": "Bu kişinin aramaları yanıtlanmıyor. Konuşmayı yukarıdan ekleyin.",
+  "ui.calls.lookupsNotAnswered": "Bu kişinin aramaları yanıtlanmıyor. Yukarıdan kimin yanıtladığını kontrol edin.",
   "ui.calls.lookupsNone": "Kimse. Temsilci not alır ve mesajla yanıtlar.",
   "ui.calls.lookupsAdd": "Birine izin ver",
   "ui.calls.lookupsPickerTitle": "Kim veri isteyebilir?",

@@ -175,9 +175,14 @@ export class Calls {
     if (n.kind !== 'qr') throw new UserError(L('core.calls.onlyQr'))
     const cur = this.settingsOf(n)
     const given = Object.fromEntries(Object.entries(patch ?? {}).filter(([, v]) => v !== undefined)) as Partial<CallSettings>
-    // Whoever allowed a caller stays the one who did, while they are still an admin.
-    const keeper = (chat?: string): string | undefined => cur.lookups.find((x) => x.chat === chat && this.deps.lookups.admin(x.by))?.by
-    if (Array.isArray(given.lookups)) given.lookups = given.lookups.map((l) => ({ chat: l?.chat, by: keeper(l?.chat) ?? by }))
+    // Each caller keeps the admin who allowed them. One whose admin is no longer an admin is left out, to be allowed
+    // again by someone: never moved to another admin's accounts.
+    if (Array.isArray(given.lookups))
+      given.lookups = given.lookups.flatMap((l) => {
+        const had = cur.lookups.find((x) => x.chat === l?.chat)
+        if (had && !this.deps.lookups.admin(had.by)) return []
+        return [{ chat: l?.chat, by: had?.by ?? by }]
+      })
     const next = clampCallSettings({ ...cur, ...given, hours: given.hours ? { ...cur.hours, ...given.hours } : cur.hours, enabled: cur.enabled })
     this.problems.delete(numberId)
     this.deps.port.saveCalls(numberId, next)

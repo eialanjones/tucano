@@ -5223,7 +5223,7 @@
   "ui.calls.instructionsHint": "Only for calls, together with the agent’s own instructions.",
   "ui.calls.lookups": "Who can ask for data on a call",
   "ui.calls.lookupsHint": "For these people the agent looks up what it already reads in the connectors, like the CRM. Read only.",
-  "ui.calls.lookupsNotAnswered": "This person’s calls aren’t answered. Add the conversation at the top.",
+  "ui.calls.lookupsNotAnswered": "This person’s calls aren’t answered. Check who answers at the top.",
   "ui.calls.lookupsNone": "No one. The agent takes a note and answers by message.",
   "ui.calls.lookupsAdd": "Allow someone",
   "ui.calls.lookupsPickerTitle": "Who can ask for data?",

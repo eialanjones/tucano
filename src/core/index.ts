@@ -74,7 +74,7 @@ import { relocating } from './engines/relocate'
 import { appTools, DesktopApps, macApps, SELF } from './apps'
 import { linuxApps, windowsApps, type SystemApp } from './apps-os'
 import type { Engine } from './engines/types'
-import { ConnectorManager, notAuthorized } from './connectors'
+import { ConnectorManager, contentText, errorReason, notAuthorized } from './connectors'
 import { harnessMcps, publicMcp, type FoundMcp } from './harness-mcp'
 import { Gateway } from './gateway'
 import { createServer } from 'node:http'
@@ -162,7 +162,7 @@ import { applyBoardProposal, checkBoardUndo, undoBoardProposal } from './board-s
 import { OutsideHooks } from './hooks-outside'
 import { cleanHeaders } from './hook-checks'
 import { relayBase } from './hook-relay'
-import { connectionUp, resultText, Runner } from './runs'
+import { connectionUp, Runner } from './runs'
 import { AppChannel } from './app-channel/channel'
 import { agentFromDraft, availableModels, freeHandle, tucaAgent, tucaHello, tucaUpToDate, tucaWelcome } from './tuca'
 import { freeChannelName as freeName } from '../shared/free-names'
@@ -2204,7 +2204,7 @@ const calls = new Calls({
     up: (c, person) => connectionUp((person ? connectors.accountStatus(c.id, person)?.status : c.status) ?? 'disconnected'),
     tools: (id) => db.tools(id),
     call: (id, tool, args, person) => connectors.call(id, tool, args, person ? { person } : {}),
-    text: resultText
+    text: (r) => (r.isError ? errorReason(r) : contentText(r))
   },
   teamPaused: () => !!settings().paused,
   language: () => settings().language,

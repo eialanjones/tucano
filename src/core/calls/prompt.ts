@@ -10,7 +10,7 @@ export interface PromptInput {
   numberName: string
   recent?: { fromMe: boolean; text: string }[] // the latest messages with this person, oldest first
   minutesPerCall: number
-  zone?: string // the hours' time zone, for today's date: a server's own clock is often UTC
+  zone?: string // the hours' time zone, for today's date and time; without it, the date alone (a server's own clock is often UTC)
   extra?: string // the number's own instructions for calls
   lookups?: string // what this caller may ask to be looked up (lookupList); empty: nothing
 }
@@ -36,7 +36,7 @@ export function buildPrompt(p: PromptInput): string {
   const lines = [
     L(p.agent.role ? 'core.calls.prompt.youAreWithRole' : 'core.calls.prompt.youAre', { name: p.agent.name, role: p.agent.role, team: p.team, number: oneLine(p.numberName) }),
     L('core.calls.prompt.whoCalled', { who: caller }),
-    L('core.calls.prompt.today', { date: new Date().toLocaleString(locale(), { dateStyle: 'full', timeStyle: 'short', ...(p.zone ? { timeZone: p.zone } : {}) }) }),
+    L('core.calls.prompt.today', { date: new Date().toLocaleString(locale(), { dateStyle: 'full', ...(p.zone ? { timeStyle: 'short', timeZone: p.zone } : {}) }) }),
     '',
     L('core.calls.prompt.instructionsTitle'),
     p.agent.instructions.trim().slice(0, INSTRUCTIONS_MAX),

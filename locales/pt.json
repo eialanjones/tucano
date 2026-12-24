@@ -5223,7 +5223,7 @@
   "ui.calls.instructionsHint": "Só valem nas ligações, junto com as instruções do agente.",
   "ui.calls.lookups": "Quem pode pedir dados na ligação",
   "ui.calls.lookupsHint": "O agente consulta para essas pessoas o que ele já lê nos conectores, como o CRM. Só leitura.",
-  "ui.calls.lookupsNotAnswered": "As ligações dessa pessoa não são atendidas. Adicione a conversa em \"De quem\".",
+  "ui.calls.lookupsNotAnswered": "As ligações dessa pessoa não são atendidas. Confira quem atende em “De quem”.",
   "ui.calls.lookupsNone": "Ninguém. O agente anota e responde por mensagem.",
   "ui.calls.lookupsAdd": "Liberar alguém",
   "ui.calls.lookupsPickerTitle": "Quem pode pedir dados?",
