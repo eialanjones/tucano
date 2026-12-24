@@ -488,7 +488,11 @@ export class Calls {
       }
       if (e.name === 'consultar_wiki') {
         const q = arg('pergunta').slice(0, 300)
-        result = q ? this.deps.wiki(call.row.agentId, q).trim().slice(0, ANSWER_MAX) || L('core.calls.tool.nothingFound') : L('core.calls.tool.sayWhat')
+        const n = this.deps.port.number(numberId)
+        const team = !!n && this.settingsOf(n).lookups.some((l) => l.chat === call.row.chat && !l.own && this.deps.lookups.admin(l.by))
+        // The wiki is the team's own (people, pay, clients): only for whoever is allowed all the agent reads.
+        if (!team) result = L('core.calls.tool.noWiki')
+        else result = q ? this.deps.wiki(call.row.agentId, q).trim().slice(0, ANSWER_MAX) || L('core.calls.tool.nothingFound') : L('core.calls.tool.sayWhat')
       } else if (e.name === 'ver_conversa') {
         const lines = this.recent(numberId, call.row.agentId, call.row.chat, CHAT_MESSAGES)
           .filter((m) => m.text.trim())

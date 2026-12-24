@@ -679,6 +679,7 @@
   "core.calls.tool.noMessages": "Não há mensagens recentes dessa pessoa que você possa ver.",
   "core.calls.tool.noted": "Anotado.",
   "core.calls.tool.unreadable": "A resposta veio incompleta ou grande demais. Peça uma parte menor; se não der, diga que confere e manda por mensagem.",
+  "core.calls.tool.noWiki": "Nada para mostrar nesta ligação. Responda só com o que já está nas suas instruções. Se não estiver lá, não invente: use anotar_recado e diga que confere e manda por mensagem.",
   "core.calls.tool.nothingFound": "Não achei nada sobre isso.",
   "core.calls.tool.sayWhat": "Diga o que quer procurar ou anotar.",
   "core.calls.tool.tooMany": "Já anotei o máximo de combinados nesta ligação.",

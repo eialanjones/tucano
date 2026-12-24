@@ -679,6 +679,7 @@
   "core.calls.tool.noMessages": "There are no recent messages from this person that you can see.",
   "core.calls.tool.noted": "Noted.",
   "core.calls.tool.unreadable": "The answer came back incomplete or too big. Ask for a smaller part; if that isn’t possible, say you will check and send it by message.",
+  "core.calls.tool.noWiki": "Nothing to show on this call. Answer only with what is already in your instructions. If it isn’t there, don’t make it up: use anotar_recado and say you will check and send it by message.",
   "core.calls.tool.nothingFound": "I found nothing about that.",
   "core.calls.tool.sayWhat": "Say what to look up or write down.",
   "core.calls.tool.tooMany": "I have already written down the most agreements this call allows.",

@@ -206,6 +206,7 @@
   "core.calls.tool.noMessages": "Bu kişinin görebileceğiniz yakın tarihli mesajı yok.",
   "core.calls.tool.noted": "Not edildi.",
   "core.calls.tool.unreadable": "Yanıt eksik ya da çok büyük geldi. Daha küçük bir bölüm isteyin; olmazsa kontrol edip mesajla göndereceğinizi söyleyin.",
+  "core.calls.tool.noWiki": "Bu görüşmede gösterilecek bir şey yok. Yalnızca talimatlarınızda olanla yanıt verin. Orada yoksa uydurmayın: anotar_recado kullanın ve kontrol edip mesajla göndereceğinizi söyleyin.",
   "core.calls.tool.nothingFound": "Bununla ilgili bir şey bulamadım.",
   "core.calls.tool.sayWhat": "Neyi arayacağınızı veya not edeceğinizi söyleyin.",
   "core.calls.tool.tooMany": "Bu aramada izin verilen en fazla kararı zaten not ettim.",
