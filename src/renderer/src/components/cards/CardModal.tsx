@@ -16,6 +16,7 @@ import { Subtasks } from './Subtasks'
 import { Bar, CqIcon, Face, Menu, menuFrom, PriorityMenu, type MenuAt } from './ui'
 import type { CardsData } from './useCards'
 import { YouBox, waitingOnYou } from './YouBox'
+import { GuideBox, guideOf, GuideStage } from './PersonGuide'
 
 export function fit(el: HTMLTextAreaElement | null): void {
   if (!el) return
@@ -161,6 +162,9 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
   const [menu, setMenu] = useState<MenuAt | null>(null)
   const [drop, setDrop] = useState(false)
   const attach = useAttach()
+  const [guiding, setGuiding] = useState(false)
+  const yours = waitingOnYou(b, v)[0]
+  const guide = yours && yours.personId === b.you ? guideOf(yours) : undefined
   const doc = v.docs.find((d) => d.id === docId)
   const due = dueOf(v)
   const crew = crewOf(b, v)
@@ -235,10 +239,12 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
           <button role="tab" aria-selected={pane === 'subs'} onClick={() => setPane('subs')}>{L('ui.cards.subtasks')}</button>
           <button role="tab" aria-selected={pane === 'talk'} onClick={() => setPane('talk')}>{L('ui.cards.conversation')}{v.notes.length > 0 && ` (${v.notes.length})`}</button>
         </div>
+        {guiding && guide && yours ? <GuideStage t={yours} g={guide} data={data} onBack={() => setGuiding(false)} onDone={() => (setGuiding(false), onClose())} /> : (
         <div className="cq-cd-body" data-pane={pane}>
           <div className="cq-cd-main">
+            {guide && yours && <GuideBox t={yours} g={guide} data={data} onOpen={() => setGuiding(true)} />}
             <Description v={v} />
-            {waitingOnYou(b, v).length > 0 && <YouBox b={b} v={v} data={data} onDecide={onDecide} />}
+            {!guide && waitingOnYou(b, v).length > 0 && <YouBox b={b} v={v} data={data} onDecide={onDecide} />}
             <DocSection v={v} onAdd={() => setAdding({ view: v })} onOpen={setDocId} />
             {attach.sending.length > 0 && <p className="cq-hint" role="status">{L('ui.cards.sendingName', { name: attach.sending[0]! })}</p>}
             <Subtasks b={b} v={v} data={data} picking={{ sel: chosen, set: setSel }} openRow={openRow} setOpenRow={setOpenRow} onShare={() => setShare(true)} onAddDoc={setAdding} onOpenDoc={setDocId} onDecide={onDecide} />
@@ -260,6 +266,7 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
           </div>
           <Talk b={b} v={v} data={data} />
         </div>
+        )}
       </div>
       {menu && <Menu at={menu} onClose={() => setMenu(null)} />}
       {share && <ShareDialog b={b} v={v} data={data} onClose={() => setShare(false)} />}

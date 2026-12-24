@@ -394,3 +394,23 @@ body.cq-dragging, body.cq-dragging * { cursor: grabbing !important; }
 @media (prefers-reduced-motion: reduce) {
   .cq, .cq *, .form-modal.cq-modal, .cq-dropline { animation: none !important; transition: none !important; }
 }
+
+/* a step only the person can do, opened inside the card */
+.cq .cq-guide-go { min-height: 46px; padding: 0 20px; border-radius: 13px; font-size: 15px; font-weight: 650; }
+.cq-you > .cq-guide-go { margin-top: 16px; }
+.cq .cq-guide-hint { margin-top: 10px; font-size: 13px; color: var(--text-2); }
+.cq-guide-less > .bd-my-acts:not(.bd-pt-more) { display: none; }
+.cq-guide { flex: 1; min-height: 0; display: grid; grid-template-columns: 296px minmax(0, 1fr); }
+.cq-guide-steps { display: flex; flex-direction: column; min-height: 0; overflow: auto; padding: 18px 24px 24px; border-right: 1px solid var(--cq-line); }
+.cq-guide-steps h3 { margin: 14px 0 16px; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; }
+.cq-guide-steps ol { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.cq-guide-steps li { counter-increment: step; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; font-size: 15px; line-height: 1.45; }
+.cq-guide-steps li::before { content: counter(step); display: grid; place-items: center; width: 28px; height: 28px; margin-top: -3px; border-radius: 50%; background: var(--warn-soft); color: var(--cq-warn-ink); font-size: 13px; font-weight: 700; }
+.cq .cq-guide-after { margin: 24px 0 14px; font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.cq-guide-screen { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; overflow: auto; padding: 18px; background: var(--cq-soft); }
+.cq-guide-screen .screen { border-radius: 10px; }
+@media (max-width: 760px) {
+  .cq-guide { display: flex; flex-direction: column; overflow: auto; }
+  .cq-guide-steps { overflow: visible; border-right: 0; border-bottom: 1px solid var(--cq-line); padding: 14px 18px 18px; }
+  .cq-guide-screen { overflow: visible; }
+}

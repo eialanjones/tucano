@@ -532,6 +532,17 @@ export function BrowserCard({ agentId, big, conversationId }: { agentId: string;
   )
 }
 
+// The browser alone, to drive it inside something else (a card's steps, cards/PersonGuide.tsx).
+export function BrowserStage(where: Where): ReactNode {
+  const view = useBrowser(where)
+  return (
+    <>
+      <UrlBar url={view?.url ?? ''} />
+      <BrowserScreen {...where} />
+    </>
+  )
+}
+
 function BrowserPanel({ agentId }: { agentId: string }): ReactNode {
   const where = { agentId }
   const view = useBrowser(where)
