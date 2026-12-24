@@ -9338,7 +9338,7 @@
   "ui.personGuide.noteLabel": "{name} için not",
   "ui.personGuide.notePlaceholder": "Bilinmesi gerekeni yazın",
   "ui.personGuide.told": "{name} bilgilendirildi.",
-  "ui.personGuide.toldLater": "{name} bilgilendirildi. İş sırada ve sırası gelince devam edecek.",
+  "ui.personGuide.toldLater": "Tamam. İş, sırada bekliyor: {name}.",
   "ui.personGuide.finished": "Bitti.",
   "ui.personGuide.couldntFinish": "Tamamlanamadı. Tekrar deneyin.",
   "ui.personGuide.couldntOpen": "Açılamadı. Tekrar deneyin.",

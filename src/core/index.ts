@@ -3295,6 +3295,7 @@ const deliveryDeps: DeliveryDeps = {
   send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }), 'delivery')
 }
 const guideDeps: GuideDeps = { ...deliveryDeps, browser, canSee: (person, id) => !!db.conversation(id) && people.canSeeFrom(person, id) }
+const goneTimers = new Map<string, NodeJS.Timeout>() // by person: when their last page closed
 const taskGone = (): UserError => new UserError(L('core.index.thatTaskNoLongerExists'))
 
 function reachMessage(ctx: Ctx, messageId: string): void {
@@ -6244,7 +6245,8 @@ process.parentPort.on('message', (e) => {
   port.on('close', () => {
     hub.delete(port)
     // Gone, and not just reloading: a browser they opened from a task is its agent's again.
-    setTimeout(() => hub.isOn(person.id) || void handBackAll(guideDeps, person.id), 5 * 60_000).unref()
+    clearTimeout(goneTimers.get(person.id))
+    goneTimers.set(person.id, setTimeout(() => hub.isOn(person.id) || void handBackAll(guideDeps, person.id), 5 * 60_000).unref())
   })
   port.start()
 })

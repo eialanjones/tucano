@@ -268,8 +268,8 @@ export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now
     // The wait is over, so the card is the agent's work again; if it can't be told, it stays as work in Fazendo.
     const onIt: Task = { ...freed, progress: { ...carriedBack(freed.progress), text: freed.progress?.text ?? '', at: now } }
     db.saveTask(onIt)
-    // Its agent is on another task: the card waits in "A fazer". Not when a person wrote an answer: that goes to the agent whole.
-    if (!theirs) {
+    // Its agent is on another task: the card waits in "A fazer". Not when a person did it: the agent is told, in line if busy.
+    if (!byPerson) {
       live ??= liveWork(db, now)
       const note = [lead.trim(), onIt.progress!.text].filter(Boolean).join(' · ')
       if (holderBusy(db, onIt, live, woken) && returnToDo(deps, { ...onIt, progress: { ...onIt.progress!, text: note } }, now, { live })) {

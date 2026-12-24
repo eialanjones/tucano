@@ -110,7 +110,8 @@ export function GuideStage({ t, onBack, onDone }: { t: Task; onBack: () => void;
   }, [waiting, tries])
   // On a phone a whole page is too small to touch: enlarged, starting from its middle, where a sign-in sits.
   const narrow = matchMedia('(max-width: 760px)').matches
-  const [wide, setWide] = useState(false)
+  const [enlarged, setWide] = useState(false)
+  const wide = enlarged && narrow // turned on its side, the page is big enough
   const pane = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (wide && pane.current) pane.current.scrollTo((pane.current.scrollWidth - pane.current.clientWidth) / 2, (pane.current.scrollHeight - pane.current.clientHeight) / 2)

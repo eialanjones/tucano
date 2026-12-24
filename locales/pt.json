@@ -13520,7 +13520,7 @@
   "ui.personGuide.noteLabel": "Recado para {name}",
   "ui.personGuide.notePlaceholder": "Escreva o que for útil saber",
   "ui.personGuide.told": "Avisei {name}.",
-  "ui.personGuide.toldLater": "Avisei {name}. O trabalho está na fila e segue quando chegar a vez.",
+  "ui.personGuide.toldLater": "Feito. O trabalho está na fila de {name}.",
   "ui.personGuide.finished": "Feito.",
   "ui.personGuide.couldntFinish": "Não deu para concluir. Tente de novo.",
   "ui.personGuide.couldntOpen": "Não deu para abrir. Tente de novo.",
