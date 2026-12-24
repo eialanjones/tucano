@@ -15,7 +15,7 @@ const SUMMARY_FIRST_MS = 5_000
 const SUMMARY_EVERY_MS = 20_000
 const SUMMARY_WAIT_MS = 5 * 60_000
 const SUMMARY_MAX = 2_000
-const WAKES_PER_DAY = 30 // most times ended calls may wake their agent, per number and day
+const WAKES_PER_DAY = 100 // most times ended calls may wake their agent, per number and day
 const STALE_MS = 24 * 3_600_000 // a call still "on" for this long is an old row: closed without a word
 
 export interface RecordDeps {
@@ -64,7 +64,7 @@ const BROKEN: CallEndReason[] = ['failed', 'voice_lost', 'disconnected']
 export class CallRecords {
   private timers = new Set<NodeJS.Timeout>()
   private wakes = new Map<string, { day: number; n: number }>() // kept in memory: it only guards against a flood in one day
-  private held: { row: CallRow; noAudio: boolean }[] = [] // wakes that came while the agents were paused: kept in memory, lost on a restart
+  private held: { row: CallRow; noAudio: boolean }[] = [] // wakes that came while the agents were paused: also marked in the store, so a restart meanwhile doesn't lose them
   private closed = false
 
   constructor(private deps: RecordDeps) {}
@@ -182,10 +182,11 @@ export class CallRecords {
     // A call cut off by a restart: the service's own length is the more complete count when it is longer.
     if (said?.seconds && (!row.seconds || row.note === L('core.calls.note.interrupted'))) row.seconds = Math.max(row.seconds, said.seconds)
     if (said?.summary) row.summary = said.summary.slice(0, SUMMARY_MAX)
-    else row.note ??= L('core.calls.note.noSummary')
+    else if (!row.summary) row.note ??= L('core.calls.note.noSummary')
     this.deps.store.settled(id) // before the wake, so a restart can't wake twice
     this.post(row)
-    this.wake(row, false)
+    // Nobody heard and still owed: held by a pause until now (such a call never waits for a summary).
+    this.wake(row, row.note === L('core.calls.note.noAudio') && !row.turns.some((t) => t.who === 'person'))
   }
 
   private wake(row: CallRow, noAudio: boolean): void {
@@ -193,6 +194,11 @@ export class CallRecords {
     const owed = noAudio || (row.state === 'done' && (!!row.summary || row.agreed.length > 0 || row.turns.some((t) => t.who === 'person')))
     if (!owed || this.closed) return
     if (this.deps.paused()) {
+      try {
+        this.deps.store.await({ id: row.id, until: Date.now() }) // `recover` takes it from here
+      } catch (e) {
+        log(e)
+      }
       this.held.push({ row, noAudio })
       return
     }
@@ -215,7 +221,10 @@ export class CallRecords {
   // The agents are running again: the wakes held during the pause go, each once.
   flush(): void {
     if (this.closed || this.deps.paused() || !this.held.length) return
-    for (const h of this.held.splice(0)) this.deliver(h.row, h.noAudio)
+    for (const h of this.held.splice(0)) {
+      this.deps.store.settled(h.row.id)
+      this.deliver(h.row, h.noAudio)
+    }
   }
 
   // At start: calls the app left on are closed, and the summaries still owed are waited for again.
@@ -242,7 +251,7 @@ export class CallRecords {
       if (row && row.numberId !== numberId) continue
       this.deps.store.settled(p.id)
       if (!row) continue
-      row.note ??= L('core.calls.note.noSummary')
+      if (!row.summary) row.note ??= L('core.calls.note.noSummary')
       this.post(row)
     }
     this.deps.store.removeNumber(numberId)

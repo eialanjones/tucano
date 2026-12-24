@@ -49,6 +49,7 @@ export function buildPrompt(p: PromptInput): string {
     L('core.calls.prompt.ruleVirtual'),
     L('core.calls.prompt.ruleTools'),
     L(p.lookups ? 'core.calls.prompt.ruleLookups' : 'core.calls.prompt.ruleNoLookups'),
+    L('core.calls.prompt.ruleOnlyFound'),
     L('core.calls.prompt.ruleOnlyHere'),
     L('core.calls.prompt.ruleNothingSent'),
     L('core.calls.prompt.ruleRole'),

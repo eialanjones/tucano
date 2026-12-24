@@ -23,6 +23,7 @@ const CRASH_AROUND_CALL_MS = 60_000 // a death this soon after a call rang or en
 const AGREED_MAX = 20
 const AGREED_TEXT_MAX = 500
 const ANSWER_MAX = 6_000
+const GOODBYE_SECONDS = 12 // the voice says goodbye when the time is up, before the link cuts the line
 const CHAT_MESSAGES = 30
 const RECENT_MESSAGES = 12
 
@@ -432,7 +433,7 @@ export class Calls {
       const left = settings.minutesPerDay * 60 - input.usedSeconds // open() wants a minute at least, so this is one at least
       const maxSeconds = Math.min(settings.minutesPerCall * 60, left)
       asked = true
-      await this.deps.port.request(numberId, 'call_answer', { call: e.call, url, init: initData({ ...words, language, maxSeconds, ...(voiceId ? { voiceId } : {}) }), maxSeconds })
+      await this.deps.port.request(numberId, 'call_answer', { call: e.call, url, init: initData({ ...words, language, maxSeconds, ...(voiceId ? { voiceId } : {}) }), maxSeconds: maxSeconds + GOODBYE_SECONDS })
       console.log('[calls]', `answered in ${Date.now() - rang}ms (voice address ${signed - rang}ms)`)
       this.answered(call)
     } catch (err) {

@@ -8,11 +8,12 @@ import { forReaders } from '../../shared/composio'
 import { nodeOf } from '../../shared/node-link'
 import { allowed } from '../policy'
 
-const ABOUT_MAX = 150 // of a tool's description, in the list
-const LIST_MAX = 30_000 // characters of the whole list: it goes with every sentence of the call
+const ABOUT_MAX = 700 // of a tool's description, in the list
+const LIST_MAX = 40_000 // characters of the whole list: it goes with every sentence of the call
 const RESULT_MAX = 6_000
 const HELP_MAX = 3_000
 const NOT_LOOKUPS = /^(prepare|build|organize)[A-Z_]/ // marked as reads, but they set a card up instead of answering
+const AGAIN_MS = 1_200 // before asking again a server that is taking too many at once
 const WAIT_MS = 12_000 // under the link program's own wait for a tool
 
 type ReadTool = ConnectorTool & { inputSchema?: Record<string, unknown> }
@@ -54,6 +55,7 @@ export function lookupsFor(deps: LookupDeps, agentId: string, by: string): Looku
 
 interface Prop {
   enum?: unknown[]
+  items?: { enum?: unknown[] }
   type?: unknown
 }
 
@@ -62,13 +64,16 @@ function fields(t: ReadTool): string {
   const s = (t.inputSchema ?? {}) as { properties?: Record<string, Prop>; required?: string[] }
   const needed = new Set(Array.isArray(s.required) ? s.required : [])
   return Object.entries(s.properties ?? {})
-    .map(([k, p]) => `${k}${needed.has(k) ? '*' : ''}${Array.isArray(p?.enum) ? `=${p.enum.slice(0, 12).join('|')}` : ''}`)
+    .map(([k, p]) => {
+      const options = p?.enum ?? p?.items?.enum
+      return `${k}${needed.has(k) ? '*' : ''}${p?.type === 'array' ? '[]' : ''}${Array.isArray(options) ? `=${options.slice(0, 40).join('|')}` : ''}`
+    })
     .join(', ')
 }
 
-const short = (text: string): string => {
+const short = (text: string, max: number): string => {
   const one = text.replace(/\s+/g, ' ').trim()
-  return one.length > ABOUT_MAX ? `${one.slice(0, ABOUT_MAX - 1)}…` : one
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one
 }
 
 // Of what the call was given when it was answered, what still holds: a permission taken back counts at once.
@@ -76,19 +81,28 @@ export function stillAllowed(given: Lookup[], now: Lookup[]): Lookup[] {
   return given.filter((l) => now.some((n) => n.connector.id === l.connector.id && n.tool.name === l.tool.name && n.account === l.account))
 }
 
-// The list the voice reads before the call, one line each.
+// One value where the tool wants a list goes in as a list of one.
+function listed(t: ReadTool, args: Record<string, unknown>): Record<string, unknown> {
+  const props = ((t.inputSchema ?? {}) as { properties?: Record<string, Prop> }).properties ?? {}
+  return Object.fromEntries(Object.entries(args).map(([k, v]) => [k, Object.hasOwn(props, k) && props[k]?.type === 'array' && v !== null && !Array.isArray(v) ? [v] : v]))
+}
+
+// The list the voice reads before the call, one line each. Too long for all of them: shorter descriptions first, so
+// that no lookup is left out while there is room for its name.
 export function lookupList(lookups: Lookup[]): string {
-  const lines: string[] = []
-  let size = 0
-  let last = ''
-  for (const l of lookups) {
-    const head = l.connector.id === last ? '' : `${l.connector.name}:\n`
-    const line = `${head}- ${l.key}(${fields(l.tool)}): ${short(l.tool.description)}`
-    if ((size += line.length + 1) > LIST_MAX) break
-    lines.push(line)
-    last = l.connector.id
+  let list = ''
+  for (const about of [ABOUT_MAX, 300, 150, 60]) {
+    let last = ''
+    list = lookups
+      .map((l) => {
+        const head = l.connector.id === last ? '' : `${l.connector.name}:\n`
+        last = l.connector.id
+        return `${head}- ${l.key}(${fields(l.tool)}): ${short(l.tool.description, about)}`
+      })
+      .join('\n')
+    if (list.length <= LIST_MAX) return list
   }
-  return lines.join('\n')
+  return list.slice(0, list.lastIndexOf('\n', LIST_MAX))
 }
 
 // An answer as the voice needs it: totals and other single values first, lists last (a long one is cut at its end),
@@ -128,11 +142,16 @@ export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: strin
     args = undefined
   }
   if (!args || typeof args !== 'object' || Array.isArray(args)) return { text: `${L('core.calls.tool.badData')}\n${help(l)}`, isError: true }
+  const ask = (): Promise<CallToolResult> => deps.call(l.connector.id, l.tool.name, listed(l.tool, args as Record<string, unknown>), l.account)
   let timer: NodeJS.Timeout | undefined
   const started = Date.now()
   try {
     const r = await Promise.race([
-      deps.call(l.connector.id, l.tool.name, args as Record<string, unknown>, l.account),
+      ask().catch(async (e: unknown) => {
+        if (!/\b429\b|too many requests/i.test(e instanceof Error ? e.message : String(e))) throw e
+        await new Promise((resolve) => setTimeout(resolve, AGAIN_MS))
+        return ask()
+      }),
       new Promise<undefined>((resolve) => {
         timer = setTimeout(() => resolve(undefined), WAIT_MS)
         timer.unref()

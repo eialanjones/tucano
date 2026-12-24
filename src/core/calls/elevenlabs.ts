@@ -9,7 +9,7 @@ import { UserError } from '../../shared/errors'
 
 const API = 'https://api.elevenlabs.io/v1/convai'
 const NAME = 'Tucano · atendente'
-const VERSION = 3 // bumped when the attendant's configuration below changes: it is then made again
+const VERSION = 4 // bumped when the attendant's configuration below changes: it is then made again
 const TIMEOUT_MS = 20_000
 const SIGNED_URL_TIMEOUT_MS = 4_000
 export const RETENTION_DAYS = 30
@@ -44,7 +44,7 @@ const tools = (): Record<string, unknown>[] => {
   return [
     client('consultar_wiki', "Searches the team's knowledge base. Use it before answering any question about products, prices, rules or how something works. Summarise in your own words; do not read it out.", true, { pergunta: text('What to look for, in a few words.') }),
     client('ver_conversa', "Shows this person's recent WhatsApp messages. Use it when they refer to something already discussed that is not in the messages you were given. Summarise in your own words; do not read it out.", true),
-    client('consultar_dados', "Looks something up in the team's systems (read only). Only with a name from the list of lookups in your instructions; with no list there, never call it. Say the answer in your own words, in one or two sentences; do not read it out.", true, {
+    client('consultar_dados', "Looks something up in the team's systems (read only). Only with a name from the list of lookups in your instructions; with no list there, never call it. Say the answer in your own words, in one or two sentences; do not read it out. Say only what the answer itself contains: if a name, number, date or status is not written in it, you do not know it.", true, {
       consulta: text('The name of the lookup, exactly as in the list.'),
       dados: text('Its fields as a JSON object, like {"action":"listar","mes":12}. Fields marked * are required. {} for none.')
     }),
@@ -61,6 +61,7 @@ export const attendantConfig = (toolIds: string[]): Record<string, unknown> => (
     agent: {
       language: 'pt',
       first_message: 'Olá.',
+      max_conversation_duration_message: 'O nosso tempo de ligação acabou, mas eu continuo com você por mensagem, tá? Até já!',
       prompt: {
         prompt: 'This call could not be prepared. Apologise politely and end the call.',
         tool_ids: toolIds,
@@ -71,9 +72,10 @@ export const attendantConfig = (toolIds: string[]): Record<string, unknown> => (
     turn: { interruption_ignore_terms: LISTENING },
     asr: { user_input_audio_format: 'pcm_16000' },
     conversation: { max_duration_seconds: 300, client_events: ['conversation_initiation_metadata', 'ping', 'audio', 'interruption', 'user_transcript', 'agent_response', 'agent_response_correction', 'client_tool_call'] },
-    language_presets: { en: { overrides: {} } }
+    language_presets: { en: { overrides: { agent: { max_conversation_duration_message: "That's all the time we have on this call, but I'll carry on by message. Talk soon!" } } } }
   },
   platform_settings: {
+    summary_language: 'pt',
     auth: { enable_auth: true },
     overrides: {
       conversation_config_override: {
