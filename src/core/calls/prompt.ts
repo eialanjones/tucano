@@ -55,7 +55,8 @@ export function buildPrompt(p: PromptInput): string {
     L('core.calls.prompt.ruleRole'),
     L('core.calls.prompt.ruleLength', { n: p.minutesPerCall }),
     L('core.calls.prompt.ruleEnd'),
-    L('core.calls.prompt.ruleUnsure')
+    L('core.calls.prompt.ruleUnsure'),
+    ...(p.lookups ? [] : [L('core.calls.prompt.ruleOutsider')]) // last of the rules: it holds over what the instructions name
   ]
   if (p.lookups) lines.push('', L('core.calls.prompt.lookupsTitle'), p.lookups)
   const recent = (p.recent ?? []).filter((m) => m.text.trim())
