@@ -20,6 +20,9 @@ export function finishedWords(told: GuideFinished['told'], name: string): string
   return L('ui.personGuide.finished')
 }
 
+// What was just given back here, for the card to say who has it now (Handed.tsx): `workId`, the agent's task that waited on it.
+export const handedTasks = new Map<string, { told: GuideFinished['told']; workId?: string }>()
+
 // The tasks whose place was already opened: going there may leave the card, and finishing is the next step on return.
 export const openedGuides = new Set<string>()
 
@@ -42,5 +45,6 @@ export function returnHeld(): void {
   void inTurn(taskId, () => call('leaveGuide', { taskId })).catch(() => {})
 }
 
-// Given by whoever can hold the stage: the open card, or Leve. `close` leaves the card for another screen.
-export const GuideHostContext = createContext<{ openStage: (taskId: string) => void; show?: (taskId: string) => void; close?: () => void } | null>(null)
+// Given by whoever can hold the stage: the open card, or Leve. `close` leaves the card for another screen;
+// `showWork` opens a subtask's conversation in the card.
+export const GuideHostContext = createContext<{ openStage: (taskId: string) => void; show?: (taskId: string) => void; showWork?: (taskId: string) => void; close?: () => void } | null>(null)
