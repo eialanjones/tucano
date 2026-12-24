@@ -154,7 +154,7 @@ export function CallMessage({ message }: { message: Message }): ReactNode {
                   {L('ui.calls.summaryComing')}
                 </p>
               )}
-              <Items title={L('ui.calls.done')} items={changed} icon="check" />
+              <Items title={L('ui.calls.changed')} items={changed} icon="check" />
               <Items title={L('ui.calls.toConfirm')} items={toConfirm} icon="clock" />
               <Items title={L('ui.calls.agreed')} items={agreed} icon="check" />
               {c.note && <p className="muted small wa-call__note">{c.note}</p>}
