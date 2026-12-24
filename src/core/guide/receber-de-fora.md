@@ -17,3 +17,10 @@ Pra GitHub, Stripe, Linear, Zapier, n8n ou outro serviço da internet disparar u
 - No cartão da rotina: **Ver o passo no …** reabre as instruções (o segredo não aparece de novo). **Trocar o segredo** faz outro na hora (o antigo para de valer). **Trocar endereço** faz um novo e o antigo para na hora (o segredo continua). **Parar de receber da internet** apaga o endereço e o segredo.
 - **Últimas chamadas**: quando, de onde e o que aconteceu.
 - Num time, quem pode mudar a rotina escolhe de onde vem, troca o endereço e o segredo.
+
+## Quando um agente pede o aviso
+Um agente com computador e Cofre pode pedir sozinho pra ser acordado por um serviço de fora (um monitor, um formulário, uma automação). Aparece um card com o nome do aviso, quem vai chamar (segundo o agente), o que ele faz quando for chamado, onde responde e os nomes das duas chaves. **Só um admin aprova**, no app (no Telegram dá só pra recusar), e sempre é perguntado.
+- Aprovado: o Tucano cria uma rotina **nova** do agente, liga o endereço, gera a senha e guarda os dois no Cofre, só pra ele. Se algo falhar, nada fica pela metade.
+- O serviço chama com **POST** e o cabeçalho `Authorization: Bearer …`. Serviço que dá o próprio segredo (Stripe, Linear) continua na tela de Rotinas.
+- Pra desligar: na rotina, **Parar de receber da internet**, ou apague a rotina. As duas chaves continuam no Cofre.
+- O agente não muda essa rotina com `schedule_routine`: quem muda é uma pessoa, em Rotinas.

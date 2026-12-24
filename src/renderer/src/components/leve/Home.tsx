@@ -7,7 +7,7 @@ import { L, locale } from '../../../../shared/lang'
 import { isTeam, type Agent, type Approval } from '../../../../shared/types'
 import { parseActor } from '../../../../shared/docs'
 import { agentNow, type AgentNow } from '../../agent-card'
-import { amAdmin, authorizeConnector, canDecide, canInvite, channelTitle, chatWith, decideApproval, decideMemory, decideSkill, ensureTuca, navigate, personById, personName, sendMessage, teamMode, toast, useStore } from '../../store'
+import { amAdmin, authorizeConnector, canDecide, canInvite, channelTitle, chatWith, decideApproval, decideMemory, decideSkill, deciderOf, ensureTuca, navigate, personById, personName, sendMessage, teamMode, toast, useStore } from '../../store'
 import { resetsIn } from '../../../../shared/quota-window'
 import { asksAccount, asksKey, leveArgs, leveWhat, noWayBack, verbOf } from './what'
 import { setComposerDraft, useDictation, VoiceButton } from '../Conversation'
@@ -573,7 +573,7 @@ function TeamNow(): ReactNode {
       if (n.on === 'approval') {
         // With a team, an ok that isn't mine to give waits on whoever looks after the colleague.
         if (team && pending && !canDecide({ people: names.people, agents: everyone, you: names.you }, pending)) {
-          const keeper = keeperOf({ agents: everyone, people: names.people }, a.id)
+          const keeper = deciderOf(pending, keeperOf({ agents: everyone, people: names.people }, a.id))
           return keeper ? L('ui.leve.home.waitingForFirstLevewhat', { first: first(keeper.id), leveWhat: leveWhat(pending) }) : L('ui.leve.home.waitingForAnOk')
         }
         return pending ? L('ui.leve.home.waitingForYouLevewhat', { leveWhat: leveWhat(pending) }) : L('ui.leve.home.waitingForYourOk')
@@ -645,7 +645,7 @@ function WaitingOthers({ pending, decided, now }: { pending: Approval[]; decided
         {pending.length > 0 && <span className="lv-count">{pending.length}</span>}
       </div>
       {pending.map((a) => {
-        const keeper = keeperOf({ agents, people: names.people }, a.agentId)
+        const keeper = deciderOf(a, keeperOf({ agents, people: names.people }, a.agentId))
         return (
           <div key={a.id} className="lv-card lvt-h-wait">
             <Face agentId={a.agentId} size={32} />

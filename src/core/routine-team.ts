@@ -36,8 +36,10 @@ function where(db: Db, r: Routine): string {
 }
 
 function line(db: Db, r: Routine): string {
-  const when = r.enabled && r.nextAt ? `${L('core.routineTeam.next')} ${whenText(r.nextAt)}` : L('core.routineTeam.off')
-  return `- [${short(r.id)}] ${r.name} · ${agentName(db, r.agentId)} · ${where(db, r)} · ${describeSchedule(r.schedule).toLowerCase()} · ${when}`
+  // One a call starts has no time of its own: its schedule means nothing, and with no next run it isn't off.
+  const called = r.trigger?.kind === 'webhook'
+  const when = called && r.enabled ? L('core.tucaHelp.on') : r.enabled && r.nextAt ? `${L('core.routineTeam.next')} ${whenText(r.nextAt)}` : L('core.routineTeam.off')
+  return `- [${short(r.id)}] ${r.name} · ${agentName(db, r.agentId)} · ${where(db, r)} · ${called ? L('core.routineTeam.whenAServiceCalls') : describeSchedule(r.schedule).toLowerCase()} · ${when}`
 }
 
 const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')

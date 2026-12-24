@@ -5,7 +5,7 @@ import { CONNECT_ACCOUNT, type Approval } from '../../../../shared/types'
 import { approvalWhat } from '../Pages'
 import { innerActions, isRunner } from '../../../../shared/composio'
 import { toolActions, type ActionKind } from '../../../../shared/actions'
-import { COFRE, COFRE_CHAVE, COFRE_LOGIN } from '../../../../shared/vault'
+import { COFRE, COFRE_CHAVE, COFRE_LOGIN, ROTINA_WEBHOOK } from '../../../../shared/vault'
 import { plainTool } from './leve-data'
 
 // What signing in through Composio links, by the app's name: "Ligar o Gmail".
@@ -98,6 +98,17 @@ export function leveArgs(a: Approval): Record<string, unknown> {
     const com = Array.isArray(a.args['com']) ? a.args['com'].filter((c): c is string => typeof c === 'string').join(', ') : ''
     return { [L('ui.leve.what.key')]: nome, ...(com ? { [L('ui.leve.what.alsoGoesTo')]: com } : {}) }
   }
+  // An automatic alert: in plain labels. Its own page shows it whole (WebhookApproval).
+  if (a.connectorId === ROTINA_WEBHOOK) {
+    const arg = (k: string): string => (typeof a.args[k] === 'string' ? (a.args[k] as string) : '')
+    return {
+      [L('ui.leve.what.alert')]: arg('nome'),
+      [L('ui.leve.what.whoWillCall')]: arg('quem_vai_chamar'),
+      [L('ui.leve.what.whatItDoes')]: arg('pedido'),
+      [L('ui.leve.what.whereItAnswers')]: arg('onde'),
+      [L('ui.leve.what.keptInTheVault')]: [arg('chave_endereco'), arg('chave_senha')].join(', ')
+    }
+  }
   if (!isRunner(a.tool)) return a.args
   const tools = a.args['tools']
   const first = Array.isArray(tools) ? (tools[0] as Record<string, unknown> | undefined) : undefined
@@ -118,7 +129,8 @@ export function leveApp(a: Approval): string {
 // kind), or what the core holds as high risk. It never gets a one-click ok: its page shows what will be done.
 const FINAL: readonly ActionKind[] = ['pay', 'send', 'delete', 'publish']
 export function noWayBack(a: Approval): boolean {
-  if (a.highRisk) return true
+  // An address from outside is read in full on its page before the ok.
+  if (a.highRisk || a.connectorId === ROTINA_WEBHOOK) return true
   const first = isRunner(a.tool) ? innerActions(a.tool, a.args)?.find((x) => x.kind === 'tool') : undefined
   const name = first && first.kind === 'tool' ? first.slug : a.tool
   return toolActions(name).some((k) => FINAL.includes(k))

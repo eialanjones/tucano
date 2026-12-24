@@ -1,5 +1,5 @@
 import type { EnvPair, KeyRequestAnswer, VaultKey, VaultKeyInput, VaultLogin, VaultLoginInput, VaultUse } from '../../shared/vault'
-import { COFRE_CHAVE } from '../../shared/vault'
+import { COFRE_CHAVE, ROTINA_WEBHOOK } from '../../shared/vault'
 // Renderer state. Everything except the current view comes from the core and
 // is kept in sync by its events; actions go to the core over RPC.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
@@ -1136,6 +1136,9 @@ export const personName = (s: Pick<State, 'you' | 'people' | 'me'> & { former?: 
   return gone ? L('ui.store.goneLeft', { gone }) : L('ui.store.someone')
 }
 export const personById = (s: Pick<State, 'people'>, id: string | undefined): Person | undefined => (id ? s.people.find((p) => p.id === id) : undefined)
+// Who stands for an approval's decision: an automatic alert is for admins alone (canDecide), so an agent's owner or keeper
+// who isn't an admin or owner doesn't stand for it, and the card says "an admin" instead.
+export const deciderOf = (a: Pick<Approval, 'connectorId'>, p: Person | undefined): Person | undefined => (a.connectorId === ROTINA_WEBHOOK && p?.role !== 'owner' && p?.role !== 'admin' ? undefined : p)
 // Who this window is. Before the snapshot (or on an old core) there's no one: the owner, as always.
 export const youPerson = (s: Pick<State, 'people' | 'you'>): Person | undefined => s.people.find((p) => p.id === s.you)
 // The same rule the core enforces (policy-people.ts): owners and admins manage the team's things.
@@ -1171,6 +1174,8 @@ export const canDecide = (s: Pick<State, 'people' | 'you' | 'agents'>, a: Pick<A
   if (a.connectorId === 'whatsapp') return false
   // A team key is saved to the Cofre: admins alone decide it.
   if (a.connectorId === COFRE_CHAVE) return false
+  // An automatic alert opens an address on the internet: admins alone decide it.
+  if (a.connectorId === ROTINA_WEBHOOK) return false
   const agent = s.agents.find((x) => x.id === a.agentId)
   if (a.requestedBy === s.you && a.connectorId && a.tool && requesterDecides(agent, { connectorId: a.connectorId, tool: a.tool, args: a.args ?? {} })) return true
   const owner = personById(s, agent?.owner)

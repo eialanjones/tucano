@@ -200,7 +200,7 @@ export function liveContext(opts: Pick<PromptOpts, 'settings' | 'memories' | 'of
       `${L('core.context.yourSkillsRecipesMeApproved', { me })}\n${skills.map((k) => `- ${k.name}: ${k.description}`).join('\n')}`,
     routines &&
       routines.length > 0 &&
-      `${L('core.context.yourRoutinesScheduledRequests2')}\n${routines.map((r) => `- [${r.id}] ${r.name}: ${describeSchedule(r.schedule).toLowerCase()} · ${r.prompt.replace(/\s+/g, ' ').slice(0, 160)}`).join('\n')}`,
+      `${L('core.context.yourRoutinesScheduledRequests2')}\n${routines.map((r) => `- [${r.id}] ${r.name}: ${r.trigger?.kind === 'webhook' ? L('core.routineTeam.whenAServiceCalls') : describeSchedule(r.schedule).toLowerCase()} · ${r.prompt.replace(/\s+/g, ' ').slice(0, 160)}`).join('\n')}`,
     waiting?.length && waitingSection(me, waiting),
     offline?.length &&
       L('core.context.disconnectedConnectorsYou', { offline: offline.join(', '), offlineCount: offline.length, me }),

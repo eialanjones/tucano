@@ -50,7 +50,7 @@ struct ApprovalSheet: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Theme.sunk, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .padding(.top, 14)
-                } else {
+                } else if approval.tool != "request_webhook" { // asked every time: nothing to stop asking
                     Toggle(isOn: $always) {
                         Text("Não perguntar mais pra \(approval.toolWords)").font(.system(size: 14)).foregroundStyle(Theme.text)
                     }
@@ -105,6 +105,7 @@ struct ApprovalSheet: View {
     /// The arguments as words: short ones first (to, subject), the long ones (a body) after.
     private var args: [Arg] {
         let all = approval.args.sorted { $0.key < $1.key }.compactMap { k, v -> Arg? in
+            if approval.tool == "request_webhook" && k == "conversa" { return nil } // an id, not words
             guard let text = v.plain ?? compact(v), !text.isEmpty else { return nil }
             return Arg(key: k.replacingOccurrences(of: "_", with: " ").firstCapitalized, value: text)
         }

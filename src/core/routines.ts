@@ -413,6 +413,9 @@ export class Routines {
     if (replaces && (prev?.agentId !== agent.id || !visible(prev.conversationId))) return fail(L('core.routines.iCouldntFindARoutineOfYours', { replaces }))
     // Changed only for whom it is (mayChange): asked by someone else in a shared channel, the change would run as its person.
     if (prev && !this.mayChange(prev, owner)) return fail(notTheirs(prev))
+    // Saved from here it would lose its address from outside (no trigger goes to save), and the agent could rewrite a
+    // request a person approved (request_webhook): a person changes it in Rotinas.
+    if (prev?.trigger?.kind === 'webhook') return fail(L('core.routines.routineReceivesFromOutsideSoAPerson', { name: prev.name }))
     const max = routineCap(agent.maxRoutines)
     // Routines that work on a board task don't count: the task repeats on its own and is not the agent's to schedule.
     if (!prev && this.forAgent(agent.id).filter((r) => !r.taskId).length >= max) return fail(L('core.routines.youAlreadyHaveMaxRoutines', { max }))

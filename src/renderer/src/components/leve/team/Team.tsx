@@ -8,7 +8,7 @@ import { requesterDecides } from '../../../../../shared/actions'
 import { channelsOf } from '../../../../../shared/org'
 import { isTeam, type Agent } from '../../../../../shared/types'
 import { agentNow } from '../../../agent-card'
-import { amAdmin, canDecide, chatWith, navigate, personName, saveAgent, useStore, type State } from '../../../store'
+import { amAdmin, canDecide, chatWith, deciderOf, navigate, personById, personName, saveAgent, useStore, type State } from '../../../store'
 import { AgentAvatar, Icon, ownColor } from '../../ui'
 import { message as errorText } from '../../Invite'
 import { clock, dayStart, firstLine } from '../leve-data'
@@ -42,7 +42,8 @@ function doingOf(s: State, a: Agent, all: State['messages'][string], now: number
     }
     const pending = s.approvals.findLast((p) => p.agentId === a.id && p.state === 'pending')
     if (pending && canDecide(s, pending)) return { text: L('ui.leve.team.team.waitingForYouLevewhat', { leveWhat: leveWhat(pending) }), kind: 'wait' }
-    const who = pending?.requestedBy && requesterDecides(a, pending) ? pending.requestedBy : keeperOf(a, s.people)
+    const keeper = keeperOf(a, s.people)
+    const who = pending?.requestedBy && requesterDecides(a, pending) ? pending.requestedBy : pending ? deciderOf(pending, personById(s, keeper))?.id : keeper
     if (!who) return { text: L('ui.leve.team.team.waitingForAnOk'), kind: 'wait' }
     return { text: who === s.you ? L('ui.leve.team.team.waitingForYourOk') : L('ui.leve.team.team.waitingForFirstSOk', { first: first(who) }), kind: 'wait' }
   }

@@ -4,7 +4,8 @@
 // Once it is decided, the same page says what was decided and by whom.
 import type { ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
-import { canDecide, navigate, personName, stopRun, useStore } from '../../../store'
+import { canDecide, deciderOf, navigate, personName, stopRun, useStore } from '../../../store'
+import { ROTINA_WEBHOOK } from '../../../../../shared/vault'
 import { confirmDialog } from '../../Dialogs'
 import { Icon } from '../../ui'
 import { ApprovalCard, talkTo } from '../Decide'
@@ -18,7 +19,7 @@ import { isPaying, keeperOf, sinceWords } from './home-data'
 export function WaitingPage({ id }: { id: string }): ReactNode {
   const approval = useStore((s) => s.approvals.find((a) => a.id === id) ?? s.inbox.approvals.find((a) => a.id === id))
   const name = useStore((s) => s.agents.find((a) => a.id === approval?.agentId)?.name ?? L('ui.leve.team.waiting.colleague'))
-  const keeper = useStore((s) => (approval ? keeperOf(s, approval.agentId) : undefined))
+  const keeper = useStore((s) => (approval ? deciderOf(approval, keeperOf(s, approval.agentId)) : undefined))
   const mine = useStore((s) => !!approval && canDecide(s, approval))
   const you = useStore((s) => s.you)
   const decider = useStore((s) => (approval?.decidedBy ? (approval.decidedBy === s.you ? L('ui.leve.team.waiting.you') : firstName(personName(s, approval.decidedBy))) : ''))
@@ -118,7 +119,7 @@ export function WaitingPage({ id }: { id: string }): ReactNode {
             <h1 className="lv-decide__h1">{who ? L('ui.leve.team.waiting.waitingForWho', { who }) : L('ui.leve.team.waiting.waitingForAnOk')}</h1>
             <p className="lv-decide__lead">
               {asked ? L('ui.leve.team.waiting.youAskedNameGotItReady', { name }) : L('ui.leve.team.waiting.nameGotItReady', { name })}{' '}
-              {isPaying(approval) ? L('ui.leve.team.waiting.payingIsUpToWhoeverLooks', { name }) : L('ui.leve.team.waiting.thisOkBelongsToWhoeverLooks', { name })}
+              {approval.connectorId === ROTINA_WEBHOOK ? L('ui.leve.team.waiting.anAlertIsUpToAdmins') : isPaying(approval) ? L('ui.leve.team.waiting.payingIsUpToWhoeverLooks', { name }) : L('ui.leve.team.waiting.thisOkBelongsToWhoeverLooks', { name })}
             </p>
           </div>
         </header>

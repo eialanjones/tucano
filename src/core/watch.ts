@@ -6,7 +6,7 @@ import type { AttentionItem } from '../shared/attention'
 import { L } from '../shared/lang'
 import { ACCESS_REQUEST, CONNECT_ACCOUNT, type Agent, type Approval, type Person } from '../shared/types'
 import { toolLabel } from '../shared/errors'
-import { COFRE, COFRE_CHAVE, COFRE_LOGIN } from '../shared/vault'
+import { COFRE, COFRE_CHAVE, COFRE_LOGIN, ROTINA_WEBHOOK } from '../shared/vault'
 import type { WatchAgent, WatchAnswerResult, WatchApprovalKind, WatchDecideResult, WatchNeed, WatchPending, WatchReply, WatchSpeech, WatchState } from '../shared/watch'
 import { agentsFor } from './access-policy'
 import type { Db } from './db'
@@ -39,6 +39,7 @@ export function avatarOf(a: Pick<Agent, 'avatar'>): WatchAgent['avatar'] {
 export function approvalKind(a: Pick<Approval, 'connectorId' | 'tool' | 'highRisk'>): WatchApprovalKind {
   if (a.connectorId === COFRE) return 'paste'
   if (a.connectorId === COFRE_CHAVE) return 'risk' // a team key needs a hold until a person decides
+  if (a.connectorId === ROTINA_WEBHOOK) return 'risk' // so does an address from outside
   if (a.tool === CONNECT_ACCOUNT) return 'account'
   return a.highRisk ? 'risk' : 'normal'
 }
@@ -51,6 +52,7 @@ export function approvalTitle(a: Pick<Approval, 'connectorId' | 'connectorName' 
     return nome ? L('core.watch.asksForTheNomeKey', { nome }) : L('core.watch.asksForALogin')
   }
   if (a.connectorId === COFRE_LOGIN) return L('core.watch.wantsToKeepALoginInTheVault')
+  if (a.connectorId === ROTINA_WEBHOOK) return L('core.watch.wantsToCreateAnAutomaticAlert', { nome: typeof a.args['nome'] === 'string' ? a.args['nome'] : '' })
   if (a.connectorId === COFRE_CHAVE) {
     const com = Array.isArray(a.args['com']) ? a.args['com'].filter((c): c is string => typeof c === 'string') : []
     return L('core.watch.wantsToKeepAKeyInTheVault', { nome: typeof a.args['nome'] === 'string' ? a.args['nome'] : '', hasCom: com.length > 0, com: com.join(', ') })
@@ -138,7 +140,8 @@ export function watchGate(db: Db, people: People, person: Person, id: string, de
   }
   if (decision === 'approved') {
     const kind = approvalKind(a)
-    if (kind === 'paste' || kind === 'account') return { error: 'only-in-app' }
+    // An automatic alert opens an address on the internet: the watch can't show what will run, so the app decides it.
+    if (kind === 'paste' || kind === 'account' || a.connectorId === ROTINA_WEBHOOK) return { error: 'only-in-app' }
     if (kind === 'risk' && !held) return { error: 'hold' }
   }
   return { ok: true }

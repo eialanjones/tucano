@@ -83,6 +83,10 @@ export const COFRE_LOGIN = 'cofre_login'
 // An agent saving a NEW key it created or was given (guardar_chave): its own approval id too, and always a card, whatever the agent's autonomy.
 export const GUARDAR_CHAVE = 'guardar_chave'
 export const COFRE_CHAVE = 'cofre_chave'
+// An agent asking to be woken by an outside service (request_webhook): a new webhook routine for it, with its address and
+// password saved as team keys, made only when an admin approves. Nothing is held meanwhile, so it isn't in heldInVault.
+export const REQUEST_WEBHOOK = 'request_webhook'
+export const ROTINA_WEBHOOK = 'rotina_webhook'
 // Approvals whose value waits encrypted in the Cofre until a person decides: a login to save, or a key to save.
 export const heldInVault = (connectorId: string): boolean => connectorId === COFRE_LOGIN || connectorId === COFRE_CHAVE
 

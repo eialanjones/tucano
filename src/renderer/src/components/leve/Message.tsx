@@ -18,7 +18,7 @@ import { AnswersSummary } from '../Decisions'
 import { DelegationActions } from '../DelegationActions'
 import { describeRoutine } from '../Routines'
 import { asksAccount, asksKey, leveService, leveWhat, noWayBack, ownService, verbOf } from './what'
-import { agentById, browserProfiles, canDecide, decideApproval, forgetMemory, isPersonal, navigate, personName, removeRoutine, repliesOf, sharesConnectors, stopRun, teamMode, undoProposal, useStore, type State } from '../../store'
+import { agentById, browserProfiles, canDecide, decideApproval, deciderOf, forgetMemory, isPersonal, navigate, personName, removeRoutine, repliesOf, sharesConnectors, stopRun, teamMode, undoProposal, useStore, type State } from '../../store'
 import { LeveConnect } from './Connect'
 import { firstName } from './team/bits'
 import { keeperOf } from './team/home-data'
@@ -341,7 +341,7 @@ function LeveOk({ approval, agent }: { approval: Approval; agent?: Agent | undef
   // shows who it waits for instead of buttons that would do nothing.
   const other = useStore((s) => (teamMode(s) && approval.decidedBy && approval.decidedBy !== s.you ? firstName(personName(s, approval.decidedBy)) : ''))
   const mine = useStore((s) => !teamMode(s) || canDecide(s, approval))
-  const keeper = useStore((s) => (teamMode(s) ? keeperOf(s, approval.agentId) : undefined))
+  const keeper = useStore((s) => (teamMode(s) ? deciderOf(approval, keeperOf(s, approval.agentId)) : undefined))
   const asked = useStore((s) => approval.requestedBy === s.you)
   // On someone's own account (a service each person links): theirs alone to allow, whoever looks after the colleague.
   const whose = useStore((s) => (approval.account && approval.account !== s.you ? firstName(personName(s, approval.account)) : ''))

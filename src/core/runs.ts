@@ -22,8 +22,10 @@ import { APP_TOOL_NAMES, APPS, appStep, appTools, type DesktopApps } from './app
 import { chatKey, WHATSAPP, WHATSAPP_TOOL_NAMES, type WhatsApp } from './whatsapp'
 import { artifactKind, COMPUTER_TOOL_NAMES, computerTools, folderToLend, stepFor, type Computers } from './computer'
 import type { Vault } from './vault'
-import { COFRE, COFRE_CHAVE, COFRE_LOGIN, GUARDAR_CHAVE, heldInVault, keyNameError, loginOrigin, REQUEST_KEY, SALVAR_LOGIN } from '../shared/vault'
+import { COFRE, COFRE_CHAVE, COFRE_LOGIN, GUARDAR_CHAVE, heldInVault, keyNameError, loginOrigin, REQUEST_KEY, REQUEST_WEBHOOK, ROTINA_WEBHOOK, SALVAR_LOGIN } from '../shared/vault'
 import { guardarChaveTool, keyHelp, keyHelpText, prepareKeySave, settleKeySave, withTried } from './key-tools'
+import { prepareWebhook, requestWebhookTool, settleWebhook } from './webhook-tools'
+import type { OutsideHooks } from './hooks-outside'
 import { drawerAsker, MAX_PENDING_SAVES, MAX_SAVES_PER_REPLY, readSave, salvarLoginTool, saveForAgent, settleSave } from './login-tools'
 import { extractFile } from './wiki-extract'
 import { safeFetch } from './safe-fetch'
@@ -436,13 +438,14 @@ export interface RunnerDeps {
   connectors?: Connectors
   memory?: Memories // without it, agents get no memory and see the last HISTORY_LIMIT messages
   computers?: Pick<Computers, 'call'> & Partial<Pick<Computers, 'mac' | 'unavailable'>> // without it, no agent has a computer
-  vault?: Pick<Vault, 'usable' | 'pick' | 'open' | 'mask' | 'maskAll' | 'warm' | 'loginSites' | 'saveLogin' | 'save' | 'holdLogin' | 'takeHeld'> // the Cofre's keys, for bash and start_service, and its logins (src/core/vault.ts)
+  vault?: Pick<Vault, 'usable' | 'pick' | 'open' | 'mask' | 'maskAll' | 'warm' | 'loginSites' | 'saveLogin' | 'save' | 'remove' | 'holdLogin' | 'takeHeld'> // the Cofre's keys, for bash and start_service, and its logins (src/core/vault.ts)
   traceText?: (reply: Pick<Message, 'conversationId' | 'at'>) => boolean // Settings › Traces: whether this reply's text goes with its trace
   turnEnded?: (t: TurnReport) => void // each reply that ended, for the usage data (src/core/usage-telemetry.ts): numbers only
   browser?: Pick<Browser, 'call' | 'approved'> & Partial<Pick<Browser, 'loginSites' | 'downloadsFor'>> // without it, no agent has a browser
   apps?: Pick<DesktopApps, 'call' | 'approved'> // without it, no agent uses the person's apps
   whatsapp?: Pick<WhatsApp, 'has' | 'tools' | 'call' | 'approved' | 'always' | 'what'> // without it, no agent has WhatsApp
   routines?: Pick<Routines, 'schedule' | 'cancel' | 'forAgent' | 'remove' | 'save' | 'mayChange'> // without it, agents can't schedule
+  outsideHooks?: Pick<OutsideHooks, 'turn' | 'setSecret'> // without it, agents can't ask to be woken from outside (request_webhook)
   keepReply?: (messageId: string, conversationId: string, personId: string) => void // a routine's finished reply, kept for the person who asked (no push)
   notice?: (n: NoticeInput) => void // everything told to a person goes through here, with its type and origin: the notifier decides who is called (src/core/attention.ts)
   // The classifier that picks who replies, when one is chosen in Settings › Classifiers. `key` and
@@ -2930,7 +2933,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, POST_IN_CHANNEL.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, MUDAR_RITMO.name, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_ACCOUNT, CONTINUE_IN_DM, CANT_DO.name, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES, SCRIPT_TOOL])
+    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, POST_IN_CHANNEL.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, MUDAR_RITMO.name, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_WEBHOOK, REQUEST_ACCOUNT, CONTINUE_IN_DM, CANT_DO.name, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES, SCRIPT_TOOL])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     const policy: Policy = policyOf(agent, settings)
@@ -3035,6 +3038,8 @@ export class Runner {
     const saveTool: ToolDef | undefined = this.deps.gateway && browser && this.deps.vault && !isTuca ? salvarLoginTool(settings.workspaceName) : undefined
     // guardar_chave: an agent with a computer saves a new key it created or was given: always a card, never by itself.
     const saveKeyTool: ToolDef | undefined = this.deps.gateway && asksKeys && !isTuca ? guardarChaveTool(settings.workspaceName, !!browser?.downloadsFor) : undefined
+    // request_webhook: to be woken by an outside service. Same conditions (the address and password become keys): always a card.
+    const webhookTool: ToolDef | undefined = this.deps.gateway && asksKeys && !isTuca && this.deps.routines && this.deps.outsideHooks ? requestWebhookTool() : undefined
     // request_account: the person this reply is for hasn't connected their own account on a connector this agent is
     // granted (their DM). It asks in a card of the chat, where they connect it; nothing is said yes to: the
     // request is settled when the account connects (accountConnected), and the work goes on then.
@@ -3189,6 +3194,7 @@ ${note}`,
       ...(keyTool ? [keyTool] : []),
       ...(saveTool ? [saveTool] : []),
       ...(saveKeyTool ? [saveKeyTool] : []),
+      ...(webhookTool ? [webhookTool] : []),
       ...(accountTool ? [accountTool] : []),
       ...(followTool ? [followTool] : []),
       ...(canRemember ? [REMEMBER, ESQUECER] : []),
@@ -4901,6 +4907,18 @@ ${note}`,
           return textResult(L('core.runs.approvalRequestCreatedThe5', { pt: okFrom(approval).pt, en: okFrom(approval).en }) + (asked.file ? ` ${L('core.keyTools.theFileLeftYourDownloads', { name: asked.file })}` : ''))
         }
 
+        if (name === REQUEST_WEBHOOK && webhookTool) {
+          if (questions || approval) return textResult(L('core.runs.thereIsAlreadyARequestWaiting'), true)
+          const asked = prepareWebhook({ db, vault: this.deps.vault! }, { agent, requester, conversation: conv, messageId: msg.id, ttlMs: settings.approvalTtlHours * 3_600_000, args, ...(behalf ? { behalf } : {}) })
+          if ('error' in asked) return textResult(asked.error, true)
+          approval = asked.approval
+          emit({ type: 'approval', approval })
+          msg.run = { ...msg.run!, approvalId: approval.id }
+          addSteps({ id: randomUUID(), label: L('core.runs.askedForAnAutomaticAlert'), detail: asked.name, approvalId: approval.id, status: 'done' })
+          notifyApproval(L('core.runs.nameWantsAnAutomaticAlert', { name: agent.name }), `${asked.name}: ${asked.why}`, approval)
+          return textResult(L('core.runs.approvalRequestCreatedAlert'))
+        }
+
         if (name === REQUEST_ACCOUNT && accountTool && accountOf) {
           const me = settings.workspaceName
           const c = unlinked.find((x) => x.name === args['connector'])
@@ -5888,10 +5906,13 @@ ${note}`,
     if (ap?.account && decision !== 'expired' && decider !== ap.account) return
     if (ap?.account) always = false
     if (ap && heldInVault(ap.connectorId)) always = false // a save of a login or a key is never allowed for good
+    if (ap?.connectorId === ROTINA_WEBHOOK) always = false // an address from outside is asked for every time
     // A WhatsApp message goes out as the number's owner: only an admin says yes or no to one (People.canDecide).
     if (ap?.connectorId === WHATSAPP && decider && !isAdmin(db.person(decider) ?? { role: 'member' })) return
     // A team key is saved as a team key: only an admin says yes to one (People.canDecide). Before takeHeld, so the held value stays.
     if (ap?.connectorId === COFRE_CHAVE && decision === 'approved' && decider && !isAdmin(db.person(decider) ?? { role: 'member' })) return
+    // It opens an address on the internet that wakes the agent: only an admin says yes (People.canDecide).
+    if (ap?.connectorId === ROTINA_WEBHOOK && decision === 'approved' && decider && !isAdmin(db.person(decider) ?? { role: 'member' })) return
     // A request to connect an account (request_account) is never said yes to: only the account itself, connected, settles it.
     if (ap?.tool === CONNECT_ACCOUNT && decision === 'approved' && !(ap.account && this.accountLinked(ap.connectorId, ap.account))) return
     if (!ap || ap.state !== 'pending' || !db.decideApproval(id, decision, reason, decider)) return
@@ -6095,6 +6116,23 @@ ${note}`,
       } else {
         outcome = decision === 'refused' ? L('core.runs.nothingWasSaved') : expired
         task = L('core.runs.meDidntAnswerTheRequestTo', { me, decision, what, hasReason: (decision === 'refused') ? (!!reason) : undefined, reason })
+      }
+    } else if (ap.connectorId === ROTINA_WEBHOOK) {
+      // An automatic alert the agent asked for: the routine, its address and password and the two keys are made now.
+      const alert = typeof ap.args['nome'] === 'string' ? ap.args['nome'] : ''
+      const what = L('core.runs.automaticAlertName', { name: alert })
+      const { vault, routines, outsideHooks } = this.deps
+      if (decision === 'approved') {
+        attempted = true
+        const r = vault && routines && outsideHooks && decider ? await settleWebhook({ db, vault, routines, hooks: outsideHooks, dm: (agentId, personId) => this.dmWith(agentId, personId) }, ap, decider) : { ok: false as const, reason: L('core.webhookTools.vaultIsntAvailable') }
+        ok = r.ok
+        outcome = r.ok ? L('core.runs.alertOnAddressAndPasswordKept') : L('core.runs.nothingWasCreatedReason', { reason: r.reason })
+        task = r.ok
+          ? L('core.runs.meApprovedTheAlert', { me, name: r.name, urlKey: r.urlKey, secretKey: r.secretKey })
+          : L('core.runs.meApprovedWhatButNothingWasCreated', { me, what, reason: r.reason })
+      } else {
+        outcome = decision === 'refused' ? L('core.runs.nothingWasCreated') : expired
+        task = L('core.runs.meDidntAnswerTheRequestForAlert', { me, decision, what, hasReason: (decision === 'refused') ? (!!reason) : undefined, reason })
       }
     } else if (ap.connectorId === COFRE) {
       // A key or a login asked for in the chat: the card saved it in the Cofre (answerKeyRequest) before deciding.

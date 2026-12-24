@@ -110,7 +110,7 @@ import { VOICE_PROVIDERS } from '../shared/agent-voice'
 import { toWav } from './whatsapp/media'
 import { mainCipher, plainCipher, Secrets } from './secrets'
 import { Vault } from './vault'
-import { COFRE, heldInVault, pageOrigin } from '../shared/vault'
+import { COFRE, heldInVault, pageOrigin, ROTINA_WEBHOOK } from '../shared/vault'
 import { Browser, BROWSER_OWNER, browserTools, CHAT_ONLY_BROWSER_TOOLS, laneOf, type BrowserHost } from './browser'
 import { ENVIAR, sweepUploads } from './browser-upload'
 import { downloadsFolder } from './downloads'
@@ -2165,6 +2165,7 @@ const runner = new Runner({
   ...(serverMode ? {} : { apps: desktopApps }),
   whatsapp,
   routines,
+  outsideHooks,
   skills,
   wiki,
   docs,
@@ -5001,6 +5002,7 @@ const api: Handlers = {
     const keeps = can(ctx.person, { kind: 'approval', agentOwner: agentOwner(db, a.agentId) })
     if (!people.canDecide(ctx.person, a)) {
       must(ctx.person, { kind: 'approval', agentOwner: agentOwner(db, a.agentId) })
+      if (a.connectorId === ROTINA_WEBHOOK) throw new UserError(L('core.webhookTools.onlyAnAdminTurnsOnAnAlert'))
       throw new UserError(L('core.index.thatRunsOnSomeoneElsesComputer'))
     }
     if (a.connectorId === COFRE && decision === 'approved') throw new UserError(L('core.index.pasteTheKeyInTheCardOrGive'))

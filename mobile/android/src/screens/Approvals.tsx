@@ -212,7 +212,7 @@ export function ApprovalSheet({
             <Icon name={Icons.GppMaybe} size={18} color={T.text2} />
             <Text style={[body(14), { color: T.text2, flex: 1 }]}>{t('Vale só pra esta ação, com estes valores. Ações de alto risco sempre perguntam.')}</Text>
           </View>
-        ) : (
+        ) : approval.tool === 'request_webhook' ? null : ( // asked every time: nothing to stop asking
           <>
             <Pressable
               onPress={() => {
@@ -331,6 +331,7 @@ class Arg {
 /** The arguments as words: short ones first (to, subject), the long ones (a body) after. */
 function approvalArgs(approval: Approval): Arg[] {
   const all = Object.entries(approval.args)
+    .filter(([k]) => !(approval.tool === 'request_webhook' && k === 'conversa')) // an id, not words
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .flatMap(([k, v]) => {
       const text = plain(v) ?? compact(v);

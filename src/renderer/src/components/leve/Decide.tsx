@@ -9,9 +9,11 @@
 // browser over is theirs there; the company's browser, used in groups, only whoever looks after the Tucano takes.
 import { useState, type ReactNode } from 'react'
 import { L, lang, locale } from '../../../../shared/lang'
-import { amAdmin, browserAction, browserOf, browserProfiles, browserWhose, decideApproval, navigate, openExternal, openPair, personById, sendMessage, teamMode, toast, useStore } from '../../store'
+import { amAdmin, browserAction, browserOf, browserProfiles, browserWhose, decideApproval, deciderOf, navigate, openExternal, openPair, personById, sendMessage, teamMode, toast, useStore } from '../../store'
 import type { Approval, ApprovalSource, Message, Person } from '../../../../shared/types'
 import { requesterDecides } from '../../../../shared/actions'
+import { ROTINA_WEBHOOK } from '../../../../shared/vault'
+import { WebhookBody, WebhookRoutineLink } from '../WebhookApproval'
 import { toolWords } from '../Conversation'
 import { BrowserCard } from '../Panel'
 import { message as errorText } from '../Invite'
@@ -79,6 +81,16 @@ export function ApprovalCard({ approval, by, label }: { approval: Approval; by?:
   const args = leveArgs(approval)
   const lines = argLines(args).filter((l) => !MONEY.test(l.key))
   const money = moneyOf(args)
+  // An automatic alert is read whole, never as cut lines.
+  if (approval.connectorId === ROTINA_WEBHOOK)
+    return (
+      <section className="lv-card lv-decide__what" aria-label={label}>
+        <div className="lv-decide__head">
+          <h2 className="lv-decide__title">{String(approval.args['nome'] ?? '')}</h2>
+        </div>
+        <WebhookBody approval={approval} />
+      </section>
+    )
   return (
     <section className="lv-card lv-decide__what" aria-label={label}>
       <div className="lv-decide__head">
@@ -121,7 +133,8 @@ function Asked({ person, ask, now }: { person: Person; ask?: Message; now: numbe
 }
 
 // Why someone else's request waits for me, in the orange note.
-function whyWords(why: Why, paying: boolean, colleague: string, keeper: Person | undefined, now: number): string {
+function whyWords(why: Why, paying: boolean, colleague: string, keeper: Person | undefined, now: number, alert: boolean): string {
+  if (alert) return L('ui.leve.decide.anAlertIsUpToAdmins') // never the colleague's keeper: only an admin decides it
   const lead = paying ? L('ui.leve.decide.payingIsAlwaysUpToWhoever') : L('ui.leve.decide.thisOkBelongsToWhoeverLooks')
   const who = keeper ? firstName(keeper.name) : ''
   if (why.why === 'cover')
@@ -149,9 +162,9 @@ export function Decide({ id }: { id: string }): ReactNode {
     return found?.author.kind === 'person' && found.author.id === approval.requestedBy ? found : undefined
   })
   const why = useStore((s) => (approval && teamMode(s) ? whyMine(s, approval) : undefined))
-  const keeper = useStore((s) => (approval && teamMode(s) ? keeperOf(s, approval.agentId) : undefined))
+  const keeper = useStore((s) => (approval && teamMode(s) ? deciderOf(approval, keeperOf(s, approval.agentId)) : undefined))
   // A kind of action the colleague leaves to whoever asked: they can give this ok themselves.
-  const theirsToo = useStore((s) => !!approval && teamMode(s) && requesterDecides(s.agents.find((a) => a.id === approval.agentId), approval))
+  const theirsToo = useStore((s) => !!approval && teamMode(s) && approval.connectorId !== ROTINA_WEBHOOK && requesterDecides(s.agents.find((a) => a.id === approval.agentId), approval))
   const now = useNow()
   const [busy, setBusy] = useState(false)
   // A step with no way back, once allowed: what happened, said so, and the inverse when there is one.
@@ -308,7 +321,7 @@ export function Decide({ id }: { id: string }): ReactNode {
           ownWhy
         ) : asker && why ? (
           <p className="lv-why lvt-h-why">
-            <strong>{L('ui.leve.decide.whyItWaitsForYou')}</strong> {whyWords(why, isPaying(approval), name, keeper, now)}
+            <strong>{L('ui.leve.decide.whyItWaitsForYou')}</strong> {whyWords(why, isPaying(approval), name, keeper, now, approval.connectorId === ROTINA_WEBHOOK)}
           </p>
         ) : (
           <p className="lv-why">
@@ -384,6 +397,8 @@ function Done({ approval: decided, name }: { approval: Approval; name: string })
   const money = moneyOf(args)
   const lines = argLines(args).filter((l) => !MONEY.test(l.key))
   const past = verb && PAST[verb] ? L(PAST[verb]) : L('ui.leve.decide.done')
+  // An automatic alert can be turned off in Routines: what came of it and its routine, no "can't be undone".
+  const alert = approval.connectorId === ROTINA_WEBHOOK
   const [asked, setAsked] = useState(false)
   const giveBack = (): void => {
     setAsked(true)
@@ -407,7 +422,7 @@ function Done({ approval: decided, name }: { approval: Approval; name: string })
             ) : ended === 'done' ? (
               <>
                 <h1 className="lv-decide__h1">{past}.</h1>
-                <p className="lv-decide__lead">{L('ui.leve.decide.nameWentAheadWithYourOk', { name })}</p>
+                <p className="lv-decide__lead">{(alert && approval.outcome) || L('ui.leve.decide.nameWentAheadWithYourOk', { name })}</p>
               </>
             ) : (
               <>
@@ -422,7 +437,7 @@ function Done({ approval: decided, name }: { approval: Approval; name: string })
             <h2 className="lv-decide__title">{leveApp(approval) || what}</h2>
             {money && <span className="lv-decide__money">{money}</span>}
           </div>
-          {lines.length > 0 && (
+          {!alert && lines.length > 0 && (
             <dl className="lv-decide__lines">
               {lines.map((l) => (
                 <div key={l.key}>
@@ -433,10 +448,14 @@ function Done({ approval: decided, name }: { approval: Approval; name: string })
             </dl>
           )}
         </section>
-        <p className="lv-decide__lockline">
-          <Icon name="lock" size={13} /> {L('ui.leve.decide.thisCantBeUndoneFromTucano')}
-          {verb === 'comprar' ? L('ui.leve.decide.ifYouChangeYourMindYouCan') : ''}
-        </p>
+        {alert ? (
+          <WebhookRoutineLink approval={approval} />
+        ) : (
+          <p className="lv-decide__lockline">
+            <Icon name="lock" size={13} /> {L('ui.leve.decide.thisCantBeUndoneFromTucano')}
+            {verb === 'comprar' ? L('ui.leve.decide.ifYouChangeYourMindYouCan') : ''}
+          </p>
+        )}
         <div className="lv-decide__actions">
           <button className="lv-btn lv-btn--go lv-btn--tall" onClick={() => navigate({ kind: 'home' })}>
             {L('ui.leve.decide.backToHome')}

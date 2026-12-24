@@ -8,7 +8,7 @@ import { offline, UserError } from '../shared/errors'
 import { CONNECT_ACCOUNT, type Approval, type Message, type TelegramInfo } from '../shared/types'
 import type { Secrets } from './secrets'
 import { INTERNAL_BROWSER_LINK, linkHost, linkRisk, questionsAsText, questionsOf, type AskLink } from '../shared/questions'
-import { COFRE, COFRE_CHAVE } from '../shared/vault'
+import { COFRE, COFRE_CHAVE, ROTINA_WEBHOOK } from '../shared/vault'
 
 const API = 'https://api.telegram.org'
 const TOKEN = 'telegram:token'
@@ -218,8 +218,8 @@ export class Telegram {
       await this.api('answerCallbackQuery', { callback_query_id: q.id, text: L('core.telegram.pasteTheKeyInTheCardInTucano') })
       return
     }
-    // A team key is approved in the app's card, not from a chat: a yes here decides nothing (ok and sure both land here).
-    if (approve && ap.connectorId === COFRE_CHAVE) {
+    // A team key, or an address from outside, is approved in the app's card, not from a chat: a yes here decides nothing (ok and sure both land here).
+    if (approve && (ap.connectorId === COFRE_CHAVE || ap.connectorId === ROTINA_WEBHOOK)) {
       await this.api('answerCallbackQuery', { callback_query_id: q.id, text: L('core.telegram.approveThisInTheApp') })
       return
     }
@@ -248,6 +248,12 @@ export class Telegram {
         `${L('core.telegram.keyAsked', { agentName, nome, hasCom, com })}${ap.why ? `\n\n${ap.why}` : ''}\n\n${L('core.telegram.approveItInTheCardInTheConversation')}`,
         { reply_markup: { inline_keyboard: [[{ text: L('core.telegram.refuse'), callback_data: `ap:${ap.id}:no` }]] } }
       )
+      return
+    }
+    if (ap.connectorId === ROTINA_WEBHOOK) {
+      await this.send(`${L('core.telegram.alertAsked', { agentName, nome: String(ap.args['nome'] ?? '') })}${ap.why ? `\n\n${ap.why}` : ''}\n\n${L('core.telegram.approveItInTheCardInTheConversation')}`, {
+        reply_markup: { inline_keyboard: [[{ text: L('core.telegram.refuse'), callback_data: `ap:${ap.id}:no` }]] }
+      })
       return
     }
     if (ap.connectorId === COFRE) {
@@ -321,6 +327,7 @@ export class Telegram {
 }
 
 function approvalText(ap: Approval): string {
+  if (ap.connectorId === ROTINA_WEBHOOK) return `${L('core.telegram.alertApprovalText', { nome: String(ap.args['nome'] ?? '') })}${ap.why ? `\n\n${ap.why}` : ''}`
   if (ap.connectorId === COFRE_CHAVE) {
     const { nome, hasCom, com } = keyWords(ap)
     return `${L('core.telegram.keyApprovalText', { nome, hasCom, com })}${ap.why ? `\n\n${ap.why}` : ''}`
