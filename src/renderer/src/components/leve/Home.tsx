@@ -13,6 +13,7 @@ import { asksAccount, asksKey, leveArgs, leveWhat, noWayBack, verbOf } from './w
 import { setComposerDraft, useDictation, VoiceButton } from '../Conversation'
 import { AgentAvatar, Icon, TucaMark } from '../ui'
 import { useDone, useNeeds, useNow, useWaiting } from './hooks'
+import { GuideBox } from '../cards/PersonGuide'
 import { ago, clock, dayStart, firstLine, greeting, longDate, stoppedWords, type Need } from './leve-data'
 import { Numbers } from './Numbers'
 import { moneyOf, talkTo } from './Decide'
@@ -138,9 +139,15 @@ export function Home(): ReactNode {
                   </div>
                 ) : (
                   <>
-                    {shownNeeds.map((n) => (
-                      <NeedCard key={n.key} need={n} now={now} />
-                    ))}
+                    {shownNeeds.map((n) =>
+                      n.task ? (
+                        <div key={n.key} className="cq cq-guide-home">
+                          <GuideBox t={n.task} />
+                        </div>
+                      ) : (
+                        <NeedCard key={n.key} need={n} now={now} />
+                      )
+                    )}
                     {needs.length > FIRST_NEEDS && (
                       <button type="button" className="lv-more" aria-expanded={allNeeds} onClick={() => setAllNeeds(!allNeeds)}>
                         {allNeeds ? L('ui.leve.home.showOnlyTheFirstOnes') : L('ui.leve.home.seeTheOtherNeedscount', { needsCount: needs.length - FIRST_NEEDS })}

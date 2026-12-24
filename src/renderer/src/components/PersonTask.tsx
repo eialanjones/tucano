@@ -59,7 +59,8 @@ export const moveMine = (t: Task, state: 'todo' | 'doing'): Promise<unknown> => 
 type Mode = 'note' | 'cant' | 'pass' | null
 
 // What can be done with it, one main button at a time: start, then done. `onGone`: it left this person's hands.
-export function PersonActions({ t, onGone, children }: { t: Task; onGone?: () => void; children?: ReactNode }): ReactNode {
+// `guided`: the guide has the main buttons (cards/PersonGuide.tsx), so only the ways out show.
+export function PersonActions({ t, onGone, guided, children }: { t: Task; onGone?: () => void; guided?: boolean; children?: ReactNode }): ReactNode {
   const { busy, run } = usePersonTask(t)
   const asker = useAsker(t)
   const you = useStore((s) => s.you)
@@ -121,6 +122,14 @@ export function PersonActions({ t, onGone, children }: { t: Task; onGone?: () =>
     const reopen = (): void => void run(() => (mine ? moveMine(t, 'todo') : save({ state: 'todo' })), L('ui.personTask.reopened'), L('ui.boardTasks.iCouldntReopenIt'))
     return <div className="bd-my-acts"><button className="bd-btn soft" disabled={busy} onClick={reopen}>{L('ui.boardTasks.reopen')}</button>{children}</div>
   }
+  const links = (
+    <div className="bd-my-acts bd-pt-more">
+      {mine && <button className="bd-my-link" disabled={busy} onClick={() => ask('cant')}>{L('ui.myLane.iCantNow')}</button>}
+      {canPass && <button className="bd-my-link" disabled={busy} onClick={() => ask('pass')}>{L('ui.personTask.passOn')}</button>}
+      {children}
+    </div>
+  )
+  if (guided) return links
   return (
     <>
       <div className="bd-my-acts">
@@ -129,11 +138,7 @@ export function PersonActions({ t, onGone, children }: { t: Task; onGone?: () =>
         {mine && kind === 'own' && <button className="bd-btn soft" disabled={busy} onClick={() => ask('note')}>{L('ui.personTask.doneWithNote')}</button>}
         {!mine && owns && <button className="bd-btn soft" disabled={busy} onClick={() => void run(() => call('takeTask', { taskId: t.id }), L('ui.personTask.takenBack'), L('ui.personTask.couldntTakeBack')).then((ok) => ok && onGone?.())}>{L('ui.personTask.takeBack')}</button>}
       </div>
-      <div className="bd-my-acts bd-pt-more">
-        {mine && <button className="bd-my-link" disabled={busy} onClick={() => ask('cant')}>{L('ui.myLane.iCantNow')}</button>}
-        {canPass && <button className="bd-my-link" disabled={busy} onClick={() => ask('pass')}>{L('ui.personTask.passOn')}</button>}
-        {children}
-      </div>
+      {links}
     </>
   )
 }

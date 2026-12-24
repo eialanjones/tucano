@@ -3891,7 +3891,7 @@ ${note}`,
           return textResult(r.reply, r.error)
         }
         if (name === ANDAMENTO_TAREFA.name && keepsWork) {
-          const r = reportProgress(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, Date.now(), dispatched ? { ownerName: boardOwner!.name } : undefined, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), new Set(settings.rhythm ? (settings.rhythmAgents ?? []) : []), (n) => this.deps.notice?.(n))
+          const r = reportProgress(db, emit, db.agent(agent.id) ?? agent, boardOwner!.id, args, Date.now(), dispatched ? { ownerName: boardOwner!.name } : undefined, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), new Set(settings.rhythm ? (settings.rhythmAgents ?? []) : []), (n) => this.deps.notice?.(n), { conversationId: conv.id, messageId: msg.id, ...(profileOf ? { profile: profileOf } : {}) })
           if (r.task) addSteps({ id: randomUUID(), label: L('core.runs.gaveNewsOnATask'), detail: r.task.title, status: 'done' })
           return textResult(r.reply, r.error)
         }
@@ -4346,7 +4346,7 @@ ${note}`,
           const r = name === SUGERIR_TAREFA.name
             ? suggestTask(db, emit, fresh, requester, args, team(), routineOf)
             : name === CRIAR_TAREFA.name
-              ? (createForPerson({ db, emit, notice: (n) => this.deps.notice?.(n) }, fresh, requester, args, team(), routineOf) ?? createTask(db, emit, fresh, requester, args, team(), routineOf))
+              ? (createForPerson({ db, emit, notice: (n) => this.deps.notice?.(n) }, fresh, requester, args, team(), routineOf, Date.now(), { conversationId: conv.id, messageId: msg.id, ...(profileOf ? { profile: profileOf } : {}) }) ?? createTask(db, emit, fresh, requester, args, team(), routineOf))
               : concludeTask(db, emit, routines, routineOf && db.routine(routineOf.id), args, Date.now(), board ? (t, by) => afterAccept(board, t, by) : undefined)
           // A routine's task that is not an epic's closes here without a delivery: what waited on it is free.
           if (name === CONCLUIR_TAREFA.name && board && r.task && !r.error && !r.task.epicId) releaseDependents(board, r.task)

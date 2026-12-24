@@ -305,7 +305,7 @@ function AdminsTakeOver(where: Where): ReactNode {
 }
 
 // The address as a browser shows it: the site in bold, the rest muted.
-function UrlBar({ url }: { url: string }): ReactNode {
+export function UrlBar({ url }: { url: string }): ReactNode {
   let host = url
   let rest = ''
   let secure = false
@@ -380,18 +380,54 @@ function BrowserScreen({ agentId, conversationId, onOpen }: Where & { onOpen?: (
 
 const PAGE_KEYS = new Set(['Enter', 'Escape', 'Tab', 'Backspace', 'Delete', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'PageDown', 'PageUp', 'Home', 'End'])
 
-function DrivenScreen({ agentId, whose, frame, title }: { agentId: string; whose: 'mine' | 'team'; frame: string; title: string }): ReactNode {
+// `bare`: inside a guide's stage (cards/GuideStage.tsx), where the steps already say what to do: no notice over the
+// page, and Esc leaves the page (`onEscape`) instead of closing the card around it. `wide`: enlarged, a finger moves
+// around the picture instead of scrolling the page.
+export function DrivenScreen({ agentId, whose, frame, title, bare, wide, onEscape }: { agentId: string; whose: 'mine' | 'team'; frame: string; title: string; bare?: boolean; wide?: boolean; onEscape?: () => void }): ReactNode {
+  // Bare (a phone's guide stage): a finger drag scrolls the page, one send per frame; a drag over 8px is no click.
+  const drag = useRef<{ x0: number; y0: number; x: number; y: number; moved: boolean } | null>(null)
+  const pendingScroll = useRef({ dx: 0, dy: 0, frame: 0 })
+  const sendScroll = (): void => {
+    const p = pendingScroll.current
+    const { dx, dy } = p
+    p.dx = 0
+    p.dy = 0
+    p.frame = 0
+    if (dx || dy) browserInput(agentId, { kind: 'scroll', dx, dy }, whose)
+  }
+  useEffect(() => () => cancelAnimationFrame(pendingScroll.current.frame), [])
   return (
     <div
       className="screen screen--driven"
       tabIndex={0}
+      {...(bare ? { role: 'application', 'aria-label': title, 'data-own-esc': true } : {})}
+      style={bare && !wide ? { touchAction: 'none' } : undefined}
+      onPointerDown={(e) => {
+        drag.current = bare && !wide && e.pointerType === 'touch' ? { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, moved: false } : null
+        if (drag.current) e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current
+        if (!d) return
+        if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) <= 8) return
+        // A finger going up takes the page down, as a wheel turned down does.
+        const p = pendingScroll.current
+        p.dx += d.x - e.clientX
+        p.dy += d.y - e.clientY
+        d.moved = true
+        d.x = e.clientX
+        d.y = e.clientY
+        if (!p.frame) p.frame = requestAnimationFrame(sendScroll)
+      }}
       onClick={(e) => {
+        if (drag.current?.moved) return // the end of a scroll, not a click
         const r = (e.currentTarget.querySelector('img') ?? e.currentTarget).getBoundingClientRect()
         e.currentTarget.focus()
         browserInput(agentId, { kind: 'click', x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }, whose)
       }}
       onKeyDown={(e) => {
         if (e.metaKey || e.ctrlKey) return // paste and the app's own shortcuts
+        if (e.key === 'Escape' && onEscape) return (e.preventDefault(), onEscape())
         if (e.key.length === 1) browserInput(agentId, { kind: 'text', text: e.key }, whose)
         else if (PAGE_KEYS.has(e.key)) browserInput(agentId, { kind: 'key', key: e.key === ' ' ? 'space' : e.key }, whose)
         else return
@@ -405,10 +441,12 @@ function DrivenScreen({ agentId, whose, frame, title }: { agentId: string; whose
       onWheel={(e) => browserInput(agentId, { kind: 'scroll', dx: e.deltaX, dy: e.deltaY }, whose)}
     >
       <img className="screen__frame" src={frame} alt={title} draggable={false} />
-      <span className="screen__status screen__status--you">
-        <Icon name="hand" size={13} />
-        {L('ui.panel.youreInControlClickAndType')}
-      </span>
+      {!bare && (
+        <span className="screen__status screen__status--you">
+          <Icon name="hand" size={13} />
+          {L('ui.panel.youreInControlClickAndType')}
+        </span>
+      )}
     </div>
   )
 }
@@ -529,17 +567,6 @@ export function BrowserCard({ agentId, big, conversationId }: { agentId: string;
       <ProfileTag {...where} />
       <span className="artifact-card__open">{L('ui.panel.see')}</span>
     </button>
-  )
-}
-
-// The browser alone, to drive it inside something else (a card's steps, cards/PersonGuide.tsx).
-export function BrowserStage(where: Where): ReactNode {
-  const view = useBrowser(where)
-  return (
-    <>
-      <UrlBar url={view?.url ?? ''} />
-      <BrowserScreen {...where} />
-    </>
   )
 }
 

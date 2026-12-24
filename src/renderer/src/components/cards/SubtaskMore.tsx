@@ -13,6 +13,8 @@ import { WhenBox } from '../BoardTasks'
 import { EpicFields } from '../epics/EpicFields'
 import { ClockLine, useOpenWork, WorkActions, WorkStatus } from '../epics/WorkStatus'
 import { PersonActions } from '../PersonTask'
+import { isGuided } from './guide'
+import { GuideLink } from './PersonGuide'
 import { ago } from '../ui'
 import { acceptSuggestion, dismissSuggestion, removeTask, run, said, saveTask, setDue, setTaskPriority, setWho, splitOut, start, type CardDocTarget } from './actions'
 import { blockerIn, dueWords, reviewWithPerson, standing, type Board, type CardView } from './model'
@@ -154,7 +156,7 @@ export function SubtaskMore({ b, v, t, data, onAddDoc, onOpenDoc, onDecide }: { 
       {mine && kind === 'todo' && onClock(t, b.now) && <div className="bd cq-bd"><ClockLine t={t} now={b.now} todo /></div>}
 
       {person && t.state !== 'review' && (
-        <div className="bd cq-bd"><PersonActions key={`${t.id}:${kind}`} t={t} /></div>
+        isGuided(t, b.you) ? <GuideLink t={t} /> : <div className="bd cq-bd"><PersonActions key={`${t.id}:${kind}`} t={t} /></div>
       )}
 
       {mine && (

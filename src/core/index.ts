@@ -145,7 +145,8 @@ import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { extendWait } from './board-wait'
 import { addCardNote, archiveCard, checkCard, checkPriority, linkDoc, listCards, mergeCards, placeCard, removeCardNote, saveCard, setCard, setPriority, setTarget, splitTask, statRows, unlinkDoc } from './cards'
-import { assignTo, closeLeaverNotices, closeTaskNotices, forAssignee, myTaskCant, myTaskDone, myTaskMove, myTaskPass, notifyReleased, sweepHumanTasks, takeTask } from './human-tasks'
+import { assignTo, closeLeaverNotices, closeTaskNotices, forAssignee, myTaskCant, myTaskDone, myTaskMove, myTaskPass, notifyReleased, ownView, sweepHumanTasks, takeTask } from './human-tasks'
+import { askGuideAgain, finishGuide, handBackAll, handBackGuide, leaveGuide, openGuide, type GuideDeps } from './person-guide-actions'
 import { applyGoalProposal, checkGoalUndo, undoGoalProposal } from './goal-proposals'
 import { applyBoardProposal, checkBoardUndo, undoBoardProposal } from './board-sight'
 import { OutsideHooks } from './hooks-outside'
@@ -1538,7 +1539,7 @@ const chrome =
   !fake && hasChrome()
     ? new ChromeBrowsers(
         join(dataDir, 'navegador'),
-        (lane, shown) => browser.setShown(lane, shown),
+        (lane, shown, idle) => browser.setShown(lane, shown, idle),
         undefined,
         (lane, jpeg) => browser.frame(lane, jpeg),
         serverMode,
@@ -3293,6 +3294,7 @@ const deliveryDeps: DeliveryDeps = {
   notice: (n) => attention.notice(n),
   send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }), 'delivery')
 }
+const guideDeps: GuideDeps = { ...deliveryDeps, browser, canSee: (person, id) => !!db.conversation(id) && people.canSeeFrom(person, id) }
 const taskGone = (): UserError => new UserError(L('core.index.thatTaskNoLongerExists'))
 
 function reachMessage(ctx: Ctx, messageId: string): void {
@@ -4122,7 +4124,7 @@ const api: Handlers = {
   // ---------- the board's to-dos (Quadro) ----------
   // Their own board, and what other people gave them (as the assignee sees it: no agent conversation, no delivery).
   // Own tasks whole (a request an agent made to them is one of these too); other boards' tasks given to them as the assignee sees them.
-  tasks: (_p, ctx) => [...db.tasks(ctx.person.id), ...db.assignedTo(ctx.person.id, Date.now() - 86_400_000).filter((t) => t.owner !== ctx.person.id).map((t) => forAssignee(db, t, ctx.person))],
+  tasks: (_p, ctx) => [...db.tasks(ctx.person.id).map((t) => ownView(db, t, ctx.person.id)), ...db.assignedTo(ctx.person.id, Date.now() - 86_400_000).filter((t) => t.owner !== ctx.person.id).map((t) => forAssignee(db, t, ctx.person))],
   saveTask: ({ task }, ctx) => {
     const prev = task.id ? db.task(task.id) : undefined
     if (task.id && prev?.owner !== ctx.person.id) throw taskGone()
@@ -4180,7 +4182,9 @@ const api: Handlers = {
     if (links.reviewerAgentId && links.reviewerAgentId !== prev?.reviewerAgentId) assertAgentVisible(db, ctx.person, links.reviewerAgentId)
     // A person marking epic work done by hand accepts it.
     const acceptedByHand = finishing && !!links.epicId
-    const saved: Task = { id: prev?.id ?? randomUUID(), owner: ctx.person.id, title, position, createdAt: prev?.createdAt ?? now, ...(notes ? { notes } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(dueAt ? { dueAt } : {}), ...state, ...(prev?.suggestedBy ? { suggestedBy: prev.suggestedBy } : {}), ...(prev?.fromRoutine ? { fromRoutine: prev.fromRoutine } : {}), ...(prev?.createdBy ? { createdBy: prev.createdBy } : {}), ...(routineId ? { routineId } : {}), ...links, ...carriedWork(prev, state.state), ...(cardId ? { cardId } : {}), ...(priority !== undefined ? { priority } : {}), ...(personId && !givenNow ? { personId, ...(selfMade ? { assignedAt: now } : prev?.assignedAt ? { assignedAt: prev.assignedAt } : {}) } : {}), ...(acceptedByHand ? { acceptedAt: now, acceptedBy: ctx.person.id } : {}) }
+    // Done or given to another from the board while its person drives the agent's browser for it: handed back first.
+    if (prev?.personId && (finishing || prev.personId !== personId)) void handBackGuide(guideDeps, prev.id, prev.personId)
+    const saved: Task = { id: prev?.id ?? randomUUID(), owner: ctx.person.id, title, position, createdAt: prev?.createdAt ?? now, ...(notes ? { notes } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(dueAt ? { dueAt } : {}), ...state, ...(prev?.suggestedBy ? { suggestedBy: prev.suggestedBy } : {}), ...(prev?.fromRoutine ? { fromRoutine: prev.fromRoutine } : {}), ...(prev?.createdBy ? { createdBy: prev.createdBy } : {}), ...(routineId ? { routineId } : {}), ...links, ...carriedWork(prev, state.state), ...(cardId ? { cardId } : {}), ...(priority !== undefined ? { priority } : {}), ...(personId && !givenNow ? { personId, ...(selfMade ? { assignedAt: now } : prev?.assignedAt ? { assignedAt: prev.assignedAt } : {}) } : {}), ...(!agentId && prev?.guide ? { guide: prev.guide, ...(prev.guideFrom ? { guideFrom: prev.guideFrom } : {}) } : {}), ...(acceptedByHand ? { acceptedAt: now, acceptedBy: ctx.person.id } : {}) }
     db.saveTask(saved)
     if (cardId !== prev?.cardId) db.setTaskCard(saved.id, cardId ?? null)
     if (priority !== prev?.priority) db.setTaskPriority(saved.id, priority ?? null)
@@ -4206,11 +4210,12 @@ const api: Handlers = {
     }
     emit({ type: 'tasks', for: ctx.person.id })
     if (prev?.personId && personId === prev.personId) emit({ type: 'tasks', for: prev.personId }) // edited or done by hand: their copy changes too
-    return db.task(saved.id) ?? saved
+    return ownView(db, db.task(saved.id) ?? saved, ctx.person.id)
   },
   removeTask: ({ id }, ctx) => {
     const t = db.task(id)
     if (t?.owner !== ctx.person.id) return
+    if (t.personId) void handBackGuide(guideDeps, id, t.personId)
     db.removeTask(id)
     db.board.dropTask(id)
     closeTaskNotices(db, t, Date.now()) // what was asked of its person, and what the owner was told about it, is stale now
@@ -4374,11 +4379,30 @@ const api: Handlers = {
   // A card dragged into or out of "Preparado": the task waits for the train, or is the agent's work in Fazendo again.
   setTrainWait: ({ taskId, on }, ctx) => setTrainWait(db, emit, taskId, ctx.person.id, on === true),
   // The person a task was given to: done (with a note), can't (with why), or passing it on. Each checks that the task is theirs.
-  myTaskDone: ({ taskId, note }, ctx) => myTaskDone(deliveryDeps, taskId, ctx.person.id, note),
-  myTaskCant: ({ taskId, reason }, ctx) => myTaskCant(deliveryDeps, taskId, ctx.person.id, reason),
-  takeTask: ({ taskId }, ctx) => takeTask(deliveryDeps, taskId, ctx.person.id),
+  // Whoever stops holding a task while driving the agent's browser for it hands it back first (its guide).
+  myTaskDone: async ({ taskId, note }, ctx) => {
+    await handBackGuide(guideDeps, taskId, ctx.person.id)
+    myTaskDone(deliveryDeps, taskId, ctx.person.id, note)
+  },
+  // The guide of a task given to me (src/core/person-guide-actions.ts).
+  openGuide: ({ taskId }, ctx) => openGuide(guideDeps, taskId, ctx.person, { mayTake: (agentId, whose) => mayBrowser(ctx, agentId, whose, 'show'), dm: (agentId) => dmFor(ctx, agentId) }),
+  leaveGuide: ({ taskId }, ctx) => leaveGuide(guideDeps, taskId, ctx.person.id),
+  finishGuide: ({ taskId, note }, ctx) => finishGuide(guideDeps, taskId, ctx.person.id, note),
+  askGuideAgain: ({ taskId }, ctx) => askGuideAgain(guideDeps, taskId, ctx.person.id),
+  myTaskCant: async ({ taskId, reason }, ctx) => {
+    await handBackGuide(guideDeps, taskId, ctx.person.id)
+    myTaskCant(deliveryDeps, taskId, ctx.person.id, reason)
+  },
+  takeTask: async ({ taskId }, ctx) => {
+    const t = db.task(taskId)
+    if (t?.owner === ctx.person.id && t.personId) await handBackGuide(guideDeps, taskId, t.personId)
+    takeTask(deliveryDeps, taskId, ctx.person.id)
+  },
   myTaskMove: ({ taskId, state }, ctx) => myTaskMove(deliveryDeps, taskId, ctx.person.id, state),
-  myTaskPass: ({ taskId, personId }, ctx) => myTaskPass(deliveryDeps, taskId, ctx.person.id, personId),
+  myTaskPass: async ({ taskId, personId }, ctx) => {
+    await handBackGuide(guideDeps, taskId, ctx.person.id)
+    myTaskPass(deliveryDeps, taskId, ctx.person.id, personId)
+  },
   dispatchState: (_p, ctx) => dispatchState(db, settings(), ctx.person.id),
   retryDispatch: ({ agentId }, ctx) => {
     // Only an agent the dispatcher serves and this person can use: the stop it clears is the agent's, for everyone.
@@ -5147,6 +5171,7 @@ const api: Handlers = {
   browserAction: ({ agentId, action, whose }, ctx) => {
     const profile = mayBrowser(ctx, agentId, whose, action)
     const agent = db.agent(agentId)
+    if (agent && action === 'show') browser.takers.set(browser.lane(agentId, profile), ctx.person.id)
     if (agent) void browser.action(agent, action, { profile }).catch((e: unknown) => console.error('[navegador]', e))
   },
   browserSessions: (_, ctx) => browserSessionsFor(ctx.person),
@@ -6216,7 +6241,11 @@ process.parentPort.on('message', (e) => {
   if (!person) return
   usageOpened(person, e.data)
   port.on('message', (m) => handle(port, m.data as Request))
-  port.on('close', () => hub.delete(port))
+  port.on('close', () => {
+    hub.delete(port)
+    // Gone, and not just reloading: a browser they opened from a task is its agent's again.
+    setTimeout(() => hub.isOn(person.id) || void handBackAll(guideDeps, person.id), 5 * 60_000).unref()
+  })
   port.start()
 })
 

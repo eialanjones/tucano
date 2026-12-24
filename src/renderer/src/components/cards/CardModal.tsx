@@ -16,7 +16,8 @@ import { Subtasks } from './Subtasks'
 import { Bar, CqIcon, Face, Menu, menuFrom, PriorityMenu, type MenuAt } from './ui'
 import type { CardsData } from './useCards'
 import { YouBox, waitingOnYou } from './YouBox'
-import { GuideBox, guideOf, GuideStage } from './PersonGuide'
+import { GuideHostContext, isGuided } from './guide'
+import { GuideStage } from './GuideStage'
 
 export function fit(el: HTMLTextAreaElement | null): void {
   if (!el) return
@@ -162,9 +163,18 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
   const [menu, setMenu] = useState<MenuAt | null>(null)
   const [drop, setDrop] = useState(false)
   const attach = useAttach()
-  const [guiding, setGuiding] = useState(false)
-  const yours = waitingOnYou(b, v)[0]
-  const guide = yours && yours.personId === b.you ? guideOf(yours) : undefined
+  const [stage, setStage] = useState<string | null>(null)
+  // Which of the tasks waiting on the person the box shows: the one the card was opened on, at first.
+  const [shown, setShown] = useState<string | null>(openRow)
+  const show = (taskId: string): void => {
+    setShown(taskId)
+    requestAnimationFrame(() => document.querySelector('.cq-guide-box')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }))
+  }
+  const staged = v.tasks.find((t) => t.id === stage && isGuided(t, b.you))
+  const waiting = waitingOnYou(b, v)
+  // A guided task goes first on the card; the rest waits where it always did.
+  const guided = waiting.some((t) => isGuided(t, b.you))
+  const youBox = waiting.length > 0 && <YouBox b={b} v={v} data={data} onDecide={onDecide} shown={shown} onShow={setShown} />
   const doc = v.docs.find((d) => d.id === docId)
   const due = dueOf(v)
   const crew = crewOf(b, v)
@@ -189,7 +199,7 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
   return (
     <Modal title={v.title} onClose={onClose} variant="form" className="cq-modal">
       <div
-        className="cq cq-cd"
+        className={`cq cq-cd ${staged ? 'is-guiding' : ''}`}
         onDragOver={(e) => {
           if (v.foreign || !e.dataTransfer.types.includes('Files')) return
           e.preventDefault()
@@ -235,16 +245,26 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
             )}
           </div>
         </header>
+        {!staged && (
         <div className="cq-panes" role="tablist">
           <button role="tab" aria-selected={pane === 'subs'} onClick={() => setPane('subs')}>{L('ui.cards.subtasks')}</button>
           <button role="tab" aria-selected={pane === 'talk'} onClick={() => setPane('talk')}>{L('ui.cards.conversation')}{v.notes.length > 0 && ` (${v.notes.length})`}</button>
         </div>
-        {guiding && guide && yours ? <GuideStage t={yours} g={guide} data={data} onBack={() => setGuiding(false)} onDone={() => (setGuiding(false), onClose())} /> : (
+        )}
+        {staged ? (
+          <GuideStage
+            key={staged.id}
+            t={staged}
+            onBack={() => setStage(null)}
+            onDone={() => (setStage(null), waiting.every((t) => t.id === staged.id) && onClose())}
+          />
+        ) : (
+        <GuideHostContext.Provider value={{ openStage: setStage, show, close: onClose }}>
         <div className="cq-cd-body" data-pane={pane}>
           <div className="cq-cd-main">
-            {guide && yours && <GuideBox t={yours} g={guide} data={data} onOpen={() => setGuiding(true)} />}
+            {guided && youBox}
             <Description v={v} />
-            {!guide && waitingOnYou(b, v).length > 0 && <YouBox b={b} v={v} data={data} onDecide={onDecide} />}
+            {!guided && youBox}
             <DocSection v={v} onAdd={() => setAdding({ view: v })} onOpen={setDocId} />
             {attach.sending.length > 0 && <p className="cq-hint" role="status">{L('ui.cards.sendingName', { name: attach.sending[0]! })}</p>}
             <Subtasks b={b} v={v} data={data} picking={{ sel: chosen, set: setSel }} openRow={openRow} setOpenRow={setOpenRow} onShare={() => setShare(true)} onAddDoc={setAdding} onOpenDoc={setDocId} onDecide={onDecide} />
@@ -266,6 +286,7 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
           </div>
           <Talk b={b} v={v} data={data} />
         </div>
+        </GuideHostContext.Provider>
         )}
       </div>
       {menu && <Menu at={menu} onClose={() => setMenu(null)} />}

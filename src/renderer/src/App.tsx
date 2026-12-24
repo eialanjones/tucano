@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { returnHeld } from './components/cards/guide'
 import { L, tagOf } from '../../shared/lang'
 import { HolidayLights, Snowfall, useHoliday } from './components/Holiday'
 import { EmailBanner } from './components/EmailBanner'
@@ -56,6 +57,8 @@ export function App(): ReactNode {
   const leve = useStore(isLeve)
   const layout = useLayout(!!view && !intro && !leve, mac)
   useEffect(() => { layout.hide() }, [view])
+  const ready = useStore((s) => s.ready)
+  useEffect(() => { if (ready) returnHeld() }, [ready])
   // A Leve screen left in the history (or the address) after switching to Completo: its first channel.
   const leveOnly = !leve && !!view && LEVE_KINDS.includes(view.kind)
   useEffect(() => {

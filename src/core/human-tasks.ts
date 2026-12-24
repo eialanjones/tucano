@@ -10,9 +10,13 @@ import { restricted, seesAgent } from '../shared/access'
 import { cameBack, carriedBack, MAX_PROGRESS_TEXT, MAX_WAITING_ON } from '../shared/board-work'
 import type { NoticeInput } from '../shared/attention'
 import type { CoreEvent } from '../shared/rpc'
+import { parseGuide, type GuideFinished, type GuideSource, type PersonGuide } from '../shared/person-guide'
 import { MAX_AGENT_TASKS, MAX_TASK_NOTES, MAX_TASK_RESULT, type Agent, type Person, type Routine, type Task } from '../shared/types'
+import { seesConversation } from './ask-context'
 import type { Db } from './db'
 import { releaseDependents, tellAuthor, type DeliveryDeps } from './delivery'
+import { dmOwner } from './people'
+import { isAdmin } from './policy-people'
 import { cardArg, findCard, likeCard, openCards, priorityFrom, putOnCard } from './board-card-tools'
 import { cleanTaskText, cleanTaskTitle, madeInToDo, topPosition } from './task-tools'
 
@@ -68,11 +72,42 @@ export function forAssignee(db: Db, t: Task, viewer: Person): Task {
     ...(t.result ? { result: t.result } : {}),
     ...(t.personId ? { personId: t.personId } : {}),
     ...(t.assignedAt ? { assignedAt: t.assignedAt } : {}),
-    ...(t.createdBy && !hiddenFrom(db, viewer, t.createdBy) ? { createdBy: t.createdBy } : {}),
+    ...(t.createdBy && !hiddenFrom(db, viewer, t.createdBy) ? { createdBy: t.createdBy } : askedBy(db, t, viewer)),
     ...(t.progress?.text ? { progress: { text: t.progress.text, at: t.progress.at } } : {}),
     ...(t.priority !== undefined ? { priority: t.priority } : {}),
-    ...(card && card.owner === t.owner ? { cardTitle: card.title } : {})
+    ...(card && card.owner === t.owner ? { cardTitle: card.title } : {}),
+    ...(t.guide ? { guide: t.guide } : {}),
+    ...(agentWaitsOn(db, t) ? { agentWaits: true } : {})
   }
+}
+
+// The agent that asked (who wrote the message the request came from): a person passing it on drops `createdBy`.
+export function guideAgent(db: Db, t: Task): Agent | undefined {
+  const author = t.guideFrom?.messageId ? db.message(t.guideFrom.messageId)?.author : undefined
+  const id = (author?.kind === 'agent' ? author.id : undefined) ?? t.createdBy ?? db.tasks(t.owner).find((x) => x.blockedBy === t.id)?.agentId
+  return id ? db.agent(id) : undefined
+}
+// What a guided request's screen says of who asked and gets it back: that agent, still.
+const askedBy = (db: Db, t: Task, viewer: Person | undefined): Pick<Task, 'createdBy'> => {
+  const agent = t.guide && !t.createdBy ? guideAgent(db, t) : undefined
+  return agent && viewer && !hiddenFrom(db, viewer, agent.id) ? { createdBy: agent.id } : {}
+}
+
+// Whether an agent's work on the board waits on this task.
+export const agentWaitsOn = (db: Db, t: Task): boolean => db.tasks(t.owner).some((x) => x.blockedBy === t.id && x.state !== 'done')
+
+// A task of the person's own board as their screen reads it: a request made to them too, without where it came from.
+export function ownView(db: Db, t: Task, viewerId: string): Task {
+  const { guideFrom: _f, ...rest } = t
+  if (t.personId !== viewerId) return rest
+  return { ...rest, ...askedBy(db, t, db.person(viewerId)), ...(agentWaitsOn(db, t) ? { agentWaits: true } : {}) }
+}
+
+// The notes of a request, written out for whoever reads only them (the phone apps): why, where and the steps.
+function requestNotes(guide: PersonGuide, where: string, more = ''): string {
+  const spot = [guide.label, guide.url, where].filter(Boolean).join(' · ')
+  const steps = guide.steps.map((x, i) => `${i + 1}. ${x}`).join('\n')
+  return cleanTaskText(`${L('core.humanTasks.why')}: ${guide.why}\n${L('core.humanTasks.where')}: ${spot}\n${steps}${more ? `\n\n${more}` : ''}`, MAX_TASK_NOTES)
 }
 
 // How the assignee reads who asked: the agent (if they may see it) or the person who handed it over. `byAgentId` null:
@@ -154,9 +189,31 @@ export function assignTo(deps: AssignDeps, task: Task, personId: string, by: { n
 // A task that came back to the owner no longer counts against the agent's cap.
 const openRequests = (db: Db, ownerId: string, agentId: string): Task[] => db.tasks(ownerId).filter((t) => !!t.personId && t.createdBy === agentId && t.state !== 'done' && !cameBack(t))
 
+// Why this person could never open the place asked for, or undefined: said to the agent now, not to them later.
+function outOfReach(db: Db, agent: Agent, person: Person, guide: PersonGuide, from: GuideSource | undefined): string | undefined {
+  if (guide.place === 'agent_browser') {
+    if (!agent.browser) return L('core.personGuide.youHaveNoBrowser')
+    if (!db.teamMode()) return undefined
+    // The same as taking it over from the panel: one person's own profile is theirs alone, the team's is the admins'.
+    if (from?.profile ? from.profile !== person.id : !isAdmin(person)) return L('core.personGuide.cannotUseBrowser', { name: person.name })
+  }
+  if (guide.place === 'conversation' && from && !seesConversation(db, person, from.conversationId)) return L('core.personGuide.cannotSeeConversation', { name: person.name })
+  return undefined
+}
+
+// The browser they use has to be the one the work goes on with: the profile of the conversation it wakes in.
+function wakesIn(db: Db, agentTask: Task, guide: PersonGuide, from: GuideSource | undefined): GuideSource | undefined {
+  const id = guide.place === 'agent_browser' && agentTask.workMessageId ? db.messageConversation(agentTask.workMessageId) : undefined
+  const conv = id && id !== from?.conversationId ? db.conversation(id) : undefined
+  if (!from || !conv) return from
+  const profile = db.teamMode() ? dmOwner(conv, db.ownerId()) : undefined
+  return { conversationId: conv.id, ...(from.messageId ? { messageId: from.messageId } : {}), ...(profile ? { profile } : {}) }
+}
+
 // `andamento_tarefa` with depende_de: pessoa. The agent hands the human part to a team person and waits, with no clock:
-// the task it holds is blocked by the new one and wakes (releaseDependents) when the person marks it done.
-export function handToPerson(deps: AssignDeps, agent: Agent, ownerId: string, agentTask: Task, args: Record<string, unknown>, now = Date.now()): { reply: string; error?: boolean; task?: Task } {
+// the task it holds is blocked by the new one and wakes (releaseDependents) when the person marks it done. Asked again of
+// the same person while it waits, their open request is rewritten. `from`: where the request comes from.
+export function handToPerson(deps: AssignDeps, agent: Agent, ownerId: string, agentTask: Task, args: Record<string, unknown>, now = Date.now(), from?: GuideSource): { reply: string; error?: boolean; task?: Task } {
   const { db } = deps
   const fail = (reply: string): { reply: string; error: true } => ({ reply, error: true })
   const found = findTeamPerson(db, args['pessoa'])
@@ -164,29 +221,45 @@ export function handToPerson(deps: AssignDeps, agent: Agent, ownerId: string, ag
   const person = found.person
   const owner = db.person(ownerId)
   const what = cleanTaskTitle(args['o_que'])
-  const why = cleanTaskText(args['por_que'], 600).replace(/\s+/g, ' ')
-  const where = cleanTaskText(args['onde'], 400).replace(/\s+/g, ' ')
-  if (!what || !why || !where) return fail(L('core.humanTasks.toAskAPersonGiveTheThree'))
+  if (!what) return fail(L('core.personGuide.needTitle'))
+  const parsed = parseGuide(args)
+  if (parsed.error !== undefined) return fail(parsed.error)
+  const { guide } = parsed
+  const source = wakesIn(db, agentTask, guide, from)
+  const blocked = outOfReach(db, agent, person, guide, source)
+  if (blocked) return fail(blocked)
+  const notes = requestNotes(guide, cleanTaskText(args['onde'], 400).replace(/\s+/g, ' '))
+  const asked = { title: what, notes, guide, ...(source ? { guideFrom: source } : {}) }
   const open = openRequests(db, ownerId, agent.id)
   const waiting = agentTask.blockedBy ? db.task(agentTask.blockedBy) : undefined
-  if (waiting?.personId && waiting.state !== 'done') return fail(L('core.humanTasks.thisTaskAlreadyWaitsOnAPerson', { name: db.person(waiting.personId)?.name, hasName: db.person(waiting.personId)?.name != null, title: waiting.title }))
-  if (open.filter((t) => t.personId === person.id).length >= MAX_OPEN_PER_PERSON) return fail(L('core.humanTasks.youAlreadyHaveMaxopenperperson', { maxOpenPerPerson: MAX_OPEN_PER_PERSON, name: person.name }))
-  if (open.length >= MAX_OPEN_PER_AGENT) return fail(L('core.humanTasks.youAlreadyHaveOpencountOpen', { openCount: open.length }))
-  const task: Task = { id: randomUUID(), owner: ownerId, title: what, position: topPosition(db.tasks(ownerId)), createdAt: now, createdBy: agent.id, notes: cleanTaskText(`${L('core.humanTasks.why')}: ${why}\n${L('core.humanTasks.where')}: ${where}`, MAX_TASK_NOTES) }
-  assignTo(deps, task, person.id, { name: owner?.name ?? L('core.humanTasks.person'), agentId: agent.id }, undefined, now)
+  const holds = waiting?.personId && waiting.state !== 'done' ? waiting : undefined
+  // Passed on by a person, it no longer says who made it; where it came from does.
+  if (holds && ((holds.createdBy !== agent.id && (holds.createdBy || !holds.guideFrom)) || holds.personId !== person.id)) return fail(L('core.humanTasks.thisTaskAlreadyWaitsOnAPerson', { name: db.person(holds.personId!)?.name, hasName: db.person(holds.personId!)?.name != null, title: holds.title }))
+  let task: Task
+  if (holds) {
+    // Their request as it is (when it reached them, whether they started it), saying it anew: no second notice.
+    task = { ...holds, ...asked }
+    db.saveTask(task)
+    emitBoard(deps, task, person.id)
+  } else {
+    if (open.filter((t) => t.personId === person.id).length >= MAX_OPEN_PER_PERSON) return fail(L('core.humanTasks.youAlreadyHaveMaxopenperperson', { maxOpenPerPerson: MAX_OPEN_PER_PERSON, name: person.name }))
+    if (open.length >= MAX_OPEN_PER_AGENT) return fail(L('core.humanTasks.youAlreadyHaveOpencountOpen', { openCount: open.length }))
+    task = { id: randomUUID(), owner: ownerId, position: topPosition(db.tasks(ownerId)), createdAt: now, createdBy: agent.id, ...asked }
+    assignTo(deps, task, person.id, { name: owner?.name ?? L('core.humanTasks.person'), agentId: agent.id }, undefined, now)
+  }
   const text = cleanTaskText(args['onde_parou'], MAX_PROGRESS_TEXT).replace(/\s+/g, ' ') || what
   // Waiting on another task: no clock, so the progress carries no `until`.
   db.saveTask({ ...agentTask, blockedBy: task.id, askedAt: undefined, progress: { ...carriedBack(agentTask.progress), text, waitingOn: `${person.name}: ${what}`.slice(0, MAX_WAITING_ON), kind: 'task', about: person.name.slice(0, MAX_ABOUT), at: now } })
   deps.emit({ type: 'tasks', for: ownerId })
   return {
     task: agentTask,
-    reply: L('core.humanTasks.iAskedNameWhatNameOnlyReads', { name: person.name, what, title: agentTask.title })
+    reply: holds ? L('core.humanTasks.requestUpdated', { name: person.name, what }) : L('core.humanTasks.iAskedNameWhatNameOnlyReads', { name: person.name, what, title: agentTask.title })
   }
 }
 
 // `criar_tarefa` with `para` naming a person: the task goes on the board's owner's list and straight to them.
 // Undefined when `para` is not a person (an agent or nothing: the usual path goes on).
-export function createForPerson(deps: AssignDeps, agent: Agent, owner: Person, args: Record<string, unknown>, pickable: Agent[], routine?: Routine, now = Date.now()): { reply: string; error?: boolean; task?: Task } | undefined {
+export function createForPerson(deps: AssignDeps, agent: Agent, owner: Person, args: Record<string, unknown>, pickable: Agent[], routine?: Routine, now = Date.now(), from?: GuideSource): { reply: string; error?: boolean; task?: Task } | undefined {
   const { db } = deps
   const para = typeof args['para'] === 'string' ? args['para'].trim().replace(/^@/, '').toLowerCase() : ''
   if (!para || pickable.some((a) => a.handle.toLowerCase() === para || a.name.trim().toLowerCase() === para)) return undefined
@@ -197,15 +270,28 @@ export function createForPerson(deps: AssignDeps, agent: Agent, owner: Person, a
   if (!title) return { reply: L('core.humanTasks.taskTitleTituloIsMissing'), error: true }
   if (typeof args['tarefa_antes'] === 'string' && args['tarefa_antes'].trim()) return { reply: L('core.index.personsTaskDoesNotWaitOn'), error: true }
   const mine = db.tasks(owner.id)
-  if (mine.some((t) => t.state !== 'done' && plain(t.title) === plain(title))) return { reply: L('core.humanTasks.thatTaskIsAlreadyThereTitle', { title }) }
+  const twin = mine.find((t) => t.state !== 'done' && plain(t.title) === plain(title))
+  const theirs = twin?.personId === person.id && twin.createdBy === agent.id ? twin : undefined // asked again: said anew below
+  if (twin && !theirs) return { reply: L('core.humanTasks.thatTaskIsAlreadyThereTitle', { title }) }
   const made = madeInToDo(mine, agent.id, now)
-  if (made >= MAX_AGENT_TASKS) return { reply: L('core.humanTasks.youAlreadyHaveMadeTasksYou', { made, name: owner.name }), error: true }
+  if (!theirs && made >= MAX_AGENT_TASKS) return { reply: L('core.humanTasks.youAlreadyHaveMadeTasksYou', { made, name: owner.name }), error: true }
   // The same caps as handToPerson: open requests to this person, and to all people, per agent.
   const open = openRequests(db, owner.id, agent.id)
-  if (open.filter((t) => t.personId === person.id).length >= MAX_OPEN_PER_PERSON) return { reply: L('core.humanTasks.youAlreadyHaveMaxopenperperson', { maxOpenPerPerson: MAX_OPEN_PER_PERSON, name: person.name }), error: true }
-  if (open.length >= MAX_OPEN_PER_AGENT) return { reply: L('core.humanTasks.youAlreadyHaveOpencountOpen', { openCount: open.length }), error: true }
-  const notes = cleanTaskText(args['detalhes'], MAX_TASK_NOTES)
-  const task: Task = { id: randomUUID(), owner: owner.id, title, position: topPosition(mine), createdAt: now, createdBy: agent.id, ...(notes ? { notes } : {}), ...(routine ? { fromRoutine: routine.name } : {}) }
+  if (!theirs && open.filter((t) => t.personId === person.id).length >= MAX_OPEN_PER_PERSON) return { reply: L('core.humanTasks.youAlreadyHaveMaxopenperperson', { maxOpenPerPerson: MAX_OPEN_PER_PERSON, name: person.name }), error: true }
+  if (!theirs && open.length >= MAX_OPEN_PER_AGENT) return { reply: L('core.humanTasks.youAlreadyHaveOpencountOpen', { openCount: open.length }), error: true }
+  const parsed = parseGuide(args)
+  if (parsed.error !== undefined) return { reply: parsed.error, error: true }
+  const { guide } = parsed
+  const blocked = outOfReach(db, agent, person, guide, from)
+  if (blocked) return { reply: blocked, error: true }
+  const notes = requestNotes(guide, cleanTaskText(args['onde'], 400).replace(/\s+/g, ' '), cleanTaskText(args['detalhes'], MAX_TASK_NOTES))
+  if (theirs) {
+    const again: Task = { ...theirs, notes, guide, ...(from ? { guideFrom: from } : {}) }
+    db.saveTask(again)
+    emitBoard(deps, again, person.id)
+    return { task: again, reply: L('core.humanTasks.requestUpdated', { name: person.name, what: title }) }
+  }
+  const task: Task = { id: randomUUID(), owner: owner.id, title, position: topPosition(mine), createdAt: now, createdBy: agent.id, notes, guide, ...(from ? { guideFrom: from } : {}), ...(routine ? { fromRoutine: routine.name } : {}) }
   if (Array.isArray(args['subtarefas']) && args['subtarefas'].length) return { reply: L('core.batch.subtasksAreForAgents'), error: true }
   // On the card asked for, or on the open one about the same: a request is never refused for that.
   const wanted = cardArg(args)
@@ -224,7 +310,7 @@ export function createForPerson(deps: AssignDeps, agent: Agent, owner: Person, a
 // ---------- what the person does with it ----------
 
 // The task this person holds right now, or the error they read.
-function mineOpen(db: Db, taskId: string, personId: string): Task {
+export function mineOpen(db: Db, taskId: string, personId: string): Task {
   const t = db.task(taskId)
   if (!t || t.personId !== personId || t.state === 'done') throw gone()
   return t
@@ -250,15 +336,16 @@ export function closeLeaverNotices(db: Db, personId: string, held: Task[], now =
 }
 
 // "Feito": the task closes with no reviewer, their note is its result, and what waited on it is free.
-export function myTaskDone(deps: DeliveryDeps, taskId: string, personId: string, note?: string, now = Date.now()): void {
+export function myTaskDone(deps: DeliveryDeps, taskId: string, personId: string, note?: string, now = Date.now()): GuideFinished['told'] {
   const { db } = deps
   const t = mineOpen(db, taskId, personId)
   const result = cleanTaskText(note, MAX_TASK_RESULT)
   const saved: Task = { ...t, state: 'done', doneAt: now, acceptedAt: now, acceptedBy: personId, ...(result ? { result } : {}) }
   db.saveTask(saved)
   closeTaskNotices(db, t, now, personId)
-  releaseDependents(deps, saved, now)
+  const told = releaseDependents(deps, saved, now)
   emitBoard(deps, saved, personId)
+  return told
 }
 
 // A fazer and Fazendo, moved by the person who holds it; from Feito it opens again (what waited on it was already told).

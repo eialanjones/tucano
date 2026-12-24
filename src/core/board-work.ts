@@ -18,6 +18,7 @@ import { personStarted, whereItGoes } from './task-thread'
 import { cleanTaskText, taskBody } from './task-tools'
 import { blockerError, MAX_ABOUT, normAbout, WAIT_KIND_OF, type Notify } from './board-wait'
 import { handToPerson } from './human-tasks'
+import { guideArgs, type GuideSource } from '../shared/person-guide'
 import { parsePrs, trainPrsFor } from './train-prs'
 
 export const ANDAMENTO_TAREFA: ToolDef = {
@@ -39,8 +40,8 @@ export const ANDAMENTO_TAREFA: ToolDef = {
         depende_de: { type: 'string', enum: ['tarefa', 'evento', 'colega', 'fora', 'pessoa', 'voce', 'decisao', 'trem'], description: L('core.boardWork.requiredWithEsperandoVolta') },
         pessoa: { type: 'string', description: L('core.boardWork.withDependeDePessoaTheName') },
         o_que: { type: 'string', description: L('core.boardWork.withDependeDePessoaWhatThey') },
-        por_que: { type: 'string', description: L('core.boardWork.withDependeDePessoaWhatDepends') },
         onde: { type: 'string', description: L('core.boardWork.withDependeDePessoaTheLink') },
+        ...guideArgs(),
         quem: { type: 'string', maxLength: MAX_ABOUT, description: L('core.boardWork.whoOrWhatInAFewWordsEGApple') },
         tarefa_antes: { type: 'string', description: L('core.boardWork.withDependeDeTarefaTheReference') }
       },
@@ -178,8 +179,8 @@ export function namesAgent(text: string, name: string): boolean {
 // `team`: the team agents of the board's owner a task may pass to (passar_para): the ones that take board work (the
 // dispatcher feeds them, or they start tasks themselves), so the one it passes to has the tools to hand it in.
 // `fed`: the ones the dispatcher feeds, which it nudges on work they hold; the others only hear of it on its clock.
-export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, now = Date.now(), served?: { ownerName: string }, team: Agent[] = [], fed: ReadonlySet<string> = new Set(), notice?: Notify): { reply: string; error?: boolean; task?: Task } {
-  const out = report(db, emit, agent, ownerId, args, now, served, team, fed, notice)
+export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, now = Date.now(), served?: { ownerName: string }, team: Agent[] = [], fed: ReadonlySet<string> = new Set(), notice?: Notify, from?: GuideSource): { reply: string; error?: boolean; task?: Task } {
+  const out = report(db, emit, agent, ownerId, args, now, served, team, fed, notice, from)
   // What now waits on something, or went to someone else, is on its own.
   const t = out.task ? db.task(out.task.id) : findTask(db.tasks(ownerId), args['tarefa'])
   if (t?.batchId && !out.error) {
@@ -189,7 +190,7 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
   }
   return out
 }
-function report(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, now: number, served: { ownerName: string } | undefined, team: Agent[], fed: ReadonlySet<string>, notice: Notify | undefined): { reply: string; error?: boolean; task?: Task } {
+function report(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, now: number, served: { ownerName: string } | undefined, team: Agent[], fed: ReadonlySet<string>, notice: Notify | undefined, from: GuideSource | undefined): { reply: string; error?: boolean; task?: Task } {
   const tasks = db.tasks(ownerId)
   const t = findTask(tasks, args['tarefa'])
   if (!t) return { reply: notFound(tasks, args['tarefa']), error: true }
@@ -197,7 +198,7 @@ function report(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: str
   const text = cleanTaskText(args['onde_parou'], MAX_PROGRESS_TEXT).replace(/\s+/g, ' ')
   if (!text) return { reply: L('core.boardWork.sayWhereItStoppedOndeParou'), error: true }
   // Something only a person of the team does: handed to them as a task of theirs (before the guard on naming the person below).
-  if (typeof args['depende_de'] === 'string' && args['depende_de'].trim().toLowerCase() === 'pessoa') return handToPerson({ db, emit, notice }, agent, ownerId, t, args, now)
+  if (typeof args['depende_de'] === 'string' && args['depende_de'].trim().toLowerCase() === 'pessoa') return handToPerson({ db, emit, notice }, agent, ownerId, t, args, now, from)
   const others = team.filter((a) => a.id !== agent.id && !a.archived && (fed.has(a.id) || a.pullsTasks === true))
   const para = typeof args['passar_para'] === 'string' ? args['passar_para'].trim().replace(/^@/, '').toLowerCase() : ''
   const to = para ? others.find((a) => a.handle.toLowerCase() === para || a.name.trim().toLowerCase() === para) : undefined

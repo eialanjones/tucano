@@ -5,9 +5,10 @@ import { onClock, onHold, onTrain, returnedWork } from '../../../../shared/board
 import { L } from '../../../../shared/lang'
 import { MAX_TASK_TITLE, type Task, type TaskInput } from '../../../../shared/types'
 import { call } from '../../rpc'
-import { loadTasks, patchBoard, toast, type Agent } from '../../store'
+import { getState, loadTasks, patchBoard, personName, toast, type Agent } from '../../store'
 import { confirmDialog } from '../Dialogs'
 import { releaseHolds } from '../boardHold'
+import { finishedWords } from './guide'
 import { blockerIn, free, openTasks, standing, type Board, type CardView } from './model'
 
 export const said = (e: unknown, fallback: string): string => (e instanceof Error && e.message ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : fallback)
@@ -252,6 +253,12 @@ export function likeCard(title: string, views: CardView[]): CardView | undefined
 export const approve = (t: Task, now: number, say: string): void =>
   void run(() => call('decideDelivery', { taskId: t.id, decision: 'accepted' }), { say, patch: patchTask(t.id, { state: 'done', doneAt: now, reviewStage: undefined }) })
 
+async function finishGuided(t: Task): Promise<string> {
+  const { told } = await call('finishGuide', { taskId: t.id })
+  const s = getState()
+  return finishedWords(told, s.agents.find((a) => a.id === t.createdBy)?.name ?? personName(s, t.owner))
+}
+
 export async function toggleDone(b: Board, t: Task): Promise<void> {
   const mine = t.personId === b.you
   if (t.state === 'done') {
@@ -263,6 +270,11 @@ export async function toggleDone(b: Board, t: Task): Promise<void> {
   if (blocker) return void toast(L('ui.cards.waitsForTitle', { title: blocker.title }))
   const say = L('ui.cards.readyTitle', { title: t.title })
   const done = patchTask(t.id, { state: 'done', doneAt: b.now })
+  // A guided one also hands the browser back and tells who asked; that can't be undone.
+  if (mine && t.guide) {
+    let words = ''
+    return void run(async () => void (words = await finishGuided(t)), { say: () => words, patch: done })
+  }
   if (mine) return void run(() => call('myTaskDone', { taskId: t.id }), { say, patch: done, ...(t.owner === b.you ? { undo: () => saveTask(t, { state: t.state ?? 'todo' }) } : {}) })
   if (t.state === 'review') {
     if (!(await confirmDialog({ title: L('ui.cards.approveDeliveryTitle'), body: t.title, confirm: L('ui.cards.approve') }))) return
@@ -399,10 +411,10 @@ export async function moveTo(b: Board, v: CardView, col: CardColumn, team: Agent
     const order = [...open].sort((a, z) => Number(!!a.blockedBy) - Number(!!z.blockedBy))
     // Each goes back to the state it had. One with progress or a clock has no exact way back, so there is no undo.
     const before = new Map(order.map((t) => [t.id, t.state === 'doing' ? ('doing' as const) : ('todo' as const)] as const))
-    const undoable = order.every((t) => !t.routineId && t.owner === b.you && !t.progress && !onClock(t, b.now))
+    const undoable = order.every((t) => !t.routineId && t.owner === b.you && !t.progress && !onClock(t, b.now) && !(t.guide && t.personId === b.you))
     return void run(
       async () => {
-        for (const t of order) await (t.personId === b.you ? call('myTaskDone', { taskId: t.id }) : saveTask(t, { state: 'done' }))
+        for (const t of order) await (t.personId === b.you ? (t.guide ? finishGuided(t) : call('myTaskDone', { taskId: t.id })) : saveTask(t, { state: 'done' }))
       },
       {
         say: L('ui.cards.closedWithReady', { n: order.length }),

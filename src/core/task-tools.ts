@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
+import { guideArgs } from '../shared/person-guide'
 import { clockWords, onClock, parseClock, returnedWork } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import { MAX_AGENT_SUGGESTIONS, MAX_AGENT_TASKS, MAX_TASK_NOTES, MAX_TASK_RESULT, MAX_TASK_TITLE, type Agent, type Person, type Routine, type Schedule, type Task, type TaskState } from '../shared/types'
@@ -45,6 +46,8 @@ export const CRIAR_TAREFA: ToolDef = {
       properties: {
         ...base.properties,
         para: { type: 'string', description: L('core.taskTools.whoDoesItTheHandleOrName') },
+        // Only when `para` is a person: how they do it (src/core/human-tasks.ts).
+        ...guideArgs(),
         tarefa_antes: { type: 'string', description: L('core.taskTools.optionalTheTaskThatComesFirst') },
         comeca_em: { type: 'string', description: L('core.taskTools.optionalIfTheTaskCanOnly') },
         comecar_agora: { type: 'boolean', description: L('core.taskTools.optionalTrueOnlyWhenTheTask') },

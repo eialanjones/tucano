@@ -344,6 +344,10 @@ export class Browser {
   private liveUntil = new Map<string, number>()
   private frames = new Map<string, { next?: string; timer?: ReturnType<typeof setTimeout> }>()
   private usedAt = new Map<string, number>() // when a site of a lane was last marked as used
+  private quiet = new Set<string>() // lanes handed back without telling the runner (handBack)
+  // Who has a lane through a task's guide (core/person-guide-actions.ts); gone once it is handed back, by whatever way.
+  readonly drivers = new Map<string, { personId: string; taskId: string; agentId: string; profile?: string }>()
+  readonly takers = new Map<string, string>() // who took a lane over from the panel
 
   constructor(private deps: BrowserDeps) {}
 
@@ -446,13 +450,16 @@ export class Browser {
     return (person && person !== this.deps.db.ownerId() && this.deps.db.people({ removed: true }).find((p) => p.id === person)?.name) || this.deps.me()
   }
 
-  // From the main process: I opened the window ("Assumir") or closed it.
-  setShown(lane: string, shown: boolean): void {
+  // From the main process: I opened the window ("Assumir") or closed it. `idle`: it closed by itself, left alone.
+  setShown(lane: string, shown: boolean, idle = false): void {
     if (this.views.get(lane)?.shown === shown) return
     this.live(lane)
     const who = this.driver(lane)
     this.update(lane, { shown }, { label: shown ? L('core.browser.whoTookOver', { who }) : L('core.browser.whoHandedBack', { who }), detail: '' })
     if (!shown) {
+      const guided = this.drivers.delete(lane)
+      this.takers.delete(lane)
+      if (idle) return // no page to look at, and no one said they were done
       void this.deps.host(lane, 'frame').then(
         (r) => {
           this.seen(lane, r)
@@ -461,7 +468,8 @@ export class Browser {
         },
         () => {}
       )
-      this.deps.onHandback?.(laneAgent(lane), this.views.get(lane)?.person)
+      // A guide's agent hears of it from the task, however the browser came back.
+      if (!guided && !this.quiet.has(lane)) this.deps.onHandback?.(laneAgent(lane), this.views.get(lane)?.person)
     }
   }
 
@@ -533,6 +541,36 @@ export class Browser {
     if (action === 'clear') return this.wipe(lane)
     const r = await this.deps.host(lane, action, { title: L('core.browser.nameSBrowserCloseTheWindow', { name: agent.name }) })
     this.seen(lane, r)
+  }
+
+  // A task's guide is done with the browser (core/person-guide-actions.ts). Its agent hears of it from the task, so
+  // no pending question of its is closed and resumed by this handback.
+  async handBack(agent: Agent, opts: { profile?: string } = {}): Promise<void> {
+    const lane = this.lane(agent.id, opts.profile)
+    this.quiet.add(lane)
+    try {
+      await this.action(agent, 'hide', opts)
+    } finally {
+      this.quiet.delete(lane)
+    }
+  }
+
+  // A page put in front of a person (a task's guide): opened at the address, unless `keep` and it is already on that
+  // host (they may be half way through), then handed to them. `conversationId`: whoever reads it sees the page.
+  async handOver(agent: Agent, url: string, opts: { profile?: string; conversationId: string; keep: boolean }): Promise<void> {
+    const lane = this.lane(agent.id, opts.profile)
+    this.live(lane)
+    // Not kept: nothing of the old page, its log included, goes out under the new conversation.
+    this.update(lane, { conversationId: opts.conversationId, ...(opts.keep ? {} : { log: [], url: '', title: '', frame: undefined, cursor: undefined }) })
+    // Asked of the host, not of the view: an idle Chrome on a server is closed and the view stays behind.
+    let there: BrowserReply | undefined
+    if (opts.keep) there = await this.deps.host(lane, 'frame')
+    if (!there || siteOf(there.url) !== siteOf(url)) {
+      this.seen(lane, await this.deps.host(lane, 'open', { url }))
+      await this.pageAfterWall(lane) // a bot check or refusal gets the real window it needs, as for the agent
+    }
+    await this.action(agent, 'show', opts)
+    this.seen(lane, await this.deps.host(lane, 'frame'))
   }
 
   // Signing out of everything: one person's profile of each of these agents (or the team's of each). Only a
@@ -650,7 +688,15 @@ export class Browser {
 
   private async act(id: string, agent: Agent, name: string, args: Record<string, unknown>, ctx: Ctx): Promise<BrowserOutcome> {
     const step = browserStep(name, args)
-    const driving = this.views.get(id)?.shown && !['browser_read', 'browser_screenshot', 'browser_wait', BROWSER_DOWNLOADS, BROWSER_ATTACH].includes(name)
+    // Opened for a task that is closed or no longer theirs (its board changed under them): the agent's again.
+    const guide = this.drivers.get(id)
+    const task = guide && this.deps.db.task(guide.taskId)
+    if (guide && (!task || task.personId !== guide.personId || task.state === 'done')) {
+      this.drivers.delete(id)
+      await this.handBack(agent, guide.profile ? { profile: guide.profile } : {}).catch((e: unknown) => console.error('[navegador]', e instanceof Error ? e.message : e))
+    }
+    // Already theirs while their page is still opening.
+    const driving = (this.views.get(id)?.shown || this.drivers.has(id)) && !['browser_read', 'browser_screenshot', 'browser_wait', BROWSER_DOWNLOADS, BROWSER_ATTACH].includes(name)
     if (driving)
       return {
         result: textResult(

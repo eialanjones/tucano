@@ -2,10 +2,11 @@
 // person, what was done, how much the team did each day, and the words the screens use for them.
 // Only what the Tucano really has: nothing here guesses money saved or e-mails sorted.
 import { L, locale } from '../../../../shared/lang'
-import { personScope, type Agent, type Approval, type Inbox, type Memory, type Message, type Routine, type RunStatus, type Skill } from '../../../../shared/types'
+import { personScope, type Agent, type Approval, type Inbox, type Memory, type Message, type Routine, type RunStatus, type Skill, type Task } from '../../../../shared/types'
 import { nextRun } from '../../../../shared/types'
 import type { InboxDoc } from '../../../../shared/docs'
 import type { ActionKind, ActionRules } from '../../../../shared/actions'
+import { isGuided } from '../cards/is-guided'
 
 export const DAY = 24 * 60 * 60 * 1000
 
@@ -18,7 +19,7 @@ export const dayStart = (t: number): number => {
 // ---------- what needs me ----------
 
 // With a team, two more: someone called me in a group ('call'), and a file waits for my yes ('file').
-export type NeedKind = 'approval' | 'question' | 'memory' | 'stopped' | 'skill' | 'service' | 'ai' | 'call' | 'file'
+export type NeedKind = 'approval' | 'question' | 'memory' | 'stopped' | 'skill' | 'service' | 'ai' | 'call' | 'file' | 'task'
 
 // A service the team can't use until the person signs in again (or that stopped answering), by the name the
 // person knows it by ("Google", not the connector's).
@@ -58,6 +59,7 @@ export interface Need {
   question?: Inbox['questions'][number] // with a team: the question as the inbox has it (who it's for, whose request)
   call?: Call
   file?: InboxDoc
+  task?: Task // a guided task given to me (components/cards/PersonGuide.tsx)
   status?: RunStatus
   text: string // the question, the reason, what the agent noticed
   highRisk?: boolean
@@ -80,8 +82,9 @@ export function needsOf(input: {
   ai?: AiLimit[] // subscriptions at their limit
   calls?: Call[] // with a team: who called me in a group
   files?: InboxDoc[] // with a team: files waiting for my yes
+  tasks?: Task[] // what is given to me
 }): Need[] {
-  const { approvals, messages, memories, you, team, inbox, now, skills = [], services = [], ai = [], calls = [], files = [] } = input
+  const { approvals, messages, memories, you, team, inbox, now, skills = [], services = [], ai = [], calls = [], files = [], tasks = [] } = input
   const out: Need[] = []
   const pending = team ? inbox.approvals : approvals.filter((a) => a.state === 'pending')
   for (const a of pending)
@@ -113,6 +116,9 @@ export function needsOf(input: {
   for (const mem of memories)
     if (mem.state === 'pending' && (mem.scope === mine || mem.scope === 'me' || mem.agentId)) out.push({ key: `m:${mem.id}`, kind: 'memory', agentId: mem.agentId, at: mem.createdAt, memory: mem, text: mem.text })
   for (const k of skills) if (k.state === 'pending' && k.proposedBy) out.push({ key: `k:${k.id}`, kind: 'skill', agentId: k.proposedBy, at: k.updatedAt || k.createdAt, skill: k, text: k.description })
+  // Tasks an agent asked of me that say how to do them. Leve has no board, so this is where they are done.
+  for (const t of tasks)
+    if (isGuided(t, you)) out.push({ key: `t:${t.id}`, kind: 'task', ...(t.createdBy ? { agentId: t.createdBy } : {}), at: t.assignedAt ?? t.createdAt, task: t, text: '' })
   // What stops the whole team goes first: a service to sign in to again, the AI at its limit.
   const top = [...services.map((c): Need => ({ key: `c:${c.id}:${c.status}`, kind: 'service', at: now, service: c, text: '' })), ...ai.filter((a) => a.resetsAt > now).map((a): Need => ({ key: `ai:${a.who}`, kind: 'ai', at: now, ai: a, text: '' }))]
   return [...top, ...out.sort((a, b) => b.at - a.at)]

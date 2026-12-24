@@ -1276,6 +1276,11 @@ export class Hub<P extends PortLike> {
     }
   }
 
+  // Whether they have a page open now.
+  isOn(personId: string): boolean {
+    return [...this.ports.values()].includes(personId)
+  }
+
   personOf(port: P): Person | undefined {
     const id = this.ports.get(port)
     return id === undefined ? undefined : this.db.person(id)

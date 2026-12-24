@@ -46,6 +46,7 @@ export function useNeeds(): Need[] {
   const skills = useStore((s) => s.skills)
   const conversations = useStore((s) => s.conversations)
   const people = useStore((s) => s.people)
+  const tasks = useStore((s) => s.forMe)
   const now = useNow()
   // Google or Microsoft asking to sign in again: an admin's to fix, and only they can. One that isn't answering
   // isn't the person's to fix (the team tries again by itself), so it doesn't come here.
@@ -71,6 +72,7 @@ export function useNeeds(): Need[] {
         messages,
         memories,
         you,
+        ...(tasks ? { tasks } : {}),
         team,
         inbox,
         now,
@@ -79,7 +81,7 @@ export function useNeeds(): Need[] {
         ai: JSON.parse(aiKey) as AiLimit[],
         ...(team ? { calls: callsOf({ conversations, messages, people, you }), files: inbox.documents ?? [] } : {})
       }),
-    [approvals, messages, memories, you, team, inbox, now, skills, admin, servicesKey, aiKey, conversations, people]
+    [approvals, messages, memories, you, team, inbox, now, skills, admin, servicesKey, aiKey, conversations, people, tasks]
   )
 }
 

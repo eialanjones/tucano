@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path'
 import { foldText } from '../shared/fold-text'
 import { backfillBoardNotes, parseBoardNote } from './board-message'
 import { parseWaNote } from '../shared/whatsapp-ignore'
+import { GUIDE_PLACES, type GuideSource, type PersonGuide } from '../shared/person-guide'
 import {
   AVATAR_FINISHES,
   CACHE_READ_WEIGHT,
@@ -1136,6 +1137,9 @@ const COLUMNS: [string, string, string][] = [
   // The person a task was given to (Task.personId) and when it reached them (Task.assignedAt).
   ['tasks', 'person_id', 'TEXT'],
   ['tasks', 'assigned_at', 'INTEGER'],
+  // How the person does it (Task.guide) and where the request came from (Task.guideFrom), JSON.
+  ['tasks', 'guide', 'TEXT'],
+  ['tasks', 'guide_from', 'TEXT'],
   // What became of an approved call: 'done', 'error' or 'not_run' (src/shared/types.ts).
   ['approvals', 'result', 'TEXT'],
   // What the agent checked before asking, and where it got that from (JSON), shown on the approval (src/core/result-card.ts).
@@ -1252,6 +1256,22 @@ function parseProgress(v: unknown): WorkProgress | undefined {
   try {
     const p = JSON.parse(v) as WorkProgress
     return p && typeof p === 'object' && typeof p.text === 'string' && typeof p.at === 'number' && (p.until === undefined || typeof p.until === 'number') ? (Array.isArray(p.prs) ? { ...p, prs: p.prs.filter((x) => typeof x?.repo === 'string' && Number.isInteger(x.n)) } : (delete p.prs, p)) : undefined
+  } catch { return undefined }
+}
+
+// How a person does a task, and where the request came from; a bad row leaves it out rather than breaking the task list.
+function parseStoredGuide(v: unknown): PersonGuide | undefined {
+  if (typeof v !== 'string') return undefined
+  try {
+    const g = JSON.parse(v) as PersonGuide
+    return g && typeof g === 'object' && GUIDE_PLACES.includes(g.place) && typeof g.label === 'string' && Array.isArray(g.steps) && g.steps.every((x) => typeof x === 'string') ? g : undefined
+  } catch { return undefined }
+}
+function parseGuideSource(v: unknown): GuideSource | undefined {
+  if (typeof v !== 'string') return undefined
+  try {
+    const g = JSON.parse(v) as GuideSource
+    return g && typeof g === 'object' && typeof g.conversationId === 'string' ? g : undefined
   } catch { return undefined }
 }
 
@@ -4255,8 +4275,12 @@ export class Db {
 
   private toTask(r: Row): Task {
     const progress = parseProgress(r['progress'])
+    const guide = parseStoredGuide(r['guide'])
+    const guideFrom = parseGuideSource(r['guide_from'])
     return {
       id: str(r['id']),
+      ...(guide ? { guide } : {}),
+      ...(guideFrom ? { guideFrom } : {}),
       owner: str(r['owner']),
       title: str(r['title']),
       ...(r['notes'] ? { notes: str(r['notes']) } : {}),
@@ -4323,16 +4347,16 @@ export class Db {
     this.db
       .prepare(
         `INSERT INTO tasks (id, owner, title, notes, agent_id, conversation_id, due_at, position, created_at, state, done_at, result, suggested_by, from_routine, routine_id, created_by,
-           epic_id, work_message_id, started_at, blocked_by, reviewer_agent_id, person_ok, review_stage, delivery, review_round, review_note, accepted_at, accepted_by, accepted_from, started_by, progress, asked_at, person_id, assigned_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           epic_id, work_message_id, started_at, blocked_by, reviewer_agent_id, person_ok, review_stage, delivery, review_round, review_note, accepted_at, accepted_by, accepted_from, started_by, progress, asked_at, person_id, assigned_at, guide, guide_from)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET title = excluded.title, notes = excluded.notes, agent_id = excluded.agent_id, conversation_id = excluded.conversation_id, due_at = excluded.due_at, position = excluded.position,
            state = excluded.state, done_at = excluded.done_at, result = excluded.result, suggested_by = excluded.suggested_by, from_routine = excluded.from_routine, routine_id = excluded.routine_id, created_by = excluded.created_by,
            epic_id = excluded.epic_id, work_message_id = excluded.work_message_id, started_at = excluded.started_at, blocked_by = excluded.blocked_by, reviewer_agent_id = excluded.reviewer_agent_id, person_ok = excluded.person_ok,
-           review_stage = excluded.review_stage, delivery = excluded.delivery, review_round = excluded.review_round, review_note = excluded.review_note, accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by, accepted_from = excluded.accepted_from, started_by = excluded.started_by, progress = excluded.progress, asked_at = excluded.asked_at, person_id = excluded.person_id, assigned_at = excluded.assigned_at`
+           review_stage = excluded.review_stage, delivery = excluded.delivery, review_round = excluded.review_round, review_note = excluded.review_note, accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by, accepted_from = excluded.accepted_from, started_by = excluded.started_by, progress = excluded.progress, asked_at = excluded.asked_at, person_id = excluded.person_id, assigned_at = excluded.assigned_at, guide = excluded.guide, guide_from = excluded.guide_from`
       )
       .run(
         t.id, t.owner, t.title, t.notes ?? null, t.agentId ?? null, t.conversationId ?? null, t.dueAt ?? null, t.position, t.createdAt, t.state ?? null, t.doneAt ?? null, t.result ?? null, t.suggestedBy ?? null, t.fromRoutine ?? null, t.routineId ?? null, t.createdBy ?? null,
-        t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null, t.acceptedFrom ?? null, t.startedBy ?? null, t.progress ? JSON.stringify(t.progress) : null, t.askedAt ?? null, t.personId ?? null, t.assignedAt ?? null
+        t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null, t.acceptedFrom ?? null, t.startedBy ?? null, t.progress ? JSON.stringify(t.progress) : null, t.askedAt ?? null, t.personId ?? null, t.assignedAt ?? null, t.guide ? JSON.stringify(t.guide) : null, t.guideFrom ? JSON.stringify(t.guideFrom) : null
       )
   }
 

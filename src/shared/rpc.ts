@@ -150,9 +150,9 @@ export interface Api {
   decideDelivery(p: { taskId: string; decision: 'accepted' | 'adjust'; note?: string }): void // the person accepts a delivery or sends it back
   deliverTask(p: { taskId: string }): void // the person counts a finished task as delivered
   myTaskDone(p: { taskId: string; note?: string }): void // the person a task was given to (personId) marks it done, with an optional note for who asked
-  openGuide(p: { taskId: string }): GuideOpened // opens the place of a task given to me (agent_browser and conversation), and hands me the browser
+  openGuide(p: { taskId: string }): Promise<GuideOpened> // opens the place of a task given to me (agent_browser and conversation), and hands me the browser
   leaveGuide(p: { taskId: string }): void // I left the browser without finishing: it is the agent's again
-  finishGuide(p: { taskId: string; note?: string }): GuideFinished // hands the browser back, then marks the task done
+  finishGuide(p: { taskId: string; note?: string }): Promise<GuideFinished> // hands the browser back, then marks the task done
   askGuideAgain(p: { taskId: string }): void // the place would not open: asks the agent to open it again
   myTaskCant(p: { taskId: string; reason: string }): void // they can't do it now: it goes back to the board's owner with the reason
   myTaskPass(p: { taskId: string; personId: string }): void // they pass it to another person

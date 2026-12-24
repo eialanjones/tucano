@@ -2,10 +2,10 @@
 // routines and files as Completo, without channels or tools (each one's model is on its card): a short sidebar (Início,
 // Pedidos ao Tuca, O que foi feito, Meus arquivos, the team, Ajustes) and pages that say things
 // the way a person who isn't technical would.
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { isTeam, type Agent } from '../../../../shared/types'
-import { amAdmin, chatWith, navigate, setNav, teamMode, useStore, youPerson, type State, type View } from '../../store'
+import { amAdmin, chatWith, loadTasks, navigate, setNav, teamMode, useStore, youPerson, type State, type View } from '../../store'
 import { AgentAvatar, Icon, type IconName } from '../ui'
 import { WorkspaceMenu } from '../Workspaces'
 import { Dialogs } from '../Dialogs'
@@ -30,6 +30,7 @@ import { Colleague } from './Colleague'
 import { Decide } from './Decide'
 import { LeveSettings } from './LeveSettings'
 import { NewVersionCard } from './NewVersion'
+import { GuideHost } from '../cards/GuideHost'
 import { useNeeds, useNow } from './hooks'
 import { newRequest } from './Home'
 import { shortAgo } from './leve-data'
@@ -46,6 +47,9 @@ import { lastSaid, tucaConversations, tucaTitle } from '../../tuca-conversations
 export function LeveApp(): ReactNode {
   const view = useStore((s) => s.view)
   const navOpen = useStore((s) => s.navOpen)
+  // Leve never opens the board, which is what reads the tasks: what was asked of me shows on Início.
+  const you = useStore((s) => s.you)
+  useEffect(() => void loadTasks(), [you])
   return (
     // An approval to decide takes the whole window, as the prototype: nothing else to look at.
     <div className={`app lv ${navOpen ? 'is-nav-open' : ''} ${view && SOLO.includes(view.kind) ? 'is-solo' : ''}`}>
@@ -54,7 +58,9 @@ export function LeveApp(): ReactNode {
       </button>
       <div className="nav-shade" onClick={() => setNav(false)} />
       <LeveSidebar />
-      <main className="lv-main">{view && <LevePage view={view} />}</main>
+      <main className="lv-main">
+        <GuideHost>{view && <LevePage view={view} />}</GuideHost>
+      </main>
       <Dialogs />
       <NameModal />
       <WhatsNew />

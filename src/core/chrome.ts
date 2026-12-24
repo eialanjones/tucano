@@ -290,6 +290,8 @@ class Tab {
   }
 }
 
+const REMOTE_IDLE_MS = 30 * 60_000 // a browser driven from the panel and left alone
+
 export class ChromeBrowsers {
   private tabs = new Map<string, Tab>()
   private starting = new Map<string, Promise<Tab>>()
@@ -309,7 +311,7 @@ export class ChromeBrowsers {
 
   constructor(
     private dir: string, // profiles live in <dir>/<lane>
-    private onShown: (agentId: string, shown: boolean) => void,
+    private onShown: (agentId: string, shown: boolean, idle?: boolean) => void,
     private bin: string = CHROME ?? '',
     private onFrame?: OnFrame,
     // No screen to open a window on (Tucano as a server): taking over keeps it
@@ -335,12 +337,13 @@ export class ChromeBrowsers {
     return this.tabs.has(agentId)
   }
 
-  // Not one taken over (the person is on it), nor one handing back or in the middle of something.
+  // Not one taken over in a window (the person is on it), nor one handing back or in the middle of something. One driven
+  // from the panel waits longer (they may be off reading a code in their mail), and closing it hands it back.
   private async closeIdle(): Promise<void> {
     const now = Date.now()
     for (const [agentId, t] of this.tabs) {
       if (t.headed || this.handingBack.has(agentId) || this.starting.has(agentId) || (this.busy.get(agentId) ?? 0) > 0) continue
-      if (now - (this.used.get(agentId) ?? now) < this.idleMs!) continue
+      if (now - (this.used.get(agentId) ?? now) < (t.remote ? Math.max(this.idleMs!, REMOTE_IDLE_MS) : this.idleMs!)) continue
       this.tabs.delete(agentId)
       if (/^https?:/.test(t.url)) this.resumeAt.set(agentId, t.url)
       // Until it's gone, a new one for this agent waits: started on the same profile, it would
@@ -350,6 +353,7 @@ export class ChromeBrowsers {
         .finally(() => this.closing.get(agentId) === done && this.closing.delete(agentId))
       this.closing.set(agentId, done)
       await done
+      if (t.remote) this.onShown(agentId, false, true)
     }
   }
 

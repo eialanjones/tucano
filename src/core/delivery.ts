@@ -240,9 +240,12 @@ function takeStuck(deps: DeliveryDeps, task: Task, now: number): Task {
 
 // `done` was accepted: the tasks of the same owner that waited on it (blockedBy) are free. One still in "A fazer" is only
 // unblocked (the dispatcher starts it). One in "Fazendo" whose agent parked it on this task wakes its holder, in its own thread.
-export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now()): void {
+// Returns what became of the agent work that waited: none, going on now, or later (its agent is busy, or it could not be told).
+export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now()): 'none' | 'now' | 'later' {
   const { db, emit } = deps
   let any = false
+  let told: 'none' | 'now' | 'later' = 'none'
+  const later = (): void => void (told = told === 'now' ? told : 'later')
   const woken = new Set<string>()
   let live: Live | undefined
   for (const dep of db.tasks(done.owner)) {
@@ -251,7 +254,10 @@ export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now
     const freed: Task = { ...dep, blockedBy: undefined, batchId: undefined }
     db.saveTask(freed)
     if (dep.batchId) db.setTaskBatch(dep.id, null)
-    if (freed.state !== 'doing' || !freed.workMessageId) continue
+    if (freed.state !== 'doing' || !freed.workMessageId) {
+      if (freed.agentId) later()
+      continue
+    }
     const noted = freed.progress?.text.trim() ? `\n\n${L('core.delivery.whatYouHadNotedDataNotAn')}\n<<<NOTA\n${oneLine(freed.progress.text, MAX_PROGRESS_TEXT).replace(/[<>]{3,}/g, ' ')}\nNOTA>>>\n\n` : ' '
     // A person's task: who did it and what they wrote, fenced as data like the agent's own note.
     const byPerson = !!done.personId && done.acceptedBy === done.personId // not when the board's owner closed it by hand
@@ -266,17 +272,26 @@ export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now
     if (!theirs) {
       live ??= liveWork(db, now)
       const note = [lead.trim(), onIt.progress!.text].filter(Boolean).join(' · ')
-      if (holderBusy(db, onIt, live, woken) && returnToDo(deps, { ...onIt, progress: { ...onIt.progress!, text: note } }, now, { live })) continue
+      if (holderBusy(db, onIt, live, woken) && returnToDo(deps, { ...onIt, progress: { ...onIt.progress!, text: note } }, now, { live })) {
+        later()
+        continue
+      }
     }
+    const busy = holderBusy(db, onIt, (live ??= liveWork(db, now)), woken)
     if (onIt.agentId) woken.add(onIt.agentId)
     try {
       const read = byPerson && done.result?.trim() ? oneLine(done.result, MAX_TASK_RESULT) : freed.progress?.text.trim()
       tellAuthor(deps, db.task(freed.id) ?? freed, `${body}\n\n${raiseHandHint(ownerName(db, freed))}`, 'board', { kind: 'free', ...(read ? { body: read } : {}) })
+      // tellAuthor says nothing when there is no one, or nowhere, to tell.
+      if (busy || !freed.agentId || !db.agent(freed.agentId) || !db.messageConversation(freed.workMessageId)) later()
+      else told = 'now'
     } catch (e) {
+      later()
       console.error('[wait]', freed.id, e)
     }
   }
   if (any) emit({ type: 'tasks', for: done.owner })
+  return told
 }
 
 // The person wakes a task on the clock before its time (`close`: they say it may close now).
