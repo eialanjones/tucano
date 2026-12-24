@@ -2264,7 +2264,7 @@
   "ui.calls.lookups": "Aramada kim veri isteyebilir",
   "ui.calls.lookupsHint": "Her kişinin yalnızca kendi hesabını mı yoksa temsilcinin bağlayıcılarda okuduğu her şeyi mi duyacağını seçin. Salt okunur.",
   "ui.calls.lookupsNotAnswered": "Bu kişinin aramaları yanıtlanmıyor. Yukarıdan kimin yanıtladığını kontrol edin.",
-  "ui.calls.lookupsAll": "Temsilcinin gördüğü her şey",
+  "ui.calls.lookupsAll": "Her şey (ekip)",
   "ui.calls.lookupsOwn": "Yalnızca kendi hesabı",
   "ui.calls.lookupsWhat": "{name} ne sorabilir",
   "ui.calls.clientsSee": "Müşteriler kendi hesaplarını sorabilir",

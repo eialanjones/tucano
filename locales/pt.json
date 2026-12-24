@@ -5230,7 +5230,7 @@
   "ui.calls.lookups": "Quem pode pedir dados na ligação",
   "ui.calls.lookupsHint": "Escolha se cada pessoa ouve só a própria conta ou tudo que o agente lê nos conectores. Só leitura.",
   "ui.calls.lookupsNotAnswered": "As ligações dessa pessoa não são atendidas. Confira quem atende em “De quem”.",
-  "ui.calls.lookupsAll": "Tudo que o agente vê",
+  "ui.calls.lookupsAll": "Tudo (equipe)",
   "ui.calls.lookupsOwn": "Só a própria conta",
   "ui.calls.lookupsWhat": "O que {name} pode pedir",
   "ui.calls.clientsSee": "Clientes podem ver a própria conta",

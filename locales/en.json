@@ -5230,7 +5230,7 @@
   "ui.calls.lookups": "Who can ask for data on a call",
   "ui.calls.lookupsHint": "Choose whether each person hears only their own account or all the agent reads in its connectors. Read only.",
   "ui.calls.lookupsNotAnswered": "This person’s calls aren’t answered. Check who answers at the top.",
-  "ui.calls.lookupsAll": "All the agent sees",
+  "ui.calls.lookupsAll": "Everything (team)",
   "ui.calls.lookupsOwn": "Only their own account",
   "ui.calls.lookupsWhat": "What {name} can ask for",
   "ui.calls.clientsSee": "Clients can hear about their own account",
