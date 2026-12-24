@@ -105,7 +105,8 @@ export function buildBoard(input: BoardModelInput): Board {
   )
   const foreign = input.forMe.filter((t) => isForeign(t, you))
   const all = [...tasks, ...foreign]
-  const mine = (t: Task): boolean => !!you && t.personId === you && t.state !== 'done'
+  // One of mine that still waits for another task isn't with me yet.
+  const mine = (t: Task): boolean => !!you && t.personId === you && t.state !== 'done' && !(t.blockedBy && all.some((x) => x.id === t.blockedBy && x.state !== 'done'))
   const column = (list: Task[]): CardColumn =>
     cardColumn(list.map((t) => (queued.has(t.id) ? { ...t, reviewStage: 'agent' as const } : t)), all, now, (t) => asked.has(t.id) || mine(t))
   const listed = new Map(cards.cards.filter((c) => !c.archivedAt).map((c) => [c.id, c]))
@@ -147,7 +148,7 @@ export function cardOfOne(t: Task, you: string): CardView {
 
 export function standing(b: Board, t: Task): Standing {
   if (t.state === 'done') return 'done'
-  if (b.you && t.personId === b.you) return 'you'
+  if (b.you && t.personId === b.you) return blockerIn(b, t) ? 'later' : 'you'
   if (b.queued.has(t.id)) return 'check'
   return standingOf(t, b.all, b.now, b.asked.has(t.id))
 }

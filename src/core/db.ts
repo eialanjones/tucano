@@ -77,6 +77,7 @@ import { toolKey, upgradeCall } from '../shared/tool-aliases'
 import type { Job } from './jobs'
 import { inboxRows, inboxSummary, keepReply, markAllRepliesRead, markReplyRead, readConversationReplies, unreadRepliesIn, type InboxRow } from './db-inbox'
 import * as att from './db-attention'
+import { CARD_DRAFTS_TABLE, cardDraftStore } from './db-card-drafts'
 import { BOARD_TASKS_SQL, cardStore, DONE_KEEP_MS } from './db-cards'
 import type { Priority } from '../shared/cards'
 import type { AttentionPrefs, Channel, DeviceAttention, Level, NoticeRow, NoticeType } from '../shared/attention'
@@ -1190,11 +1191,14 @@ const COLUMNS: [string, string, string][] = [
   ['tasks', 'priority', 'INTEGER'],
   ['tasks', 'batch_id', 'TEXT'],
   ['tasks', 'closed_as', 'TEXT'],
+  ['tasks', 'auto_start', 'INTEGER'], // Task.autoStart
   ['epics', 'priority', 'INTEGER'],
   // A card note asked of an agent (CardNote, src/core/card-talk.ts): who, and the message that asked.
   ['card_notes', 'agent_id', 'TEXT'],
   ['card_notes', 'message_id', 'TEXT']
 ]
+
+const NOTHING_BEFORE = "NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = tasks.blocked_by AND (b.state IS NULL OR b.state <> 'done'))"
 
 // Indexes on a column COLUMNS adds: they come after it, in a new file and in an old one alike.
 const INDEXES_AFTER_COLUMNS = [
@@ -1202,6 +1206,7 @@ const INDEXES_AFTER_COLUMNS = [
   'CREATE INDEX IF NOT EXISTS tasks_by_card ON tasks (card_id) WHERE card_id IS NOT NULL',
   'CREATE INDEX IF NOT EXISTS tasks_by_person ON tasks (person_id) WHERE person_id IS NOT NULL',
   'CREATE INDEX IF NOT EXISTS tasks_by_blocker ON tasks (blocked_by) WHERE blocked_by IS NOT NULL',
+  'CREATE INDEX IF NOT EXISTS tasks_by_auto ON tasks (auto_start) WHERE auto_start IS NOT NULL',
   // The board's messages with no note yet (backfillBoardNotes): empty once they are marked, so the pass at each start costs nothing.
   'CREATE INDEX IF NOT EXISTS messages_board_unmarked ON messages (at) WHERE origin = \'board\' AND board_note IS NULL',
   // The few replies still open among every message ever sent (messagesWithRun, liveRuns): asked for many times a minute.
@@ -1226,6 +1231,8 @@ export function freshSchema(): Shape {
       CREATE INDEX IF NOT EXISTS approvals_report_time ON approvals (created_at);
       CREATE INDEX IF NOT EXISTS receipts_report_work ON receipts (at) WHERE work IS NOT NULL;
     `)
+    // Additive tables: no numbered migration, whose place in the list may differ between builds.
+    mem.exec(CARD_DRAFTS_TABLE)
     for (const [table, column, type] of COLUMNS)
       if (!(mem.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column)) mem.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
     for (const sql of INDEXES_AFTER_COLUMNS) mem.exec(sql)
@@ -1418,6 +1425,7 @@ export class Db {
           DELETE FROM epic_notes;
           DELETE FROM card_docs;
           DELETE FROM card_notes;
+          DELETE FROM card_drafts;
           DELETE FROM cards;
           DELETE FROM board_targets;
           DELETE FROM epics;
@@ -4249,6 +4257,9 @@ export class Db {
   get board(): ReturnType<typeof cardStore> {
     return cardStore(this.db)
   }
+  get cardDrafts(): ReturnType<typeof cardDraftStore> {
+    return cardDraftStore(this.db)
+  }
 
   // Without the old done ones (db-cards.ts BOARD_TASKS_SQL); `task` still finds any.
   tasks(owner: string): Task[] {
@@ -4304,6 +4315,7 @@ export class Db {
       ...(r['work_message_id'] ? { workMessageId: str(r['work_message_id']) } : {}),
       ...(r['started_at'] ? { startedAt: Number(r['started_at']) } : {}),
       ...(r['blocked_by'] ? { blockedBy: str(r['blocked_by']) } : {}),
+      ...(r['auto_start'] ? { autoStart: true as const } : {}),
       ...(r['reviewer_agent_id'] ? { reviewerAgentId: str(r['reviewer_agent_id']) } : {}),
       ...(r['person_ok'] ? { personOk: true } : {}),
       ...(r['review_stage'] ? { reviewStage: str(r['review_stage']) as 'agent' | 'person' } : {}),
@@ -4342,6 +4354,21 @@ export class Db {
     return (this.db.prepare("SELECT * FROM tasks WHERE person_id IS NOT NULL AND (state IS NULL OR state <> 'done')").all() as Row[]).map((r) => this.toTask(r))
   }
 
+  // The order of the steps (src/core/board-order.ts). Agents' tasks made to start by themselves that wait on nothing now:
+  autoStarters(): Task[] {
+    return (this.db.prepare(`SELECT * FROM tasks WHERE auto_start = 1 AND agent_id IS NOT NULL AND person_id IS NULL AND (state IS NULL OR state = 'todo') AND ${NOTHING_BEFORE}`).all() as Row[]).map((r) => this.toTask(r))
+  }
+
+  // …people's tasks still marked as waiting on one that is done or gone:
+  doneWaiting(): Task[] {
+    return (this.db.prepare(`SELECT * FROM tasks WHERE person_id IS NOT NULL AND blocked_by IS NOT NULL AND (state IS NULL OR state <> 'done') AND ${NOTHING_BEFORE}`).all() as Row[]).map((r) => this.toTask(r))
+  }
+
+  // …and what an agent has in "Fazendo", on anyone's board.
+  agentDoing(agentId: string): Task[] {
+    return (this.db.prepare("SELECT * FROM tasks WHERE agent_id = ? AND state = 'doing'").all(agentId) as Row[]).map((r) => this.toTask(r))
+  }
+
   // Whether this person has an open task from that board: who may hear that board's task changes.
   isAssignedFrom(personId: string, ownerId: string): boolean {
     return !!this.db.prepare("SELECT 1 FROM tasks WHERE person_id = ? AND owner = ? AND (state IS NULL OR state <> 'done') LIMIT 1").get(personId, ownerId)
@@ -4356,16 +4383,17 @@ export class Db {
     this.db
       .prepare(
         `INSERT INTO tasks (id, owner, title, notes, agent_id, conversation_id, due_at, position, created_at, state, done_at, result, suggested_by, from_routine, routine_id, created_by,
-           epic_id, work_message_id, started_at, blocked_by, reviewer_agent_id, person_ok, review_stage, delivery, review_round, review_note, accepted_at, accepted_by, accepted_from, started_by, progress, asked_at, person_id, assigned_at, guide, guide_from)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           epic_id, work_message_id, started_at, blocked_by, reviewer_agent_id, person_ok, review_stage, delivery, review_round, review_note, accepted_at, accepted_by, accepted_from, started_by, progress, asked_at, person_id, assigned_at, guide, guide_from, auto_start)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (id) DO UPDATE SET title = excluded.title, notes = excluded.notes, agent_id = excluded.agent_id, conversation_id = excluded.conversation_id, due_at = excluded.due_at, position = excluded.position,
            state = excluded.state, done_at = excluded.done_at, result = excluded.result, suggested_by = excluded.suggested_by, from_routine = excluded.from_routine, routine_id = excluded.routine_id, created_by = excluded.created_by,
            epic_id = excluded.epic_id, work_message_id = excluded.work_message_id, started_at = excluded.started_at, blocked_by = excluded.blocked_by, reviewer_agent_id = excluded.reviewer_agent_id, person_ok = excluded.person_ok,
-           review_stage = excluded.review_stage, delivery = excluded.delivery, review_round = excluded.review_round, review_note = excluded.review_note, accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by, accepted_from = excluded.accepted_from, started_by = excluded.started_by, progress = excluded.progress, asked_at = excluded.asked_at, person_id = excluded.person_id, assigned_at = excluded.assigned_at, guide = excluded.guide, guide_from = excluded.guide_from`
+           review_stage = excluded.review_stage, delivery = excluded.delivery, review_round = excluded.review_round, review_note = excluded.review_note, accepted_at = excluded.accepted_at, accepted_by = excluded.accepted_by, accepted_from = excluded.accepted_from, started_by = excluded.started_by, progress = excluded.progress, asked_at = excluded.asked_at, person_id = excluded.person_id, assigned_at = excluded.assigned_at, guide = excluded.guide, guide_from = excluded.guide_from, auto_start = excluded.auto_start`
       )
       .run(
         t.id, t.owner, t.title, t.notes ?? null, t.agentId ?? null, t.conversationId ?? null, t.dueAt ?? null, t.position, t.createdAt, t.state ?? null, t.doneAt ?? null, t.result ?? null, t.suggestedBy ?? null, t.fromRoutine ?? null, t.routineId ?? null, t.createdBy ?? null,
-        t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null, t.acceptedFrom ?? null, t.startedBy ?? null, t.progress ? JSON.stringify(t.progress) : null, t.askedAt ?? null, t.personId ?? null, t.assignedAt ?? null, t.guide ? JSON.stringify(t.guide) : null, t.guideFrom ? JSON.stringify(t.guideFrom) : null
+        t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null, t.acceptedFrom ?? null, t.startedBy ?? null, t.progress ? JSON.stringify(t.progress) : null, t.askedAt ?? null, t.personId ?? null, t.assignedAt ?? null, t.guide ? JSON.stringify(t.guide) : null, t.guideFrom ? JSON.stringify(t.guideFrom) : null,
+        t.autoStart && (!t.state || t.state === 'todo') ? 1 : null // only of one not started: every way of starting it clears it
       )
   }
 

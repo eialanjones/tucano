@@ -69,6 +69,7 @@ export function PersonActions({ t, onGone, guided, children }: { t: Task; onGone
   const [mode, setMode] = useState<Mode>(null)
   const [text, setText] = useState('')
   const [target, setTarget] = useState('')
+  const waits = useStore((s) => !!t.blockedBy && !!s.tasks?.some((x) => x.id === t.blockedBy && x.state !== 'done'))
   const kind = taskKind(t)
   const mine = t.personId === you
   const owns = t.owner === you
@@ -84,6 +85,8 @@ export function PersonActions({ t, onGone, guided, children }: { t: Task; onGone
     const go = (): Promise<unknown> => (agent ? save({ agentId: agent.id, state: 'todo' }) : mine ? call('myTaskPass', { taskId: t.id, personId: target }) : save({ personId: target, state: 'todo' }))
     void run(go, L('ui.myLane.passedToThem', { who, hasWho: who != null }), L('ui.myLane.couldntPassTheTaskTryAgain')).then((ok) => ok && onGone?.())
   }
+  // My step that waits for another is not mine to act on yet.
+  if (mine && waits) return <>{children}</>
   if (mode === 'pass') {
     return (
       <div className="bd-my-ask">

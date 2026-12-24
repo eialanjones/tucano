@@ -16,6 +16,9 @@ import type { ToolDef } from './gateway'
 import { cleanTaskText } from './task-tools'
 import { paceName } from './board-rhythm'
 import { releaseDependents, type DeliveryDeps } from './delivery'
+import { unblocked } from './board-order'
+import { isBlocked } from './goals'
+import { closeTaskNotices } from './human-tasks'
 
 export const MAX_BOARD_ITEMS = 40 // on one card: past that the person can't really check each one
 const MAX_LINES = 60 // per column, in ver_quadro
@@ -390,6 +393,9 @@ export function applyBoardProposal(deps: DeliveryDeps, p: BoardProposal, personI
   const keep = (t: Task): void => void (before.has(t.id) || before.set(t.id, t))
   const changed: string[] = []
   const missed: string[] = []
+  // What closing frees is seen to after all are applied: nothing starts for a step this same card goes on to close.
+  const closing: Task[] = []
+  const stopped: string[] = []
   for (const i of left) {
     const t = db.task(i.taskId)
     // Changed or gone since: left as it is. A repeated one goes only while the one that stays is still there.
@@ -411,12 +417,12 @@ export function applyBoardProposal(deps: DeliveryDeps, p: BoardProposal, personI
       db.saveTask(closed)
       // What waited on it is free, and the agent that parked work on it is woken: kept first, to put back on undo.
       for (const other of db.tasks(personId)) if (other.blockedBy === t.id && other.state !== 'done') keep(other)
-      releaseDependents(deps, closed)
+      closing.push(closed)
       continue
     }
     // Tasks that waited on this one no longer do; kept, to put back on undo.
-    for (const other of db.tasks(personId)) {
-      if (other.blockedBy !== t.id) continue
+    const waiting = db.tasks(personId).filter((x) => x.blockedBy === t.id)
+    for (const other of waiting) {
       keep(other)
       db.saveTask({ ...other, blockedBy: undefined })
     }
@@ -425,8 +431,11 @@ export function applyBoardProposal(deps: DeliveryDeps, p: BoardProposal, personI
       db.saveTask({ ...t, state: 'done', doneAt: now, result: [i.why, i.proof].filter(Boolean).join('\n') })
       db.setTaskClosedAs(t.id, 'repeated')
     } else db.removeTask(t.id)
+    stopped.push(...waiting.map((x) => x.id))
   }
   if (!changed.length) throw new UserError(L('core.boardSight.thoseTasksChangedOrAlready'))
+  for (const closed of closing) releaseDependents(deps, closed)
+  unblocked(deps, stopped, now)
   emit({ type: 'tasks', for: personId })
   return { id: changed[0]!, patch: { before: [...before.values()], taskIds: changed, ...(skip.length ? { skipped: skip.filter((s) => p.items.some((i) => i.taskId === s)) } : {}), ...(missed.length ? { missed } : {}) } }
 }
@@ -450,7 +459,8 @@ export function undoBoardProposal(db: Db, emit: (e: CoreEvent) => void, p: Board
   for (const t of p.before ?? []) {
     if (t.owner !== personId) continue
     if (t.personId) people.add(t.personId)
-    const gone = !db.task(t.id)
+    const current = db.task(t.id)
+    const gone = !current
     db.saveTask(p.after ? putBack(db.task(t.id) ?? t, t, p.after.find((a) => a.id === t.id)) : t)
     // What saveTask doesn't keep: a task taken out comes back on its card with its priority.
     if (gone) {
@@ -458,6 +468,9 @@ export function undoBoardProposal(db: Db, emit: (e: CoreEvent) => void, p: Board
       if (t.priority !== undefined) db.setTaskPriority(t.id, t.priority)
     }
     if (t.state !== 'done') db.setTaskClosedAs(t.id, null)
+    // Back to waiting: what its person was told about it is stale.
+    const back = db.task(t.id)
+    if (current?.personId && back?.personId && isBlocked(db, back)) closeTaskNotices(db, current, Date.now())
   }
   emit({ type: 'tasks', for: personId })
   for (const id of people) emit({ type: 'tasks', for: id })

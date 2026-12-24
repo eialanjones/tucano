@@ -161,6 +161,7 @@ export function cardStore(db: DatabaseSync, now = Date.now()) {
     dropOwner(owner: string): void {
       db.prepare('DELETE FROM card_docs WHERE card_id IN (SELECT id FROM cards WHERE owner = ?) OR task_id IN (SELECT id FROM tasks WHERE owner = ?) OR epic_id IN (SELECT id FROM epics WHERE owner = ?)').run(owner, owner, owner)
       db.prepare('DELETE FROM card_notes WHERE card_id IN (SELECT id FROM cards WHERE owner = ?)').run(owner)
+      db.prepare('DELETE FROM card_drafts WHERE owner = ?').run(owner) // its files go with the next sweep
       db.prepare('DELETE FROM cards WHERE owner = ?').run(owner)
       db.prepare('DELETE FROM board_targets WHERE owner = ?').run(owner)
     }

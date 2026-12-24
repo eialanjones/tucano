@@ -1,51 +1,33 @@
-// What comes with a new card before it exists: pictures and files from the person, documents the team already has.
-// Kept on the screen only; they are stored when the card is made (actions.ts makeCard).
+// What comes with a new card, as the person sees it, and the picker of a team document (newCardFiles.ts sends them).
 import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import type { Doc } from '../../../../shared/docs'
 import { call } from '../../rpc'
-import { refusalFor } from '../docs/upload'
 import { useDocs } from '../docs/useDocs'
 import { Modal } from '../Modal'
+import type { Given } from './newCardFiles'
 import { CqIcon } from './ui'
 
-export interface Given {
-  key: number
-  name: string
-  url?: string // a picture, to be seen
-  data?: string // base64: from the person
-  docId?: string // one of the team's
-}
-const MAX_GIVEN = 8
-const PICTURE = /\.(png|jpe?g|gif|webp)$/i
-let last = 0
-
-export function useGiven(say: (note: string) => void): { list: Given[]; over: boolean; setOver: (on: boolean) => void; addFiles: (files: File[]) => void; addDoc: (d: Doc) => void; remove: (key: number) => void } {
-  const [list, setList] = useState<Given[]>([])
-  const [over, setOver] = useState(false)
-  const add = (g: Omit<Given, 'key'>): void => setList((was) => (was.length >= MAX_GIVEN ? was : [...was, { ...g, key: ++last }]))
-  const addFiles = (files: File[]): void => {
-    say(files.flatMap((f) => refusalFor(f) ?? []).join(' '))
-    for (const f of files.filter((x) => !refusalFor(x))) {
-      const r = new FileReader()
-      r.onload = () => add({ name: f.name, data: String(r.result).split(',')[1] ?? '', ...(PICTURE.test(f.name) ? { url: String(r.result) } : {}) })
-      r.readAsDataURL(f)
-    }
-  }
-  return { list, over, setOver, addFiles, addDoc: (d) => add({ name: d.name, docId: d.id }), remove: (key) => setList((was) => was.filter((g) => g.key !== key)) }
-}
-
-export function Attached({ list, onRemove }: { list: Given[]; onRemove: (key: number) => void }): ReactNode {
+export function Attached({ list }: { list: Given[] }): ReactNode {
   if (!list.length) return null
   return (
-    <ul className="cq-nc-files">
-      {list.map((g) => (
-        <li key={g.key} className={g.url ? 'is-pic' : ''} title={g.name}>
-          {g.url ? <img src={g.url} alt={g.name} /> : <><span className="cq-doc-i"><CqIcon name="doc" size={18} /></span><span className="cq-nc-fn">{g.name}</span></>}
-          <button type="button" className="cq-icon" aria-label={L('ui.newCard.takeOff', { name: g.name })} onClick={() => onRemove(g.key)}><CqIcon name="x" size={13} /></button>
-        </li>
+    <>
+      <ul className="cq-nc-files">
+        {list.map((g) => (
+          <li key={g.key} className={`${g.url ? 'is-pic' : ''} ${g.sending ? 'is-sending' : ''} ${g.error ? 'is-bad' : ''}`} title={g.error ?? g.name} aria-busy={g.sending}>
+            {g.url ? <img src={g.url} alt={g.name} /> : <><span className="cq-doc-i"><CqIcon name="doc" size={18} /></span><span className="cq-nc-fn">{g.name}</span></>}
+            {g.sending && <span className="cq-nc-spin" role="status" aria-label={L('ui.newCard.sendingName', { name: g.name })} />}
+            <button type="button" className="cq-icon" aria-label={L('ui.newCard.takeOff', { name: g.name })} onClick={g.remove}><CqIcon name="x" size={13} /></button>
+          </li>
+        ))}
+      </ul>
+      {list.filter((g) => g.error).map((g) => (
+        <p key={g.key} className="cq-nc-ferr" role="alert">
+          <span>{g.error!.includes(g.name) ? g.error : `${g.name}: ${g.error}`}</span>
+          {g.retry && <button type="button" className="cq-link" onClick={g.retry}>{L('ui.cards.tryAgain')}</button>}
+        </p>
       ))}
-    </ul>
+    </>
   )
 }
 

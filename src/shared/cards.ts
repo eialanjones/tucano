@@ -198,6 +198,8 @@ export type Standing = 'you' | 'todo' | 'later' | 'doing' | 'check' | 'wait' | '
 // `asked`: its agent left the person a question or an approval on it (the caller knows, from the inbox).
 export function standingOf(t: Task, all: Task[], now: number, asked = false): Standing {
   if (t.state === 'done') return 'done'
+  // A person's step that waits on another is not anyone's yet, the owner's own included.
+  if (!asked && t.personId && !t.state && t.blockedBy && all.some((x) => x.id === t.blockedBy && open(x))) return 'later'
   if (asked || t.suggestedBy || stuckWait(t) || gaveUp(t) || (t.personId && t.personId === t.owner) || (t.state === 'review' && t.reviewStage !== 'agent')) return 'you'
   if (t.state === 'review') return 'check'
   if (onTrain(t) || onHold(t, now)) return 'wait'

@@ -6,7 +6,7 @@ import { basename, extname, join } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { acceptsDoc, MAX_DOC_BYTES, parseActor, type Doc, type DocOrigin } from '../shared/docs'
 import { L } from '../shared/lang'
-import type { Agent, Artifact } from '../shared/types'
+import { MAX_IMAGE_BYTES, type Agent, type Artifact } from '../shared/types'
 import { approvalNeeded, type Requester } from '../shared/doc-access'
 import type { AgentDoc, AgentFolder, Docs } from './docs'
 import { OutOfReachError } from './docs-core'
@@ -103,7 +103,7 @@ export interface DocsCtx {
   fromText: (name: string, data: Buffer, title: string) => Artifact | undefined // writes the bytes to the artifact store, attaches the card
   mask?: (text: string) => string // the Cofre's values out of a text the agent wrote, as they are out of a file it shows
 }
-export type DocsResult = { text: string; error?: boolean; step: { label: string; detail: string } }
+export type DocsResult = { text: string; error?: boolean; step: { label: string; detail: string }; image?: { data: string; mimeType: string } }
 
 const arg = (a: Record<string, unknown>, k: string): string => (typeof a[k] === 'string' ? a[k].trim() : '')
 const one = (s: string): string => s.replace(/\s+/g, ' ').trim()
@@ -211,6 +211,25 @@ async function save(c: DocsCtx, a: Record<string, unknown>): Promise<DocsResult>
   }
 }
 
+// What the bytes say the picture is: a name can be wrong, and a model refuses one that is.
+const typeOfImage = (d: Buffer): string | undefined => {
+  if (d.subarray(0, 4).toString('hex') === '89504e47') return 'image/png'
+  if (d.subarray(0, 3).toString('hex') === 'ffd8ff') return 'image/jpeg'
+  if (d.subarray(0, 4).toString('latin1') === 'GIF8') return 'image/gif'
+  return d.subarray(0, 4).toString('latin1') === 'RIFF' && d.subarray(8, 12).toString('latin1') === 'WEBP' ? 'image/webp' : undefined
+}
+
+// The picture itself, when it is of a kind and a size a model takes.
+function pictureOf(docs: Docs, doc: Doc): DocsResult['image'] {
+  try {
+    const data = docs.bytes(doc)
+    const mimeType = typeOfImage(data)
+    return mimeType && data.length <= MAX_IMAGE_BYTES ? { data: data.toString('base64'), mimeType } : undefined
+  } catch {
+    return undefined
+  }
+}
+
 // One call: the text for the agent, and the step the reply shows. Access is read again from the current data on every call.
 export async function docsCall(c: DocsCtx, name: string, args: Record<string, unknown>): Promise<DocsResult> {
   const { docs, agent, requester } = c
@@ -268,6 +287,9 @@ export async function docsCall(c: DocsCtx, name: string, args: Record<string, un
       const state = doc.status === 'official' ? L('core.docsTools.official') : doc.status === 'review' ? L('core.docsTools.waitingForApproval2') : doc.status === 'draft' ? L('core.docsTools.draft2') : ''
       const ask = doc.status === 'draft' && doc.statusNote.trim() ? `\n${L('core.docsTools.changeAskedOne', { one: one(doc.statusNote) })}` : ''
       const head = `# ${doc.path}\n${kindWord(doc.kind)} · ${L('core.docsTools.versionVersionUpdatedByWho', { version: doc.version, who: who(docs, doc.updatedBy), day: day(doc.updatedAt) })}${state ? ` · ${state}` : ''}${ask}${note ? `\n${note}` : ''}`
+      // A picture goes to the model as a picture (a print on a card, say); one not approved yet (`note`) stays words only.
+      const picture = doc.kind === 'image' && !note ? pictureOf(docs, doc) : undefined
+      if (picture) return { text: head, step: { label, detail: doc.path }, image: picture }
       return { text: `${head}\n\n${body}${cut ? `\n…\n${L('core.docsTools.textCutShowedMaxreadOfTextcount', { maxRead: MAX_READ, textCount: text.length })}` : ''}`, step: { label, detail: doc.path } }
     }
 

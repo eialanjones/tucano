@@ -7,12 +7,11 @@ import { CLIENT_METADATA_PATH } from '../shared/oauth-client'
 import { MAX_AUDIO_BASE64, ModelDownload, Transcriber, VOICE_MODELS, voiceStatus, warmUp } from './transcribe'
 import { createHash } from 'node:crypto'
 import { execFile, spawn } from 'node:child_process'
-import { tmpdir } from 'node:os'
 import type { TurnImage } from './engines/types'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { isLimited, localUrl, resolveLocal, type LocalReach } from './local-paths'
-import { basename, join, resolve, sep, extname } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { MessagePortMain } from 'electron'
 import { L, inLang, isLang, lang, langOf, locale, setLang, type Lang } from '../shared/lang'
@@ -145,8 +144,9 @@ import { claim, claimable } from './board-claim'
 import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
 import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
+import { startWaiting, unblocked } from './board-order'
 import { extendWait } from './board-wait'
-import { draftCard } from './card-draft'
+import { CardDrafts } from './card-drafts'
 import { askCard } from './card-talk'
 import { archiveCard, checkCard, checkPriority, linkDoc, listCards, mergeCards, placeCard, removeCardNote, saveCard, setCard, setPriority, setTarget, splitTask, statRows, unlinkDoc } from './cards'
 import { assignTo, closeLeaverNotices, closeTaskNotices, forAssignee, myTaskCant, myTaskDone, myTaskMove, myTaskPass, notifyReleased, ownView, sweepHumanTasks, takeTask } from './human-tasks'
@@ -2114,6 +2114,7 @@ appChannel =
     : undefined
 const runner = new Runner({
   db,
+  cardDrafts: () => cardDrafts, // declared further down: read only once replies run
   ...(appChannel ? { app: appChannel.hooks } : {}),
   feedbackOn: () => feedback.on,
   engines: engineImpls,
@@ -2347,7 +2348,7 @@ void ready.then(async () => {
     }
   }, 60_000).unref()
   // The Board's dispatcher: not at boot, and only once the engines are found (a start needs them to answer).
-  void enginesReady.then(() => setInterval(() => dispatchTick(deliveryDeps, settings()), 60_000).unref())
+  void enginesReady.then(() => setInterval(() => { startWaiting(deliveryDeps); dispatchTick(deliveryDeps, settings()) }, 60_000).unref())
   // The notices: held and batched ones go out, then what waits on each person is told once, nudged, summed up.
   setInterval(() => {
     const now = Date.now()
@@ -2364,6 +2365,7 @@ void ready.then(async () => {
     })
     step('escalate', () => escalateNeeds(itemsDeps, now))
     step('digest', () => runDigests(itemsDeps, now))
+    step('card-drafts', () => cardDrafts.settleLost())
     workspaceSummary()
   }, 60_000).unref()
   if (!fake) {
@@ -2387,6 +2389,12 @@ void ready.then(async () => {
       purged(people.sweep())
     } catch (e) {
       console.error('[people]', e)
+    }
+    // Cards being put together and left alone, and their files.
+    try {
+      cardDrafts.sweep()
+    } catch (e) {
+      console.error('[card-drafts]', e)
     }
     // The notice log keeps 30 days.
     try {
@@ -3298,6 +3306,12 @@ const deliveryDeps: DeliveryDeps = {
   notice: (n) => attention.notice(n),
   send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }), 'delivery')
 }
+const cardDrafts: CardDrafts = new CardDrafts({ db, docs, dataDir, emit, delivery: deliveryDeps, settings: () => settings(), ready: backgroundReady, llm: (system, prompt, images) => backgroundLlm(system, prompt, 'card', 90_000, false, images),
+  helper: {
+    send: (conversationId, text, images, threadId, by, opts) => bg(runner.send(conversationId, text, images, threadId, by, opts), 'cardHelper'),
+    paused: () => !!settings().paused,
+    replying: (agentId, conversationId, threadId) => runner.replying(agentId, conversationId, threadId)
+  } })
 const guideDeps: GuideDeps = { ...deliveryDeps, browser, canSee: (person, id) => !!db.conversation(id) && people.canSeeFrom(person, id) }
 const goneTimers = new Map<string, NodeJS.Timeout>() // by person: when their last page closed
 const taskGone = (): UserError => new UserError(L('core.index.thatTaskNoLongerExists'))
@@ -4129,19 +4143,19 @@ const api: Handlers = {
   // ---------- the board's to-dos (Quadro) ----------
   // Their own board, and what other people gave them (as the assignee sees it: no agent conversation, no delivery).
   // Own tasks whole (a request an agent made to them is one of these too); other boards' tasks given to them as the assignee sees them.
-  tasks: (_p, ctx) => [...db.tasks(ctx.person.id).map((t) => ownView(db, t, ctx.person.id)), ...db.assignedTo(ctx.person.id, Date.now() - 86_400_000).filter((t) => t.owner !== ctx.person.id).map((t) => forAssignee(db, t, ctx.person))],
+  tasks: (_p, ctx) => [...db.tasks(ctx.person.id).map((t) => ownView(db, t, ctx.person.id)), ...db.assignedTo(ctx.person.id, Date.now() - 86_400_000).filter((t) => t.owner !== ctx.person.id && !isBlocked(db, t)).map((t) => forAssignee(db, t, ctx.person))],
   saveTask: ({ task }, ctx) => {
     const prev = task.id ? db.task(task.id) : undefined
     if (task.id && prev?.owner !== ctx.person.id) throw taskGone()
     const title = cleanTaskTitle(task.title)
     if (!title) throw new UserError(L('core.index.writeWhatIsToBeDone'))
     const notes = task.notes === undefined ? prev?.notes : cleanTaskText(task.notes, MAX_TASK_NOTES) || undefined
-    // A person does it: never with an agent, a reviewer, a routine or a wait. The board's owner is no one's "person", except a
+    // A person does it: never with an agent, a reviewer or a routine; one with a wait reaches them when it ends. The board's owner is no one's "person", except a
     // request an agent made to them (it keeps them). An agent set here, with no person sent, takes the task from its person.
     const wantedPerson = task.personId === undefined ? (task.agentId ? undefined : prev?.personId) : task.personId || undefined
     const wantedLinks = taskLinks(db, ctx.person.id, prev, task)
-    // Giving it to oneself makes it one's own, with no notice and no one told: not for an epic's task, one that waits, a routine's or one already started (those stay as they are).
-    const selfMade = wantedPerson === ctx.person.id && prev?.personId !== ctx.person.id && !wantedLinks.epicId && !wantedLinks.blockedBy && !prev?.routineId && (!prev?.state || prev.state === 'todo')
+    // Giving it to oneself makes it one's own, with no notice and no one told: not for an epic's task, a routine's or one already started (those stay as they are).
+    const selfMade = wantedPerson === ctx.person.id && prev?.personId !== ctx.person.id && !wantedLinks.epicId && !prev?.routineId && (!prev?.state || prev.state === 'todo')
     const personId = (wantedPerson === ctx.person.id && prev?.personId !== ctx.person.id && !selfMade) ? undefined : wantedPerson
     const givenNow = !!personId && personId !== prev?.personId && !selfMade
     if (givenNow) {
@@ -4180,7 +4194,8 @@ const api: Handlers = {
     const priority = task.priority === undefined ? prev?.priority : (task.priority ?? undefined)
     if (task.priority !== undefined) checkPriority(task.priority)
     const links = personId ? { ...wantedLinks, reviewerAgentId: undefined, personOk: undefined } : wantedLinks
-    if (personId && links.blockedBy) throw new UserError(L('core.index.personsTaskDoesNotWaitOn'))
+    const waits = !!personId && isBlocked(db, links) // not their turn yet: no assignedAt, no notice
+    const waited = !!prev?.personId && !!prev.blockedBy && !prev.assignedAt
     if (personId && links.epicId) throw new UserError(L('core.index.epicsTaskDoesNotGoToAPerson'))
     // Moving into "doing" or "done" by hand is no way around the wait; it checks the new dependency, so clearing it and moving in one go works.
     if ((state.state === 'doing' || state.state === 'done') && state.state !== prev?.state) assertFree(db, links)
@@ -4188,20 +4203,22 @@ const api: Handlers = {
     // A person marking epic work done by hand accepts it.
     const acceptedByHand = finishing && !!links.epicId
     // Done or given to another from the board while its person drives the agent's browser for it: handed back first.
-    if (prev?.personId && (finishing || prev.personId !== personId)) void handBackGuide(guideDeps, prev.id, prev.personId)
-    const saved: Task = { id: prev?.id ?? randomUUID(), owner: ctx.person.id, title, position, createdAt: prev?.createdAt ?? now, ...(notes ? { notes } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(dueAt ? { dueAt } : {}), ...state, ...(prev?.suggestedBy ? { suggestedBy: prev.suggestedBy } : {}), ...(prev?.fromRoutine ? { fromRoutine: prev.fromRoutine } : {}), ...(prev?.createdBy ? { createdBy: prev.createdBy } : {}), ...(routineId ? { routineId } : {}), ...links, ...carriedWork(prev, state.state), ...(cardId ? { cardId } : {}), ...(priority !== undefined ? { priority } : {}), ...(personId && !givenNow ? { personId, ...(selfMade ? { assignedAt: now } : prev?.assignedAt ? { assignedAt: prev.assignedAt } : {}) } : {}), ...(!agentId && prev?.guide ? { guide: prev.guide, ...(prev.guideFrom ? { guideFrom: prev.guideFrom } : {}) } : {}), ...(acceptedByHand ? { acceptedAt: now, acceptedBy: ctx.person.id } : {}) }
+    if (prev?.personId && (finishing || prev.personId !== personId || waits)) void handBackGuide(guideDeps, prev.id, prev.personId)
+    const saved: Task = { id: prev?.id ?? randomUUID(), owner: ctx.person.id, title, position, createdAt: prev?.createdAt ?? now, ...(notes ? { notes } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(dueAt ? { dueAt } : {}), ...state, ...(prev?.suggestedBy ? { suggestedBy: prev.suggestedBy } : {}), ...(prev?.fromRoutine ? { fromRoutine: prev.fromRoutine } : {}), ...(prev?.createdBy ? { createdBy: prev.createdBy } : {}), ...(routineId ? { routineId } : {}), ...links, ...carriedWork(prev, state.state), ...(cardId ? { cardId } : {}), ...(priority !== undefined ? { priority } : {}), ...(personId && !givenNow ? { personId, ...(waits ? {} : selfMade || (waited && personId === ctx.person.id) ? { assignedAt: now } : prev?.assignedAt ? { assignedAt: prev.assignedAt } : {}) } : {}), ...(prev?.autoStart && ((agentId && prev.agentId) || isBlocked(db, links)) && state.state === prev.state ? { autoStart: true as const } : {}), ...(!agentId && prev?.guide ? { guide: prev.guide, ...(prev.guideFrom ? { guideFrom: prev.guideFrom } : {}) } : {}), ...(acceptedByHand ? { acceptedAt: now, acceptedBy: ctx.person.id } : {}) }
     db.saveTask(saved)
     if (cardId !== prev?.cardId) db.setTaskCard(saved.id, cardId ?? null)
     if (priority !== prev?.priority) db.setTaskPriority(saved.id, priority ?? null)
     if (prev?.closedAs && saved.state !== 'done') db.setTaskClosedAs(saved.id, null)
     // Done, or given to someone else (or to no one): what was asked of the old person, or left for the owner about it, is stale.
-    if (prev && (finishing || prev.personId !== personId)) closeTaskNotices(db, prev, now)
+    if (prev && (finishing || prev.personId !== personId || (waits && prev.assignedAt))) closeTaskNotices(db, prev, now)
     // Given to a person (or to another): saved again as theirs, with the time it reached them, and they are told.
     if (givenNow) assignTo(deliveryDeps, saved, personId!, { name: ctx.person.name, agentId: null })
     if (prev?.personId && prev.personId !== personId) emit({ type: 'tasks', for: prev.personId }) // taken back or given to another: it leaves their list
     // An epic's task goes through the delivery's after-accept; any other task done by hand only frees what waited on it.
     if (acceptedByHand) afterAccept(deliveryDeps, saved, ctx.person.id)
     else if (finishing) releaseDependents(deliveryDeps, saved)
+    // Their wait was taken away by hand: it reaches them now.
+    if (waited && !waits && !finishing && personId === prev?.personId && personId !== ctx.person.id) unblocked(deliveryDeps, [saved.id])
     if (finishing) {
       if (prev?.routineId) routines.remove(prev.routineId) // after the save above, which no longer points at it
     } else if (routineId) {
@@ -4227,8 +4244,10 @@ const api: Handlers = {
     if (t.routineId) routines.remove(t.routineId) // its routine goes with it
     // Tasks that waited on this one move up to what this one waited on, if that is still open: deleting the middle of a chain must not free the end of it.
     const inherited = t.state !== 'done' ? blockerOf(db, t)?.id : undefined
+    const stopped: string[] = []
     for (const other of db.tasks(ctx.person.id)) {
       if (other.blockedBy !== id) continue
+      if (!inherited) stopped.push(other.id)
       // An agent waiting on a request that is gone is told, so it does not wait for an answer that will never come: its wait is over, so the card is its work again.
       const wake = !inherited && other.state === 'doing' && !!other.workMessageId && !!t.personId
       db.saveTask({ ...other, blockedBy: inherited, ...(wake ? { progress: { ...carriedBack(other.progress), text: other.progress?.text ?? '', at: Date.now() } } : {}) })
@@ -4241,6 +4260,7 @@ const api: Handlers = {
         }
       }
     }
+    unblocked(deliveryDeps, stopped) // a person's reaches them, one made to start starts
     emit({ type: 'tasks', for: ctx.person.id })
     if (t.personId) emit({ type: 'tasks', for: t.personId }) // it leaves their list
   },
@@ -4338,38 +4358,16 @@ const api: Handlers = {
   splitTask: ({ taskId }, ctx) => splitTask(deliveryDeps, taskId, ctx.person.id),
   mergeCards: ({ from, into }, ctx) => mergeCards(deliveryDeps, from, into, ctx.person.id),
   setPriority: (p, ctx) => setPriority(deliveryDeps, p, ctx.person.id),
-  draftCard: async ({ text, today, agentId, files, docIds, card, said }, ctx) => {
-    const agents = agentsFor(db, ctx.person, db.agents()).filter((a) => !a.deleted && isTeam(a))
-    const helper = agentId ? agents.find((a) => a.id === agentId) : undefined
-    if (agentId && !helper) throw new Error(L('core.index.thatAgentNoLongerExists'))
-    const dir = mkdtempSync(join(tmpdir(), 'tucano-card-'))
-    try {
-      const given: { name: string; text?: string; image?: true }[] = []
-      const images: TurnImage[] = []
-      for (const f of (files ?? []).slice(0, 8)) {
-        const data = Buffer.from(f.data, 'base64')
-        const mime = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }[extname(f.name).toLowerCase()]
-        if (mime) {
-          const path = join(dir, `${images.length}${extname(f.name).toLowerCase()}`)
-          writeFileSync(path, data)
-          images.push({ block: 0, path, mime })
-          given.push({ name: f.name, image: true })
-        } else given.push({ name: f.name, text: await extractFile(f.name, data).catch((e: unknown) => (e instanceof Error ? e.message : '')) })
-      }
-      for (const id of (docIds ?? []).slice(0, 8)) given.push({ name: viaDocs(() => docs.docFor(ctx.person, id)).name, text: (await viaDocsAsync(() => docs.text(ctx.person, id))).text })
-      return await draftCard((system, prompt) => backgroundLlm(system, prompt, 'card', 90_000, false, images), { text, ...(card ? { card } : {}), ...(said ? { said: said as { by: 'me' | 'helper'; text: string }[] } : {}) }, {
-        me: ctx.person,
-        ...(helper ? { helper } : {}),
-        agents,
-        people: db.people(),
-        epics: db.epics(ctx.person.id).filter((e) => e.state !== 'done'),
-        given,
-        today
-      })
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  },
+  // A card being put together (src/core/card-drafts.ts): each call on one's own draft.
+  cardDraft: (_p, ctx) => cardDrafts.current(ctx.person.id),
+  cardDraftSave: (p, ctx) => cardDrafts.save(ctx.person, p),
+  cardDraftAttach: async (p, ctx) => viaDocs(() => cardDrafts.attach(ctx.person, p)),
+  cardDraftDetach: ({ fileId }, ctx) => cardDrafts.detach(ctx.person, fileId),
+  cardDraftFile: ({ fileId }, ctx) => viaDocs(() => cardDrafts.file(ctx.person, fileId)),
+  cardDraftAsk: (p, ctx) => cardDrafts.ask(ctx.person, p),
+  cardDraftCheck: (_p, ctx) => viaDocs(() => cardDrafts.check(ctx.person)),
+  cardDraftMake: (p, ctx) => viaDocsAsync(() => cardDrafts.make(ctx.person, p)),
+  cardDraftDrop: (_p, ctx) => cardDrafts.drop(ctx.person),
   placeCard: (p, ctx) => placeCard(deliveryDeps, p, ctx.person.id),
   addCardNote: (p, ctx) => askCard(deliveryDeps, p, ctx.person, { paused: !!settings().paused, docs }),
   removeCardNote: ({ id }, ctx) => removeCardNote(deliveryDeps, id, ctx.person.id),

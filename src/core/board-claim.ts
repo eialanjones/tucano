@@ -27,10 +27,11 @@ export function claimable(deps: DeliveryDeps, taskIds: string[], owner: Person):
 }
 
 // Returns how many started; the others stay in "A fazer" with the agent, to be started later.
-export function claim(deps: DeliveryDeps, settings: Settings, agent: Agent, tasks: Task[], owner: Person): number {
+// `all`: what ranks the cards; unset, the whole board.
+export function claim(deps: DeliveryDeps, settings: Settings, agent: Agent, tasks: Task[], owner: Person, all?: Task[]): number {
   const { db, emit } = deps
   const now = Date.now()
-  const ordered = inOrder(tasks, db.tasks(owner.id), db.board.cards(owner.id)).map((t) => ({ ...t, agentId: agent.id, ...(t.reviewerAgentId === agent.id ? { reviewerAgentId: undefined } : {}) }))
+  const ordered = inOrder(tasks, all ?? db.tasks(owner.id), db.board.cards(owner.id)).map((t) => ({ ...t, agentId: agent.id, ...(t.reviewerAgentId === agent.id ? { reviewerAgentId: undefined } : {}) }))
   const lead = ordered[0]!
   const together = [lead, ...(settings.boardBatch === false ? [] : goWith(db, ordered, lead, now))]
   const started = new Set(together.map((t) => t.id))

@@ -16,6 +16,7 @@ import { approvalTitle } from './watch'
 import { humanize } from './watch-skill'
 import { assignedWhen, assignmentWords } from './human-tasks'
 import { stuckWords } from './board-wait'
+import { isBlocked } from './goals'
 
 export interface RoutineProblem {
   routineId: string
@@ -134,6 +135,7 @@ function suggestions(db: Db, tasks: Task[]): Keyed[] {
 function assignedToMe(db: Db, person: Person): Keyed[] {
   const out: Keyed[] = []
   for (const t of db.assignedTo(person.id)) {
+    if (isBlocked(db, t)) continue // a step not yet theirs
     const key = `task_for_me:${t.id}:${assignedWhen(t)}`
     const base = { key, type: 'task_for_me' as const, meta: { taskId: t.id }, ref: t.id, at: assignedWhen(t) }
     if (cameBack(t)) {

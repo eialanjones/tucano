@@ -1,6 +1,6 @@
 // Everything the board does. Each change shows at once where it can, is taken back with a plain message when the
 // app says no, and offers "Desfazer" when there is an exact way back.
-import { dropBetween, inCard, MAX_BATCH, similarCard, taskPriority, type Card, type CardColumn, type CardDoc, type DocPlace, type Priority } from '../../../../shared/cards'
+import { dropBetween, inCard, MAX_BATCH, similarCard, taskPriority, type Card, type CardColumn, type CardDoc, type CardDraft, type DocPlace, type DraftFile, type DraftSubtask, type Priority } from '../../../../shared/cards'
 import { onClock, onHold, onTrain, returnedWork } from '../../../../shared/board-work'
 import { L } from '../../../../shared/lang'
 import { MAX_TASK_TITLE, type Task, type TaskInput } from '../../../../shared/types'
@@ -205,75 +205,39 @@ export async function addSubtasks(v: CardView, titles: string[], who: string): P
   return left
 }
 
-// The card that is made (or, after a partial failure, kept) and the lines of it not saved yet.
-export interface Made {
-  id: string
-  left: string[]
-}
-
-// `made`: the card of an earlier try that failed part way; then only the lines are added to it.
-export async function createCard(p: { title: string; description: string; epicId: string; subtasks: string[]; who: string }, made?: string): Promise<Made | undefined> {
-  let id = made
-  let left: string[] = []
-  const ids: string[] = []
-  const lines = p.subtasks.length || made ? p.subtasks : [p.title.slice(0, MAX_TASK_TITLE)]
-  await run(
-    async () => {
-      if (!id) id = (await call('saveCard', { title: p.title, ...(p.description ? { description: p.description } : {}), ...(p.epicId ? { epicId: p.epicId } : {}) })).id
-      left = await addTo(id, lines, p.who, ids)
-    },
-    { say: () => (left.length ? '' : L('ui.cards.cardCreated')) }
-  )
-  return id ? { id, left } : undefined
-}
-
-export interface NewSub {
-  title: string
-  agentId?: string
-  personId?: string
-}
-// A card checked on the new-card screen, whole. `start`: its agents get their subtasks now, not only on the list.
-export async function makeCard(p: { title: string; description: string; epicId: string; priority: Priority; dueAt?: number; subtasks: NewSub[]; given: { name: string; data?: string; docId?: string }[]; start: boolean }): Promise<string | undefined> {
+// The new card goes into one that already covers it: its subtasks with who does each and what waits on what, its text
+// and what came with it. `from`: how many subtasks were saved (the rest failed); `lost`: the files that didn't go.
+export async function putInCard(into: CardView, card: CardDraft, files: DraftFile[], bytes: (f: DraftFile) => Promise<string>, onlyFiles = false): Promise<{ id: string; from: number; total: number; lost: DraftFile[] } | undefined> {
   let id: string | undefined
+  const subs: DraftSubtask[] = onlyFiles ? [] : card.subtasks.length ? card.subtasks : [{ title: card.title.slice(0, MAX_TASK_TITLE) }]
+  const ids: string[] = []
+  const lost: DraftFile[] = []
+  const dueAt = card.due ? new Date(`${card.due}T18:00:00`).getTime() : 0
   await run(
     async () => {
-      const cardId = (await call('saveCard', { title: p.title, ...(p.description ? { description: p.description } : {}), ...(p.epicId ? { epicId: p.epicId } : {}) })).id
-      const byAgent = new Map<string, string[]>()
-      for (const s of p.subtasks.length ? p.subtasks : [{ title: p.title.slice(0, MAX_TASK_TITLE) } as NewSub]) {
-        const t = await call('saveTask', { task: { ...s, cardId, ...(p.dueAt ? { dueAt: p.dueAt } : {}) } })
-        if (s.agentId) byAgent.set(s.agentId, [...(byAgent.get(s.agentId) ?? []), t.id])
+      const cardId = await ensureCard(into)
+      // The text goes first, so a retry after a failed line only adds lines.
+      if (card.description) await call('saveCard', { id: cardId, description: [into.card?.description, card.description].filter(Boolean).join('\n\n') })
+      id = cardId
+      try {
+        for (const { after, ...s } of subs) ids.push((await call('saveTask', { task: { ...s, cardId, ...(dueAt ? { dueAt } : {}), ...(after !== undefined ? { blockedBy: ids[after]! } : {}) } })).id)
+      } catch (e) {
+        toast(said(e, L('ui.cards.couldntSave')))
       }
-      if (p.priority !== 2) await call('setPriority', { kind: 'card', id: cardId, priority: p.priority })
-      // On the card before anyone starts: whoever takes it reads them.
-      for (const g of p.given) {
+      for (const f of files) {
         try {
-          await call('linkDoc', { cardId, docId: g.docId ?? (await call('docInboxAdd', { name: g.name, data: g.data! })).id })
+          let docId = f.docId
+          if (!docId) docId = (await call('docInboxAdd', { name: f.name, data: await bytes(f) })).id
+          await call('linkDoc', { cardId, docId })
         } catch {
-          toast(L('ui.newCard.couldntAttach', { name: g.name }))
+          lost.push(f)
+          toast(L('ui.newCard.couldntAttach', { name: f.name }))
         }
       }
-      if (p.start) for (const [agentId, taskIds] of byAgent) await call('claimTasks', { taskIds, agentId })
-      id = cardId
     },
-    { say: L('ui.cards.cardCreated') }
+    { say: () => (ids.length === subs.length ? L('ui.cards.keptInExisting') : L('ui.cards.someNotSaved', { n: subs.length - ids.length })) }
   )
-  return id
-}
-
-export async function putInCard(into: CardView, titles: string[], description: string, who: string): Promise<Made | undefined> {
-  let id: string | undefined
-  let left: string[] = titles
-  const ids: string[] = []
-  await run(
-    async () => {
-      id = await ensureCard(into)
-      // The text goes first, so a retry after a failed line only adds lines.
-      if (description) await call('saveCard', { id, description: [into.card?.description, description].filter(Boolean).join('\n\n') })
-      left = await addTo(id, titles, who, ids)
-    },
-    { say: () => (left.length ? '' : L('ui.cards.keptInExisting')) }
-  )
-  return id ? { id, left } : undefined
+  return id ? { id, from: ids.length, total: subs.length, lost } : undefined
 }
 
 export function likeCard(title: string, views: CardView[]): CardView | undefined {
@@ -335,6 +299,8 @@ export function setDue(t: Task, dueAt: number): void {
 
 // Whether it was started; 'pick': someone has to be chosen first.
 export async function start(b: Board, v: CardView, t: Task, name: string): Promise<'pick' | void> {
+  const waits = blockerIn(b, t)
+  if (waits && t.personId === b.you) return void toast(L('ui.cards.waitsForTitle', { title: waits.title }))
   if (t.personId === b.you) return void run(() => call('myTaskMove', { taskId: t.id, state: 'doing' }), { say: L('ui.cards.youStarted'), patch: patchTask(t.id, { state: 'doing' }) })
   if (t.personId) return void toast(L('ui.cards.personStartsIt'))
   const blocker = blockerIn(b, t)
@@ -440,23 +406,31 @@ export async function moveTo(b: Board, v: CardView, col: CardColumn, team: Agent
     if (busy) return void toast(L('ui.cards.cantCloseYet'))
     const outside = open.map((t) => blockerIn(b, t)).find((x) => x && !open.some((t) => t.id === x.id))
     if (outside) return void toast(L('ui.cards.waitsForTitle', { title: outside.title }))
-    // What others wait for in the card goes first.
-    const order = [...open].sort((a, z) => Number(!!a.blockedBy) - Number(!!z.blockedBy))
+    // Those that wait close first, last to first: closing a blocker first would start the next step just to close it.
+    const depth = (t: Task, seen = 0): number => {
+      const x = seen < open.length ? blockerIn(b, t) : undefined
+      return x ? 1 + depth(x, seen + 1) : 0
+    }
+    const order = [...open].sort((a, z) => depth(z) - depth(a))
     // Each goes back to the state it had. One with progress or a clock has no exact way back, so there is no undo.
     const before = new Map(order.map((t) => [t.id, t.state === 'doing' ? ('doing' as const) : ('todo' as const)] as const))
     const undoable = order.every((t) => !t.routineId && t.owner === b.you && !t.progress && !onClock(t, b.now) && !(t.guide && t.personId === b.you))
     return void run(
       async () => {
-        for (const t of order) await (t.personId === b.you ? (t.guide ? finishGuided(t) : call('myTaskDone', { taskId: t.id })) : saveTask(t, { state: 'done' }))
+        // One that waits is closed with its wait dropped, the person's own too (myTaskDone refuses it).
+        for (const t of order) await (blockerIn(b, t) ? saveTask(t, { state: 'done', blockedBy: null }) : t.personId === b.you ? (t.guide ? finishGuided(t) : call('myTaskDone', { taskId: t.id })) : saveTask(t, { state: 'done' }))
       },
       {
         say: L('ui.cards.closedWithReady', { n: order.length }),
         ...(undoable
           ? {
               undo: async () => {
-                for (const t of order) {
+                // Blockers reopen first, so each wait can be put back.
+                for (const t of [...order].reverse()) {
                   const state = before.get(t.id) ?? 'todo'
-                  await (t.personId === b.you ? call('myTaskMove', { taskId: t.id, state }) : saveTask(t, { state }))
+                  const waited = blockerIn(b, t)
+                  await (t.personId === b.you && !waited ? call('myTaskMove', { taskId: t.id, state }) : saveTask(t, { state }))
+                  if (waited) await saveTask(t, { blockedBy: waited.id })
                 }
               }
             }
@@ -466,7 +440,7 @@ export async function moveTo(b: Board, v: CardView, col: CardColumn, team: Agent
   }
   if (v.tasks.some((t) => standing(b, t) === 'you' && (b.asked.has(t.id) || t.suggestedBy || t.state === 'review'))) return void toast(L('ui.cards.answerFirst'))
   if (col === 'doing') {
-    const mine = open.filter((t) => t.personId === b.you && t.state !== 'doing')
+    const mine = open.filter((t) => t.personId === b.you && t.state !== 'doing' && !blockerIn(b, t))
     const back = open.filter((t) => returnedWork(t) && t.agentId)
     // Each free one starts with the agent it already has, never with another. One with nobody (or an agent not on the team) waits for someone to pick.
     const own = open.filter((t) => free(b, t) && !!t.agentId && team.some((a) => a.id === t.agentId))

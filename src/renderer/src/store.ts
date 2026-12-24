@@ -11,7 +11,7 @@ import type { HermesPreview } from '../../shared/hermes-import'
 import type { CoreEvent, Method, MiniAppCallResult, MiniAppDataChange, MiniAppDataOp, ModelRefreshResult, Params, Snapshot } from '../../shared/rpc'
 import type { AppProvider } from '../../shared/connector-catalog'
 import type { VideoStatus, VideoUpload } from '../../shared/video'
-import type { CardsState } from '../../shared/cards'
+import type { CardDraftState, CardsState } from '../../shared/cards'
 import type { GoalsState } from '../../shared/goals'
 import {
   artifactUrl,
@@ -153,6 +153,7 @@ export interface State {
   cards: CardsState | null // the board's cards, documents, notes and targets (components/cards); null until the board first asks
   cardsError: boolean // the last read of the cards failed
   goals: GoalsState | null // my goals, their epics, notes and readings (components/epics); null until the board first asks
+  cardDraft?: { draft: CardDraftState | null } // the last 'card-draft' event: the new card being put together (components/cards)
   followOffers: Record<string, { agentId: string; conversationId: string; at: number }> // my message id → the agent that may have been meant ("Era pra Nina?"); gone after a minute, and not kept
   needsName: boolean // a server's first access: the owner says what the agents call them
   settings: Settings
@@ -569,7 +570,9 @@ export async function loadTasks(): Promise<void> {
   // Other people's boards stay out of my own list; my own board's ones stay in it, and the board hides them.
   const you = getState().you
   const given = (t: Task): boolean => !!you && t.owner !== you && t.personId === you
-  const forMe = all.filter((t) => !!you && t.personId === you)
+  // One of my steps that waits for another is not with me yet: no reader of the lane counts it.
+  const unfinished = new Set(all.filter((t) => t.state !== 'done').map((t) => t.id))
+  const forMe = all.filter((t) => !!you && t.personId === you && !(t.state !== 'done' && t.blockedBy && unfinished.has(t.blockedBy)))
   set((s) => ({ ...s, tasks: all.filter((t) => !given(t)), forMe, forMeError: false, ...(cards ? { cards, cardsError: false } : { cardsError: wantCards }) }))
 }
 
@@ -938,6 +941,8 @@ function apply(e: CoreEvent): void {
         return { ...s, delegations: e.delegations ?? s.delegations }
       case 'leaves':
         return { ...s, leaves: e.leaves ?? s.leaves }
+      case 'card-draft':
+        return { ...s, cardDraft: { draft: e.draft } }
     }
   })
   // A full message carries all its text so far: what streamed before it is in there.

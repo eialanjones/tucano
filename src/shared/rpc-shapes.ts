@@ -76,7 +76,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   cardDraftFile: { fileId: 's' },
   cardDraftAsk: { text: 's?', today: 's' },
   cardDraftCheck: {},
-  cardDraftMake: { start: 'b', share: 'S?' },
+  cardDraftMake: { start: 'b', share: 'S?', dueAt: 'n?' },
   cardDraftDrop: {},
   setPriority: { kind: '[card,task,epic]', id: 's', priority: 'n|null' },
   placeCard: { id: 's', above: 's?', below: 's?' },

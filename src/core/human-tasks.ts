@@ -1,8 +1,10 @@
 // A board task given to a person (Task.personId), by the board's owner, by another person who passes it on, or by an
 // agent that needs something only a human does (depende_de: pessoa in andamento_tarefa). The task stays on its owner's
 // board and shows on the assignee's "Comigo" through `forAssignee`; the agent waiting on it (blockedBy) wakes when they
-// mark it done. A person's task never has an agent, a reviewer, a routine or a blockedBy. An agent's request may go to the
-// board's owner too (the task keeps `createdBy`); an epic's task never goes to a person.
+// mark it done. A person's task never has an agent, a reviewer or a routine. One with a blockedBy (only a step of its
+// owner's own card) has not reached them yet: no assignedAt, no notice, and it can't be done before its turn
+// (reachPerson, when the wait ends). An agent's request may go to the board's owner too (the task keeps `createdBy`);
+// an epic's task never goes to a person.
 import { randomUUID } from 'node:crypto'
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
@@ -15,6 +17,7 @@ import { MAX_AGENT_TASKS, MAX_TASK_NOTES, MAX_TASK_RESULT, type Agent, type Pers
 import { seesConversation } from './ask-context'
 import type { Db } from './db'
 import { releaseDependents, tellAuthor, type DeliveryDeps } from './delivery'
+import { assertFree, isBlocked } from './goals'
 import { dmOwner } from './people'
 import { isAdmin } from './policy-people'
 import { cardArg, findCard, likeCard, openCards, priorityFrom, putOnCard } from './board-card-tools'
@@ -84,7 +87,7 @@ export function forAssignee(db: Db, t: Task, viewer: Person): Task {
 // The agent that asked (who wrote the message the request came from): a person passing it on drops `createdBy`.
 export function guideAgent(db: Db, t: Task): Agent | undefined {
   const author = t.guideFrom?.messageId ? db.message(t.guideFrom.messageId)?.author : undefined
-  const id = (author?.kind === 'agent' ? author.id : undefined) ?? t.createdBy ?? db.waitingOn(t.id)[0]?.agentId
+  const id = (author?.kind === 'agent' ? author.id : undefined) ?? t.createdBy ?? db.waitingOn(t.id).find((x) => x.agentId)?.agentId
   return id ? db.agent(id) : undefined
 }
 // What a guided request's screen says of who asked and gets it back: that agent, still.
@@ -94,7 +97,7 @@ const askedBy = (db: Db, t: Task, viewer: Person | undefined): Pick<Task, 'creat
 }
 
 // Whether an agent's work on the board waits on this task.
-export const agentWaitsOn = (db: Db, t: Task): boolean => t.state !== 'done' && db.waitingOn(t.id).length > 0
+export const agentWaitsOn = (db: Db, t: Task): boolean => t.state !== 'done' && db.waitingOn(t.id).some((x) => x.agentId)
 
 // A task of the person's own board as their screen reads it: a request made to them too, without where it came from.
 export function ownView(db: Db, t: Task, viewerId: string): Task {
@@ -122,7 +125,36 @@ function askerName(db: Db, t: Task, viewer: Person, byName: string, byAgentId?: 
 export function assignmentWords(db: Db, t: Task, viewer: Person): { title: string; body: string } {
   const owner = db.person(t.owner)?.name ?? L('core.humanTasks.someone')
   const who = askerName(db, t, viewer, owner)
-  return { title: who.agent ? L('core.humanTasks.nameAskedYou', { name: who.name }) : L('core.humanTasks.nameGaveYouATask', { name: who.name }), body: oneLine(t.title, 140) }
+  return { title: assignmentTitle(t, who), body: oneLine(t.title, 140) }
+}
+// A step of one's own card that no agent asked for says it is their turn, not that they gave themself a task.
+const assignmentTitle = (t: Task, who: { name: string; agent: boolean }): string =>
+  who.agent ? L('core.humanTasks.nameAskedYou', { name: who.name }) : t.personId === t.owner ? L('core.humanTasks.yourTurn') : L('core.humanTasks.nameGaveYouATask', { name: who.name })
+
+// The notice that a task is theirs. No conversation and no agent on it: this is for them alone and passes the notice rules
+// for what is theirs.
+function tellAssigned(deps: AssignDeps, saved: Task, person: Person, by: { name: string; agentId?: string | null | undefined }, now: number): void {
+  const asker = askerName(deps.db, saved, person, by.name, by.agentId)
+  deps.notice?.({
+    type: 'task_for_me',
+    origin: asker.agent ? 'agent' : person.id === saved.owner ? 'board' : 'person',
+    title: assignmentTitle(saved, asker),
+    body: oneLine(saved.title, 140),
+    to: [person.id],
+    key: `task_for_me:${saved.id}:${now}`,
+    meta: { taskId: saved.id }
+  })
+}
+
+// The wait of a person's task is over: it reaches them now.
+export function reachPerson(deps: AssignDeps, task: Task, now = Date.now()): void {
+  const { db } = deps
+  const { blockedBy: _b, autoStart: _a, ...rest } = task
+  const saved: Task = { ...rest, assignedAt: task.assignedAt ?? now }
+  db.saveTask(saved)
+  emitBoard(deps, saved, saved.personId)
+  const person = db.people().find((p) => p.id === saved.personId)
+  if (person && !task.assignedAt) tellAssigned(deps, saved, person, { name: ownerNameOf(db, saved) }, now)
 }
 
 // ---------- finding a person ----------
@@ -165,23 +197,14 @@ export function assignTo(deps: AssignDeps, task: Task, personId: string, by: { n
   const person = db.people().find((p) => p.id === personId)
   if (!person) throw new UserError(L('core.humanTasks.thatPersonIsNoLongerHere'))
   const { progress: _g, state: _st, ...clean } = withoutAgentWork(task) // whoever gets it starts it themself
+  const waits = isBlocked(db, task) // a step still waiting keeps waiting: it reaches them later, and nothing is said now
   // A person hands it on: the agent that first made it is no longer who asked, so the assignee is not told it was.
   const { createdBy: _c, ...unasked } = clean
   const base: Task = by.agentId === null ? unasked : clean
-  const saved: Task = { ...base, personId, assignedAt: now, ...(note ? { progress: { text: note, at: now } } : {}) }
+  const saved: Task = { ...base, personId, ...(waits ? { blockedBy: task.blockedBy } : { assignedAt: now }), ...(note ? { progress: { text: note, at: now } } : {}) }
   db.saveTask(saved)
   emitBoard(deps, saved, before, personId)
-  const asker = askerName(db, saved, person, by.name, by.agentId)
-  // No conversation and no agent on it: this is for them alone and passes the notice rules for what is theirs.
-  deps.notice?.({
-    type: 'task_for_me',
-    origin: asker.agent ? 'agent' : 'person',
-    title: asker.agent ? L('core.humanTasks.nameAskedYou', { name: asker.name }) : L('core.humanTasks.nameGaveYouATask', { name: asker.name }),
-    body: oneLine(saved.title, 140),
-    to: [personId],
-    key: `task_for_me:${saved.id}:${now}`,
-    meta: { taskId: saved.id }
-  })
+  if (!waits) tellAssigned(deps, saved, person, by, now)
   return saved
 }
 
@@ -309,11 +332,18 @@ export function createForPerson(deps: AssignDeps, agent: Agent, owner: Person, a
 
 // ---------- what the person does with it ----------
 
-// The task this person holds right now, or the error they read.
-export function mineOpen(db: Db, taskId: string, personId: string): Task {
+// The task this person holds right now, or the error they read. A step not yet theirs is only its board owner's to see,
+// and only to pass on (`passing`) before its turn.
+export function mineOpen(db: Db, taskId: string, personId: string, passing = false): Task {
   const t = db.task(taskId)
   if (!t || t.personId !== personId || t.state === 'done') throw gone()
+  notBeforeItsTurn(db, t, personId, passing)
   return t
+}
+function notBeforeItsTurn(db: Db, t: Task, personId: string, passing = false): void {
+  if (!isBlocked(db, t)) return
+  if (personId !== t.owner) throw gone()
+  if (!passing) assertFree(db, t)
 }
 
 // The notices a task leaves behind close with it: its assignee's (the request and the 24 h reminder), the owner's 72 h
@@ -353,6 +383,7 @@ export function myTaskMove(deps: DeliveryDeps, taskId: string, personId: string,
   const { db } = deps
   const t = db.task(taskId)
   if (!t || t.personId !== personId || (state !== 'todo' && state !== 'doing')) throw gone()
+  notBeforeItsTurn(db, t, personId)
   const { state: _s, doneAt: _d, acceptedAt: _a, acceptedBy: _b, result, ...rest } = t
   // `assignedAt` stays: a new one is a new notice key, and whoever reopened it would be told of their own click.
   db.saveTask({ ...rest, ...(result && t.state !== 'done' ? { result } : {}), ...(state === 'doing' ? { state } : {}) })
@@ -367,7 +398,7 @@ export function takeTask(deps: DeliveryDeps, taskId: string, ownerId: string, no
   const t = db.task(taskId)
   if (!t || t.owner !== ownerId || !t.personId || t.personId === ownerId || t.state === 'done') throw gone()
   const { progress: _g, state: _st, ...clean } = withoutAgentWork(t)
-  db.saveTask({ ...clean, personId: ownerId, assignedAt: now })
+  db.saveTask({ ...clean, personId: ownerId, ...(isBlocked(db, t) ? { blockedBy: t.blockedBy } : { assignedAt: now }) })
   closeTaskNotices(db, t, now)
   showWaitOnOwner(db, t, now) // silent: the owner took it themself, so no agent is told
   emitBoard(deps, t, t.personId)
@@ -416,7 +447,7 @@ const ownerNameOf = (db: Db, t: Task): string => db.person(t.owner)?.name ?? L('
 // "Passar para outra pessoa": the new person is told, and reads that it came from them.
 export function myTaskPass(deps: DeliveryDeps, taskId: string, personId: string, toPersonId: string, now = Date.now()): void {
   const { db } = deps
-  const t = mineOpen(db, taskId, personId)
+  const t = mineOpen(db, taskId, personId, true)
   if (toPersonId === personId) throw new UserError(L('core.humanTasks.pickAnotherPerson'))
   if (toPersonId === t.owner) throw new UserError(L('core.humanTasks.toGiveItBackToWhoeverAsked'))
   const name = db.person(personId)?.name ?? L('core.humanTasks.someone')
@@ -438,8 +469,10 @@ const told = new Set<string>() // only a cache: the log's unique key is what kee
 // Every minute: one reminder to the person after 24 h without a move, and after 72 h the board's owner is told.
 export function sweepHumanTasks(deps: AssignDeps, now = Date.now()): void {
   const { db } = deps
+  // A wait that ended some other way (the task before it gone): it reaches its person here. Pausing doesn't hold this.
+  for (const t of db.doneWaiting()) reachPerson(deps, t, now)
   for (const t of db.openPersonTasks()) {
-    if (!t.personId) continue
+    if (!t.personId || t.blockedBy) continue // waiting: not theirs yet
     const at = assignedWhen(t)
     const key = `task_for_me:${t.id}:${at}`
     if (t.personId === t.owner && !db.noticeByKey(t.owner, key)) continue // the owner took it or made it for themself: no one asked, so no reminder

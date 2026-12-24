@@ -34,7 +34,7 @@ interface State {
 }
 
 // Old threads may not be in the store: each is read once while the card is open.
-function useThreads(ids: string[]): { read: Set<string>; again: (id: string) => void } {
+export function useThreads(ids: string[]): { read: Set<string>; again: (id: string) => void } {
   const asked = useRef(new Set<string>())
   const [read, setRead] = useState(new Set<string>())
   const [round, setRound] = useState(0)

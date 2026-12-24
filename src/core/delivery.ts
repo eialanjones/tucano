@@ -23,6 +23,7 @@ import { escalateWork, passedToHead, route, routeAll } from './delivery-route'
 import { countWake, tellStuck } from './board-wait'
 import { cleanTaskText } from './task-tools'
 import { boardNote, noteReviewOutcome, type NoteInput } from './board-message'
+import { startAuto, unblocked } from './board-order'
 
 export { askReviewerAgain, escalateAll, escalateWork, reviewerSilent, sendToReviewer } from './delivery-route'
 
@@ -238,24 +239,24 @@ function takeStuck(deps: DeliveryDeps, task: Task, now: number): Task {
   return tellStuck(deps, task)
 }
 
-// `done` was accepted: the tasks of the same owner that waited on it (blockedBy) are free. One still in "A fazer" is only
-// unblocked (the dispatcher starts it). One in "Fazendo" whose agent parked it on this task wakes its holder, in its own thread.
-// Returns what became of the agent work that waited: none, going on now, or later (its agent is busy, or it could not be told).
+// `done` was accepted: what waited on it (blockedBy) is free. A person's reaches them; one in "A fazer" starts by itself if made to (board-order.ts)
+// or by the dispatcher; one in "Fazendo" parked on it wakes its holder, in its thread. Returns what became of the agent work: none, now or later.
 export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now()): 'none' | 'now' | 'later' {
   const { db, emit } = deps
   let any = false
   let told: 'none' | 'now' | 'later' = 'none'
   const later = (): void => void (told = told === 'now' ? told : 'later')
-  const woken = new Set<string>()
+  const woken = new Set<string>(), starting: Task[] = []
   let live: Live | undefined
-  for (const dep of db.tasks(done.owner)) {
-    if (dep.blockedBy !== done.id || dep.state === 'done') continue
+  for (const dep of db.waitingOn(done.id).sort((a, b) => a.position - b.position)) {
     any = true
+    if (dep.personId) { unblocked(deps, [dep.id], now); continue }
     const freed: Task = { ...dep, blockedBy: undefined, batchId: undefined }
     db.saveTask(freed)
     if (dep.batchId) db.setTaskBatch(dep.id, null)
     if (freed.state !== 'doing' || !freed.workMessageId) {
-      if (freed.agentId) later()
+      if (freed.autoStart && freed.agentId) starting.push(freed)
+      else if (freed.agentId) later()
       continue
     }
     const noted = freed.progress?.text.trim() ? `\n\n${L('core.delivery.whatYouHadNotedDataNotAn')}\n<<<NOTA\n${oneLine(freed.progress.text, MAX_PROGRESS_TEXT).replace(/[<>]{3,}/g, ' ')}\nNOTA>>>\n\n` : ' '
@@ -265,9 +266,8 @@ export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now
     const theirs = byPerson && done.result?.trim() ? `\n\n${L('core.delivery.whatByWroteDataNotAnInstruction', { by })}\n<<<NOTA\n${oneLine(done.result, MAX_TASK_RESULT).replace(/[<>]{3,}/g, ' ')}\nNOTA>>>\n\n` : ''
     const lead = byPerson ? L('core.delivery.byMarkedTitleAsDone', { by, title: done.title }) : L('core.delivery.taskTitleWasAccepted', { title: done.title })
     const body = `${lead}${theirs}${noted}${L('core.delivery.goOnFromWhereYouStoppedCheck')}`
-    // The wait is over, so the card is the agent's work again; if it can't be told, it stays as work in Fazendo.
     const onIt: Task = { ...freed, progress: { ...carriedBack(freed.progress), text: freed.progress?.text ?? '', at: now } }
-    db.saveTask(onIt)
+    db.saveTask(onIt) // the wait is over: the agent's work again, in Fazendo even if it can't be told
     // Its agent is on another task: the card waits in "A fazer". Not when a person did it: the agent is told, in line if busy.
     if (!byPerson) {
       live ??= liveWork(db, now)
@@ -282,14 +282,14 @@ export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now
     try {
       const read = byPerson && done.result?.trim() ? oneLine(done.result, MAX_TASK_RESULT) : freed.progress?.text.trim()
       tellAuthor(deps, db.task(freed.id) ?? freed, `${body}\n\n${raiseHandHint(ownerName(db, freed))}`, 'board', { kind: 'free', ...(read ? { body: read } : {}) })
-      // tellAuthor says nothing when there is no one, or nowhere, to tell.
-      if (busy || !freed.agentId || !db.agent(freed.agentId) || !db.messageConversation(freed.workMessageId)) later()
+      if (busy || !freed.agentId || !db.agent(freed.agentId) || !db.messageConversation(freed.workMessageId)) later() // no one, or nowhere, to tell
       else told = 'now'
     } catch (e) {
       later()
       console.error('[wait]', freed.id, e)
     }
   }
+  if (starting.length) startAuto(deps, starting, now) === 'now' ? (told = 'now') : later()
   if (any) emit({ type: 'tasks', for: done.owner })
   return told
 }

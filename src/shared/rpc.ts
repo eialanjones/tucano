@@ -146,7 +146,7 @@ export interface Api {
   cardDraftFile(p: { fileId: string }): { mime: string; data: string } // a picture, to show it again after a reload
   cardDraftAsk(p: { text?: string; today: string }): Promise<CardDraftState> // puts it together, or changes it as asked. The app: resolves with the answer. An agent: comes back 'working', and the rest arrives as 'card-draft' events
   cardDraftCheck(): DraftUnread[] // who on it could not open what comes with it
-  cardDraftMake(p: { start: boolean; share?: string[] }): Promise<Card> // makes it whole or not at all, and the draft is gone. `share`: files to put where the team reads them
+  cardDraftMake(p: { start: boolean; share?: string[]; dueAt?: number }): Promise<Card> // `dueAt`: the end of the card's day where the person is; makes it whole or not at all, and the draft is gone. `share`: files to put where the team reads them
   cardDraftDrop(): void
   setPriority(p: { kind: 'card' | 'task' | 'epic'; id: string; priority: Priority | null }): void // null: back to what it takes by itself
   placeCard(p: { id: string; above?: string; below?: string }): Card // dragged between two neighbours (card ids or loose tasks' ids)
@@ -594,7 +594,7 @@ export type CoreEvent =
   | { type: 'invites' } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves', 'whatsapp', 'invites', 'store_catalog'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'card-draft', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves', 'whatsapp', 'invites', 'store_catalog'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

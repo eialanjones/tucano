@@ -8,6 +8,7 @@ import { inCard, MAX_CARD_NOTE, standingOf, type Card, type CardNote } from '../
 import { UserError } from '../shared/errors'
 import { L, locale } from '../shared/lang'
 import { questionHeadline, questionsOf } from '../shared/questions'
+import { saidText } from '../shared/said'
 import { isTeam, saidAt, type Message, type Person, type Task } from '../shared/types'
 import { agentsFor, hiddenAgentError } from './access-policy'
 import { liveWork, openOn, runningOn, type Live } from './board-return'
@@ -165,7 +166,7 @@ const stateLines = (deps: DeliveryDeps, ask: Ask, tasks: Task[], all: Task[], li
 
 // Open with the person: theirs to do, or waiting on their word. With how to do it, when the agent that asked said.
 const theirs = (t: Task, all: Task[], live: Live, person: Person, now: number): boolean =>
-  t.state !== 'done' && (t.personId === person.id || standingOf(t, all, now, asking(live, t)) === 'you')
+  t.state !== 'done' && ((t.personId === person.id && standingOf(t, all, now, asking(live, t)) !== 'later') || standingOf(t, all, now, asking(live, t)) === 'you')
 
 function requestBlock(t: Task, live: Live, c: Cut): string {
   const g = t.guide
@@ -280,9 +281,10 @@ function talk(deps: DeliveryDeps, ask: Ask, c: Cut, max: number): string {
     if (!root || !conversationId || threads.has(root)) continue
     threads.add(root)
     for (const m of db.recentMessages(conversationId, TALK_LINES * 2, root)) {
-      if (m.board?.kind === 'question' || m.author.kind === 'system' || m.run?.status === 'working' || !m.text.trim()) continue
+      // The root of a draft's thread is noted on the card already; what they wrote after it shows by their words alone.
+      if (m.board?.kind === 'question' || (m.board?.kind === 'draft' && m.id === root) || m.author.kind === 'system' || m.run?.status === 'working' || !m.text.trim()) continue
       if (saidAt(m) <= (ask.since ?? 0) || (ask.thread === root && (m.author.kind !== 'agent' || m.author.id === ask.agentId))) continue
-      items.push({ at: saidAt(m), who: who(m), text: m.text })
+      items.push({ at: saidAt(m), who: who(m), text: saidText(m) })
     }
   }
   items.sort((a, b) => a.at - b.at)

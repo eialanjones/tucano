@@ -8,6 +8,7 @@ import { headsOf } from '../shared/org'
 import { boardItemKey, isTeam, MAX_TASK_NOTES, MAX_TASK_RESULT, type Agent, type BoardAction, type BoardCard, type BoardItem, type Person, type Task, type TaskInput, type WorkProgress } from '../shared/types'
 import { ARRUMAR_QUADRO, findTask, MAX_BOARD_ITEMS, notFound, taskRef, tidyable } from './board-sight'
 import { blockerError, MAX_ABOUT } from './board-wait'
+import { unblocked } from './board-order'
 import type { Db } from './db'
 import { afterAccept, nudgeWork, releaseDependents, type DeliveryDeps } from './delivery'
 import type { ToolDef } from './gateway'
@@ -68,7 +69,7 @@ function refusal(t: Task, action: BoardAction): string | undefined {
 // Why `t` can't start (or stop) waiting on `blocker`, by the board's own rules for a person editing the link.
 function linkRefusal(db: Db, t: Task, blocker: Task | undefined): string | undefined {
   if (blocker) {
-    if (t.personId) return L('core.index.personsTaskDoesNotWaitOn')
+    if (t.personId && !t.blockedBy) return L('core.index.personsTaskDoesNotWaitOn') // one already waiting may wait on another
     const why = blockerError(db, t, blocker)
     if (why) return why
   }
@@ -203,6 +204,9 @@ function applyHead(deps: DeliveryDeps, p: BoardCard, head: Agent, now: number): 
   const missed: string[] = []
   const people = new Set<string>()
   const freed: Task[] = []
+  // What closing or unlinking frees is seen to once all is changed: nothing starts for a step this same card goes on to close.
+  const stopped: string[] = []
+  const release: (() => void)[] = []
   // Edits first: a closing in the same call must not get in their way.
   for (const i of [...p.items].sort((a, b) => Number(CLOSING.has(a.action)) - Number(CLOSING.has(b.action)))) {
     const t = db.task(i.taskId)
@@ -241,9 +245,12 @@ function applyHead(deps: DeliveryDeps, p: BoardCard, head: Agent, now: number): 
         }
       }
       db.saveTask({ ...rest, ...(blocker ? { blockedBy: blocker.id } : {}), ...(next ? { progress: next } : {}) })
-    } else close(deps, t, i, head, now, keep, stays)
+      if (!blocker) stopped.push(t.id)
+    } else release.push(close(deps, t, i, head, now, keep, stays))
   }
   if (!changed.size) throw new UserError(L('core.boardSight.thoseTasksChangedOrAlready'))
+  for (const free of release) free()
+  unblocked(deps, stopped, now)
   for (const t of freed) {
     try {
       nudgeWork(deps, db.task(t.id) ?? t, L('core.boardHead.noLongerWaits', { title: t.title, name: head.name }), { kind: 'other', by: 'board' })
@@ -257,8 +264,8 @@ function applyHead(deps: DeliveryDeps, p: BoardCard, head: Agent, now: number): 
   return { before: [...before.values()], after, taskIds: [...changed], ...(missed.length ? { missed } : {}) }
 }
 
-// Closes as done, saying why. What waited on it is kept first, to put back on undo.
-function close(deps: DeliveryDeps, t: Task, i: BoardItem, head: Agent, now: number, keep: (t: Task) => void, stays: Task | undefined): void {
+// Closes as done, saying why. What waited on it is kept first, to put back on undo; returns what frees it.
+function close(deps: DeliveryDeps, t: Task, i: BoardItem, head: Agent, now: number, keep: (t: Task) => void, stays: Task | undefined): () => void {
   const { db } = deps
   const why =
     i.action === 'duplicate'
@@ -291,8 +298,7 @@ function close(deps: DeliveryDeps, t: Task, i: BoardItem, head: Agent, now: numb
   db.saveTask(closed)
   if (i.action === 'duplicate') db.setTaskClosedAs(t.id, 'repeated')
   closeTaskNotices(db, t, now)
-  if (accepts) afterAccept(deps, closed, head.id)
-  else releaseDependents(deps, closed)
+  return () => void (accepts ? afterAccept(deps, closed, head.id) : releaseDependents(deps, closed))
 }
 
 function changeLine(i: BoardItem): string {

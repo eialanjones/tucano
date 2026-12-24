@@ -479,6 +479,7 @@ export class People {
         return event.for === person.id || (event.for !== undefined && this.db.isAssignedFrom(person.id, event.for)) ? event : undefined
       case 'goals':
       case 'follow_offer':
+      case 'card-draft': // a card being put together: its person's alone
         return event.for === person.id ? event : undefined
       case 'settings':
         return { type: 'settings', settings: this.settingsFor(person, event.settings) }

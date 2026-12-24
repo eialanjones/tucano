@@ -54,6 +54,8 @@ import { trainLeftByAgent } from './train-prs'
 import { backToDoing } from './board-return'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startedBy, startNow, startWork } from './board-work'
 import { cardBriefing } from './board-batch'
+import type { CardDrafts } from './card-drafts'
+import { CARD_TOOL, cardPutting, helperReplied, puttingPrompt, puttingTools } from './card-helper-run'
 import { applyGoalProposal, GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
 import { APAGAR_DO_QUADRO, EDITAR_TAREFA, editTask, GOAL_MANAGE_TOOL_NAMES, GRAVAR_EPICO, GRAVAR_OBJETIVO, removeFromBoard } from './goal-manage'
 import { afterAccept, releaseDependents, workingTask, reviewedTask, type DeliveryDeps } from './delivery'
@@ -422,6 +424,7 @@ function cleanAnswer(question: Decision, raw: Answer): Answer | undefined {
 export const QUESTION_DEADLINE_HOURS = 4
 
 export interface RunnerDeps {
+  cardDrafts?: () => CardDrafts // for the replies that help put a card together (card-helper-run.ts)
   // The web, where the harness has none of its own: a search and a page read on an endpoint, the page read on
   // Antigravity (src/core/web-tools.ts).
   web?: { search: (query: string, count: number) => Promise<WebResult[]>; read: (url: string) => Promise<string> }
@@ -1352,6 +1355,17 @@ export class Runner {
     if (left > 0) this.convRuns.set(conversationId, left)
     else this.convRuns.delete(conversationId)
     this.nextIn(conversationId)
+  }
+
+  // Whether a reply of this agent's in this thread is running or lined up (card-helper.ts). Paused, nothing lined up
+  // is on its way, but what runs goes on.
+  replying(agentId: string, conversationId: string, threadId: string): boolean {
+    if ([...this.controllers.values()].some((c) => c.msg.threadId === threadId)) return true
+    if (this.paused) return false
+    const key = replyKey(agentId, conversationId, threadId)
+    if (this.followups.busy(key) || this.parked.has(key)) return true
+    const lined = [...(this.convStarting.get(conversationId) ?? []), ...(this.convWaiting.get(conversationId) ?? []).map((w) => w.prompt.id)]
+    return lined.some((id) => (this.deps.db.message(id)?.threadId ?? id) === threadId)
   }
 
   // Since when nothing has happened in a conversation (a routine's quiet trigger): no reply running or on
@@ -2305,6 +2319,7 @@ export class Runner {
       msg = await this.reply(agent, conv, rest, traced)
       // A reply must never be left working with nothing running it (that is what kept three replies on "Pensando" for days).
       if (msg) msg = this.closeLeftWorking(msg.id) ?? msg
+      helperReplied(this.deps.db, this.deps.cardDrafts?.(), { agentId: agent.id, threadId: msg?.threadId ?? threadId, msg })
       if (msg) {
         traced.reply?.end({ status: msg.run?.status ?? 'failed', usage: msg.run?.receipt, text: traced.reply && this.textOf(msg) })
         this.reportTurn(agent, rest, msg, traced.turn, queuedAt)
@@ -2317,6 +2332,7 @@ export class Runner {
       this.startWaiting(key)
       const stuck = opts.existing?.id
       if (stuck) this.closeLeftWorking(stuck)
+      helperReplied(this.deps.db, this.deps.cardDrafts?.(), { agentId: agent.id, threadId })
       throw e
     } finally {
       traced.lease?.() // the reply no longer counts on its login, however it ended
@@ -2602,6 +2618,9 @@ export class Runner {
 
     save()
 
+    // In the thread of a card being put together a reply only reads, and says how the card should be.
+    const putting = opts.clarify ? undefined : cardPutting(db, this.deps.cardDrafts?.(), { conv, threadId: msg.threadId, replyTo, agentId: agent.id })
+
     const cwd = join(this.deps.workDir, agent.id)
     mkdirSync(cwd, { recursive: true })
     const members = this.members(conv)
@@ -2759,7 +2778,7 @@ export class Runner {
     // The Tuca's computer is one for the whole Tucano: with several people, what one person's work leaves in it
     // another's would read. Until each has one of their own, he works without it there.
     const sharedTuca = agent.kind === 'tuca' && db.people().length > 1
-    let computers = this.deps.gateway && agent.computer && !sharedTuca ? this.deps.computers : undefined
+    let computers = this.deps.gateway && agent.computer && !sharedTuca && !putting ? this.deps.computers : undefined
     // Docker was off last time: asked again now. Still off, the agent gets no computer tools and is told
     // why, so it says so in a sentence instead of spending a call on each tool to find out.
     let computerOff = computers ? await computers.unavailable?.(agent) : undefined
@@ -2772,10 +2791,10 @@ export class Runner {
     // The Tuca's own computer is extra: without Docker he works without it, and doesn't bring it up.
     if (agent.kind === 'tuca') computerOff = undefined
     let computerDown: string | undefined // found off in the middle of the turn: what the person has to do
-    const browser = this.deps.gateway && agent.browser ? this.deps.browser : undefined
-    const apps = this.deps.gateway && agent.apps?.length ? this.deps.apps : undefined
+    const browser = this.deps.gateway && agent.browser && !putting ? this.deps.browser : undefined
+    const apps = this.deps.gateway && agent.apps?.length && !putting ? this.deps.apps : undefined
     // The team's WhatsApp numbers send as their owner: an agent reaches them working for an admin, or woken there.
-    const whatsapp = this.deps.gateway && (!!opts.whatsapp || isAdmin(db.person(requester.id) ?? requester)) ? this.deps.whatsapp : undefined
+    const whatsapp = this.deps.gateway && !putting && (!!opts.whatsapp || isAdmin(db.person(requester.id) ?? requester)) ? this.deps.whatsapp : undefined
     const routines = this.deps.gateway ? this.deps.routines : undefined
     // Board tasks: a team agent leaves suggestions for the person; a routine that works on a task can end it.
     const suggests = !!routines && isTeam(agent)
@@ -2785,7 +2804,7 @@ export class Runner {
     // Goals and deliveries (src/core/goals.ts, src/core/delivery.ts): the readings in a goal's measuring routine, the
     // epic task this thread works on, and the delivery a reviewer was asked to look at.
     const board = this.deliveryDeps()
-    const boardOn = !!board && isTeam(agent)
+    const boardOn = !!board && isTeam(agent) && !putting
     const plans = helps && !!board && conv.kind === 'dm' // the Tuca reads and proposes goals and epics for the person he works for, where only they see it
     const measuredGoal = boardOn && routineOf ? goalOfRoutine(db, routineOf) : undefined
     const spokenOf = boardOn && replyTo ? db.message(replyTo)?.board?.taskId : undefined // which of a thread's tasks was spoken of
@@ -2838,7 +2857,7 @@ export class Runner {
     // Work it started itself still open on that board: it keeps the tools to hand it in or give news, even if pulling was turned off since.
     // A pull happens mid-run, so the tools are offered up front when pulling is on (and for a dispatched agent that
     // creates tasks: criar_tarefa with comecar_agora starts one mid-run too).
-    const keepsWork = seesBoard && !!board && (pulls || (dispatched && creates) || db.tasks(boardOwner!.id).some((t) => t.agentId === agent.id && !!t.startedBy && t.state === 'doing'))
+    const keepsWork = !putting && seesBoard && !!board && (pulls || (dispatched && creates) || db.tasks(boardOwner!.id).some((t) => t.agentId === agent.id && !!t.startedBy && t.state === 'doing'))
     const docs = this.deps.gateway && this.deps.docs && this.deps.docs.foldersFor(agent, docsRequester, 'read').length > 0 ? this.deps.docs : undefined
     // With the card the task is part of: what it is about, what colleagues delivered on it, and its documents.
     const epicBrief = [projectBrief, epicTask ? cardBriefing(db, docs, epicTask, agent, docsRequester) : undefined].filter(Boolean).join('\n\n') || undefined
@@ -2970,7 +2989,8 @@ export class Runner {
         }
         account = accountOf
       } else if (!up(c.status)) continue
-      for (const t of db.tools(c.id)) if (allowed(t, agent.grants[c.id], forReaders(c.url, t.name)) && gate(kindsOf(t), policy).mode !== 'off') exposed.set(exposedName(c, t.name, taken), { connector: c, tool: t, ...(account ? { account } : {}) })
+      // Putting a card together: a connector's plain reads alone, and nothing of a lent computer.
+      for (const t of db.tools(c.id)) if ((!putting || (t.cls === 'read' && !forReaders(c.url, t.name) && !nodeOf(c.url))) && allowed(t, agent.grants[c.id], forReaders(c.url, t.name)) && gate(kindsOf(t), policy).mode !== 'off') exposed.set(exposedName(c, t.name, taken), { connector: c, tool: t, ...(account ? { account } : {}) })
     }
     // An app's reply without its connector's tools (down, or not connected for this contact) ends here, not without them.
     if (app && ![...exposed.values()].some((e) => e.connector.id === app.connectorId)) {
@@ -3244,7 +3264,7 @@ ${note}`,
         .slice(0, PRELOAD_TOOLS)
     )
     // A question's quiet turn rewrites its context and does nothing else: that one tool, and no other.
-    const toolDefs: ToolDef[] = opts.clarify ? [{ ...EXPLICAR_PERGUNTA, _meta: { ...ALWAYS_LOAD } }] : [
+    const offered: ToolDef[] = opts.clarify ? [{ ...EXPLICAR_PERGUNTA, _meta: { ...ALWAYS_LOAD } }] : [
       ...(app ? [] : ownTools.map((t) => ({ ...t, _meta: { ...t._meta, ...ALWAYS_LOAD } }))),
       ...[...exposed].map(([name, { connector, tool, account }]): ToolDef => {
         const schema = tool.inputSchema as ToolDef['inputSchema']
@@ -3277,6 +3297,7 @@ ${note}`,
       })
         .map((t) => (preload.has(t.name) ? { ...t, _meta: { ...ALWAYS_LOAD } } : t))
     ]
+    const toolDefs = putting ? puttingTools(putting, offered, exposed, [VIEW_IMAGE.name, READ_ATTACHMENT.name]) : offered
 
     const addSteps = (...steps: Step[]): void => {
       flush() // keep streamed text and the full-message event in order
@@ -3349,6 +3370,11 @@ ${note}`,
           if ('error' in done) return textResult(done.error, true)
           addSteps({ id: randomUUID(), label: args['encerrar'] === true ? L('core.runs.closedTheQuestion') : L('core.runs.explainedTheQuestion'), status: 'done' })
           return textResult(done.ok)
+        }
+        if (putting && name === CARD_TOOL) {
+          const done = putting.put(args)
+          addSteps({ id: randomUUID(), label: L('core.cardHelper.step'), status: done.error ? 'error' : 'done', ...(done.error ? { error: done.text } : {}) })
+          return textResult(done.text, done.error)
         }
         // rodar_script: its row, then the script runs; its calls are rows under this one (runTool with `via`).
         if (name === SCRIPT_TOOL && scriptTool && !via) {
@@ -4289,6 +4315,7 @@ ${note}`,
             args
           )
           addSteps({ id: randomUUID(), label: r.step.label, detail: r.step.detail, status: r.error ? 'error' : 'done', ...(name !== 'docs_save' && name !== 'docs_move' ? { work: 'look' as const } : {}), ...(r.error ? { error: r.text } : {}) })
+          if (r.image) return { content: [{ type: 'image', data: r.image.data, mimeType: r.image.mimeType }, { type: 'text', text: r.text }] }
           return textResult(r.text, r.error)
         }
 
@@ -5024,6 +5051,7 @@ ${note}`,
         // A runner (Composio's) counts as what this call runs; any other tool, as its class.
         // Asking only how the linked accounts are is a read, whatever the tool's class.
         const cls = checksLinks(hit.connector.url, hit.tool.name, callArgs) ? 'read' : callClass(current, hit.connector.url, callArgs)
+        if (putting && cls !== 'read') return textResult(L('core.cardHelper.notWhilePutting'), true)
         if (!permits(cls, grant) && !readerLink)
           return textResult(
             L('core.runs.refusedThisCallChangesSomething', { cls, name: hit.connector.name, accessRequest: ACCESS_REQUEST }),
@@ -5211,6 +5239,8 @@ ${note}`,
     // model (steers, notes, the failure and repeat brakes: its own counters stand in) and never halt the reply.
     const callTool = async (name: string, args: Record<string, unknown>, via?: ScriptVia): Promise<CallToolResult> => {
         if (app && !exposed.has(name)) return textResult(L('core.runs.toolNotAvailableHereName', { name }), true)
+        // Again at call time: what isn't listed for a card being put together never runs.
+        if (putting && !toolDefs.some((t) => t.name === name)) return textResult(L('core.cardHelper.notWhilePutting'), true)
         if (via) {
           if (control.reason || via.signal.aborted || ended) return textResult(scriptStoppedMessage(), true)
           const refused = scriptRefusal(name, args)
@@ -5311,7 +5341,7 @@ ${note}`,
     const thread = msg.threadId ? db.message(msg.threadId) : undefined
     const delegationOrigin = this.originThread(msg)
     const inScope = (d: Delegation): boolean => !d.private && (!isTuca || d.requestedBy === requester.id)
-    const promptOpts: PromptOpts = appPrompt(app, requester, {
+    const offeredPrompt: PromptOpts = appPrompt(app, requester, {
       agent,
       settings,
       conversation: conv,
@@ -5351,6 +5381,7 @@ ${note}`,
         : undefined,
       builderGuide: proposes ? [builderGuide({ tuca: helps, me: settings.workspaceName, applyNow: helps && !!this.deps.applyNow && appliesNow(settings), admin: isAdmin(requester), goals: helps && !!this.deliveryDeps() && conv.kind === 'dm' }), helps && helperSection((requester.role === 'owner' ? settings.viewMode : db.prefs(requester.id).viewMode) === 'leve')].filter(Boolean).join('\n\n') : undefined
     })
+    const promptOpts = putting ? puttingPrompt(offeredPrompt) : offeredPrompt
     const system = systemPrompt(promptOpts)
     const live = liveContext(promptOpts)
     const { blocks, blockOf } = transcriptBlocks({ agent, conversation: conv, messages: history, agents: db.agents(), me: settings.workspaceName, people: named, routineOwner: scheduledBy, task, summary, images: names, thread, before: above, files: fileNames, videos: videoNames(watched), searchable: canSeekThreads, unix: exposed.size > 0, live, ...(anchor && history.some((m) => m.id === anchor.id) ? { answering: anchor } : {}) })
@@ -5739,7 +5770,7 @@ ${note}`,
         text: msg.text ? `${msg.text} …` : '',
         run: { ...base, ...again, status: 'limit_reached', steps: closeThinking('error', L('core.runs.stoppedAtTheTokenLimit')), error: L('core.runs.iHitMyTokenLimitForThisMonth') }
       })
-    } else if (result && !opts.whatsapp && !opts.clarify && !msg.text.trim() && !result.text.trim() && !narration?.trim() && !questions && !proposed && !(approval && db.approval(approval.id)?.state === 'pending') && !delegated.length && !answeredUp && !artifactIds.length && !routineAskId && workedOn({ ...base, status: 'done', steps: msg.run?.steps ?? [] })) {
+    } else if (result && !opts.whatsapp && !opts.clarify && !msg.text.trim() && !result.text.trim() && !narration?.trim() && !questions && !proposed && !(approval && db.approval(approval.id)?.state === 'pending') && !delegated.length && !answeredUp && !artifactIds.length && !routineAskId && !putting?.said() && workedOn({ ...base, status: 'done', steps: msg.run?.steps ?? [] })) {
       // It worked and ended without writing a word: whoever asked would get nothing back, and a request
       // handed to it would close as done and empty. It goes on once by itself, told what it did, to write
       // the answer without doing it again; a second time it is a failure, and whoever asked hears so.
@@ -5757,7 +5788,7 @@ ${note}`,
       const up = question && handedNow && !handedNow.private && !askedStraight && askedTo.id === requester.id ? handedNow : undefined
       if (question && !up) this.asked(agent, msg, question, askedTo, requester, confirming, settings, askContext)
       // Streamed text keeps every model call of the turn; the final result may hold only the last one.
-      const text = msg.text.trim() ? msg.text.trim() : result.text.trim() ? result.text : (narration ?? '') // said it all before its last tool
+      const text = msg.text.trim() ? msg.text.trim() : result.text.trim() ? result.text : (narration ?? putting?.said() ?? '') // said it all before its last tool
       // A card of next steps goes on a reply that's done: it asks nothing of anyone, so it's no question,
       // no inbox item and no slot. An approval or a question in the same turn is what counts instead.
       const carded = !!proposed && !questions && !waiting
@@ -5800,7 +5831,9 @@ ${note}`,
       }
       // The Mac tells you when it's your turn: a question, or the end of the work (once, when no other agent takes it on).
       // A question's quiet turn ends there: nothing is told, handed on or settled, and the work isn't done.
-      if (!question && !approval && !opts.clarify) {
+      // A card being put together ends here: what the reply wrote calls no one, hands nothing on.
+      if (putting) this.endJob(job)
+      else if (!question && !approval && !opts.clarify) {
         const finished = (): void => {
           // Handed work that came to rest: its end goes back to whoever asked, who tells the person.
           const mine = this.handedIn(msg)

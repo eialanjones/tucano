@@ -52,7 +52,7 @@ export function setDevice(deps: RpcDeps, person: Person, p: { id: string; overri
 // ---------- mutes ----------
 
 // The wall clock of `ms` in a zone, read as if it were UTC.
-function wall(tz: string, ms: number): number {
+export function wall(tz: string, ms: number): number {
   const p = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms))
   const n = (t: string): number => Number(p.find((x) => x.type === t)?.value)
   return Date.UTC(n('year'), n('month') - 1, n('day'), n('hour') % 24, n('minute'))

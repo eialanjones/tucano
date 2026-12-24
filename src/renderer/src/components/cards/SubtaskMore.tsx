@@ -156,7 +156,8 @@ export function SubtaskMore({ b, v, t, data, onAddDoc, onOpenDoc, onDecide }: { 
       {mine && kind === 'todo' && onClock(t, b.now) && <div className="bd cq-bd"><ClockLine t={t} now={b.now} todo /></div>}
 
       {person && t.state !== 'review' && (
-        isGuided(t, b.you) ? <GuideLink t={t} /> : <div className="bd cq-bd"><PersonActions key={`${t.id}:${kind}`} t={t} /></div>
+        // Waiting for another task: only the ways out (guided), no start or done yet.
+        isGuided(t, b.you) && !blocker ? <GuideLink t={t} /> : <div className="bd cq-bd"><PersonActions key={`${t.id}:${kind}`} t={t} guided={!!blocker} /></div>
       )}
 
       {mine && (

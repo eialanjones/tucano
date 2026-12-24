@@ -4,7 +4,7 @@
 import type { BoardKind, BoardNote, Message, Task } from '../shared/types'
 import type { Db } from './db'
 
-const KINDS: readonly BoardKind[] = ['start', 'again', 'review', 'nudge', 'clock', 'train', 'adjust', 'free', 'passed', 'ask', 'question', 'other']
+const KINDS: readonly BoardKind[] = ['start', 'again', 'review', 'nudge', 'clock', 'train', 'adjust', 'free', 'passed', 'ask', 'question', 'draft', 'other']
 const OUTCOMES = ['passed', 'adjust', 'person', 'head'] as const
 const MAX_BODY = 8_000
 
