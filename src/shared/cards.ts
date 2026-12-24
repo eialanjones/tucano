@@ -74,6 +74,16 @@ export interface CardInput {
   epicId?: string | null
 }
 
+// A new card as the app puts it from what the person wrote, before they check it. `due`: a day, YYYY-MM-DD.
+export interface CardDraft {
+  title: string
+  description: string
+  epicId?: string
+  priority: Priority
+  due?: string
+  subtasks: { title: string; agentId?: string; personId?: string }[]
+}
+
 export const MAX_CARD_TITLE = 200
 export const MAX_CARD_TEXT = 8_000
 export const MAX_CARD_NOTE = 2_000

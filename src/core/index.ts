@@ -144,6 +144,7 @@ import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './disp
 import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { extendWait } from './board-wait'
+import { draftCard } from './card-draft'
 import { askCard } from './card-talk'
 import { archiveCard, checkCard, checkPriority, linkDoc, listCards, mergeCards, placeCard, removeCardNote, saveCard, setCard, setPriority, setTarget, splitTask, statRows, unlinkDoc } from './cards'
 import { assignTo, closeLeaverNotices, closeTaskNotices, forAssignee, myTaskCant, myTaskDone, myTaskMove, myTaskPass, notifyReleased, ownView, sweepHumanTasks, takeTask } from './human-tasks'
@@ -1937,7 +1938,7 @@ const backgroundReady = (): boolean => {
   return !!st && st.installed && st.loggedIn
 }
 // Heavy (waits for room replies don't need): the wiki's own reading. Light: documents, specialties, and what a person asked the wiki to keep.
-const backgroundLlm = async (system: string, prompt: string, tag: 'wiki' | 'docs' | 'specialty', timeoutMs = 180_000, now = false): Promise<string> => {
+const backgroundLlm = async (system: string, prompt: string, tag: 'wiki' | 'docs' | 'specialty' | 'card', timeoutMs = 180_000, now = false): Promise<string> => {
   await enginesReady
   const model = backgroundModel()!
   const st = settings().engines[model.engine]
@@ -4335,6 +4336,14 @@ const api: Handlers = {
   splitTask: ({ taskId }, ctx) => splitTask(deliveryDeps, taskId, ctx.person.id),
   mergeCards: ({ from, into }, ctx) => mergeCards(deliveryDeps, from, into, ctx.person.id),
   setPriority: (p, ctx) => setPriority(deliveryDeps, p, ctx.person.id),
+  draftCard: ({ text, today }, ctx) =>
+    draftCard((system, prompt) => backgroundLlm(system, prompt, 'card', 60_000), text, {
+      me: ctx.person,
+      agents: agentsFor(db, ctx.person, db.agents()).filter((a) => !a.deleted && isTeam(a)),
+      people: db.people(),
+      epics: db.epics(ctx.person.id).filter((e) => e.state !== 'done'),
+      today
+    }),
   placeCard: (p, ctx) => placeCard(deliveryDeps, p, ctx.person.id),
   addCardNote: (p, ctx) => askCard(deliveryDeps, p, ctx.person, { paused: !!settings().paused, docs }),
   removeCardNote: ({ id }, ctx) => removeCardNote(deliveryDeps, id, ctx.person.id),

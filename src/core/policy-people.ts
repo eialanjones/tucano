@@ -133,6 +133,7 @@ export const NEEDS: Record<Method, Need> = {
   setTaskCard: 'anyone',
   splitTask: 'anyone',
   mergeCards: 'anyone',
+  draftCard: 'anyone', // reads only the team and projects they see
   setPriority: 'anyone',
   placeCard: 'anyone',
   addCardNote: 'anyone',

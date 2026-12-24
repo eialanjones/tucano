@@ -227,6 +227,31 @@ export async function createCard(p: { title: string; description: string; epicId
   return id ? { id, left } : undefined
 }
 
+export interface NewSub {
+  title: string
+  agentId?: string
+  personId?: string
+}
+// A card checked on the new-card screen, whole. `start`: its agents get their subtasks now, not only on the list.
+export async function makeCard(p: { title: string; description: string; epicId: string; priority: Priority; dueAt?: number; subtasks: NewSub[]; start: boolean }): Promise<string | undefined> {
+  let id: string | undefined
+  await run(
+    async () => {
+      const cardId = (await call('saveCard', { title: p.title, ...(p.description ? { description: p.description } : {}), ...(p.epicId ? { epicId: p.epicId } : {}) })).id
+      const byAgent = new Map<string, string[]>()
+      for (const s of p.subtasks.length ? p.subtasks : [{ title: p.title.slice(0, MAX_TASK_TITLE) } as NewSub]) {
+        const t = await call('saveTask', { task: { ...s, cardId, ...(p.dueAt ? { dueAt: p.dueAt } : {}) } })
+        if (s.agentId) byAgent.set(s.agentId, [...(byAgent.get(s.agentId) ?? []), t.id])
+      }
+      if (p.priority !== 2) await call('setPriority', { kind: 'card', id: cardId, priority: p.priority })
+      if (p.start) for (const [agentId, taskIds] of byAgent) await call('claimTasks', { taskIds, agentId })
+      id = cardId
+    },
+    { say: L('ui.cards.cardCreated') }
+  )
+  return id
+}
+
 export async function putInCard(into: CardView, titles: string[], description: string, who: string): Promise<Made | undefined> {
   let id: string | undefined
   let left: string[] = titles

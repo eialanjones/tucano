@@ -7,7 +7,7 @@ import { DeliveryPanel } from '../epics/DeliveryPanel'
 import { AgentsView } from './AgentsView'
 import { BoardView, type Filters } from './BoardView'
 import { CardModal } from './CardModal'
-import { NewCardDialog } from './Dialogs'
+import { NewCard } from './NewCard'
 import { cardOfOne, holderOf, type CardView } from './model'
 import { ProjectsView } from './ProjectsView'
 import { StatsView } from './StatsView'
@@ -162,7 +162,7 @@ export function CardsPage(): ReactNode {
         )}
       </main>
       {b && current && !deciding && <CardModal key={open!.task ?? open!.key} b={b} v={current} data={data} openRow={row} setOpenRow={setRow} onOpen={show} onClose={() => setOpen(null)} onDecide={setDeciding} talkFirst={!!open!.talk} />}
-      {b && creating && <NewCardDialog b={b} data={data} project={creating.project} onClose={() => setCreating(null)} onDone={(id) => setOpen({ key: id })} />}
+      {b && creating && <NewCard b={b} data={data} project={creating.project} onClose={() => setCreating(null)} onDone={(id) => setOpen({ key: id })} />}
       {b && deciding && (
         <div className="bd cq-bd cq-deciding">
           <DeliveryPanel t={b.all.find((t) => t.id === deciding.id) ?? deciding} allTasks={b.all} epic={data.epics.find((e) => e.id === deciding.epicId)} agents={data.agents} onClose={() => setDeciding(null)} />

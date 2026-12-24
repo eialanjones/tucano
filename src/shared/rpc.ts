@@ -1,5 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
-import type { Card, CardDoc, CardNote, CardsState, Metric, Priority, StatRow } from './cards'
+import type { Card, CardDraft, CardDoc, CardNote, CardsState, Metric, Priority, StatRow } from './cards'
 import type { Answer } from './questions'
 import type { MiniApp } from './types'
 
@@ -138,6 +138,7 @@ export interface Api {
   setTaskCard(p: { taskIds: string[]; cardId: string | null }): void // puts my tasks on a card, or takes them off (null)
   splitTask(p: { taskId: string }): Card // the task gets a card of its own, in the same project
   mergeCards(p: { from: string; into: string }): void // from's tasks, documents and notes go to into; from is archived
+  draftCard(p: { text: string; today: string }): Promise<CardDraft> // what the person wrote, put as a card to check; saves nothing
   setPriority(p: { kind: 'card' | 'task' | 'epic'; id: string; priority: Priority | null }): void // null: back to what it takes by itself
   placeCard(p: { id: string; above?: string; below?: string }): Card // dragged between two neighbours (card ids or loose tasks' ids)
   addCardNote(p: { cardId: string; text: string; agentId?: string }): CardNote // asked of an agent (shared/card-talk.ts whoAnswers; `agentId`: the one picked); throws when paused or no one can answer
