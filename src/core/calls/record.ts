@@ -2,6 +2,7 @@
 // call is on, at most once a second), how it ends, the summary the voice service writes afterwards, and the one
 // wake of the agent that follows. An ended call always carries a summary or a note, unless the summary is still
 // being waited for (the card says so).
+import type { Client } from './client-account'
 import type { Lookup } from './lookups'
 import { L } from '../../shared/lang'
 import type { CallCard, CallState } from '../../shared/calls'
@@ -36,6 +37,7 @@ export interface Live {
   speaking?: 'agent' | 'person'
   shown: boolean // answered: it has its card
   shownAt: number
+  client?: Client // recognised by their phone, and only their own account is theirs to ask about
   lookups?: Lookup[] // what this caller may have looked up
   timer?: NodeJS.Timeout
 }

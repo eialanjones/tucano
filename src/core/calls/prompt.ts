@@ -12,6 +12,7 @@ export interface PromptInput {
   minutesPerCall: number
   zone?: string // the hours' time zone, for today's date and time; without it, the date alone (a server's own clock is often UTC)
   extra?: string // the number's own instructions for calls
+  client?: string // recognised as a client: their name in our records
   lookups?: string // what this caller may ask to be looked up (lookupList); empty: nothing
 }
 
@@ -48,7 +49,7 @@ export function buildPrompt(p: PromptInput): string {
     L('core.calls.prompt.ruleNoCodes'),
     L('core.calls.prompt.ruleVirtual'),
     L('core.calls.prompt.ruleTools'),
-    L(p.lookups ? 'core.calls.prompt.ruleLookups' : 'core.calls.prompt.ruleNoLookups'),
+    L(p.client !== undefined ? 'core.calls.prompt.ruleClient' : p.lookups ? 'core.calls.prompt.ruleLookups' : 'core.calls.prompt.ruleNoLookups'),
     L('core.calls.prompt.ruleOnlyFound'),
     L('core.calls.prompt.ruleOnlyHere'),
     L('core.calls.prompt.ruleNothingSent'),
@@ -56,7 +57,7 @@ export function buildPrompt(p: PromptInput): string {
     L('core.calls.prompt.ruleLength', { n: p.minutesPerCall }),
     L('core.calls.prompt.ruleEnd'),
     L('core.calls.prompt.ruleUnsure'),
-    ...(p.lookups ? [] : [L('core.calls.prompt.ruleOutsider')]) // last of the rules: it holds over what the instructions name
+    ...(p.lookups && p.client === undefined ? [] : [L('core.calls.prompt.ruleOutsider')]) // last of the rules: it holds over what the instructions name
   ]
   if (p.lookups) lines.push('', L('core.calls.prompt.lookupsTitle'), p.lookups)
   const recent = (p.recent ?? []).filter((m) => m.text.trim())

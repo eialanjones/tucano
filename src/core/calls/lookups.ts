@@ -16,7 +16,7 @@ const NOT_LOOKUPS = /^(prepare|build|organize)[A-Z_]/ // marked as reads, but th
 const AGAIN_MS = 1_200 // before asking again a server that is taking too many at once
 const WAIT_MS = 12_000 // under the link program's own wait for a tool
 
-type ReadTool = ConnectorTool & { inputSchema?: Record<string, unknown> }
+export type ReadTool = ConnectorTool & { inputSchema?: Record<string, unknown> }
 
 export interface LookupDeps {
   agent(id: string): Agent | undefined
@@ -33,6 +33,9 @@ export interface Lookup {
   connector: Connector
   tool: ReadTool
   account?: string
+  head?: string // what the list calls where it comes from, in place of the connector's name
+  bind?(args: Record<string, unknown>): Record<string, unknown> | undefined // the caller's own account, filled in here (client-account.ts); undefined: not one of the choices
+  pick?(text: string, args: Record<string, unknown>): string | undefined // what of the answer may go back; undefined: it couldn't be told
 }
 
 // `by`: the admin who allowed this caller. None left of them (removed, no longer an admin): no lookups.
@@ -95,7 +98,7 @@ export function lookupList(lookups: Lookup[]): string {
     let last = ''
     list = lookups
       .map((l) => {
-        const head = l.connector.id === last ? '' : `${l.connector.name}:\n`
+        const head = l.connector.id === last ? '' : `${l.head ?? l.connector.name}:\n`
         last = l.connector.id
         return `${head}- ${l.key}(${fields(l.tool)}): ${short(l.tool.description, about)}`
       })
@@ -142,7 +145,10 @@ export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: strin
     args = undefined
   }
   if (!args || typeof args !== 'object' || Array.isArray(args)) return { text: `${L('core.calls.tool.badData')}\n${help(l)}`, isError: true }
-  const ask = (): Promise<CallToolResult> => deps.call(l.connector.id, l.tool.name, listed(l.tool, args as Record<string, unknown>), l.account)
+  const asked = listed(l.tool, args as Record<string, unknown>)
+  const sent = l.bind ? l.bind(asked) : asked
+  if (!sent) return { text: `${L('core.calls.tool.badData')}\n${help(l)}`, isError: true }
+  const ask = (): Promise<CallToolResult> => deps.call(l.connector.id, l.tool.name, sent, l.account)
   let timer: NodeJS.Timeout | undefined
   const started = Date.now()
   try {
@@ -161,8 +167,11 @@ export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: strin
     console.log('[calls]', `looked up ${l.tool.name} in ${Date.now() - started}ms${r ? (r.isError ? ' (refused)' : '') : ' (too slow)'}`)
     if (!r) return { text: L('core.calls.tool.tooSlow'), isError: true }
     const text = deps.text(r)
-    if (r.isError) return { text: `${text.slice(0, 1_000)}\n${help(l)}`, isError: true }
-    return { text: forVoice(text) || L('core.calls.tool.nothingFound') }
+    // A refusal is worded for the team: a client's call only gets how to ask.
+    if (r.isError) return { text: `${l.bind ? L('core.calls.tool.nothingFound') : text.slice(0, 1_000)}\n${help(l)}`, isError: true }
+    const picked = l.pick ? l.pick(text, sent) : text
+    if (picked === undefined) return { text: L('core.calls.tool.unreadable'), isError: true }
+    return { text: forVoice(picked) || L('core.calls.tool.nothingFound') }
   } catch {
     // Its reason may repeat what was asked: only the lookup's name is kept.
     console.log('[calls]', `lookup ${l.tool.name} failed in ${Date.now() - started}ms`)

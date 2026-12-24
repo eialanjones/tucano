@@ -200,12 +200,20 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
     const hours = calls.current()?.hours
     return hours && !hours.tz ? { hours: { ...hours, tz: browserZone() } } : {}
   }
+  const seeOwn = async (see: boolean): Promise<void> => {
+    const ok = !see || (await confirmDialog({ title: L('ui.calls.clientsSee'), body: L('ui.calls.clientsSeeConfirm'), confirm: L('ui.calls.lookupsConfirm') }))
+    if (ok) calls.save({ clients: { see, by: '' }, ...zone() })
+  }
+  const setOwn = async (id: string, own: boolean): Promise<void> => {
+    const ok = own || (await confirmDialog({ title: L('ui.calls.lookupsConfirmTitle'), body: L('ui.calls.lookupsConfirmBody', { names: nameOf(id) }), confirm: L('ui.calls.lookupsConfirm') }))
+    if (ok) calls.save({ lookups: (calls.current()?.lookups ?? []).map((l) => (l.chat === id ? { ...l, own } : l)) })
+  }
   const allow = async (list: WhatsAppChat[]): Promise<void> => {
     for (const c of list) picked.current.set(c.id, c)
     setAllowing(false)
-    const ok = await confirmDialog({ title: L('ui.calls.lookupsConfirmTitle'), body: L('ui.calls.lookupsConfirmBody', { names: list.map((c) => c.name).join(', ') }), confirm: L('ui.calls.lookupsConfirm') })
+    const ok = await confirmDialog({ title: L('ui.calls.lookupsConfirmTitle'), body: L('ui.calls.lookupsOwnConfirmBody', { names: list.map((c) => c.name).join(', ') }), confirm: L('ui.calls.lookupsConfirm') })
     // Who allowed it is the core's to write.
-    if (ok) calls.save({ lookups: [...(calls.current()?.lookups ?? []), ...list.map((c) => ({ chat: c.id, by: '' }))], ...zone() })
+    if (ok) calls.save({ lookups: [...(calls.current()?.lookups ?? []), ...list.map((c) => ({ chat: c.id, by: '', own: true }))], ...zone() })
   }
 
   const setScope = async (scope: CallSettings['scope']): Promise<void> => {
@@ -317,17 +325,26 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
         <span className="hint">{s.lookups.length ? L('ui.calls.lookupsHint') : L('ui.calls.lookupsNone')}</span>
         {s.lookups.length > 0 && (
           <ul className="wa-calls__list">
-            {s.lookups.map(({ chat: id }) => (
+            {s.lookups.map(({ chat: id, own }) => (
               <li className="wa-chat" key={id}>
                 <div className="wa-chat__who">
                   <ChatWho chat={chatOf(id)} />
                   <div className="grow">
                     <strong className="wa-chat__name">{nameOf(id)}</strong>
                     {chatOf(id)?.phone && <div className="muted small">{phoneText(chatOf(id)?.phone)}</div>}
+                    {own && <div className="muted small">{L('ui.calls.lookupsOwnHint')}</div>}
                     {((chosen && !s.chats.includes(id)) || !answererOf(n.access, id)) && <div className="small wa-calls__nobody">{L('ui.calls.lookupsNotAnswered')}</div>}
                   </div>
                 </div>
                 <div className="wa-chat__ctl">
+                  <div className="wa-select">
+                    <Select
+                      aria-label={L('ui.calls.lookupsWhat', { name: nameOf(id) })}
+                      value={own ? 'own' : 'all'}
+                      onChange={(v) => void setOwn(id, v === 'own')}
+                      options={[{ value: 'own', label: L('ui.calls.lookupsOwn') }, { value: 'all', label: L('ui.calls.lookupsAll') }]}
+                    />
+                  </div>
                   <button
                     type="button"
                     className="icon-btn icon-btn--sm"
@@ -348,6 +365,14 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
             {L('ui.calls.lookupsAdd')}
           </button>
         )}
+      </div>
+
+      <div className="key-row" role="group" aria-labelledby="wa-calls-clients">
+        <div className="grow">
+          <strong id="wa-calls-clients">{L('ui.calls.clientsSee')}</strong>
+          <p className="muted small">{L('ui.calls.clientsSeeText')}</p>
+        </div>
+        <Toggle label={L('ui.calls.clientsSee')} on={s.clients.see} onChange={(v) => void seeOwn(v)} />
       </div>
 
       <div>

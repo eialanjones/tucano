@@ -10,7 +10,8 @@ import { clampCallSettings, defaultCallSettings, TURN_TEXT_MAX, TURNS_MAX, type 
 import { ALL_CHATS, answererOf, dayStart, type WhatsAppAccess, type WhatsAppChat, type WhatsAppKind, type WhatsAppMessage, type WhatsAppSettings, type WhatsAppStatus } from '../../shared/whatsapp'
 import { ElevenLabs, initData, voiceKey } from './elevenlabs'
 import { answeringAgent, NOBODY, policyOf, type CallEndReason, type CallEvent, type CallsEvent, type PolicyInput } from './policy'
-import { lookupList, lookupsFor, runLookup, stillAllowed, type LookupDeps } from './lookups'
+import { clientLookups, clientOf } from './client-account'
+import { lookupList, lookupsFor, runLookup, stillAllowed, type Lookup, type LookupDeps } from './lookups'
 import { braceSafe, buildPrompt, defaultGreeting } from './prompt'
 import { CallRecords, log, type Live } from './record'
 import { CallStore, callsWaiting } from './store'
@@ -157,7 +158,7 @@ export class Calls {
     return {
       available: !why,
       ...(why ? { why } : {}),
-      settings: { ...settings, lookups: settings.lookups.filter((l) => this.deps.lookups.admin(l.by)) },
+      settings: { ...settings, lookups: settings.lookups.filter((l) => this.deps.lookups.admin(l.by)), clients: { ...settings.clients, see: settings.clients.see && this.deps.lookups.admin(settings.clients.by) } },
       usedToday: Math.ceil(this.store.secondsSince(numberId, dayStart(Date.now())) / 60),
       ...(problem ? { problem } : {}),
       ...(paused ? { paused: true } : {})
@@ -184,8 +185,11 @@ export class Calls {
         const had = cur.lookups.find((x) => x.chat === l?.chat)
         // One that comes with an admin but isn't kept anymore is an old copy of the list.
         if (had ? !this.deps.lookups.admin(had.by) : l?.by) return []
-        return [{ chat: l?.chat, by: had?.by ?? by }]
+        const own = typeof l?.own === 'boolean' ? l.own : had?.own // an older app doesn't say it: it stays as it was
+        // Opened from their own account to all the agent reads: that is on whoever opened it.
+        return [{ chat: l?.chat, by: had && !(had.own && !own) ? had.by : by, own }]
       })
+    if (given.clients) given.clients = { see: given.clients.see === true, by }
     const next = clampCallSettings({ ...cur, ...given, hours: given.hours ? { ...cur.hours, ...given.hours } : cur.hours, enabled: cur.enabled })
     this.problems.delete(numberId)
     this.deps.port.saveCalls(numberId, next)
@@ -417,16 +421,16 @@ export class Calls {
     this.live.set(numberId, call)
     let asked = false // the answer went to the program: it may have taken the call
     try {
-      const url = await this.voice.signedUrl()
+      const person = this.records.person(numberId, e.chat, e.phone)
+      const [url, client] = await Promise.all([this.voice.signedUrl(), this.asksAsClient(settings, e.chat) ? clientOf(this.deps.lookups, person.phone, e.chat) : undefined])
       const signed = Date.now()
       const language = this.deps.language() === 'pt' ? ('pt' as const) : ('en' as const)
-      const person = this.records.person(numberId, e.chat, e.phone)
       const voiceId = this.deps.voice(agent.id)
       const recent = this.recent(numberId, agent.id, e.chat, RECENT_MESSAGES).map((m) => ({ fromMe: m.fromMe, text: m.text }))
-      const by = settings.lookups.find((l) => l.chat === e.chat)?.by
-      const lookups = (call.lookups = by ? lookupsFor(this.deps.lookups, agent.id, by) : [])
+      call.client = client
+      const lookups = (call.lookups = this.mayAsk(settings, call))
       const words = inLang(language, () => ({
-        prompt: buildPrompt({ agent, team: this.deps.workspace(), person, numberName: n.name, recent, minutesPerCall: settings.minutesPerCall, extra: settings.instructions, lookups: lookupList(lookups), zone: settings.hours.tz }),
+        prompt: buildPrompt({ agent, team: this.deps.workspace(), person, numberName: n.name, recent, minutesPerCall: settings.minutesPerCall, extra: settings.instructions, ...(client && lookups.length ? { client: client.name } : {}), lookups: lookupList(lookups), zone: settings.hours.tz }),
         firstMessage: settings.greeting ? braceSafe(settings.greeting) : defaultGreeting(agent.name)
       }))
       if (this.live.get(numberId) !== call) return // it stopped ringing meanwhile
@@ -446,6 +450,25 @@ export class Calls {
       if (asked && code !== 'no_call' && code !== 'voice_unavailable') void this.deps.port.request(numberId, 'call_hangup', { call: e.call }).catch(log)
       this.end(numberId, call, 'failed', 0)
     }
+  }
+
+  // Whether this caller is looked at as a client: the ones an admin chose for that, and everyone once it is on for all.
+  private asksAsClient(s: CallSettings, chat: string): boolean {
+    const one = s.lookups.find((l) => l.chat === chat && this.deps.lookups.admin(l.by))
+    return one ? !!one.own : s.clients.see && this.deps.lookups.admin(s.clients.by)
+  }
+
+  // What this caller may have looked up right now: all the agent reads, their own account, or nothing.
+  private mayAsk(s: CallSettings, call: Live): Lookup[] {
+    const chosen = s.lookups.find((l) => l.chat === call.row.chat && this.deps.lookups.admin(l.by))
+    if (this.asksAsClient(s, call.row.chat)) {
+      const c = call.client
+      // A link nobody of the team confirmed only counts for a caller an admin chose by hand.
+      if (!c || (c.by !== 'time' && !chosen?.own)) return []
+      return clientLookups(this.deps.lookups, call.row.agentId, c, inLang(this.deps.language() === 'pt' ? 'pt' : 'en', () => L('core.calls.prompt.theirAccount')))
+    }
+    const by = chosen?.by
+    return by ? lookupsFor(this.deps.lookups, call.row.agentId, by) : []
   }
 
   // The latest messages with this person, only while the agent may read that conversation.
@@ -473,8 +496,7 @@ export class Calls {
         result = lines.join('\n').slice(-ANSWER_MAX) || L('core.calls.tool.noMessages')
       } else if (e.name === 'consultar_dados') {
         const n = this.deps.port.number(numberId)
-        const by = n && this.settingsOf(n).lookups.find((l) => l.chat === call.row.chat)?.by
-        const now = by ? lookupsFor(this.deps.lookups, call.row.agentId, by) : []
+        const now = n ? this.mayAsk(this.settingsOf(n), call) : []
         const found = await runLookup(this.deps.lookups, stillAllowed(call.lookups ?? [], now), arg('consulta'), typeof e.args?.['dados'] === 'object' ? JSON.stringify(e.args['dados']) : arg('dados'))
         result = found.text
         isError = !!found.isError
