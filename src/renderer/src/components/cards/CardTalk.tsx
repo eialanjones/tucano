@@ -112,6 +112,8 @@ function useTalk(b: Board, v: CardView): { items: Item[]; states: Map<string, St
     const state: State = !byId.has(threadId) ? { q, stand: read.has(threadId) ? 'lost' : 'loading' } : line ? { q, stand: 'told', error: line.text } : { q, ...standOf(reply, b.you) }
     // Under whichever is last of the two: a reply the question was steered into sits above it.
     states.set(reply && reply.at >= q.at ? reply.id : q.id, state)
+    // Something they asked back stays open, whatever was asked since: it keeps its line and its button.
+    for (const m of replies) if (m !== reply && (m.run?.status === 'waiting_input' || m.run?.status === 'waiting_approval')) states.set(m.id, { q, ...standOf(m, b.you) })
     if (!latest || q.at > latest.q.at) latest = state
   }
   items.sort((x, y) => x.at - y.at)
