@@ -94,7 +94,7 @@ export function lookupList(lookups: Lookup[]): string {
 // An answer as the voice needs it: totals and other single values first, lists last (a long one is cut at its end),
 // with nothing empty and no links, which can't be said.
 function slim(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(slim).filter((x) => x !== undefined)
+  if (Array.isArray(v)) return v.map((x) => slim(x) ?? null) // a row's values keep their places
   if (v && typeof v === 'object') {
     const kept = Object.entries(v).map(([k, x]) => [k, slim(x)] as const).filter(([, x]) => x !== undefined)
     const rank = (x: unknown): number => (Array.isArray(x) ? 2 : typeof x === 'object' ? 1 : 0)

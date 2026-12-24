@@ -151,11 +151,12 @@ export class Calls {
     const n = this.need(numberId)
     const why = this.why(n)
     const problem = this.problems.get(numberId)
-    const paused = this.settingsOf(n).enabled && this.deps.teamPaused()
+    const settings = this.settingsOf(n)
+    const paused = settings.enabled && this.deps.teamPaused()
     return {
       available: !why,
       ...(why ? { why } : {}),
-      settings: this.settingsOf(n),
+      settings: { ...settings, lookups: settings.lookups.filter((l) => this.deps.lookups.admin(l.by)) },
       usedToday: Math.ceil(this.store.secondsSince(numberId, dayStart(Date.now())) / 60),
       ...(problem ? { problem } : {}),
       ...(paused ? { paused: true } : {})
@@ -180,7 +181,8 @@ export class Calls {
     if (Array.isArray(given.lookups))
       given.lookups = given.lookups.flatMap((l) => {
         const had = cur.lookups.find((x) => x.chat === l?.chat)
-        if (had && !this.deps.lookups.admin(had.by)) return []
+        // One that comes with an admin but isn't kept anymore is an old copy of the list.
+        if (had ? !this.deps.lookups.admin(had.by) : l?.by) return []
         return [{ chat: l?.chat, by: had?.by ?? by }]
       })
     const next = clampCallSettings({ ...cur, ...given, hours: given.hours ? { ...cur.hours, ...given.hours } : cur.hours, enabled: cur.enabled })
