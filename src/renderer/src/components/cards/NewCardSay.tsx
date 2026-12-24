@@ -66,7 +66,7 @@ export function Say({ text, files, helper, error, onText, onError, onAttach, onH
   )
 }
 
-export function Waiting({ draft, asking, text, files, helper, sending, error, onBack, onRetry, onHelper, onByHand, onSee }: { draft: CardDraftState | null; asking: boolean; text: string; files: number; helper: Helper; sending: boolean; error: string; onBack: () => void; onRetry: () => void; onHelper: (el: Element) => void; onByHand: () => void; onSee: () => void }): ReactNode {
+export function Waiting({ draft, asking, text, files, helper, sending, error, onBack, onRetry, onHelper, onByHand, onSee, onStop }: { draft: CardDraftState | null; asking: boolean; text: string; files: number; helper: Helper; sending: boolean; error: string; onBack: () => void; onRetry: () => void; onHelper: (el: Element) => void; onByHand: () => void; onSee: () => void; onStop: () => void }): ReactNode {
   const live = useLive(draft)
   const stand = asking ? 'working' : draft?.stand
   const failed = stand === 'failed'
@@ -90,6 +90,7 @@ export function Waiting({ draft, asking, text, files, helper, sending, error, on
       <footer>
         <button type="button" className="cq-btn is-ghost" onClick={onBack}>{L('ui.newCard.back')}</button>
         <span className="cq-gap" />
+        {working && !asking && draft?.helper && <button type="button" className="cq-link" onClick={onStop}>{L('ui.newCard.stop')}</button>}
         {failed && (
           <>
             <button type="button" className="cq-link" onClick={onByHand}>{L('ui.newCard.byHand')}</button>

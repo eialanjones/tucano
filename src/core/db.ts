@@ -4315,7 +4315,7 @@ export class Db {
       ...(r['work_message_id'] ? { workMessageId: str(r['work_message_id']) } : {}),
       ...(r['started_at'] ? { startedAt: Number(r['started_at']) } : {}),
       ...(r['blocked_by'] ? { blockedBy: str(r['blocked_by']) } : {}),
-      ...(r['auto_start'] ? { autoStart: true as const } : {}),
+      ...(r['auto_start'] == null ? {} : { autoStart: r['auto_start'] === 1 }),
       ...(r['reviewer_agent_id'] ? { reviewerAgentId: str(r['reviewer_agent_id']) } : {}),
       ...(r['person_ok'] ? { personOk: true } : {}),
       ...(r['review_stage'] ? { reviewStage: str(r['review_stage']) as 'agent' | 'person' } : {}),
@@ -4393,7 +4393,7 @@ export class Db {
       .run(
         t.id, t.owner, t.title, t.notes ?? null, t.agentId ?? null, t.conversationId ?? null, t.dueAt ?? null, t.position, t.createdAt, t.state ?? null, t.doneAt ?? null, t.result ?? null, t.suggestedBy ?? null, t.fromRoutine ?? null, t.routineId ?? null, t.createdBy ?? null,
         t.epicId ?? null, t.workMessageId ?? null, t.startedAt ?? null, t.blockedBy ?? null, t.reviewerAgentId ?? null, t.personOk ? 1 : null, t.reviewStage ?? null, t.delivery ? JSON.stringify(t.delivery) : null, t.reviewRound ?? null, t.reviewNote ?? null, t.acceptedAt ?? null, t.acceptedBy ?? null, t.acceptedFrom ?? null, t.startedBy ?? null, t.progress ? JSON.stringify(t.progress) : null, t.askedAt ?? null, t.personId ?? null, t.assignedAt ?? null, t.guide ? JSON.stringify(t.guide) : null, t.guideFrom ? JSON.stringify(t.guideFrom) : null,
-        t.autoStart && (!t.state || t.state === 'todo') ? 1 : null // only of one not started: every way of starting it clears it
+        t.autoStart !== undefined && (!t.state || t.state === 'todo') ? Number(t.autoStart) : null // only of one not started: every way of starting it clears it
       )
   }
 

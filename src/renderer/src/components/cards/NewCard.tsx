@@ -6,7 +6,7 @@ import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { MAX_CARD_TITLE } from '../../../../shared/cards'
 import { call } from '../../rpc'
-import { toast, useStore } from '../../store'
+import { stopRun, toast, useStore } from '../../store'
 import { confirmDialog } from '../Dialogs'
 import { ACCEPT } from '../docs/upload'
 import { Modal } from '../Modal'
@@ -19,7 +19,7 @@ import { Foot, useUnread } from './NewCardFoot'
 import { Attached, PickDocument } from './NewCardGiven'
 import { blankCard, filled, type FormCard, newRow, settle, toDraft } from './newCardModel'
 import { Say, Waiting } from './NewCardSay'
-import { type Helper, seeConversation, Talk } from './NewCardTalk'
+import { type Helper, liveReply, seeConversation, Talk } from './NewCardTalk'
 import { CqIcon, Face, Menu, menuFrom, type MenuAt } from './ui'
 import type { CardsData } from './useCards'
 import { hasContent, useNewCard } from './useNewCard'
@@ -135,6 +135,13 @@ export function NewCard({ b, data, project, onClose, onDone }: { b: Board; data:
       { key: 'file', label: L('ui.newCard.fileOrPicture'), note: L('ui.newCard.fromComputer'), icon: <CqIcon name="image" size={20} />, run: () => file.current?.click() },
       { key: 'doc', label: L('ui.newCard.teamDocument'), note: L('ui.newCard.fromDocuments'), icon: <CqIcon name="doc" size={20} />, run: () => queueMicrotask(() => setPicking(true)) }
     ]))
+  // The agent takes too long: it is let go, what there is stays, and the app helps from here on.
+  const stop = (): void => {
+    const reply = liveReply(draft)
+    d.edit((f) => ({ ...f, helper: '' }))
+    void d.flush(true).then(() => reply && stopRun(reply), () => {})
+    if (!card) setEditing(true)
+  }
   const pickHelper = (el: Element): void => {
     // Picked after a failure: it tries right away.
     const failed = draft?.stand === 'failed' && screen !== 'say'
@@ -208,7 +215,7 @@ export function NewCard({ b, data, project, onClose, onDone }: { b: Board; data:
             onSee={() => setEditing(false)}
           />
         )}
-        {screen === 'wait' && <Waiting draft={draft} asking={!!d.asking} text={form.text} files={files.list.length} sending={files.sending} helper={helper} error={d.error} onBack={() => setEditing(true)} onRetry={retry} onHelper={pickHelper} onByHand={byHand} onSee={see} />}
+        {screen === 'wait' && <Waiting draft={draft} asking={!!d.asking} text={form.text} files={files.list.length} sending={files.sending} helper={helper} error={d.error} onBack={() => setEditing(true)} onRetry={retry} onHelper={pickHelper} onByHand={byHand} onSee={see} onStop={stop} />}
         {screen === 'check' && (
           <>
             <div className={`cq-nc-two ${draft && (draft.said.length || draft.stand || d.asking) ? '' : 'is-alone'}`}>
@@ -232,7 +239,7 @@ export function NewCard({ b, data, project, onClose, onDone }: { b: Board; data:
                   </p>
                 )}
               </div>
-              {draft && (draft.said.length > 0 || draft.stand || d.asking) && <Talk draft={draft} helper={helper} asking={d.asking} onAsk={ask} onRetry={retry} onHelper={pickHelper} onSee={see} />}
+              {draft && (draft.said.length > 0 || draft.stand || d.asking) && <Talk draft={draft} helper={helper} asking={d.asking} onAsk={ask} onRetry={retry} onHelper={pickHelper} onSee={see} onStop={stop} />}
             </div>
             <Foot data={data} d={d} unread={unread} agents={agents} start={start} mineFirst={mineFirst} anyone={rows.some((r) => r.personId)} helper={helper.name} working={working} busy={busy} ready={ready} error={d.error === draft?.error && draft?.stand === 'failed' ? '' : d.error} onCreate={(x) => void create(x)} />
           </>

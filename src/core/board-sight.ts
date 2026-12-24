@@ -187,7 +187,7 @@ export const priorityOf = (t: Task, card?: Pick<Card, 'priority'>): number => (c
 // it the way the person would. One definition for `comecar_tarefa`'s list and the dispatcher.
 export const startableTasks = (all: Task[], agentId: string, now: number, epics = false, cards: Card[] = []): Task[] =>
   inOrder(
-    all.filter((t) => columnOf(t) === 'todo' && t.agentId === agentId && (epics || !t.epicId) && !t.routineId && !onClock(t, now) && !(t.blockedBy && all.some((x) => x.id === t.blockedBy && x.state !== 'done'))),
+    all.filter((t) => columnOf(t) === 'todo' && t.agentId === agentId && t.autoStart !== false && (epics || !t.epicId) && !t.routineId && !onClock(t, now) && !(t.blockedBy && all.some((x) => x.id === t.blockedBy && x.state !== 'done'))),
     all,
     cards
   )

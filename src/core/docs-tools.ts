@@ -212,7 +212,7 @@ async function save(c: DocsCtx, a: Record<string, unknown>): Promise<DocsResult>
 }
 
 // What the bytes say the picture is: a name can be wrong, and a model refuses one that is.
-const typeOfImage = (d: Buffer): string | undefined => {
+export const typeOfImage = (d: Buffer): string | undefined => {
   if (d.subarray(0, 4).toString('hex') === '89504e47') return 'image/png'
   if (d.subarray(0, 3).toString('hex') === 'ffd8ff') return 'image/jpeg'
   if (d.subarray(0, 4).toString('latin1') === 'GIF8') return 'image/gif'

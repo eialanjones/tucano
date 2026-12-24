@@ -241,11 +241,11 @@ describe('docsCall', () => {
       expect(r.text).toContain('Este documento é um rascunho.')
     })
 
-    it('says a picture has no text', async () => {
+    it('gives a picture as a picture', async () => {
       const fin = mk('Financeiro')
       await docs.add(ana, { folderId: fin.id, name: 'foto.png', data: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) })
       const r = await call('docs_read', { document: 'Financeiro/foto.png' })
-      expect(r.text).toContain('É uma imagem: não tem texto para ler.')
+      expect(r.image?.mimeType).toBe('image/png')
     })
 
     it('answers a document outside the agent\'s reach and one that does not exist with the same words', async () => {

@@ -20,6 +20,7 @@ import type { Draft, StoredFile } from './db-card-drafts'
 import type { DeliveryDeps } from './delivery'
 import type { Docs } from './docs'
 import { trashedError, unsupported } from './docs-core'
+import { typeOfImage } from './docs-tools'
 import type { TurnImage } from './engines/types'
 
 export interface DraftDeps {
@@ -250,8 +251,8 @@ export class CardDrafts {
         const name = doc?.name ?? file.name
         const kind = docKind(name)!
         if (kind === 'image') {
-          const mime = MIMES[file.ext ?? '']
           const data = doc ? docs.bytes(doc) : readFileSync(this.path(d.id, file))
+          const mime = typeOfImage(data) // what it is, whatever its name says: a model refuses one named wrong
           if (!mime || !IMAGE_MIMES.includes(mime) || data.length > MAX_IMAGE_BYTES) {
             out.push({ file, name, image: 'unseen' })
             continue

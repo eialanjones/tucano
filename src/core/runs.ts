@@ -938,7 +938,10 @@ export class Runner {
     if (opts.mode === 'steer' && typed && !asked && pictures.length === 0 && docs.length === 0 && clips.length === 0 && this.steerIn(conv.id, thread, { who: writer.name, text: typed }, opts.steerTo))
       return
 
-    const mine: Message = { id: opts.id ?? randomUUID(), conversationId, author: { kind: 'person', id: writer.id }, text: body, at: Date.now(), ...(thread ? { threadId: thread } : {}), ...(opts.via ? { via: opts.via } : {}), ...(opts.origin ? { origin: opts.origin } : {}), ...(opts.board ? { board: opts.board } : {}) }
+    // Typed straight in the thread where a card is being put together: it is part of that, so its reply only reads, a late one too.
+    const start = thread && !opts.board ? db.message(thread) : undefined
+    const board: BoardNote | undefined = opts.board ?? (start?.board?.kind === 'draft' && db.cardDrafts.byThread(thread!) ? { kind: 'draft', by: 'person', ...(start.board.title ? { title: start.board.title } : {}), body: typed } : undefined)
+    const mine: Message = { id: opts.id ?? randomUUID(), conversationId, author: { kind: 'person', id: writer.id }, text: body, at: Date.now(), ...(thread ? { threadId: thread } : {}), ...(opts.via ? { via: opts.via } : {}), ...(opts.origin ? { origin: opts.origin } : {}), ...(board ? { board } : {}) }
     // An answer goes in the thread of what it answers. A message of mine outside one opens it
     // only where the conversation answers in threads; elsewhere the answers follow in the conversation.
     // With more than one person a call opens its thread too, but an answer to a question asked outside one
@@ -1365,7 +1368,8 @@ export class Runner {
     const key = replyKey(agentId, conversationId, threadId)
     if (this.followups.busy(key) || this.parked.has(key)) return true
     const lined = [...(this.convStarting.get(conversationId) ?? []), ...(this.convWaiting.get(conversationId) ?? []).map((w) => w.prompt.id)]
-    return lined.some((id) => (this.deps.db.message(id)?.threadId ?? id) === threadId)
+    if (lined.some((id) => (this.deps.db.message(id)?.threadId ?? id) === threadId)) return true
+    return this.deps.db.recentMessages(conversationId, 5, threadId).some((m) => !!m.run?.retryAt) // about to try again by itself
   }
 
   // Since when nothing has happened in a conversation (a routine's quiet trigger): no reply running or on

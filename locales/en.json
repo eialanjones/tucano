@@ -13765,5 +13765,6 @@
   "ui.cards.openWhole": "Open in the conversations page",
   "ui.cards.worksTitle": "Work going on",
   "ui.cards.aboutWork": "About “{title}”: {words}",
-  "ui.personGuide.handedTo": "You gave it back to {name}"
+  "ui.personGuide.handedTo": "You gave it back to {name}",
+  "ui.newCard.stop": "Stop and go on without waiting"
 }

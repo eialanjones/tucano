@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { MAX_CARD_TEXT, type CardDraftState } from '../../../../shared/cards'
 import { runStep } from '../../board'
-import { navigate, openThread, useStore } from '../../store'
+import { getState, navigate, openThread, useStore } from '../../store'
 import { useThreads } from './CardTalk'
 import { CqIcon, fit } from './ui'
 
@@ -14,6 +14,9 @@ export interface Helper {
   face: (size: number, busy?: boolean) => ReactNode
 }
 
+// The reply it is working on, to stop it.
+export const liveReply = (draft: CardDraftState | null): string | undefined =>
+  draft?.threadId ? Object.values(getState().messages).flat().findLast((x) => x.threadId === draft.threadId && x.author.kind === 'agent' && x.run?.status === 'working')?.id : undefined
 // What the agent is doing right now, read off its reply in the draft's thread.
 export function useLive(draft: CardDraftState | null): string | undefined {
   const messages = useStore((s) => s.messages)
@@ -36,7 +39,7 @@ export function seeConversation(draft: CardDraftState): void {
 // The first answer of an agent takes longer: it reads what it knows first.
 export const isFirst = (draft: CardDraftState | null): boolean => !!draft?.helper && !draft.said.some((s) => s.by === 'helper' && s.agentId === draft.helper)
 
-export function Talk({ draft, helper, asking, onAsk, onRetry, onHelper, onSee }: { draft: CardDraftState; helper: Helper; asking: { words?: string } | null; onAsk: (text: string) => Promise<boolean>; onRetry: () => void; onHelper: (el: Element) => void; onSee: () => void }): ReactNode {
+export function Talk({ draft, helper, asking, onAsk, onRetry, onHelper, onSee, onStop }: { draft: CardDraftState; helper: Helper; asking: { words?: string } | null; onAsk: (text: string) => Promise<boolean>; onRetry: () => void; onHelper: (el: Element) => void; onSee: () => void; onStop: () => void }): ReactNode {
   const [text, setText] = useState('')
   const end = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
@@ -70,6 +73,7 @@ export function Talk({ draft, helper, asking, onAsk, onRetry, onHelper, onSee }:
             <p className="is-wait">{L('ui.newCard.changing', { name: helper.name })}</p>
             {live && <small>{live}</small>}
             {isFirst(draft) && <small>{L('ui.newCard.firstTakesLonger', { name: helper.name })}</small>}
+            {draft.helper && !asking && <button type="button" className="cq-link" onClick={onStop}>{L('ui.newCard.stop')}</button>}
           </div>
         )}
         {options.length > 0 && <div className="cq-nc-opts">{options.map((o) => <button key={o} type="button" className="cq-chip" onClick={() => void onAsk(o)}>{o}</button>)}</div>}

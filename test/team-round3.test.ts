@@ -135,6 +135,7 @@ describe('G. every event reaches only who may see what it is about', () => {
     const cases: Record<CoreEvent['type'], { event: CoreEvent; is: 'hidden' | 'shown' | 'own' }> = {
       store_catalog: { event: { type: 'store_catalog', items: [] }, is: 'shown' },
       voice: { event: { type: 'voice' }, is: 'shown' },
+      'card-draft': { event: { type: 'card-draft', for: ana.id, draft: null }, is: 'hidden' },
       node: { event: { type: 'node', info: { apps: [], folders: ['/Users/ana/segredo'], links: [] } }, is: 'hidden' },
       message: { event: { type: 'message', message }, is: 'hidden' },
       delta: { event: { type: 'delta', id: 'm-dm', text: 'segredo' }, is: 'hidden' },

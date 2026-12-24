@@ -108,7 +108,8 @@ export async function makeCard(drafts: CardDrafts, person: Person, d: Draft, p: 
           ...(due ? { dueAt: due } : {}),
           ...(blockedBy ? { blockedBy } : {}),
           // Freed, or left out of the first start, an agent's starts by itself (board-order.ts).
-          ...(start && (s.agentId || blockedBy) ? { autoStart: true as const } : {}),
+          // "Only create" holds it: the app hands out tasks by itself where that is on. Paused, no one chose: as any other.
+          ...(start && (s.agentId || blockedBy) ? { autoStart: true } : !p.start && !deps.settings().paused && s.agentId ? { autoStart: false } : {}),
           // One's own step, or one that waits, is theirs without a notice; its turn is told when it is freed.
           ...(s.personId && (blockedBy || !who) ? { personId: s.personId, ...(blockedBy ? {} : { assignedAt: now }) } : {})
         }
@@ -172,7 +173,8 @@ async function attach(drafts: CardDrafts, person: Person, d: Draft, share: Set<s
   }
   const team = (): string => {
     const known = docs.index.meta(SHARED)
-    if (known && docs.index.folders().some((f) => f.id === known)) return known
+    // One whose access was narrowed since no longer does what the person was told: another is made.
+    if (known && docs.index.folders().some((f) => f.id === known && !!f.access?.everyone)) return known
     // Not saveFolder: sharing one's own file must not need an admin.
     const folder = docs.createFolder({ parentId: null, name: L('core.cardMake.sharedFolder'), rule: L('core.cardMake.sharedFolderRule'), access: { everyone: 'view', allAgents: 'read', people: {}, agents: {}, sectors: {} }, by })
     docs.index.setMeta(SHARED, folder.id)

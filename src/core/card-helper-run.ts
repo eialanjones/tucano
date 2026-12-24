@@ -151,8 +151,8 @@ export function puttingTools(putting: CardPutting, offered: ToolDef[], exposed: 
 // How the draft stands once nothing more is coming from its helper. `msg`: the reply that ended; unset: there is none.
 export function settleDraft(db: Db, drafts: CardDrafts, d: Draft, msg?: Message): void {
   const run = msg?.run
-  // Cut or paused at its cap, it goes on by itself; if it never does, the safety net comes without a reply.
-  if (d.stand !== 'working' || run?.status === 'working' || run?.status === 'interrupted' || run?.status === 'paused') return
+  // Cut, paused at its cap or about to try again, it goes on by itself; if it never does, the safety net comes without a reply.
+  if (d.stand !== 'working' || run?.status === 'working' || run?.status === 'interrupted' || run?.status === 'paused' || run?.retryAt) return
   const set = (change: Parameters<CardDrafts['apply']>[2]): void => void drafts.apply(d.owner, d.id, change)
   // Answered: the helper said something since the reply started or, with none, since the person's last message there.
   const since = msg ? (run?.startedAt ?? msg.at) : d.threadId ? lastAsked(db, d.conversationId!, d.threadId) : undefined
