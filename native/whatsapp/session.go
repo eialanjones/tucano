@@ -40,6 +40,9 @@ type ReadyEvent struct {
 	Whatsmeow string `json:"whatsmeow"`
 	Linked    bool   `json:"linked"`
 	Phone     string `json:"phone,omitempty"`
+	// Only with -calls (nil without it).
+	Calls        *bool  `json:"calls,omitempty"`
+	CallsProblem string `json:"callsProblem,omitempty"`
 }
 
 type QREvent struct {
@@ -97,8 +100,11 @@ type Session struct {
 	log  waLog.Logger
 	db   *sqlstore.Container
 
+	calls *callCenter // nil without -calls
+
 	mu       sync.Mutex
 	cli      *whatsmeow.Client
+	draining *whatsmeow.Client // let go of while a call hangs up: its messages still come in until it is off
 	state    string
 	qrCancel context.CancelFunc
 
@@ -151,6 +157,14 @@ func (s *Session) Ready(ctx context.Context) ReadyEvent {
 	if dev, err := s.db.GetFirstDevice(ctx); err == nil && dev.ID != nil {
 		ev.Linked, ev.Phone = true, dev.ID.User
 	}
+	if s.calls != nil {
+		err := probeCalls(s.db, s.log)
+		ok := err == nil
+		ev.Calls = &ok
+		if err != nil {
+			ev.CallsProblem = err.Error()
+		}
+	}
 	return ev
 }
 
@@ -191,6 +205,9 @@ func (s *Session) Connect(phone string, onlyLinked bool) (ConnectResult, error) 
 		return true
 	}
 	cli.AddEventHandler(func(evt any) { s.onEvent(cli, evt) })
+	if s.calls != nil {
+		s.calls.attach(cli) // before connecting: the library hooks into the client
+	}
 	s.cli = cli
 	s.state = stateConnecting
 	if !linked {
@@ -223,10 +240,23 @@ func (s *Session) dropLocked() {
 	}
 	if cli := s.cli; cli != nil {
 		s.cli = nil
+		var call *callSession
+		if s.calls != nil {
+			call = s.calls.end(cli, "disconnected") // never blocks
+			if call != nil {
+				s.draining = cli
+			}
+		}
 		go func() {
 			defer s.guard(cli, "closing a connection", false)
+			after := func() {}
+			if s.calls != nil {
+				after = s.calls.wait(cli, call) // hang up while the connection is still there
+			}
 			cli.RemoveEventHandlers()
+			s.stopDraining(cli)
 			cli.Disconnect()
+			after()
 		}()
 	}
 	s.state = stateDisconnected
@@ -291,6 +321,9 @@ func (s *Session) Logout(ctx context.Context) (LogoutResult, error) {
 	cli := s.cli
 	s.mu.Unlock()
 	told := false
+	if s.calls != nil && cli != nil {
+		defer s.calls.stop(cli, "disconnected")() // the deferred part runs after the client is off
+	}
 	if cli != nil && cli.Store.ID != nil && cli.IsLoggedIn() {
 		lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := cli.Logout(lctx)
@@ -355,11 +388,49 @@ func (s *Session) Close() {
 		s.qrCancel = nil
 	}
 	s.state = stateDisconnected
+	var call *callSession
+	if cli != nil && s.calls != nil {
+		call = s.calls.end(cli, "disconnected") // never blocks
+		if call != nil {
+			s.draining = cli
+		}
+	}
 	s.mu.Unlock()
 	if cli != nil {
+		after := func() {}
+		if s.calls != nil {
+			after = s.calls.wait(cli, call)
+		}
 		cli.RemoveEventHandlers()
+		s.stopDraining(cli)
 		cli.Disconnect()
+		after()
 	}
+}
+
+// isDraining: cli was let go of while a call hung up, and its messages still come in until it is off.
+func (s *Session) isDraining(cli *whatsmeow.Client) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return cli != nil && s.draining == cli
+}
+
+// stopDraining is called once cli has no handlers left.
+func (s *Session) stopDraining(cli *whatsmeow.Client) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.draining == cli {
+		s.draining = nil
+	}
+}
+
+// messageEvent: the events that carry messages (the only ones a draining client still hands over).
+func messageEvent(evt any) bool {
+	switch evt.(type) {
+	case *events.Message, *events.HistorySync:
+		return true
+	}
+	return false
 }
 
 // ---------- linking ----------
@@ -465,7 +536,7 @@ func (s *Session) onEvent(cli *whatsmeow.Client, evt any) {
 			s.log.Errorf("panic handling %T: %v", evt, r)
 		}
 	}()
-	if !s.current(cli) {
+	if !s.current(cli) && !(messageEvent(evt) && s.isDraining(cli)) {
 		return
 	}
 	switch e := evt.(type) {
@@ -495,6 +566,13 @@ func (s *Session) onEvent(cli *whatsmeow.Client, evt any) {
 	case *events.Disconnected:
 		if cli.Store.ID == nil {
 			return // still linking: the QR channel says what happened
+		}
+		if s.calls != nil {
+			s.calls.end(cli, "disconnected")
+			go func() {
+				defer s.guard(cli, "closing calls", false)
+				s.calls.forgetLoose(cli) // the connection is gone: free the calls let go of while it was up
+			}()
 		}
 		if s.setState(cli, stateConnecting) {
 			s.emit(DisconnectedEvent{Event: "disconnected", Reason: "network", Reconnecting: true})

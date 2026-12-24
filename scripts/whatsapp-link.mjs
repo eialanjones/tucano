@@ -29,9 +29,12 @@ const out = join(root, 'build', 'whatsapp', target)
 const name = os === 'win' ? 'tucano-whatsapp.exe' : 'tucano-whatsapp'
 const stamp = join(out, 'VERSION')
 
-// Rebuilt only when the source changed: the stamp is a hash of every file the build reads.
+// Rebuilt only when the source changed: the stamp is a hash of every file the build reads, the
+// embedded ones (audio/, go:embed) included.
 const hash = createHash('sha256')
-for (const f of readdirSync(src).filter((f) => /\.go$|^go\.(mod|sum)$/.test(f) && !f.endsWith('_test.go')).sort()) {
+const sources = readdirSync(src).filter((f) => /\.go$|^go\.(mod|sum)$/.test(f) && !f.endsWith('_test.go'))
+const embedded = readdirSync(join(src, 'audio')).filter((f) => f.endsWith('.pcm')).map((f) => `audio/${f}`)
+for (const f of [...sources, ...embedded].sort()) {
   hash.update(f).update('\0').update(readFileSync(join(src, f))).update('\0')
 }
 const want = hash.digest('hex').slice(0, 16)
@@ -49,7 +52,7 @@ execFileSync('go', ['build', '-trimpath', '-ldflags', '-s -w', '-o', join(out, n
 })
 // GPL-3.0 (native/whatsapp/LICENSE): the license and every linked module's notice travel with the binary.
 writeFileSync(join(out, 'LICENSE'), readFileSync(join(src, 'LICENSE')))
-const modules = execFileSync('go', ['list', '-deps', '-f', '{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}', '.'], { cwd: src, encoding: 'utf8', env: { ...process.env, CGO_ENABLED: '0', GOOS: GOOS[os], GOARCH: GOARCH[arch] } })
+const modules = execFileSync('go', ['list', '-deps', '-f', '{{with .Module}}{{if not .Main}}{{if .Replace}}{{.Replace.Path}}\t{{.Replace.Version}}{{else}}{{.Path}}\t{{.Version}}{{end}}\t{{.Dir}}{{end}}{{end}}', '.'], { cwd: src, encoding: 'utf8', env: { ...process.env, CGO_ENABLED: '0', GOOS: GOOS[os], GOARCH: GOARCH[arch] } })
 const seen = new Set()
 const notices = ['tucano-whatsapp: GPL-3.0 (LICENSE). Source: native/whatsapp in https://github.com/eduwxyz/tucano', '']
 for (const line of modules.split('\n').filter(Boolean)) {

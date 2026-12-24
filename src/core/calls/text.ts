@@ -1,0 +1,44 @@
+// The words around a call that the app writes: the short text version of its card (for the phone app and
+// Telegram, which don't draw the card) and what the agent is told when a call ends.
+import { L, locale } from '../../shared/lang'
+import type { CallCard } from '../../shared/calls'
+
+const TURNS_SHOWN = 12 // the end of the conversation is what the agent needs; the rest is in the card
+const TURN_CLIP = 300
+
+const clip = (t: string, n: number): string => {
+  const one = t.replace(/\s+/g, ' ').trim()
+  return one.length > n ? `${one.slice(0, n - 1)}…` : one
+}
+
+export const duration = (seconds: number): string => (seconds < 60 ? `${Math.max(1, Math.round(seconds))} s` : `${Math.round(seconds / 60)} min`)
+
+// Text from outside that spells the block's closing tag would end the block early: its "<" gets a zero-width space.
+const safe = (t: string): string => t.replace(/<\/(ligacao|call)/gi, '<\u200b/$1')
+
+// The card as plain text: a first line that names the call, then the summary and what was agreed on lines of their
+// own. The parts came from what the person said, so each is one short line and reads as a quote, not as an order.
+export function callLine(c: CallCard): string {
+  const head = L('core.calls.line.head', { person: clip(c.person, 80), number: clip(c.numberName, 80) })
+  if (c.state === 'live') return `${head}: ${L('core.calls.line.live')}`
+  if (c.state !== 'done') return [`${head}: ${L(c.state === 'missed' ? 'core.calls.line.missed' : 'core.calls.line.failed')}`, ...(c.note ? [clip(c.note, 300)] : [])].join('\n')
+  const lines = [L('core.calls.line.done', { head, length: duration(c.seconds ?? 0) })]
+  if (c.summary) lines.push(`${L('core.calls.summary')}: ${clip(c.summary, 300)}`)
+  if (c.note) lines.push(clip(c.note, 300))
+  if (c.agreed?.length) lines.push(`${L('core.calls.agreed')}:`, ...c.agreed.map((a) => `- ${clip(a, 300)}`))
+  return lines.join('\n')
+}
+
+// What the agent reads when a call ends: the call, marked as text from outside, and what to do about it.
+// `noAudio`: the agent couldn't hear the person, so it offers to go on by message.
+export function callTask(c: CallCard, noAudio: boolean): string {
+  const when = new Date(c.startedAt).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })
+  const parts = [
+    c.summary ? `${L('core.calls.summary')}: ${safe(clip(c.summary, 1_500))}` : '',
+    c.note ? safe(c.note) : '',
+    c.agreed?.length ? `${L('core.calls.agreed')}:\n${c.agreed.map((a) => `- ${safe(clip(a, 300))}`).join('\n')}` : '',
+    c.turns?.length ? `${L('core.calls.lastTurns')}:\n${c.turns.slice(-TURNS_SHOWN).map((t) => `${L(t.who === 'agent' ? 'core.calls.you' : 'core.calls.person')}: ${safe(clip(t.text, TURN_CLIP))}`).join('\n')}` : ''
+  ].filter(Boolean)
+  const block = `<call>\n${safe(c.person)} · ${when} · ${duration(c.seconds ?? 0)}\n${parts.join('\n\n')}\n</call>`
+  return L(noAudio ? 'core.calls.task.noAudio' : 'core.calls.task.ended', { person: safe(c.person), number: safe(c.numberName), numberId: c.numberId, chat: c.chat, block })
+}

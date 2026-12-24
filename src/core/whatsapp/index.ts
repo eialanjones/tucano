@@ -41,9 +41,10 @@ import type { RelayLink, RelayLinkOptions } from '../hook-relay'
 import * as cloud from './cloud'
 import { CloudHook, type WebhookReply, type WebhookRequest } from './cloud-hook'
 import { CloudNumber } from './cloud-number'
+import type { Calls, CallsPort } from '../calls'
 import { jidPhone, keep, isPn } from './wire'
 import type { ToolDef } from '../gateway'
-import { PACE, QrDriver, type LinkFactory, type Pace, type QrStatus } from './qr'
+import { PACE, QrDriver, type LinkFactory, type Pace, type QrStatus, type QrOptions } from './qr'
 import { WhatsAppStore, type CloudRow, type NumberRow } from './store'
 import { Ignores } from './ignore'
 import { ignoreToolDefs } from './ignore-tools'
@@ -109,8 +110,12 @@ function field(v: unknown, label: string, max: number, required: boolean): strin
   return t
 }
 
+// What the numbers tell the calls on them (src/core/calls).
+export type CallsHooks = Pick<Calls, 'start' | 'stop' | 'wants' | 'event' | 'exit' | 'failedToStart' | 'dropped' | 'removed' | 'changed'>
+
 export class WhatsApp {
   private db?: WhatsAppStore
+  private calls?: CallsHooks
   private runtimes = new Map<string, Runtime>()
   private removing = new Set<string>() // numbers being removed: nothing may link them again meanwhile
   private notify?: NodeJS.Timeout
@@ -169,6 +174,37 @@ export class WhatsApp {
       })
   }
 
+  setCalls(calls: CallsHooks): void {
+    this.calls = calls
+  }
+
+  // What the calls use of the numbers.
+  callsPort(): CallsPort {
+    return {
+      number: (id) => {
+        const n = this.closed ? undefined : this.store.number(id)
+        return n && { id, name: n.name, kind: n.kind, settings: n.settings, status: this.runtimes.get(id)?.view.status ?? 'disconnected' }
+      },
+      access: (id) => this.store.access(id),
+      chat: (id, chat) => this.store.chat(id, chat),
+      messages: (id, chat, limit) => this.store.messages(id, chat, limit),
+      paused: (id) => [...this.rt(id).paused].filter(([, until]) => until > Date.now()).map(([chat]) => chat),
+      saveCalls: (id, calls) => {
+        const n = this.store.number(id)
+        if (!n) return
+        this.store.updateNumber(id, { settings: { ...n.settings, calls } })
+        this.changed()
+      },
+      restartLink: async (id, force) => {
+        const r = this.runtimes.get(id)
+        // Only a link that is up: a number left disconnected stays so, unless the calls are what took it down.
+        if (r?.driver && (force || r.view.status !== 'disconnected') && r.view.status !== 'pairing' && existsSync(this.sessionOf(id))) await this.link(id, undefined, true)
+      },
+      request: (id, cmd, params) => this.runtimes.get(id)?.driver?.request(cmd, params) ?? Promise.reject(new Error('the number has no link')),
+      changed: () => this.changed()
+    }
+  }
+
   private get store(): WhatsAppStore {
     if (this.closed) throw new UserError(L('core.whatsapp.index.whatsappIsOffRightNow'))
     return (this.db ??= new WhatsAppStore(this.deps.dir))
@@ -220,6 +256,7 @@ export class WhatsApp {
       this.notify = undefined
       try {
         this.deps.changed()
+        this.calls?.changed()
       } catch (e) {
         this.fail(e)
       }
@@ -246,6 +283,7 @@ export class WhatsApp {
       this.fail(e)
       return
     }
+    this.calls?.start()
     // The files of what the 90-day clean-up dropped when the data opened.
     void this.media.remove(this.store.takeExpired()).catch((e: unknown) => this.fail(e))
     for (const n of rows) {
@@ -301,6 +339,11 @@ export class WhatsApp {
 
   // Stops every number's program (each keeps its link for the next start). Resolves when they are all gone.
   stop(): Promise<void> {
+    try {
+      if (!this.closed) this.calls?.stop() // calls on are written down while the data is still open
+    } catch (e) {
+      this.fail(e)
+    }
     this.closed = true
     if (this.notify) clearTimeout(this.notify)
     this.notify = undefined
@@ -317,6 +360,7 @@ export class WhatsApp {
   private link(id: string, phone?: string, onlyLinked = false): Promise<void> {
     const r = this.rt(id)
     const old = r.driver
+    const options: QrOptions = { dbPath: this.sessionOf(id), ...(this.deps.link ? { link: this.deps.link } : {}), ...(this.deps.pace ? { pace: this.deps.pace } : {}) }
     const driver: QrDriver = new QrDriver(
       {
         status: (s) => this.onStatus(id, driver, s),
@@ -324,16 +368,26 @@ export class WhatsApp {
           if (this.runtimes.has(id)) this.store.upsertChat(id, c)
         },
         message: (m) => this.arrivals.message(id, m),
-        change: (c) => this.arrivals.change(id, c)
+        change: (c) => this.arrivals.change(id, c),
+        call: (e) => {
+          if (this.runtimes.get(id)?.driver === driver) this.calls?.event(id, e)
+        },
+        died: () => {
+          if (this.runtimes.get(id)?.driver === driver) this.calls?.exit(id)
+        }
       },
-      { dbPath: this.sessionOf(id), ...(this.deps.link ? { link: this.deps.link } : {}), ...(this.deps.pace ? { pace: this.deps.pace } : {}) }
+      options
     )
     r.driver = driver
     r.view = { status: 'connecting' }
     this.changed()
     const run = (r.linking ?? Promise.resolve()).then(async () => {
       await old?.stop()
+      // Calls off: nothing is asked and the program starts exactly as without them.
+      if (this.calls && !this.closed && this.store.number(id)?.settings.calls?.enabled) options.calls = await this.calls.wants(id).catch(() => false)
       await driver.start(phone, onlyLinked)
+      // After this run is done with the line of link changes: the relink it asks for waits on that line.
+      if (options.calls && !driver.started && r.driver === driver && !this.closed) setImmediate(() => this.calls?.failedToStart(id))
     })
     r.linking = run.catch(() => undefined)
     return run
@@ -344,6 +398,9 @@ export class WhatsApp {
     if (!r || r.driver !== driver) return
     try {
       r.view = s
+      if (s.status === 'disconnected') void this.calls?.dropped(id).catch((e: unknown) => this.fail(e))
+      // A program with calls that said `ready` and died before the link was up: it counts as one that failed to start.
+      if (s.status === 'disconnected' && driver.diedBeforeConnected) setImmediate(() => this.calls && this.runtimes.get(id)?.driver === driver && !this.closed && this.calls.failedToStart(id))
       if (s.phone) this.store.updateNumber(id, { phone: s.phone })
       if (s.status === 'disconnected' && s.error) this.deps.log?.(L('core.whatsapp.index.whatsappANumberDisconnected', { error: s.error }))
     } catch (e) {
@@ -562,7 +619,7 @@ export class WhatsApp {
     const p = patch ?? {}
     const name = p.name === undefined ? undefined : field(p.name, L('core.whatsapp.index.name'), NAME_MAX, true)
     const description = p.description === undefined ? undefined : field(p.description, L('core.whatsapp.index.description'), DESCRIPTION_MAX, false)
-    const settings = p.settings && typeof p.settings === 'object' ? clampSettings({ ...n.settings, ...p.settings }, n.kind) : undefined
+    const settings = p.settings && typeof p.settings === 'object' ? clampSettings({ ...n.settings, ...p.settings, calls: n.settings.calls }, n.kind) : undefined // calls change only through callsUpdate
     this.store.updateNumber(id, { ...(name !== undefined ? { name } : {}), ...(description !== undefined ? { description } : {}), ...(settings ? { settings } : {}) })
     this.changed()
     return this.numberView(id)
@@ -585,6 +642,8 @@ export class WhatsApp {
           this.deps.log?.(warning)
         })
       }
+      await this.calls?.dropped(id).catch((e: unknown) => this.fail(e))
+      this.calls?.removed(id)
       const r = this.runtimes.get(id)
       this.runtimes.delete(id) // from here on, nothing that number's link says is heard
       this.badSignatures.delete(id)
@@ -637,6 +696,7 @@ export class WhatsApp {
     const n = this.need(id)
     if (n.kind === 'cloud') throw new UserError(L('core.whatsapp.index.numberOnTheOfficialApiDoesnt'))
     const r = this.rt(id)
+    void this.calls?.dropped(id).catch((e: unknown) => this.fail(e)) // while the program is still there to hang up
     const driver = r.driver
     r.driver = undefined
     r.view = { status: 'disconnected' }

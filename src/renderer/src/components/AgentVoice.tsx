@@ -232,6 +232,7 @@ export function VoiceSection({ agent }: { agent: Agent }): ReactNode {
             )}
           </div>
         ))}
+      {choice && !open && <p className="hint wa-voice__note">{L('ui.calls.voiceHint')}</p>}
       {note && <p className={`hint wa-voice__note ${note.ok ? 'wa-voice__note--ok' : 'wa-voice__note--err'}`} role={note.ok ? 'status' : 'alert'}>{note.text}</p>}
     </Card>
   )

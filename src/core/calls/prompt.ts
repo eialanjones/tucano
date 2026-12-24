@@ -1,0 +1,58 @@
+// What the attendant is told at the start of one call. The agent's own instructions go in as they are; around
+// them come the rules of talking on the phone. Written in the current language: the caller sets it for the call
+// (inLang), since the text is for the voice model, in the language it will speak.
+import { L } from '../../shared/lang'
+
+export interface PromptInput {
+  agent: { name: string; role: string; instructions: string }
+  team: string // the workspace's name
+  person: { name: string; phone: string } // phone: digits, empty when unknown
+  numberName: string
+  recent?: { fromMe: boolean; text: string }[] // the latest messages with this person, oldest first
+  minutesPerCall: number
+}
+
+const RECENT_TEXT_MAX = 300
+const NAME_MAX = 80
+const INSTRUCTIONS_MAX = 20_000
+
+// The voice service reads {{name}} as one of its variables, so two braces in a row must not reach it. A "{" that is
+// followed by another "{" gets a zero-width space after it: the text reads the same, and no "{{" is left.
+export const braceSafe = (s: string): string => s.replace(/\{(?=\{)/g, '{\u200b')
+
+// A name from outside (the caller's, the number's) goes in as one short line.
+const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX)
+
+export const defaultGreeting = (name: string): string => braceSafe(L('core.calls.prompt.greeting', { name }))
+
+export function buildPrompt(p: PromptInput): string {
+  const name = oneLine(p.person.name)
+  const phone = p.person.phone ? `+${p.person.phone}` : ''
+  const who = name || phone || L('core.calls.prompt.someone')
+  const caller = name && phone ? `${name} (${phone})` : who
+  const lines = [
+    L(p.agent.role ? 'core.calls.prompt.youAreWithRole' : 'core.calls.prompt.youAre', { name: p.agent.name, role: p.agent.role, team: p.team, number: oneLine(p.numberName) }),
+    L('core.calls.prompt.whoCalled', { who: caller }),
+    '',
+    L('core.calls.prompt.instructionsTitle'),
+    p.agent.instructions.trim().slice(0, INSTRUCTIONS_MAX),
+    '',
+    L('core.calls.prompt.howToTalk'),
+    L('core.calls.prompt.ruleShort'),
+    L('core.calls.prompt.ruleNoLists'),
+    L('core.calls.prompt.ruleNoCodes'),
+    L('core.calls.prompt.ruleVirtual'),
+    L('core.calls.prompt.ruleTools'),
+    L('core.calls.prompt.ruleNothingSent'),
+    L('core.calls.prompt.ruleRole'),
+    L('core.calls.prompt.ruleLength', { n: p.minutesPerCall }),
+    L('core.calls.prompt.ruleEnd'),
+    L('core.calls.prompt.ruleUnsure')
+  ]
+  const recent = (p.recent ?? []).filter((m) => m.text.trim())
+  if (recent.length) {
+    lines.push('', L('core.calls.prompt.recentTitle'))
+    for (const m of recent) lines.push(`- ${m.fromMe ? L('core.calls.prompt.us') : who}: ${m.text.trim().replace(/\s+/g, ' ').slice(0, RECENT_TEXT_MAX)}`)
+  }
+  return braceSafe(lines.join('\n'))
+}

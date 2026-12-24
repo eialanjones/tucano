@@ -8,8 +8,9 @@
 import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { SEND_GAP_MS, type WhatsAppMediaKind, type WhatsAppStatus } from '../../shared/whatsapp'
-import { LinkError, WhatsAppLink, type LinkChange, type LinkEvent, type LinkGroup, type LinkHooks, type LinkMessage, type LinkOptions } from './link'
+import { LinkError, WhatsAppLink, type LinkChange, type LinkCommand, type LinkEvent, type LinkGroup, type LinkHooks, type LinkMessage, type LinkOptions } from './link'
 import { requestOf, typedLength, type Outgoing } from './qr-actions'
+import type { CallsEvent } from '../calls/policy'
 import type { ChatPatch } from './store'
 import { cleanName, contactPatchOf, describe, downloadError, endText, isGroupJid, keep, keepChat, log, noop, quotedOf, sentenceOf, Unconfirmed } from './wire'
 
@@ -20,7 +21,8 @@ export type { Outgoing } from './qr-actions'
 export type Link = Pick<
   WhatsAppLink,
   'start' | 'stop' | 'connect' | 'logout' | 'sendText' | 'sendFile' | 'sendPoll' | 'react' | 'edit' | 'revoke' | 'markRead' | 'presence' | 'download' | 'requestHistory' | 'checkPhone' | 'contacts' | 'groups'
->
+> &
+  Partial<Pick<WhatsAppLink, 'request'>> // only calls use it
 export type LinkFactory = (opts: LinkOptions, hooks: LinkHooks) => Link
 export const realLink: LinkFactory = (opts, hooks) => new WhatsAppLink(opts, hooks)
 
@@ -79,18 +81,24 @@ export interface QrHooks {
   chat(c: ChatPatch): void
   message(m: QrMessage): void
   change?(c: QrChange): void
+  // Only on a run started with calls: what the program says of them, and that it ended on its own.
+  call?(e: CallsEvent): void
+  died?(): void
 }
 
 export interface QrOptions {
   dbPath: string // this number's session database
   link?: LinkFactory
   pace?: Pace
+  calls?: boolean // start the program with call support; set before `start`
 }
 
 export class QrDriver {
   private link?: Link
   private ended = false // single use: after stop() or logout() it does nothing more
   private ready = false // the program said `ready` once: a later one is a restart
+  private connectedOnce = false // the link was up at least once in this run
+  private crashed = false // the program died (or broke) after saying `ready`, and was not started again
   private phone?: string
   private contactsRead = false
   private view: QrStatus = { status: 'disconnected' }
@@ -106,6 +114,16 @@ export class QrDriver {
     this.pace = opts.pace ?? PACE
   }
 
+  // The program said `ready`: it did start.
+  get started(): boolean {
+    return this.ready
+  }
+
+  // Calls only: the program said `ready` and then died before the link was up, so the number is left disconnected.
+  get diedBeforeConnected(): boolean {
+    return !!this.opts.calls && this.crashed && !this.connectedOnce
+  }
+
   get status(): QrStatus {
     return { ...this.view }
   }
@@ -117,7 +135,7 @@ export class QrDriver {
     this.phone = phone
     this.set({ status: 'connecting', error: undefined, qr: undefined, pairingCode: undefined })
     try {
-      const link = (this.link ??= (this.opts.link ?? realLink)({ dbPath: this.opts.dbPath }, { event: (e) => this.onEvent(e), exit: (i) => this.onExit(i), log: (line) => console.error('[whatsapp]', line) }))
+      const link = (this.link ??= (this.opts.link ?? realLink)({ dbPath: this.opts.dbPath, ...(this.opts.calls ? { calls: true } : {}) }, { event: (e) => this.onEvent(e), exit: (i) => this.onExit(i), log: (line) => console.error('[whatsapp]', line) }))
       await link.start()
       if (this.ended) return
       const res = await link.connect(onlyLinked ? { onlyLinked: true } : phone ? { phone } : {})
@@ -127,6 +145,7 @@ export class QrDriver {
     } catch (e) {
       if (this.ended) return
       const notThere = e instanceof LinkError && e.code === 'spawn_failed'
+      if (this.ready) this.crashed = true
       if (!notThere) log(e)
       await this.finish(notThere ? L('core.whatsapp.qr.whatsappProgramIsntInstalled') : L('core.whatsapp.qr.iCouldNotConnectToWhatsapp'))
     }
@@ -155,10 +174,14 @@ export class QrDriver {
   private onEvent(e: LinkEvent): void {
     if (this.ended) return
     try {
+      if (this.opts.calls) this.callEvent(e)
       switch (e.event) {
         case 'ready':
           // The program came back after dying while a link was being made: that link is lost.
-          if (this.ready && !e.linked) void this.finish(L('core.whatsapp.qr.iCouldNotConnectToWhatsapp'))
+          if (this.ready && !e.linked) {
+            this.crashed = true
+            void this.finish(L('core.whatsapp.qr.iCouldNotConnectToWhatsapp'))
+          }
           this.ready = true
           return
         case 'connecting':
@@ -174,6 +197,7 @@ export class QrDriver {
           this.set({ status: 'connecting', qr: undefined, pairingCode: undefined, error: undefined, ...(e.phone ? { phone: e.phone } : {}) })
           return
         case 'connected':
+          this.connectedOnce = true
           this.set({ status: 'connected', qr: undefined, pairingCode: undefined, error: undefined, ...(e.phone ? { phone: e.phone } : {}) })
           this.readContacts()
           return
@@ -205,11 +229,27 @@ export class QrDriver {
     }
   }
 
+  // What concerns calls: a new program (`ready`), a connection, and the calls' own events.
+  private callEvent(e: LinkEvent): void {
+    if (e.event === 'ready' || e.event === 'connected' || e.event.startsWith('call')) this.hooks.call?.(e as CallsEvent)
+  }
+
+  // A call command, at once: never behind the messages waiting to be sent.
+  request(cmd: string, params: Record<string, unknown>): Promise<unknown> {
+    const link = this.link
+    if (this.ended || !link?.request) return Promise.reject(new LinkError('not_running', 'the WhatsApp program is not running'))
+    return link.request(cmd as LinkCommand, params as never)
+  }
+
   // The program ended. It is started again on its own (and opens the saved link again), unless it can't be.
   private onExit(info: { code: number | null; restartInMs?: number }): void {
     if (this.ended) return
+    if (this.opts.calls) this.hooks.died?.()
     if (info.restartInMs !== undefined) this.set({ status: 'connecting', error: L('core.whatsapp.qr.connectionDroppedTryingAgain') })
-    else this.set({ status: 'disconnected', qr: undefined, pairingCode: undefined, error: L('core.whatsapp.qr.whatsappProgramStoppedAnd') })
+    else {
+      this.crashed = true // set before the status, which the number reads to tell a program that died before connecting
+      this.set({ status: 'disconnected', qr: undefined, pairingCode: undefined, error: L('core.whatsapp.qr.whatsappProgramStoppedAnd') })
+    }
   }
 
   // The names on the phone, once per run: what the database already holds, even before any sync.

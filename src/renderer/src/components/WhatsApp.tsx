@@ -9,6 +9,7 @@ import { confirmDialog } from './Dialogs'
 import { Card } from './Pages'
 import { Qr } from './People'
 import { AddNumber, ChatPicker } from './WhatsAppAdd'
+import { CallLimits, CallsRows, useCalls } from './WhatsAppCalls'
 import { IgnoreCard } from './WhatsAppIgnore'
 import { CloudCard } from './WhatsAppCloud'
 import { AccessCard, BanRisk, DraftText, InboundCard, LimitsCard, StatusTag, WaIcon, errText, phoneText } from './WhatsAppParts'
@@ -208,6 +209,13 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
   const queue = useRef<Promise<void>>(Promise.resolve())
   const pending = useRef(0)
 
+  const flashSaved = (): void => {
+    setSaved(true)
+    clearTimeout(savedTimer.current)
+    savedTimer.current = setTimeout(() => setSaved(false), 1800)
+  }
+  const calls = useCalls(n, flashSaved)
+
   // Shows the change at once and sends it in line. If the core refuses, the number is read again from
   // the server and the reason is said.
   const save = (optimistic: WhatsAppNumber, run: () => Promise<WhatsAppNumber>): Promise<void> => {
@@ -222,9 +230,7 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
           latest.current = kept
           replace(kept)
         }
-        setSaved(true)
-        clearTimeout(savedTimer.current)
-        savedTimer.current = setTimeout(() => setSaved(false), 1800)
+        flashSaved()
       } catch (e) {
         void reload()
         throw e
@@ -258,8 +264,10 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
   const settings = (patch: Partial<WhatsAppSettings>): WhatsAppSettings => {
     const base = latest.current
     const next = clampSettings({ ...base.settings, ...patch }, base.kind)
-    const same = (Object.keys(next) as (keyof WhatsAppSettings)[]).every((k) => next[k] === base.settings[k])
-    if (!same) go(save({ ...base, settings: next }, () => call('whatsappUpdate', { id: n.id, settings: next })))
+    // Calls are saved by their own screen (callsUpdate): the copy here may be old, so it is never sent back.
+    const { calls: _calls, ...own } = next
+    const same = (Object.keys(own) as (keyof typeof own)[]).every((k) => own[k] === base.settings[k])
+    if (!same) go(save({ ...base, settings: next }, () => call('whatsappUpdate', { id: n.id, settings: own })))
     return next
   }
   // The access list is one whole list on the core, so each change is applied to its newest copy.
@@ -339,9 +347,9 @@ function NumberScreen({ n, agents, replace, reload, loadError, onBack }: {
       )}
 
       <AccessCard n={n} agents={agents} onAccess={(edit) => go(setAccess(edit))} onPick={setPickFor} onRevoke={revoke} />
-      <InboundCard n={n} onSettings={settings} />
+      <InboundCard n={n} onSettings={settings} extra={n.kind !== 'cloud' && <CallsRows n={n} agents={agents} calls={calls} />} />
       <IgnoreCard n={n} onChanged={(next) => ((latest.current = next), replace(next))} />
-      <LimitsCard n={n} onSettings={settings} />
+      <LimitsCard n={n} onSettings={settings} extra={<CallLimits calls={calls} />} />
 
       <Card title={L('ui.whatsApp.removeNumber')} lead={L('ui.whatsApp.disconnectsThePhoneAndDeletes')}>
         <button className="btn btn--danger" disabled={busy === 'remove'} onClick={() => void remove()}>

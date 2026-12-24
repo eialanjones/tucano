@@ -6,7 +6,8 @@ and talks to it in newline-delimited JSON over stdin and stdout. [PROTOCOL.md](P
 the details, and the TypeScript side is `src/core/whatsapp/link.ts`.
 
 The program does four things: it links the number, keeps the connection up, hands over what
-arrives, and sends what the core asks it to. Every rule (access, approvals, limits, storage) stays
+arrives, and sends what the core asks it to. Started with `-calls`, it also answers the voice calls
+the core allows and carries their sound to and from a voice service (never to disk). Every rule (access, approvals, limits, storage) stays
 in the core. It handles one-to-one chats and groups; broadcast lists, status and channels are ignored.
 
 ## Build
@@ -35,6 +36,9 @@ cd native/whatsapp && go vet ./... && go test ./...
   unmodified, as an ordinary Go module dependency. None of its files are vendored, copied or
   changed here. Its source is at https://github.com/tulir/whatsmeow, and the exact version is
   pinned in `go.mod` and `go.sum`.
+- **meowcaller** (`github.com/purpshell/meowcaller`, built from the fork `github.com/Kiware-co/meowcaller`
+  pinned in `go.mod`) is under the **MIT License**. It does the calls, and reaches into unexported
+  parts of whatsmeow, so check calls after updating either.
 - whatsmeow depends on **`go.mau.fi/libsignal`, which is under GPL-3.0**. It is linked into this
   binary, which therefore has to be distributed under terms compatible with GPL-3.0. MPL-2.0 allows
   combination with GPL-3.0 (section 3.3). The program runs as a separate process and speaks to

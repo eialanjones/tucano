@@ -1286,6 +1286,17 @@ function parseGuideSource(v: unknown): GuideSource | undefined {
   } catch { return undefined }
 }
 
+// A stored call card back to its shape; anything unreadable is no card.
+function parseCall(v: unknown): Message['call'] {
+  if (typeof v !== 'string') return undefined
+  try {
+    const c = JSON.parse(v) as Message['call']
+    return c && typeof c === 'object' && typeof c.id === 'string' && typeof c.state === 'string' && typeof c.numberId === 'string' ? c : undefined
+  } catch {
+    return undefined
+  }
+}
+
 // countedTokens, in SQL: cache reads count CACHE_READ_WEIGHT, and more of them than input came apart from it.
 const COUNTED = `(CASE WHEN cache_read_tokens > input_tokens THEN input_tokens + cache_read_tokens * ${CACHE_READ_WEIGHT} ELSE input_tokens - cache_read_tokens * ${1 - CACHE_READ_WEIGHT} END) + output_tokens`
 const str = (v: unknown): string => (typeof v === 'string' ? v : '')
@@ -2342,7 +2353,8 @@ export class Db {
       ...(r['origin'] === 'board' ? { origin: 'board' as const } : {}),
       ...(r['board_note'] ? (() => { const board = parseBoardNote(r['board_note']); return board ? { board } : {} })() : {}),
       ...(r['whatsapp'] ? (() => { const whatsapp = parseWaNote(r['whatsapp']); return whatsapp ? { whatsapp } : {} })() : {}),
-      ...(r['stop_job'] ? { stop: { job: str(r['stop_job']) } } : {})
+      ...(r['stop_job'] ? { stop: { job: str(r['stop_job']) } } : {}),
+      ...(r['call'] ? (() => { const call = parseCall(r['call']); return call ? { call } : {} })() : {})
     }
   }
 
@@ -2646,7 +2658,7 @@ export class Db {
     this.db
       .prepare(
         `INSERT INTO messages (id, conversation_id, author_kind, author_id, text, at, run, routine, thread_id, call, via, stop_job, send_mode, origin, board_note, whatsapp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (id) DO UPDATE SET text = excluded.text, run = excluded.run, call = excluded.call, stop_job = excluded.stop_job, send_mode = excluded.send_mode, board_note = COALESCE(messages.board_note, excluded.board_note), whatsapp = COALESCE(excluded.whatsapp, messages.whatsapp)`
+         ON CONFLICT (id) DO UPDATE SET text = excluded.text, run = excluded.run, call = COALESCE(excluded.call, messages.call), stop_job = excluded.stop_job, send_mode = excluded.send_mode, board_note = COALESCE(messages.board_note, excluded.board_note), whatsapp = COALESCE(excluded.whatsapp, messages.whatsapp)`
       )
       .run(
         m.id,
@@ -2658,7 +2670,7 @@ export class Db {
         m.run ? JSON.stringify(m.run) : null,
         m.routine ? JSON.stringify(m.routine) : null,
         m.threadId ?? null,
-        null, // call: the calls are gone; the column stays for old rows
+        m.call ? JSON.stringify(m.call) : null,
         m.via ?? null,
         m.stop?.job ?? null,
         m.sendMode ?? null,

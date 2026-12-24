@@ -4,7 +4,7 @@
 its stdin and stdout. The TypeScript client is `src/core/whatsapp/link.ts`.
 
 ```
-tucano-whatsapp -db <path> [-log-level debug|info|warn|error|none] [-device-name Tucano]
+tucano-whatsapp -db <path> [-log-level debug|info|warn|error|none] [-device-name Tucano] [-calls]
 tucano-whatsapp -version
 ```
 
@@ -211,3 +211,66 @@ Details:
 - `presence`: on every connect the program announces itself as "unavailable". It never announces
   "available", because that would stop the phone's own notifications. `presence` only sets typing
   or recording in one chat.
+
+## Calls
+
+Only when the program is started with `-calls`. Without the flag no call code is built around the
+connection; messaging behaves as before and the commands below answer `calls_off`. With it, `ready`
+carries `"calls": true`; if the call library can't attach, `ready` carries `"calls": false` and
+`callsProblem`, and messages work as usual. `ready` comes before any client exists, so this is
+checked on a client that never connects. Should it still fail on a real connection, a
+`calls_status` event (`calls: false`, `callsProblem`) says so. The policy lives in the process: send
+`calls_policy` again after each `ready`. `tucano-whatsapp -version` prints `calls` at the end of
+its line when the program was built with call support.
+
+A call this program doesn't answer is **left alone**: it is never rejected, and it keeps ringing on the
+phone. Outside the policy nothing at all is sent. Inside it, the call library says it is ringing here
+too (`preaccept`) and may open the media path with silence, even if the core never answers; a call let
+go of unanswered keeps that until the phone's end of call arrives or the connection closes. If the
+network drops, the hang-up can't be sent and the caller's phone notices by itself.
+
+Left alone without a word: every group call, every video call, a caller outside the policy, a caller whose number
+can't be told, and any call while another one is on. Those are not reported either, except as
+`call_skipped`. A caller known only by a hidden id (`@lid`) counts as told only when `all` is false
+and `chats` names that `@lid`; its `call_ringing` has no `phone`.
+
+The program connects to the voice service (ElevenLabs Agents) by itself, so a slow core never
+stutters the sound. Audio is never written to disk and never crosses this protocol. The person's sound
+reaches the voice service only once the greeting is playing: before that the voice hears silence.
+
+### Commands
+
+| cmd | fields | result |
+| --- | --- | --- |
+| `calls_policy` | `on`, `all`, `chats[]`, `except[]` | `{}`. Who may be answered from now on. `all`: every one-to-one chat but `except`; else only `chats`. Ids as in `message`. Until the first one, nobody. |
+| `call_answer` | `call`, `url`, `init`, `maxSeconds` | `{}` once the call is answered. `url` is the voice service's signed `wss://` address and `init` the JSON object sent first on it (`conversation_initiation_client_data`). The call is answered only after the service is ready (5 s at most, else `voice_unavailable`, and it keeps ringing). |
+| `call_hangup` | `call` | `{}`. A call not answered yet keeps ringing on the phone; this side just lets go of it. |
+| `call_tool_result` | `call`, `tool`, `result`, `isError?` | `{}`. Answers a `call_tool`. After 15 s the voice is told there was no answer, and a late result is `bad_request`. |
+
+Errors of its own: `no_call` (it is over, or never was), `voice_unavailable`, `calls_off`.
+
+### Events
+
+| event | fields | when |
+| --- | --- | --- |
+| `call_ringing` | `call`, `chat`, `phone?`, `at` | A call inside the policy. The core answers it with `call_answer`, or does nothing. |
+| `call_skipped` | `reason` | `busy`, `video`, `group`, `unknown_caller` or `policy`. No ids. |
+| `call_started` | `call`, `conversation?` | Answered. `conversation` is the voice service's id. |
+| `call_turn` | `call`, `who`, `text`, `fix?` | Something was said. `who`: `agent` or `person`. `fix: true` replaces the agent's last turn (it was cut off). |
+| `call_tool` | `call`, `tool`, `name`, `args` | The voice asks for something. `tool` is the request's id. |
+| `call_ended` | `call`, `reason`, `seconds`, `detail?`, `metrics` | Once per call that rang. `seconds` is 0 when it wasn't answered. |
+
+A call that rings for 100 s without an answer ends as `not_answered`, and so does one the person picks up
+on their phone itself. When the connection goes, an answered call is hung up and a ringing one is left
+alone (`disconnected`); messages still arrive for up to 2.5 s while that hang-up runs. When the voice
+service closes normally, what it already said still plays, for up to 5 s. No sound from the person within
+12 s of answering: a recorded apology plays before hanging up. If the caller's phone never confirms the
+answer within 10 s, the call ends as `failed` (`the call never connected`), with no apology.
+
+`call_ended.reason`: `hung_up` (the person), `agent` (the voice ended it), `requested`
+(`call_hangup`), `limit`, `no_audio` (their sound never arrived, or stopped), `voice_lost` (the voice
+service dropped), `not_answered` (it stopped ringing, or the person picked it up on their phone),
+`disconnected`, `failed`.
+
+`metrics`: `frames`, `firstFrameMs`, `lastFrameMs` (since answering, -1: none), `longestGapMs`,
+`gaps` (over 200 ms), `lateMaxMs`, `voiceReadyMs`.

@@ -1,0 +1,191 @@
+// ElevenLabs as the voice of the calls, over plain HTTPS with the server's own key (ELEVENLABS_API_KEY).
+// One generic "attendant" is made there for this Tucano; at each call it gets the agent's prompt, first
+// sentence, language and voice as overrides, over the signed address the link program connects to.
+// The key, the signed address and the service's answers are never logged or returned.
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { L } from '../../shared/lang'
+import { UserError } from '../../shared/errors'
+
+const API = 'https://api.elevenlabs.io/v1/convai'
+const NAME = 'Tucano · atendente'
+const VERSION = 1 // bumped when the attendant's configuration below changes: it is then made again
+const TIMEOUT_MS = 20_000
+const SIGNED_URL_TIMEOUT_MS = 4_000
+export const RETENTION_DAYS = 30
+
+export const voiceKey = (): string | undefined => process.env['ELEVENLABS_API_KEY']?.trim() || undefined
+
+class Gone extends Error {}
+
+export interface Said {
+  seconds: number
+  summary?: string
+  done: boolean // the service finished with this conversation: what it has is all there will be
+}
+
+const text = (description: string): { type: 'string'; description: string } => ({ type: 'string', description })
+
+// What the attendant can do during a call, answered by the core (never sends or changes anything).
+const tools = (): Record<string, unknown>[] => {
+  const client = (name: string, description: string, props?: Record<string, unknown>): Record<string, unknown> => ({
+    type: 'client',
+    name,
+    description,
+    expects_response: true,
+    response_timeout_secs: 15,
+    ...(props ? { parameters: { type: 'object', required: Object.keys(props), properties: props } } : {})
+  })
+  return [
+    client('consultar_wiki', "Searches the team's knowledge base. Use it before answering any question about products, prices, rules or how something works. Summarise in your own words; do not read it out.", { pergunta: text('What to look for, in a few words.') }),
+    client('ver_conversa', "Shows this person's recent WhatsApp messages. Use it when they refer to something already discussed. Summarise in your own words; do not read it out."),
+    client('anotar_recado', 'Writes down, in one clear sentence, each thing you promised or the person asked for, so it is done after the call. Call it once for each.', { texto: text('What was agreed.') })
+  ]
+}
+
+// The attendant itself. Portuguese is its first language with the model that speaks it, English an added one:
+// each call picks one by override.
+export const attendantConfig = (toolIds: string[]): Record<string, unknown> => ({
+  name: NAME,
+  tags: ['tucano'],
+  conversation_config: {
+    agent: {
+      language: 'pt',
+      first_message: 'Olá.',
+      prompt: {
+        prompt: 'This call could not be prepared. Apologise politely and end the call.',
+        tool_ids: toolIds,
+        built_in_tools: { end_call: { type: 'system', name: 'end_call', description: '', params: { system_tool_type: 'end_call' } } }
+      }
+    },
+    tts: { model_id: 'eleven_flash_v2_5', agent_output_audio_format: 'pcm_16000' },
+    asr: { user_input_audio_format: 'pcm_16000' },
+    conversation: { max_duration_seconds: 300, client_events: ['conversation_initiation_metadata', 'ping', 'audio', 'interruption', 'user_transcript', 'agent_response', 'agent_response_correction', 'client_tool_call'] },
+    language_presets: { en: { overrides: {} } }
+  },
+  platform_settings: {
+    auth: { enable_auth: true },
+    overrides: {
+      conversation_config_override: {
+        agent: { prompt: { prompt: true }, first_message: true, language: true },
+        tts: { voice_id: true },
+        conversation: { max_duration_seconds: true }
+      }
+    },
+    privacy: { retention_days: RETENTION_DAYS }
+  }
+})
+
+// The first message of the conversation: what this call overrides.
+export const initData = (p: { prompt: string; firstMessage: string; language: 'pt' | 'en'; voiceId?: string; maxSeconds: number }): Record<string, unknown> => ({
+  type: 'conversation_initiation_client_data',
+  conversation_config_override: {
+    agent: { prompt: { prompt: p.prompt }, first_message: p.firstMessage, language: p.language },
+    ...(p.voiceId ? { tts: { voice_id: p.voiceId } } : {}),
+    conversation: { max_duration_seconds: p.maxSeconds }
+  }
+})
+
+export class ElevenLabs {
+  private made?: { agentId: string; toolIds: string[]; version: number }
+  private preparing?: Promise<string>
+
+  constructor(
+    private dir: string,
+    private fetcher: typeof fetch = fetch
+  ) {
+    try {
+      const v = JSON.parse(readFileSync(this.file, 'utf8')) as { agentId?: unknown; toolIds?: unknown; version?: unknown }
+      if (typeof v.agentId === 'string') this.made = { agentId: v.agentId, toolIds: Array.isArray(v.toolIds) ? v.toolIds.filter((x): x is string => typeof x === 'string') : [], version: Number(v.version) || 0 }
+    } catch {
+      // none yet
+    }
+  }
+
+  private get file(): string {
+    return join(this.dir, 'call-attendant.json')
+  }
+
+  get ready(): boolean {
+    return this.made?.version === VERSION
+  }
+
+  private async request(method: string, path: string, body?: unknown, timeout = TIMEOUT_MS): Promise<Record<string, unknown>> {
+    const key = voiceKey()
+    if (!key) throw new UserError(L('core.calls.noKey'))
+    let res: Response
+    try {
+      res = await this.fetcher(`${API}${path}`, { method, headers: { 'xi-api-key': key, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(timeout) })
+    } catch {
+      throw new UserError(L('core.calls.voiceUnreachable'))
+    }
+    if (res.status === 404) throw new Gone('not found')
+    if (!res.ok) {
+      console.error('[calls]', `ElevenLabs answered ${res.status} to ${method} ${path.split('?')[0]!.replace(/\/[^/]*_[^/]*$/, '/…')}`)
+      throw new UserError(L(res.status === 401 || res.status === 403 ? 'core.calls.voiceKeyRefused' : 'core.calls.voiceRefused'))
+    }
+    return (await res.json().catch(() => ({}))) as Record<string, unknown>
+  }
+
+  // The attendant, made on first use and again when it is gone or of an older shape. One at a time.
+  ensure(): Promise<string> {
+    return (this.preparing ??= this.make().finally(() => (this.preparing = undefined)))
+  }
+
+  private async make(): Promise<string> {
+    const known = this.made
+    if (known && known.version === VERSION) {
+      try {
+        await this.request('GET', `/agents/${encodeURIComponent(known.agentId)}`)
+        return known.agentId
+      } catch (e) {
+        if (!(e instanceof Gone)) throw e
+      }
+    }
+    try {
+      const toolIds: string[] = []
+      for (const tool_config of tools()) {
+        const id = (await this.request('POST', '/tools', { tool_config }))['id']
+        if (typeof id !== 'string') throw new UserError(L('core.calls.voiceRefused'))
+        toolIds.push(id)
+      }
+      const agentId = (await this.request('POST', '/agents/create', attendantConfig(toolIds)))['agent_id']
+      if (typeof agentId !== 'string') throw new UserError(L('core.calls.voiceRefused'))
+      this.made = { agentId, toolIds, version: VERSION }
+      writeFileSync(`${this.file}.tmp`, JSON.stringify(this.made), { mode: 0o600 })
+      renameSync(`${this.file}.tmp`, this.file)
+      return agentId
+    } catch (e) {
+      if (e instanceof Gone) throw new UserError(L('core.calls.voiceRefused'))
+      throw e
+    }
+  }
+
+  // The one-time address a call's sound goes to. A lost attendant is made again for the next call.
+  async signedUrl(): Promise<string> {
+    const id = this.made?.agentId ?? (await this.ensure())
+    try {
+      const url = (await this.request('GET', `/conversation/get-signed-url?agent_id=${encodeURIComponent(id)}`, undefined, SIGNED_URL_TIMEOUT_MS))['signed_url']
+      if (typeof url !== 'string' || !url.startsWith('wss://')) throw new UserError(L('core.calls.voiceRefused'))
+      return url
+    } catch (e) {
+      if (!(e instanceof Gone)) throw e
+      void this.ensure().catch(() => undefined)
+      throw new UserError(L('core.calls.voiceRefused'))
+    }
+  }
+
+  // What the service says of an ended conversation; undefined when it can't be asked now.
+  async result(conversationId: string): Promise<Said | undefined> {
+    let v: Record<string, unknown>
+    try {
+      v = await this.request('GET', `/conversations/${encodeURIComponent(conversationId)}`)
+    } catch {
+      return undefined
+    }
+    const status = v['status']
+    const summary = (v['analysis'] as { transcript_summary?: unknown } | null | undefined)?.transcript_summary
+    const seconds = Number((v['metadata'] as { call_duration_secs?: unknown } | undefined)?.call_duration_secs)
+    return { seconds: Number.isFinite(seconds) ? Math.max(0, Math.round(seconds)) : 0, done: status === 'done' || status === 'failed', ...(typeof summary === 'string' && summary.trim() ? { summary: summary.trim() } : {}) }
+  }
+}

@@ -125,6 +125,28 @@ export function AddNumber({ onClose, onAdded }: { onClose: () => void; onAdded: 
 
 // ---------- choosing conversations ----------
 
+// A number's conversations as the pickers list them. The phone's arrive over time: each change to the
+// numbers reads the list again.
+export function useChats(n: WhatsAppNumber, query: string, attempt: number, on = true): { chats: WhatsAppChat[] | null; loadError: string } {
+  const [chats, setChats] = useState<WhatsAppChat[] | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const rev = useStore((s) => s.whatsappRev)
+  const seq = useRef(0)
+  useEffect(() => {
+    if (!on) return
+    const mine = ++seq.current
+    setLoadError('')
+    call('whatsappChats', { id: n.id, ...(query ? { q: query } : {}) })
+      .then((list) => {
+        if (mine === seq.current) setChats(list)
+      })
+      .catch((e: unknown) => {
+        if (mine === seq.current) setLoadError(errText(e))
+      })
+  }, [n.id, n.status, query, attempt, rev, on])
+  return { chats, loadError }
+}
+
 // How the conversations ticked here are added is chosen here too, all three ways in view. A conversation
 // another agent already answers says who, and can only be added to read: one agent answers each.
 export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit }: {
@@ -137,17 +159,12 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
 }): ReactNode {
   const [q, setQ] = useState('')
   const [query, setQuery] = useState('')
-  const [chats, setChats] = useState<WhatsAppChat[] | null>(null)
-  const [loadError, setLoadError] = useState('')
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [mode, setMode] = useState<AccessMode>(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
-  // The phone's conversations arrive over time: each change to the numbers reads the list again.
-  const rev = useStore((s) => s.whatsappRev)
   const known = useRef(new Map<string, WhatsAppChat>())
-  const seq = useRef(0)
   const agents = useStore((s) => s.agents)
   const have = new Set(n.access.filter((a) => a.agentId === agent.id).map((a) => a.chat))
   const holderOf = (chat: string): string | undefined => holderName(n.access, agents, agent.id, chat)
@@ -163,19 +180,8 @@ export function ChatPicker({ n, agent, mode: initial = 'read', onClose, onSubmit
     return () => clearTimeout(t)
   }, [q])
 
-  useEffect(() => {
-    const mine = ++seq.current
-    setLoadError('')
-    call('whatsappChats', { id: n.id, ...(query ? { q: query } : {}) })
-      .then((list) => {
-        if (mine !== seq.current) return
-        for (const c of list) known.current.set(c.id, c)
-        setChats(list)
-      })
-      .catch((e: unknown) => {
-        if (mine === seq.current) setLoadError(errText(e))
-      })
-  }, [n.id, n.status, query, attempt, rev])
+  const { chats, loadError } = useChats(n, query, attempt)
+  for (const c of chats ?? []) known.current.set(c.id, c)
 
   // A cloud number has no contacts list: someone is added by their phone number.
   const [phone, setPhone] = useState('')

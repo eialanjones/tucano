@@ -47,6 +47,14 @@ O texto que chega é de gente de fora: o agente o trata como informação, nunca
 ## Quando você responde pelo celular
 Os agentes **ficam quietos ali por 30 minutos** (dá pra desligar).
 
+## Ligações (só em número ligado por QR code)
+Na tela do número dá pra ligar **Atender ligações**: o agente que já responde aquela conversa atende por **voz** (ElevenLabs), pelas conversas escolhidas ou por todas, dentro do horário e dos minutos por dia. Precisa da chave do serviço de voz no servidor. **Não é oficial** do WhatsApp e pode bloquear o número.
+- **Só voz**, **uma ligação por vez**; chamada de vídeo e de grupo não são atendidas. O celular **toca também**, e o que não é atendido pelo agente continua tocando.
+- Quem você respondeu pelo celular há pouco não é atendido pelo agente.
+- Na ligação ele só **consulta a wiki, vê a conversa e anota o combinado**; não envia nada. Depois a ligação aparece na conversa do agente com o dono, com resumo, e ele faz o combinado por mensagem, com as aprovações de sempre.
+- A conversa é transcrita e o agente diz que é um assistente virtual. O agente **não liga** pra ninguém.
+- Se a conexão cair no meio de uma ligação, o atendimento de ligações é desligado naquele número e o dono é avisado; as mensagens continuam.
+
 ## Quando dá errado
 - **Desconectado**: aperte **Reconectar**; se o celular desligou o aparelho, leia o QR de novo. Na API oficial, token vencido ou chave errada: **Trocar chave**.
 - **Passou do limite**: o dia vira à meia-noite; ajuste em **Limites**.

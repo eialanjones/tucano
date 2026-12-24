@@ -2,7 +2,7 @@
 // code) and speaks newline-delimited JSON over stdin/stdout: requests in, one response each, and
 // events out. See PROTOCOL.md. stdout carries the protocol and nothing else; logs go to stderr.
 //
-//	tucano-whatsapp -db /path/to/number.db [-log-level warn] [-device-name Tucano]
+//	tucano-whatsapp -db /path/to/number.db [-log-level warn] [-device-name Tucano] [-calls]
 //
 // It exits cleanly when stdin ends, on SIGINT/SIGTERM, or on a `shutdown` request.
 package main
@@ -43,16 +43,17 @@ func main() {
 	dbPath := flag.String("db", "", "the session database of this number (created 0600 if missing)")
 	level := flag.String("log-level", "warn", "debug, info, warn, error or none (logs go to stderr)")
 	deviceName := flag.String("device-name", "Tucano", "the name the phone shows under linked devices")
+	calls := flag.Bool("calls", false, "take voice calls (PROTOCOL.md, Calls)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
-		fmt.Printf("tucano-whatsapp %s (whatsmeow %s)\n", version, whatsmeowVersion())
+		fmt.Printf("tucano-whatsapp %s (whatsmeow %s) calls\n", version, whatsmeowVersion())
 		return
 	}
 	// The protocol keeps the real stdout; anything else that prints lands on stderr.
 	protocol := os.Stdout
 	os.Stdout = os.Stderr
-	os.Exit(run(protocol, *dbPath, *level, *deviceName))
+	os.Exit(run(protocol, *dbPath, *level, *deviceName, *calls))
 }
 
 // openDB opens (or creates, 0600) the session database in its folder (0700).
@@ -81,7 +82,7 @@ func openDB(ctx context.Context, path string, log interface {
 	return sqlstore.New(ctx, "sqlite", dsn, nil)
 }
 
-func run(protocol *os.File, dbPath, level, deviceName string) int {
+func run(protocol *os.File, dbPath, level, deviceName string, calls bool) int {
 	restrictFiles()
 	logger, err := newLogger(os.Stderr, level)
 	if err != nil {
@@ -100,12 +101,16 @@ func run(protocol *os.File, dbPath, level, deviceName string) int {
 
 	out := NewWriter(protocol)
 	session := NewSession(root, out, logger, db)
+	if calls {
+		session.calls = newCallCenter(session.emit, logger)
+	}
 	srv := NewServer(out, logger)
 
 	var once sync.Once
 	stopped := make(chan struct{})
 	stop := func() { once.Do(func() { close(stopped) }) }
 	register(srv, session, stop)
+	registerCalls(srv, session.calls)
 
 	if err := out.Send(session.Ready(root)); err != nil {
 		logger.Errorf("could not write to stdout: %v", err)
@@ -128,8 +133,14 @@ func run(protocol *os.File, dbPath, level, deviceName string) int {
 	case <-stopped:
 	}
 
-	// Requests still running get a few seconds to answer; then the connection and the database close.
+	// The 5 s count from here: ending a call is part of them.
 	wait, cancelWait := context.WithTimeout(context.Background(), 5*time.Second)
+	// A call ends first: it has to hang up while connected, and a pending call_answer is cancelled.
+	if session.calls != nil {
+		session.calls.shutdown()
+	}
+
+	// Requests still running get a few seconds to answer; then the connection and the database close.
 	srv.Wait(wait)
 	cancelWait()
 	session.Close()

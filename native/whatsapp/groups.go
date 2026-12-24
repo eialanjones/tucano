@@ -135,7 +135,7 @@ func (s *Session) announceGroup(cli *whatsmeow.Client, chat types.JID) {
 			s.log.Debugf("could not read the name of a group: %v", err)
 			return
 		}
-		if s.current(cli) {
+		if s.current(cli) || s.isDraining(cli) {
 			s.emit(ContactEvent{Event: "contact", Chat: chat.String(), Name: info.Name})
 		}
 	}()

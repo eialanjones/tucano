@@ -105,6 +105,8 @@ import { extractZip, zipFromBuffer, zipFromFile } from './zip'
 import { Telegram } from './telegram'
 import { chatKey, lineOf, tidyName, WhatsApp, type Inbound } from './whatsapp'
 import { DmNotes } from './whatsapp/dm-notes'
+import { Calls } from './calls'
+import { callLine, callTask } from './calls/text'
 import { ignorePrefill } from '../shared/whatsapp-ignore'
 import { AgentVoices } from './agent-voices'
 import { VOICE_PROVIDERS } from '../shared/agent-voice'
@@ -2096,6 +2098,46 @@ const whatsapp = new WhatsApp({
   // A message an agent sent that Meta couldn't deliver: the owner hears why, in the agent's DM.
   failed: (agentId, text) => attention.notice({ type: 'failed', origin: 'outside', title: `WhatsApp · ${db.agent(agentId)?.name ?? ''}`, body: text, conversationId: dmWith(agentId, db.ownerId()), to: [db.ownerId()], agentId })
 })
+
+// What an agent finds in its own wiki, for the voice on a call: the same access rule as in a reply, and a page
+// held for one person stays out (whoever is on the phone is nobody's DM).
+const callWiki = (agentId: string, query: string): string => {
+  const agent = db.agent(agentId)
+  if (!agent || agent.archived || wikiAccess(agent) === 'none') return ''
+  const view = wiki.view(wiki.heldTitles())
+  return view.count() > 0 ? wikiCall(view, 'wiki_buscar', { busca: query }).text : ''
+}
+
+// Voice calls on the numbers linked by QR code (src/core/calls). The card of each call is a message in the
+// agent's DM with the owner, updated in place; the wake after it goes to the same thread as a message's.
+const calls = new Calls({
+  dir: dataDir,
+  port: whatsapp.callsPort(),
+  agent: (id) => db.agent(id),
+  voice: (id) => agentVoices.voice(id)?.voiceId,
+  wiki: callWiki,
+  teamPaused: () => !!settings().paused,
+  language: () => settings().language,
+  workspace: () => settings().workspaceLabel ?? settings().workspaceName,
+  card: (agentId, card, existing) => {
+    const prior = existing ? db.message(existing) : undefined
+    const id = prior?.id ?? randomUUID()
+    const message: Message = prior ? { ...prior, text: callLine(card), call: card } : { id, conversationId: dmWith(agentId, db.ownerId()), author: { kind: 'system' }, text: callLine(card), at: Date.now(), call: card }
+    db.saveMessage(message)
+    emit({ type: 'message', message })
+    return id
+  },
+  wake: (agentId, card, noAudio) => {
+    const agent = db.agent(agentId)
+    const conv = agent && !agent.archived ? db.conversation(dmWith(agentId, db.ownerId())) : undefined
+    if (!agent || !conv) return
+    const note = `WhatsApp · ${card.numberName} · ${card.person}: ${L('core.calls.wakeNote')}`
+    const meta = { whatsapp: { kind: 'wake' as const, numberId: card.numberId, chat: card.chat, chatName: card.person, ids: [] } }
+    void runner.runInbound(agent, conv, note, callTask(card, noAudio), chatKey(card.numberId, card.chat), `WhatsApp · ${card.numberName} · ${card.person}`, meta).catch((e: unknown) => console.error('[calls]', e))
+  },
+  notice: (agentId, title, body) => attention.notice({ type: 'failed', origin: 'outside', title, body, to: [db.ownerId()], ...(agentId ? { conversationId: dmWith(agentId, db.ownerId()), agentId } : {}) })
+})
+whatsapp.setCalls(calls)
 
 // Replies to the app's contacts (docs/app-channel.md): their own pool, API key and connector slot. The server
 // checks each request's signature; what happens to a reply goes back to it as app-event messages.
@@ -4525,6 +4567,21 @@ const api: Handlers = {
     record(ctx, 'whatsapp.updated', id, { name: updated.name, access: true })
     return updated
   },
+  // Voice calls on a QR number (admins only).
+  callsState: ({ id }, ctx) => {
+    must(ctx.person, { kind: 'admin' })
+    return calls.state(id)
+  },
+  callsUpdate: async ({ id, settings: patch }, ctx) => {
+    must(ctx.person, { kind: 'admin' })
+    const state = await calls.update(id, patch)
+    record(ctx, 'whatsapp.updated', id, { name: (await whatsapp.state()).numbers.find((n) => n.id === id)?.name, calls: state.settings.enabled })
+    return state
+  },
+  callHangup: ({ id }, ctx) => {
+    must(ctx.person, { kind: 'admin' })
+    return calls.hangup(id)
+  },
   // Ignore rules for a number's messages (src/core/whatsapp/ignore.ts). The lines in the agents' DMs they came from are marked too.
   whatsappIgnoreAdd: async ({ id, chat, text, mode, noteId }, ctx) => {
     must(ctx.person, { kind: 'admin' })
@@ -4937,7 +4994,10 @@ const api: Handlers = {
       emitPeople()
     }
     if (!serverMode && patch.theme !== undefined) toMain({ type: 'theme', theme: patch.theme })
-    if (patch.paused !== undefined) runner.setPaused(patch.paused)
+    if (patch.paused !== undefined) {
+      runner.setPaused(patch.paused)
+      calls.changed() // after the runner: wakes held for the pause go only once it's off
+    }
     if (patch.openAtLogin !== undefined) toMain({ type: 'login_item', open: patch.openAtLogin })
     if (!serverMode && defaultWorkspace && patch.menuBarOnly !== undefined) toMain({ type: 'dock', hide: !!patch.menuBarOnly })
     if (!serverMode && defaultWorkspace && patch.holidayDecor !== undefined) toMain({ type: 'holiday', on: patch.holidayDecor !== false })

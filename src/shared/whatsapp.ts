@@ -2,6 +2,7 @@
 // conversation. What is shared by the core, the window and the tests lives here: the shapes
 // and the rules that decide a send (who may, how many a day, whether it asks first).
 
+import { clampCallSettings, type CallSettings } from './calls'
 import type { WhatsAppIgnoreRule } from './whatsapp-ignore'
 
 // 'qr': a WhatsApp already on a phone, linked as one more device. 'cloud': a number on Meta's official
@@ -32,6 +33,7 @@ export interface WhatsAppSettings {
   newChatsLimit: number // of those, conversations with someone who never wrote to this number
   markRead: boolean // what an agent reads is marked as read on WhatsApp (the other side sees it)
   groupsOnlyMention: boolean // in a group, an agent is woken only when it is mentioned or its message is answered
+  calls?: CallSettings // QR numbers only: how voice calls are taken (src/shared/calls.ts); absent: never set up
 }
 
 export interface WhatsAppChat {
@@ -188,7 +190,8 @@ export function clampSettings(s: Partial<WhatsAppSettings> | undefined, kind: Wh
     dailyLimit,
     newChatsLimit: Math.min(dailyLimit, int(s?.newChatsLimit, d.newChatsLimit, 0, l.newChatsMax)),
     markRead: s?.markRead === true,
-    groupsOnlyMention: s?.groupsOnlyMention !== false
+    groupsOnlyMention: s?.groupsOnlyMention !== false,
+    ...(kind === 'qr' && s?.calls ? { calls: clampCallSettings(s.calls) } : {})
   }
 }
 

@@ -104,8 +104,41 @@ export interface LinkGroup {
 
 export type LinkDisconnectReason = 'network' | 'logged_out' | 'replaced' | 'temp_banned' | 'client_outdated' | 'connect_failed' | 'qr_timeout' | 'pair_failed' | 'requested'
 
+// ---------- calls (only with LinkOptions.calls) ----------
+
+export type LinkCallSkipReason = 'busy' | 'video' | 'group' | 'unknown_caller' | 'policy'
+
+export type LinkCallEndReason = 'hung_up' | 'agent' | 'requested' | 'limit' | 'no_audio' | 'voice_lost' | 'not_answered' | 'disconnected' | 'failed'
+
+export interface LinkCallMetrics {
+  frames: number
+  firstFrameMs: number // since answering; -1: none
+  lastFrameMs: number
+  longestGapMs: number
+  gaps: number // over 200 ms
+  lateMaxMs: number
+  voiceReadyMs: number // -1: the voice service was never ready
+}
+
+export interface LinkCallPolicy {
+  on: boolean
+  all: boolean // every one-to-one chat but `except`; else only `chats`
+  chats: string[]
+  except: string[]
+}
+
+export type LinkCallEvent =
+  | { event: 'call_ringing'; call: string; chat: string; phone?: string; at: number }
+  | { event: 'call_skipped'; reason: LinkCallSkipReason }
+  | { event: 'call_started'; call: string; conversation?: string }
+  | { event: 'call_turn'; call: string; who: 'agent' | 'person'; text: string; fix?: boolean }
+  | { event: 'call_tool'; call: string; tool: string; name: string; args: Record<string, unknown> }
+  | { event: 'call_ended'; call: string; reason: LinkCallEndReason; seconds: number; detail?: string; metrics: LinkCallMetrics }
+  | { event: 'calls_status'; calls: boolean; callsProblem?: string } // the library could not attach to a new connection
+
 export type LinkEvent =
-  | { event: 'ready'; version: string; whatsmeow: string; linked: boolean; phone?: string }
+  | { event: 'ready'; version: string; whatsmeow: string; linked: boolean; phone?: string; calls?: boolean; callsProblem?: string }
+  | LinkCallEvent
   | { event: 'connecting' }
   | { event: 'qr'; code: string; timeoutMs: number }
   | { event: 'pairing_code'; code: string }
@@ -151,6 +184,10 @@ export interface LinkCommands {
   contacts: [Record<string, never>, { contacts: LinkContact[] }]
   contact: [{ chat: string }, { contact: LinkContact | null }]
   groups: [Record<string, never>, { groups: LinkGroup[] }]
+  calls_policy: [LinkCallPolicy, Record<string, never>]
+  call_answer: [{ call: string; url: string; init: Record<string, unknown>; maxSeconds: number }, Record<string, never>]
+  call_hangup: [{ call: string }, Record<string, never>]
+  call_tool_result: [{ call: string; tool: string; result: string; isError?: boolean }, Record<string, never>]
 }
 export type LinkCommand = keyof LinkCommands
 
@@ -169,6 +206,9 @@ export type LinkErrorCode =
   | 'media_expired'
   | 'failed'
   | 'internal'
+  | 'no_call'
+  | 'voice_unavailable'
+  | 'calls_off'
   | 'no_answer'
   | 'exited'
   | 'stopped'
@@ -201,6 +241,7 @@ export interface LinkOptions {
   binArgs?: string[] // before the program's own flags (tests run a script through node)
   logLevel?: 'debug' | 'info' | 'warn' | 'error' | 'none'
   deviceName?: string // what the phone lists under linked devices
+  calls?: boolean // take voice calls (-calls). The policy is per process: send it again after each `ready`.
   timeoutMs?: Partial<Record<LinkCommand, number>> // per command, over the defaults below
   restartFirstMs?: number
   restartMaxMs?: number
@@ -219,7 +260,8 @@ const TIMEOUTS: Partial<Record<LinkCommand, number>> = {
   edit: 45_000,
   revoke: 45_000,
   logout: 20_000,
-  check_phone: 25_000
+  check_phone: 25_000,
+  call_answer: 10_000
 }
 const DEFAULT_TIMEOUT_MS = 40_000
 
@@ -288,7 +330,7 @@ export class WhatsAppLink {
       this.hooks.exit?.({ code: null, signal: null })
       return
     }
-    const args = [...(this.opts.binArgs ?? []), '-db', this.opts.dbPath, '-log-level', this.opts.logLevel ?? 'warn', '-device-name', this.opts.deviceName ?? 'Tucano']
+    const args = [...(this.opts.binArgs ?? []), '-db', this.opts.dbPath, '-log-level', this.opts.logLevel ?? 'warn', '-device-name', this.opts.deviceName ?? 'Tucano', ...(this.opts.calls ? ['-calls'] : [])]
     let child: Child
     try {
       child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
@@ -463,6 +505,19 @@ export class WhatsAppLink {
   // The groups this number is in; needs a live connection.
   groups(): Promise<LinkGroup[]> {
     return this.request('groups', {}).then((r) => r.groups)
+  }
+
+  callsPolicy(p: LinkCommands['calls_policy'][0]): Promise<LinkCommands['calls_policy'][1]> {
+    return this.request('calls_policy', p)
+  }
+  callAnswer(p: LinkCommands['call_answer'][0]): Promise<LinkCommands['call_answer'][1]> {
+    return this.request('call_answer', p)
+  }
+  callHangup(call: string): Promise<LinkCommands['call_hangup'][1]> {
+    return this.request('call_hangup', { call })
+  }
+  callToolResult(p: LinkCommands['call_tool_result'][0]): Promise<LinkCommands['call_tool_result'][1]> {
+    return this.request('call_tool_result', p)
   }
 
   // ---------- stopping ----------

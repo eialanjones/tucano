@@ -16922,7 +16922,7 @@ button.relay-node:hover,
 .wa-voice__note { margin: 8px 0 0; overflow-wrap: anywhere; }
 .wa-voice__note--ok { color: var(--ok); }
 .wa-voice__note--err { color: var(--danger); }
-.wa-call-row { padding: 6px 24px 6px 70px; }
+.wa-call-row { width: 100%; max-width: var(--chat-w); margin: 0 auto; padding: 6px 28px 6px 74px; }
 .wa-call-line { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
 .wa-call-line p { margin: 0; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .wa-call-line--live { padding: 8px 12px; border-radius: var(--radius-lg); background: var(--ok-soft); color: var(--text); }
@@ -16951,6 +16951,29 @@ button.relay-node:hover,
 .wa-call__turn > span { font-size: 11.5px; color: var(--text-3); }
 .wa-call__turn > div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wa-call__turn--agent > span { color: var(--accent); }
+.wa-call--live { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); background: color-mix(in srgb, var(--ok) 10%, var(--panel)); }
+.wa-call__last { display: flex; flex-direction: column; gap: 8px; }
+.wa-call__hang { align-self: flex-start; }
+/* Calls inside the number's cards: the switch, and under it, indented, who is answered and when. */
+.wa-calls { border-top: 1px solid var(--border); }
+.wa-calls > .key-row { border-bottom: 0; flex-wrap: wrap; }
+.wa-calls > .key-row > .grow { flex: 1 1 220px; min-width: 0; }
+.wa-calls__risk { display: flex; gap: 6px; align-items: flex-start; }
+.wa-calls__risk .icon { flex: none; margin-top: 2px; }
+.wa-calls__why { margin: 0; }
+.wa-calls__busy { display: inline-flex; align-items: center; gap: 6px; }
+.wa-calls__body { display: flex; flex-direction: column; gap: 14px; margin-left: 4px; padding: 4px 0 4px 14px; border-left: 2px solid var(--border); }
+.wa-calls__body .field { margin: 0; }
+.wa-calls__body .wa-call__hours { border-bottom: 0; }
+.wa-calls__none { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.wa-calls__list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.wa-calls__list .wa-chat:first-child { border-top: 0; }
+.wa-calls__add { align-self: flex-start; }
+.wa-calls__limits { border-top: 1px solid var(--border); }
+.wa-calls__credits { margin: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .wa-call__live { animation: none; }
+}
 @media (max-width: 560px) {
   .wa-call-row { padding-left: 16px; padding-right: 16px; }
   .wa-call__select { max-width: none; }

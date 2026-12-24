@@ -122,6 +122,7 @@ import { canEditChannel,
 import { askWay } from './OrgSectors'
 import { AttachButton, AttachedList, DropOverlay, isFile, pastedFiles, touchScreen, MessageDraft, uploadsOf, useAttachments, useFileDrop, VideoNoteLine, type Attached } from './Attachments'
 import { WaNoteLine } from './WhatsAppNoteLine'
+import { CallMessage } from './CallCard'
 import { runStep } from '../board'
 import { ResultCard } from './ResultCard'
 import { RequestRelay } from './RequestRelay'
@@ -812,6 +813,7 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
           m.at - prev.at < 5 * 60_000 &&
           !prev.board && // a card or a line of the Quadro's is no one's voice: what follows it starts a group
           !prev.via &&
+          !prev.call && // a call's card is no one's voice either
           !m.run &&
           m.author.kind !== 'system' &&
           m.author.kind !== 'routine'
@@ -984,6 +986,9 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   )
   // The same object between renders, or every link would start over.
   const agentMarkdown = useMemo(() => ({ pre: CodeBlock, a: localLinkFor(message.id), span: MentionSpan }), [message.id])
+
+  // A voice call draws its own card, in both modes.
+  if (message.call) return <CallMessage message={message} />
 
   // What the Quadro said inside a thread is one quiet line; where it came in the conversation, a card: in the Leve too.
   if (isQuadro(message) && message.threadId && message.author.kind === 'person') return <BoardEvent message={message} />

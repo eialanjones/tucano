@@ -367,7 +367,7 @@ export function AccessCard({ n, agents, onAccess, onPick, onRevoke }: {
 
 // ---------- when a message arrives ----------
 
-export function InboundCard({ n, onSettings }: { n: WhatsAppNumber; onSettings: (patch: Partial<WhatsAppSettings>) => void }): ReactNode {
+export function InboundCard({ n, onSettings, extra }: { n: WhatsAppNumber; onSettings: (patch: Partial<WhatsAppSettings>) => void; extra?: ReactNode }): ReactNode {
   const s = n.settings
   const choice = (id: WhatsAppSettings['inbound'], title: ReactNode, text: string): ReactNode => (
     <button type="button" role="radio" aria-checked={s.inbound === id} className={`wa-choice ${s.inbound === id ? 'is-on' : ''}`} onClick={() => s.inbound !== id && onSettings({ inbound: id })}>
@@ -416,6 +416,7 @@ export function InboundCard({ n, onSettings }: { n: WhatsAppNumber; onSettings: 
           </div>
         )}
       </div>
+      {extra}
     </Card>
   )
 }
@@ -449,7 +450,7 @@ export function BanRisk(): ReactNode {
   )
 }
 
-export function LimitsCard({ n, onSettings }: { n: WhatsAppNumber; onSettings: (patch: Partial<WhatsAppSettings>) => WhatsAppSettings }): ReactNode {
+export function LimitsCard({ n, onSettings, extra }: { n: WhatsAppNumber; onSettings: (patch: Partial<WhatsAppSettings>) => WhatsAppSettings; extra?: ReactNode }): ReactNode {
   const s = n.settings
   // The screen clamps the change (the new-conversations ceiling follows the daily one) and answers with
   // what was kept, which is what the field shows.
@@ -477,6 +478,7 @@ export function LimitsCard({ n, onSettings }: { n: WhatsAppNumber; onSettings: (
           caption={L('ui.whatsAppParts.todayFmtOfFmt2AtMostFmt3', { fmt: fmt(n.newToday), fmt2: fmt(s.newChatsLimit), fmt3: fmt(newMax) })}
         />
       </div>
+      {extra}
       <ul className="wa-notes">
         {n.kind === 'cloud' && (
           <li>

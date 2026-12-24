@@ -18,6 +18,7 @@ import type { Doc, DocAnswer, DocEvent, DocFolder, DocHit, DocsTree, DocVersion,
 import type { AppProvider, CatalogCategory, CatalogView, OwnAppGuide } from './connector-catalog'
 import type { VoiceChoice, VoiceOption } from './agent-voice'
 import type { IgnoreMode, WhatsAppIgnored } from './whatsapp-ignore'
+import type { CallSettings, CallsState } from './calls'
 import type { WhatsAppAccess, WhatsAppChat, WhatsAppNumber, WhatsAppNumberInput, WhatsAppSettings, WhatsAppState, WhatsAppTemplate } from './whatsapp'
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from './harness-keys'
 import type { VideoUpload, VideoStatus } from './video'
@@ -330,6 +331,10 @@ export interface Api {
   whatsappIgnored(p: { id: string; ruleId?: string; chat?: string }): Promise<WhatsAppIgnored[]> // newest first, at most 200
   whatsappIgnoredDeliver(p: { id: string; chat: string; ids: string[] }): Promise<void> // wakes the agent that answers there with these ignored messages, now
   whatsappReplaceKeys(p: { id: string; token?: string; appSecret?: string }): Promise<WhatsAppNumber> // a cloud number's new access token and/or app secret, checked with Meta first
+  // Voice calls on a QR number (src/shared/calls.ts): admins only. The screen reads again at each `whatsapp` event.
+  callsState(p: { id: string }): Promise<CallsState>
+  callsUpdate(p: { id: string; settings: Partial<CallSettings> }): Promise<CallsState> // `enabled: true` answers once calls are on, or failed (`problem`)
+  callHangup(p: { id: string }): Promise<void> // the call's id (CallCard.id)
   // The voice each agent speaks with (the watch reads its replies aloud): from the connected ElevenLabs (src/core/agent-voices.ts).
   callsVoices(p: { q?: string }): Promise<VoiceOption[]>
   callsVoice(p: { agentId: string }): VoiceChoice | null
