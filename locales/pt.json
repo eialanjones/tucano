@@ -13516,7 +13516,7 @@
   "ui.personGuide.finishing": "Enviando…",
   "ui.personGuide.addNote": "Deixar um recado",
   "ui.personGuide.noteLabel": "Recado para {name}",
-  "ui.personGuide.notePlaceholder": "Escreva o que for útil saber",
+  "ui.personGuide.notePlaceholder": "Conte o que aconteceu ou o que mudou",
   "ui.personGuide.told": "Avisei {name}.",
   "ui.personGuide.toldLater": "Feito. O trabalho está na fila de {name}.",
   "ui.personGuide.finished": "Feito.",

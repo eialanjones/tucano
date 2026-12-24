@@ -13516,7 +13516,7 @@
   "ui.personGuide.finishing": "Sending…",
   "ui.personGuide.addNote": "Leave a note",
   "ui.personGuide.noteLabel": "Note for {name}",
-  "ui.personGuide.notePlaceholder": "Write anything worth knowing",
+  "ui.personGuide.notePlaceholder": "Say what happened or what changed",
   "ui.personGuide.told": "I told {name}.",
   "ui.personGuide.toldLater": "Done. The work is in line for {name}.",
   "ui.personGuide.finished": "Done.",

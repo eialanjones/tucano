@@ -9334,7 +9334,7 @@
   "ui.personGuide.finishing": "Gönderiliyor…",
   "ui.personGuide.addNote": "Not bırak",
   "ui.personGuide.noteLabel": "{name} için not",
-  "ui.personGuide.notePlaceholder": "Bilinmesi gerekeni yazın",
+  "ui.personGuide.notePlaceholder": "Ne olduğunu ya da neyin değiştiğini yazın",
   "ui.personGuide.told": "{name} bilgilendirildi.",
   "ui.personGuide.toldLater": "Tamam. İş, sırada bekliyor: {name}.",
   "ui.personGuide.finished": "Bitti.",

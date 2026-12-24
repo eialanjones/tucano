@@ -5,6 +5,7 @@ import type { Task } from '../../../../shared/types'
 import { call } from '../../rpc'
 import { getState, toast } from '../../store'
 import { useAsker, usePersonTask } from '../PersonTask'
+import { fit } from './ui'
 import { finishedWords, handedTasks, useAgentWaits } from './guide'
 
 export function GuideFinish({ t, primary, onStart, onDone, onFail, id }: { t: Task; primary: boolean; onStart?: () => void; onDone?: () => void; onFail?: () => void; id?: string }): ReactNode {
@@ -25,7 +26,12 @@ export function GuideFinish({ t, primary, onStart, onDone, onFail, id }: { t: Ta
   }
   return (
     <div className="cq-guide-finish">
-      {noting && <textarea className="cq-guide-note" rows={2} autoFocus value={note} maxLength={1000} aria-label={L('ui.personGuide.noteLabel', { name })} placeholder={L('ui.personGuide.notePlaceholder')} onChange={(e) => setNote(e.target.value)} />}
+      {noting && (
+        <label className="cq-guide-note">
+          <span>{L('ui.personGuide.noteLabel', { name })}</span>
+          <textarea rows={2} autoFocus value={note} maxLength={1000} placeholder={L('ui.personGuide.notePlaceholder')} onChange={(e) => (setNote(e.target.value), fit(e.currentTarget))} />
+        </label>
+      )}
       <button id={id} type="button" className={`cq-btn cq-guide-go ${primary ? 'is-ink' : ''}`} disabled={busy} aria-busy={busy} onClick={finish}>
         {busy ? L('ui.personGuide.finishing') : waits ? L('ui.personGuide.giveBack', { name }) : L('ui.personGuide.finish')}
       </button>

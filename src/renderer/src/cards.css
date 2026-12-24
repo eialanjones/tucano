@@ -447,8 +447,11 @@ body.cq-dragging, body.cq-dragging * { cursor: grabbing !important; }
 .cq-guide-list { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
 .cq-guide-list li { counter-increment: step; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; align-items: start; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
 .cq-guide-list li::before { content: counter(step); display: grid; place-items: center; width: 28px; height: 28px; margin-top: -3px; border-radius: 50%; background: var(--warn-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent); color: var(--cq-warn-ink); font-size: 13px; font-weight: 700; }
-.cq-guide-finish { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 100%; }
-.cq .cq-guide-note { width: 320px; max-width: 100%; box-sizing: border-box; padding: 9px 12px; border: 0; border-radius: 10px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--cq-line2); resize: vertical; font-size: 13.5px; }
+.cq-guide-finish { align-self: stretch; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 100%; }
+.cq-guide-note { display: grid; gap: 8px; width: 100%; max-width: 560px; margin-bottom: 10px; padding: 12px 16px 6px; box-sizing: border-box; border-radius: 14px; background: color-mix(in srgb, var(--panel) 55%, transparent); box-shadow: inset 0 0 0 1px var(--cq-line2); cursor: text; }
+.cq-guide-note:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.cq-guide-note > span { font-size: 12.5px; font-weight: 550; color: var(--text-2); }
+.cq .cq-guide-note textarea, .cq .cq-guide-note textarea:focus { display: block; width: 100%; min-height: 48px; max-height: 220px; padding: 0 0 6px; border: 0; border-radius: 0; background: none; box-shadow: none; outline: 0; resize: none; font-size: 15px; line-height: 1.5; }
 .cq-guide-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13.5px; }
 .cq-guide-home > .cq-you { margin-bottom: 10px; }
 
