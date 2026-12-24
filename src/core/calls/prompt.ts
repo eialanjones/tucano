@@ -69,5 +69,6 @@ export function buildPrompt(p: PromptInput): string {
     lines.push('', L('core.calls.prompt.recentTitle'))
     for (const m of recent) lines.push(`- ${m.fromMe ? L('core.calls.prompt.us') : who}: ${m.text.trim().replace(/\s+/g, ' ').slice(0, RECENT_TEXT_MAX)}`)
   }
+  lines.push('', L('core.calls.prompt.turns')) // last of all: what it forgets first
   return braceSafe(lines.join('\n'))
 }
