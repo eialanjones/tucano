@@ -81,7 +81,8 @@ type callSession struct {
 	longestGap   time.Duration
 	gaps         int
 	yield        yielder
-	greeted      bool // the greeting has been said: from here on the voice gives way
+	greeting     bool // the greeting is being said
+	greeted      bool // it has been said: from here on the voice gives way
 	readyMs      int64
 	sorryAt      time.Time // the apology is playing
 	voiceDoneAt  time.Time // the voice service closed normally
@@ -284,8 +285,9 @@ func (k *callSink) WriteFrame(frame []float32) error {
 	if s.open {
 		s.voice.mic.push(frame)
 		speaking := !s.voice.speech.empty()
-		s.greeted = s.greeted || !speaking
-		if till := s.yield.heard(levelDb(frame), speaking && s.greeted && s.voiceDoneAt.IsZero(), now); !till.IsZero() {
+		s.greeting = s.greeting || speaking
+		s.greeted = s.greeted || (s.greeting && !speaking)
+		if till := s.yield.heard(levelDb(frame), speaking && s.greeted && s.voiceDoneAt.IsZero() && s.sorryAt.IsZero(), now); !till.IsZero() {
 			s.voice.speech.quiet(till)
 		}
 	}
@@ -545,7 +547,7 @@ func (s *callSession) hangUp() {
 
 // metrics: s.mu held.
 func (s *callSession) metrics() callMetrics {
-	m := callMetrics{Frames: s.frames, FirstFrameMs: -1, LastFrameMs: -1, LongestGapMs: s.longestGap.Milliseconds(), Gaps: s.gaps, VoiceReadyMs: s.readyMs}
+	m := callMetrics{OverDb: -99, Frames: s.frames, FirstFrameMs: -1, LastFrameMs: -1, LongestGapMs: s.longestGap.Milliseconds(), Gaps: s.gaps, VoiceReadyMs: s.readyMs}
 	if s.voice != nil {
 		m.LateMaxMs = s.voice.lateMax.Load()
 		m.Pauses, m.PausesKept, m.OverDb = s.yield.pauses, s.yield.kept, int(s.yield.overDb)
