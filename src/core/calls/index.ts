@@ -14,6 +14,7 @@ import { braceSafe, buildPrompt, defaultGreeting } from './prompt'
 import { CallRecords, log, type Live } from './record'
 import { CallStore, callsWaiting } from './store'
 import { linkTakesCalls } from './support'
+import { withoutVoiceTags } from './text'
 
 const TICK_MS = 60_000
 const CRASH_WINDOW_MS = 10 * 60_000 // two unexpected deaths of a program this close switch calls off
@@ -284,7 +285,7 @@ export class Calls {
   async wants(numberId: string): Promise<boolean> {
     const n = this.deps.port.number(numberId)
     if (!n || !this.settingsOf(n).enabled || !voiceKey() || !(await this.support())) return false
-    if (!this.voice.ready) void this.voice.ensure().then(() => this.push(numberId), log)
+    if (!this.voice.current) void this.voice.ensure().then(() => this.push(numberId), log)
     return true
   }
 
@@ -341,10 +342,10 @@ export class Calls {
         this.answered(call)
         return
       case 'call_turn': {
-        const turn = { who: e.who === 'agent' ? ('agent' as const) : ('person' as const), text: String(e.text ?? '').slice(0, TURN_TEXT_MAX) }
+        const turn = { who: e.who === 'agent' ? ('agent' as const) : ('person' as const), text: (e.who === 'agent' ? withoutVoiceTags(String(e.text ?? '')) : String(e.text ?? '')).slice(0, TURN_TEXT_MAX) }
         if (!e.fix && !/[\p{L}\p{N}]/u.test(turn.text)) return // the service writes silence down as "..."
         const last = e.fix ? call.row.turns.map((t) => t.who).lastIndexOf('agent') : -1
-        if (last >= 0) call.row.turns[last] = turn
+        if (last >= 0) call.row.turns.splice(last, 1, ...(turn.text ? [turn] : []))
         else if (turn.text && call.row.turns.length < TURNS_MAX) call.row.turns.push(turn)
         call.speaking = turn.who
         this.records.update(call)

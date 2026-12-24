@@ -9,10 +9,13 @@ import { UserError } from '../../shared/errors'
 
 const API = 'https://api.elevenlabs.io/v1/convai'
 const NAME = 'Tucano · atendente'
-const VERSION = 1 // bumped when the attendant's configuration below changes: it is then made again
+const VERSION = 2 // bumped when the attendant's configuration below changes: it is then made again
 const TIMEOUT_MS = 20_000
 const SIGNED_URL_TIMEOUT_MS = 4_000
 export const RETENTION_DAYS = 30
+// What a person says just to show they are listening: it must not cut the agent's sentence. Said while the agent
+// is quiet, it is an answer like any other.
+const LISTENING = ['aham', 'uhum', 'hum', 'tá', 'tá bom', 'certo', 'beleza', 'ok', 'okay', 'sei', 'entendi', 'isso', 'uh huh', 'mm hmm', 'yeah', 'right', 'got it', 'i see']
 
 export const voiceKey = (): string | undefined => process.env['ELEVENLABS_API_KEY']?.trim() || undefined
 
@@ -28,18 +31,20 @@ const text = (description: string): { type: 'string'; description: string } => (
 
 // What the attendant can do during a call, answered by the core (never sends or changes anything).
 const tools = (): Record<string, unknown>[] => {
-  const client = (name: string, description: string, props?: Record<string, unknown>): Record<string, unknown> => ({
+  // `speak`: a short sentence comes before a lookup, so the line is never silent while it runs.
+  const client = (name: string, description: string, speak: boolean, props?: Record<string, unknown>): Record<string, unknown> => ({
     type: 'client',
     name,
     description,
     expects_response: true,
     response_timeout_secs: 15,
+    pre_tool_speech: speak ? 'force' : 'auto',
     ...(props ? { parameters: { type: 'object', required: Object.keys(props), properties: props } } : {})
   })
   return [
-    client('consultar_wiki', "Searches the team's knowledge base. Use it before answering any question about products, prices, rules or how something works. Summarise in your own words; do not read it out.", { pergunta: text('What to look for, in a few words.') }),
-    client('ver_conversa', "Shows this person's recent WhatsApp messages. Use it when they refer to something already discussed. Summarise in your own words; do not read it out."),
-    client('anotar_recado', 'Writes down, in one clear sentence, each thing you promised or the person asked for, so it is done after the call. Call it once for each.', { texto: text('What was agreed.') })
+    client('consultar_wiki', "Searches the team's knowledge base. Use it before answering any question about products, prices, rules or how something works. Summarise in your own words; do not read it out.", true, { pergunta: text('What to look for, in a few words.') }),
+    client('ver_conversa', "Shows this person's recent WhatsApp messages. Use it when they refer to something already discussed that is not in the messages you were given. Summarise in your own words; do not read it out.", true),
+    client('anotar_recado', 'Writes down, in one clear sentence, each thing you promised or the person asked for, so it is done after the call. Call it once for each.', false, { texto: text('What was agreed.') })
   ]
 }
 
@@ -58,7 +63,8 @@ export const attendantConfig = (toolIds: string[]): Record<string, unknown> => (
         built_in_tools: { end_call: { type: 'system', name: 'end_call', description: '', params: { system_tool_type: 'end_call' } } }
       }
     },
-    tts: { model_id: 'eleven_flash_v2_5', agent_output_audio_format: 'pcm_16000' },
+    tts: { model_id: 'eleven_v4_turbo', expressive_mode: true, agent_output_audio_format: 'pcm_16000' },
+    turn: { interruption_ignore_terms: LISTENING },
     asr: { user_input_audio_format: 'pcm_16000' },
     conversation: { max_duration_seconds: 300, client_events: ['conversation_initiation_metadata', 'ping', 'audio', 'interruption', 'user_transcript', 'agent_response', 'agent_response_correction', 'client_tool_call'] },
     language_presets: { en: { overrides: {} } }
@@ -106,7 +112,13 @@ export class ElevenLabs {
     return join(this.dir, 'call-attendant.json')
   }
 
+  // An attendant of an older shape still answers calls until the new one is made: a failed update never leaves
+  // the calls unanswered.
   get ready(): boolean {
+    return !!this.made
+  }
+
+  get current(): boolean {
     return this.made?.version === VERSION
   }
 

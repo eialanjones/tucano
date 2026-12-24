@@ -11,6 +11,9 @@ const clip = (t: string, n: number): string => {
   return one.length > n ? `${one.slice(0, n - 1)}…` : one
 }
 
+// The expressive voice writes how to say a sentence inside it, like [laughs]: that is for the voice, not for reading.
+export const withoutVoiceTags = (t: string): string => t.replace(/\[[a-z][a-z ,'-]{0,40}\]\s*/gi, '').trim()
+
 export const duration = (seconds: number): string => (seconds < 60 ? `${Math.max(1, Math.round(seconds))} s` : `${Math.round(seconds / 60)} min`)
 
 // Text from outside that spells the block's closing tag would end the block early: its "<" gets a zero-width space.
