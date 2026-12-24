@@ -22,7 +22,7 @@ import { GuideStage } from './GuideStage'
 export function fit(el: HTMLTextAreaElement | null): void {
   if (!el) return
   el.style.height = 'auto'
-  el.style.height = `${el.scrollHeight}px`
+  el.style.height = `${el.scrollHeight + 1}px` // scrollHeight is rounded: a fraction short shows a scrollbar
 }
 
 function Title({ v }: { v: CardView }): ReactNode {

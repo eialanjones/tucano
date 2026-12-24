@@ -286,7 +286,7 @@ body.cq-dragging, body.cq-dragging * { cursor: grabbing !important; }
 .cq-add-sub { display: flex; align-items: center; gap: 12px; margin-top: 10px; min-height: 46px; padding: 0 14px; border-radius: 14px; color: var(--text-3); cursor: text; }
 .cq-add-sub:hover { background: var(--hover); }
 .cq-add-sub:focus-within { background: var(--panel); box-shadow: inset 0 0 0 1.5px var(--accent); }
-.cq .cq-add-sub textarea, .cq .cq-compose textarea { flex: 1; min-width: 0; border: 0; background: none; outline: 0; resize: none; padding: 0; line-height: 1.45; max-height: 180px; field-sizing: content; }
+.cq .cq-add-sub textarea, .cq .cq-compose textarea { flex: 1; min-width: 0; border: 0; background: none; box-shadow: none; outline: 0; resize: none; padding: 0; line-height: 1.45; max-height: 180px; field-sizing: content; }
 .cq-grp.is-fin { margin-top: 8px; }
 .cq .cq-fold { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 14px; border-radius: 14px; color: var(--text-2); font-weight: 500; }
 .cq .cq-fold:hover { background: var(--hover); }
