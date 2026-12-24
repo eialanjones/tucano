@@ -626,7 +626,12 @@ type TurnStats = { engine: EngineId; model: string; runAt?: number; firstEventAt
 const studying = (a: Agent): boolean => a.specialty?.state === 'studying'
 
 // emptyRetried: this reply already goes on from one that ended without writing anything (see `continue`).
-type ReplyOpts = { routineCurrent?: () => boolean; study?: boolean; webhook?: boolean; askedIn?: string; depth: number; job?: string; autoContinued?: number; existing?: Message; task?: string; work?: string; routine?: boolean; routineAsk?: string; continues?: string; threadId?: string; trigger?: string; replyTo?: string; for?: string[]; outside?: boolean; handed?: string; followed?: boolean; origin?: Origin; clarify?: string; whatsapp?: string; emptyRetried?: boolean; rev?: number } // rev: what the message it answers was when this was asked for (revision); for: person id(s) it's for, read fresh when it starts (an answer back or follow-up). clarify: the waiting question (its message) this quiet turn rewrites the context of
+// `within`: this reply uses only these connector tools, and only so (help during a client's call: their own account).
+export interface Within {
+  tool(c: Connector, name: string): boolean
+  call(c: Connector, name: string, args: Record<string, unknown>): boolean
+}
+type ReplyOpts = { within?: Within; routineCurrent?: () => boolean; study?: boolean; webhook?: boolean; askedIn?: string; depth: number; job?: string; autoContinued?: number; existing?: Message; task?: string; work?: string; routine?: boolean; routineAsk?: string; continues?: string; threadId?: string; trigger?: string; replyTo?: string; for?: string[]; outside?: boolean; handed?: string; followed?: boolean; origin?: Origin; clarify?: string; whatsapp?: string; emptyRetried?: boolean; rev?: number } // rev: what the message it answers was when this was asked for (revision); for: person id(s) it's for, read fresh when it starts (an answer back or follow-up). clarify: the waiting question (its message) this quiet turn rewrites the context of
 
 // What a person wrote into a reply that was already running (`send` with mode 'steer'): the agent
 // reads it with its next tool result, and the reply's own chain carries it, in their words, from the
@@ -1790,14 +1795,15 @@ export class Runner {
   // that starts from `task` (what the agent reads). What was written there is from outside.
   // Resolves with the reply, or undefined when it can't run.
   // `chat`: the conversation they came from (chatKey): what was read there may be answered there alone.
+  // `now`: someone waits for it on the phone, so it doesn't stand in line.
   // `meta`: more of the note's own fields (what the screen draws its buttons from, Message.whatsapp).
   // `chat`: woken by a WhatsApp conversation (chatKey). Each one is a thread of its own in the DM, titled `title`:
   // its own session, so what one contact wrote never counts as read when answering another (whatsappHold).
-  async runInbound(agent: Agent, conv: Conversation, note: string, task: string, chat?: string, title?: string, meta?: Pick<Message, 'whatsapp'>): Promise<Message | undefined> {
+  async runInbound(agent: Agent, conv: Conversation, note: string, task: string, chat?: string, title?: string, meta?: Pick<Message, 'whatsapp'>, now?: { within?: Within }): Promise<Message | undefined> {
     if (this.paused || agent.archived) return undefined
     const threadId = chat ? this.inboundThread(conv.id, chat, title ?? note) : undefined
     this.post(conv.id, threadId, note, undefined, meta)
-    return this.startReply(agent, conv, { depth: 1, task, outside: true, ...(threadId ? { threadId } : {}), ...(chat ? { whatsapp: chat } : {}) })
+    return this.startReply(agent, conv, { depth: 1, task, outside: true, ...(threadId ? { threadId } : {}), ...(chat ? { whatsapp: chat } : {}), ...(now?.within ? { within: now.within } : {}) }, now ? { urgent: true, parallel: true } : {})
   }
 
   // One reply of the agent's in a thread, on `task`, after a note people read there (an agent studying to be
@@ -3078,7 +3084,7 @@ export class Runner {
         account = accountOf
       } else if (!up(c.status)) continue
       // Putting a card together: a connector's plain reads alone, and nothing of a lent computer.
-      for (const t of db.tools(c.id)) if ((!putting || (t.cls === 'read' && !forReaders(c.url, t.name) && !nodeOf(c.url))) && allowed(t, agent.grants[c.id], forReaders(c.url, t.name)) && gate(kindsOf(t), policy).mode !== 'off') exposed.set(exposedName(c, t.name, taken), { connector: c, tool: t, ...(account ? { account } : {}) })
+      for (const t of db.tools(c.id)) if ((!opts.within || opts.within.tool(c, t.name)) && (!putting || (t.cls === 'read' && !forReaders(c.url, t.name) && !nodeOf(c.url))) && allowed(t, agent.grants[c.id], forReaders(c.url, t.name)) && gate(kindsOf(t), policy).mode !== 'off') exposed.set(exposedName(c, t.name, taken), { connector: c, tool: t, ...(account ? { account } : {}) })
     }
     // An app's reply without its connector's tools (down, or not connected for this contact) ends here, not without them.
     if (app && ![...exposed.values()].some((e) => e.connector.id === app.connectorId)) {
@@ -5142,6 +5148,7 @@ ${note}`,
         // What runs is exactly what was judged: these arguments, classified here, go to the server (or into the approval) as they are.
         const why = args[REASON_PARAM]
         const callArgs = withoutContext(args, REASON_PARAM)
+        if (opts.within && !opts.within.call(hit.connector, hit.tool.name, callArgs)) return textResult(L('core.runs.toolNotAllowedRightNowName', { name }), true)
         // A runner (Composio's) counts as what this call runs; any other tool, as its class.
         // Asking only how the linked accounts are is a read, whatever the tool's class.
         const cls = checksLinks(hit.connector.url, hit.tool.name, callArgs) ? 'read' : callClass(current, hit.connector.url, callArgs)

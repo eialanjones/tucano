@@ -240,10 +240,10 @@ func (s *Session) dropLocked() {
 	}
 	if cli := s.cli; cli != nil {
 		s.cli = nil
-		var call *callSession
+		var calls []*callSession
 		if s.calls != nil {
-			call = s.calls.end(cli, "disconnected") // never blocks
-			if call != nil {
+			calls = s.calls.end(cli, "disconnected") // never blocks
+			if len(calls) > 0 {
 				s.draining = cli
 			}
 		}
@@ -251,7 +251,7 @@ func (s *Session) dropLocked() {
 			defer s.guard(cli, "closing a connection", false)
 			after := func() {}
 			if s.calls != nil {
-				after = s.calls.wait(cli, call) // hang up while the connection is still there
+				after = s.calls.wait(cli, calls) // hang up while the connection is still there
 			}
 			cli.RemoveEventHandlers()
 			s.stopDraining(cli)
@@ -388,10 +388,10 @@ func (s *Session) Close() {
 		s.qrCancel = nil
 	}
 	s.state = stateDisconnected
-	var call *callSession
+	var calls []*callSession
 	if cli != nil && s.calls != nil {
-		call = s.calls.end(cli, "disconnected") // never blocks
-		if call != nil {
+		calls = s.calls.end(cli, "disconnected") // never blocks
+		if len(calls) > 0 {
 			s.draining = cli
 		}
 	}
@@ -399,7 +399,7 @@ func (s *Session) Close() {
 	if cli != nil {
 		after := func() {}
 		if s.calls != nil {
-			after = s.calls.wait(cli, call)
+			after = s.calls.wait(cli, calls)
 		}
 		cli.RemoveEventHandlers()
 		s.stopDraining(cli)

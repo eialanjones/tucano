@@ -17,6 +17,14 @@ type callRingingEvent struct {
 	At    int64  `json:"at"`
 }
 
+type callBusyEvent struct {
+	Event string `json:"event"` // "call_busy"
+	Call  string `json:"call"`
+	Chat  string `json:"chat"`
+	Phone string `json:"phone,omitempty"`
+	At    int64  `json:"at"`
+}
+
 type callSkippedEvent struct {
 	Event  string `json:"event"` // "call_skipped"
 	Reason string `json:"reason"`

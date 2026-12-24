@@ -6,24 +6,23 @@
 import { randomUUID } from 'node:crypto'
 import { inLang, L } from '../../shared/lang'
 import { errorFor, UserError } from '../../shared/errors'
-import { clampCallSettings, defaultCallSettings, TURN_TEXT_MAX, TURNS_MAX, type CallCard, type CallSettings, type CallsState } from '../../shared/calls'
+import { CALLS_AT_ONCE, clampCallSettings, defaultCallSettings, TURN_TEXT_MAX, TURNS_MAX, type CallCard, type CallSettings, type CallsState } from '../../shared/calls'
 import { ALL_CHATS, answererOf, dayStart, type WhatsAppAccess, type WhatsAppChat, type WhatsAppKind, type WhatsAppMessage, type WhatsAppSettings, type WhatsAppStatus } from '../../shared/whatsapp'
 import { ElevenLabs, initData, voiceKey } from './elevenlabs'
 import { answeringAgent, NOBODY, policyOf, type CallEndReason, type CallEvent, type CallsEvent, type PolicyInput } from './policy'
-import { clientLookups, clientOf } from './client-account'
-import { lookupList, lookupsFor, runLookup, stillAllowed, type Lookup, type LookupDeps } from './lookups'
+import { clientOf } from './client-account'
+import type { LookupDeps } from './lookups'
 import { braceSafe, buildPrompt, defaultGreeting } from './prompt'
 import { CallRecords, log, type Live } from './record'
 import { CallStore, callsWaiting } from './store'
+import { CallDesk, type HelpAsk } from './serve'
 import { linkTakesCalls } from './support'
 import { withoutVoiceTags } from './text'
 
 const TICK_MS = 60_000
 const CRASH_WINDOW_MS = 10 * 60_000 // two unexpected deaths of a program this close switch calls off
 const CRASH_AROUND_CALL_MS = 60_000 // a death this soon after a call rang or ended is a fault of the calls
-const AGREED_MAX = 20
-const AGREED_TEXT_MAX = 500
-const ANSWER_MAX = 6_000
+const BUSY_AGAIN_MS = 10 * 60_000 // a person who keeps calling while the lines are taken hears it by message once
 const GOODBYE_SECONDS = 12 // the voice says goodbye when the time is up, before the link cuts the line
 const CHAT_MESSAGES = 30
 const RECENT_MESSAGES = 12
@@ -55,6 +54,8 @@ export interface CallsDeps {
   agent(id: string): { id: string; name: string; role: string; instructions: string; archived?: boolean } | undefined
   voice(agentId: string): string | undefined // a voice id
   wiki(agentId: string, query: string): string // the agent's own wiki search, as text; '' when it has none
+  help(ask: HelpAsk): Promise<string | undefined> // the agent itself, asked during a call
+  say(agentId: string, numberId: string, chat: string, text: string): Promise<void> // a message from the agent, with its limits
   lookups: LookupDeps // what the agent reads in its connectors, for the callers allowed to ask
   teamPaused(): boolean // "Pausar tudo": the agents are paused
   language(): string
@@ -70,7 +71,9 @@ export class Calls {
   private store: CallStore
   private voice: ElevenLabs
   private records: CallRecords
-  private live = new Map<string, Live>() // the call on each number: one at a time
+  private live = new Map<string, Live>() // the calls that are on, by the link program's id of each
+  private desk: CallDesk
+  private toldBusy = new Map<string, number>() // when each conversation was told the lines were taken
   private capable = new Set<string>() // numbers whose link program is running with calls
   private refused = new Set<string>() // numbers whose link program couldn't attach calls
   private sent = new Map<string, string>() // the last policy each program was given
@@ -98,6 +101,23 @@ export class Calls {
       paused: () => deps.teamPaused(),
       changed: () => deps.port.changed()
     })
+    this.desk = new CallDesk({
+      lookups: deps.lookups,
+      wiki: (a, q) => deps.wiki(a, q),
+      help: (ask) => deps.help(ask),
+      language: () => deps.language(),
+      settings: (id) => {
+        const n = deps.port.number(id)
+        return n && this.settingsOf(n)
+      },
+      recent: (id, a, chat) => this.recent(id, a, chat, CHAT_MESSAGES),
+      updated: (call) => this.records.update(call),
+      reply: (id, call, tool, result, isError) => void deps.port.request(id, 'call_tool_result', { call, tool, result, ...(isError ? { isError: true } : {}) }).catch(log)
+    })
+  }
+
+  private on(numberId: string): Live[] {
+    return [...this.live.values()].filter((c) => c.row.numberId === numberId)
   }
 
   // After the app is ready: what was left open is closed, and what support there is gets looked up.
@@ -113,7 +133,7 @@ export class Calls {
 
   // Before the numbers stop: calls on are closed here, since their programs won't be heard again.
   stop(): void {
-    for (const [numberId, call] of this.live) this.end(numberId, call, 'disconnected', this.elapsed(call), L('core.calls.note.interrupted'))
+    for (const call of [...this.live.values()]) this.end(call.row.numberId, call, 'disconnected', this.elapsed(call), L('core.calls.note.interrupted'))
     this.closed = true
     this.records.stop()
     if (this.timer) clearInterval(this.timer)
@@ -185,11 +205,14 @@ export class Calls {
         const had = cur.lookups.find((x) => x.chat === l?.chat)
         // One that comes with an admin but isn't kept anymore is an old copy of the list.
         if (had ? !this.deps.lookups.admin(had.by) : l?.by) return []
-        const own = typeof l?.own === 'boolean' ? l.own : had?.own // an older app doesn't say it: it stays as it was
-        // Opened from their own account to all the agent reads: that is on whoever opened it.
-        return [{ chat: l?.chat, by: had && !(had.own && !own) ? had.by : by, own }]
+        // An older app doesn't say these: they stay as they were.
+        const own = typeof l?.own === 'boolean' ? l.own : had?.own
+        const change = typeof l?.change === 'boolean' ? l.change : had?.change
+        const reach = (x: { own?: boolean; change?: boolean }): number => (!x.own ? 2 : x.change ? 1 : 0)
+        // Let to do more than before: that is on whoever let them.
+        return [{ chat: l?.chat, by: had && reach({ own, change }) <= reach(had) ? had.by : by, own, change }]
       })
-    if (given.clients) given.clients = { see: given.clients.see === true, by }
+    if (given.clients) given.clients = { see: given.clients.see === true, change: given.clients.change ?? (cur.clients.change && this.deps.lookups.admin(cur.clients.by)), by }
     const next = clampCallSettings({ ...cur, ...given, hours: given.hours ? { ...cur.hours, ...given.hours } : cur.hours, enabled: cur.enabled })
     this.problems.delete(numberId)
     this.deps.port.saveCalls(numberId, next)
@@ -233,8 +256,9 @@ export class Calls {
   }
 
   async hangup(callId: string): Promise<void> {
-    for (const [numberId, call] of this.live) {
+    for (const call of [...this.live.values()]) {
       if (call.row.id !== callId) continue
+      const numberId = call.row.numberId
       try {
         await this.deps.port.request(numberId, 'call_hangup', { call: call.id })
       } catch (e) {
@@ -248,8 +272,10 @@ export class Calls {
 
   private input(n: CallNumber): PolicyInput {
     const now = Date.now()
+    const settings = this.settingsOf(n)
     return {
-      settings: this.settingsOf(n),
+      settings,
+      team: settings.lookups.map((l) => l.chat).filter((c) => this.desk.team(settings, c)),
       access: this.deps.port.access(n.id),
       live: (id) => {
         const a = this.deps.agent(id)
@@ -290,7 +316,8 @@ export class Calls {
     this.seenPaused = paused
     if (flipped) this.deps.port.changed() // the number's screen says whether the team is paused
     for (const id of this.capable) this.push(id)
-    for (const [numberId, call] of this.live) {
+    for (const call of [...this.live.values()]) {
+      const numberId = call.row.numberId
       const agent = this.deps.agent(call.row.agentId)
       const may = agent && !agent.archived && answererOf(this.deps.port.access(numberId), call.row.chat) === agent.id
       if (!may) void this.hangup(call.row.id)
@@ -342,6 +369,11 @@ export class Calls {
         this.stamps.set(numberId, Date.now())
         void this.answer(numberId, e).catch(log)
         return
+      case 'call_busy':
+        this.stamps.set(numberId, Date.now())
+        console.log('[calls]', 'left ringing on the phone: busy')
+        this.busy(numberId, e.chat)
+        return
       case 'call_skipped':
         this.stamps.set(numberId, Date.now())
         console.log('[calls]', `left ringing on the phone: ${String(e.reason)}`)
@@ -351,9 +383,9 @@ export class Calls {
     }
   }
 
-  private during(numberId: string, e: Exclude<CallEvent, { event: 'call_ringing' | 'call_skipped' }>): void {
-    const call = this.live.get(numberId)
-    if (!call || call.id !== e.call) return
+  private during(numberId: string, e: Exclude<CallEvent, { event: 'call_ringing' | 'call_skipped' | 'call_busy' }>): void {
+    const call = this.live.get(e.call)
+    if (!call || call.row.numberId !== numberId) return
     switch (e.event) {
       case 'call_started':
         if (e.conversation) call.row.conversationId = e.conversation
@@ -366,11 +398,12 @@ export class Calls {
         if (last >= 0) call.row.turns.splice(last, 1, ...(turn.text ? [turn] : []))
         else if (turn.text && call.row.turns.length < TURNS_MAX) call.row.turns.push(turn)
         call.speaking = turn.who
+        if (!e.fix) this.desk.heard(call, turn)
         this.records.update(call)
         return
       }
       case 'call_tool':
-        void this.tool(numberId, call, e)
+        void this.desk.tool(numberId, call, e)
         return
       case 'call_ended':
         // Numbers only: no name, no phone, nothing that was said.
@@ -388,8 +421,9 @@ export class Calls {
   }
 
   private end(numberId: string, call: Live, reason: CallEndReason, seconds: number, why?: string): void {
-    if (this.live.get(numberId) !== call) return
-    this.live.delete(numberId)
+    if (this.live.get(call.id) !== call) return
+    this.live.delete(call.id)
+    this.desk.over(call)
     this.stamps.set(numberId, Date.now())
     try {
       this.records.close(call, reason, seconds, why)
@@ -403,46 +437,59 @@ export class Calls {
   // nothing is done and it keeps ringing on the phone.
   private async answer(numberId: string, e: Extract<CallEvent, { event: 'call_ringing' }>): Promise<void> {
     const rang = Date.now()
+    // It goes on ringing on the phone; the program is told, so it doesn't keep a line for it.
+    const letGo = (why: string): void => {
+      console.log('[calls]', `left ringing on the phone: ${why}`)
+      void this.deps.port.request(numberId, 'call_hangup', { call: e.call }).catch(() => undefined)
+    }
     const n = this.deps.port.number(numberId)
-    if (!n || this.live.has(numberId) || !voiceKey() || !this.voice.ready) {
-      console.log('[calls]', `left ringing on the phone: ${this.live.has(numberId) ? 'busy' : 'the voice is not ready'}`)
-      return
+    if (!n || !voiceKey() || !this.voice.ready) {
+      return letGo('the voice is not ready')
+    }
+    const others = this.on(numberId)
+    if (others.length >= CALLS_AT_ONCE) {
+      this.busy(numberId, e.chat)
+      return letGo('busy')
     }
     const input = this.input(n)
     const agentId = answeringAgent(input, e.chat)
     const agent = agentId ? this.deps.agent(agentId) : undefined
     if (!agent) {
-      console.log('[calls]', 'left ringing on the phone: not allowed any more')
-      return
+      return letGo('not allowed any more')
     }
     const settings = input.settings
-    const call: Live = { id: e.call, row: { id: e.call, numberId, chat: e.chat, agentId: agent.id, direction: 'in', state: 'live', startedAt: rang, seconds: 0, agreed: [], turns: [] }, shown: false, shownAt: 0 }
+    // The day's minutes left, once the calls that are on have used all they may.
+    const left = settings.minutesPerDay * 60 - input.usedSeconds - others.reduce((sum, c) => sum + Math.max(0, (c.maxSeconds ?? 0) - this.elapsed(c)), 0)
+    if (left < 60) {
+      return letGo("the day's minutes are taken")
+    }
+    const maxSeconds = Math.floor(Math.min(settings.minutesPerCall * 60, left))
+    const call: Live = { id: e.call, row: { id: e.call, numberId, chat: e.chat, agentId: agent.id, direction: 'in', state: 'live', startedAt: rang, seconds: 0, agreed: [], turns: [] }, shown: false, shownAt: 0, maxSeconds }
     if (this.store.call(e.call)) call.row.id = `${e.call}:${randomUUID()}` // never written over an earlier call
-    this.live.set(numberId, call)
+    this.live.set(e.call, call)
     let asked = false // the answer went to the program: it may have taken the call
     try {
       const person = this.records.person(numberId, e.chat, e.phone)
-      const [url, client] = await Promise.all([this.voice.signedUrl(), this.asksAsClient(settings, e.chat) ? clientOf(this.deps.lookups, person.phone, e.chat) : undefined])
+      const [url, client] = await Promise.all([this.voice.signedUrl(), this.desk.asksAsClient(settings, e.chat) ? clientOf(this.deps.lookups, person.phone, e.chat) : undefined])
       const signed = Date.now()
       const language = this.deps.language() === 'pt' ? ('pt' as const) : ('en' as const)
       const voiceId = this.deps.voice(agent.id)
       const recent = this.recent(numberId, agent.id, e.chat, RECENT_MESSAGES).map((m) => ({ fromMe: m.fromMe, text: m.text }))
       call.client = client
-      const lookups = (call.lookups = this.mayAsk(settings, call))
+      call.lookups = this.desk.mayAsk(settings, call)
+      const may = this.desk.lists(settings, call)
       const words = inLang(language, () => ({
-        prompt: buildPrompt({ agent, team: this.deps.workspace(), person, numberName: n.name, recent, minutesPerCall: settings.minutesPerCall, extra: settings.instructions, ...(client && lookups.length ? { client: client.name } : {}), lookups: lookupList(lookups), zone: settings.hours.tz }),
+        prompt: buildPrompt({ agent, team: this.deps.workspace(), person, numberName: n.name, recent, minutesPerCall: settings.minutesPerCall, extra: settings.instructions, ...(client && may.lookups ? { client: client.name } : {}), ...may, zone: settings.hours.tz }),
         firstMessage: settings.greeting ? braceSafe(settings.greeting) : defaultGreeting(agent.name)
       }))
-      if (this.live.get(numberId) !== call) return // it stopped ringing meanwhile
-      const left = settings.minutesPerDay * 60 - input.usedSeconds // open() wants a minute at least, so this is one at least
-      const maxSeconds = Math.min(settings.minutesPerCall * 60, left)
+      if (this.live.get(e.call) !== call) return // it stopped ringing meanwhile
       asked = true
       await this.deps.port.request(numberId, 'call_answer', { call: e.call, url, init: initData({ ...words, language, maxSeconds, ...(voiceId ? { voiceId } : {}) }), maxSeconds: maxSeconds + GOODBYE_SECONDS })
       console.log('[calls]', `answered in ${Date.now() - rang}ms (voice address ${signed - rang}ms)`)
       this.answered(call)
     } catch (err) {
       log(err)
-      if (this.live.get(numberId) !== call || call.shown) return
+      if (this.live.get(e.call) !== call || call.shown) return
       const code = (err as { code?: string }).code
       // `no_call`: they gave up before it was answered, which is no one's problem.
       if (code !== 'no_call') this.problems.set(numberId, code === 'voice_unavailable' ? L('core.calls.voiceUnreachable') : errorFor(err, true))
@@ -452,77 +499,23 @@ export class Calls {
     }
   }
 
-  // Whether this caller is looked at as a client: the ones an admin chose for that, and everyone once it is on for all.
-  private asksAsClient(s: CallSettings, chat: string): boolean {
-    const one = s.lookups.find((l) => l.chat === chat && this.deps.lookups.admin(l.by))
-    return one ? !!one.own : s.clients.see && this.deps.lookups.admin(s.clients.by)
-  }
-
-  // What this caller may have looked up right now: all the agent reads, their own account, or nothing.
-  private mayAsk(s: CallSettings, call: Live): Lookup[] {
-    const chosen = s.lookups.find((l) => l.chat === call.row.chat && this.deps.lookups.admin(l.by))
-    if (this.asksAsClient(s, call.row.chat)) {
-      const c = call.client
-      // A link nobody of the team confirmed only counts for a caller an admin chose by hand.
-      if (!c || (c.by !== 'time' && !chosen?.own)) return []
-      return clientLookups(this.deps.lookups, call.row.agentId, c, inLang(this.deps.language() === 'pt' ? 'pt' : 'en', () => L('core.calls.prompt.theirAccount')))
-    }
-    const by = chosen?.by
-    return by ? lookupsFor(this.deps.lookups, call.row.agentId, by) : []
+  // Every line is taken: whoever calls hears it by message, once in a while, and it goes on ringing on the phone.
+  private busy(numberId: string, chat: string): void {
+    const n = this.deps.port.number(numberId)
+    const agentId = n && answeringAgent(this.input(n), chat)
+    const key = `${numberId} ${chat}`
+    const now = Date.now()
+    for (const [k, at] of this.toldBusy) if (now - at >= BUSY_AGAIN_MS) this.toldBusy.delete(k)
+    if (!agentId || this.toldBusy.has(key) || this.on(numberId).some((c) => c.row.chat === chat)) return
+    this.toldBusy.set(key, now)
+    const text = inLang(this.deps.language() === 'pt' ? 'pt' : 'en', () => L('core.calls.busy'))
+    void this.deps.say(agentId, numberId, chat, text).catch(log)
   }
 
   // The latest messages with this person, only while the agent may read that conversation.
   private recent(numberId: string, agentId: string, chat: string, limit: number): WhatsAppMessage[] {
     if (!this.deps.port.access(numberId).some((a) => a.agentId === agentId && (a.chat === chat || a.chat === ALL_CHATS))) return []
     return this.deps.port.messages(numberId, chat, limit)
-  }
-
-  // What the voice can do during a call: look up and write down. It always gets an answer it can speak.
-  private async tool(numberId: string, call: Live, e: Extract<CallEvent, { event: 'call_tool' }>): Promise<void> {
-    let result: string
-    let isError = false
-    try {
-      const arg = (k: string): string => {
-        const v = e.args?.[k]
-        return typeof v === 'string' ? v.trim() : ''
-      }
-      if (e.name === 'consultar_wiki') {
-        const q = arg('pergunta').slice(0, 300)
-        const n = this.deps.port.number(numberId)
-        const team = !!n && this.settingsOf(n).lookups.some((l) => l.chat === call.row.chat && !l.own && this.deps.lookups.admin(l.by))
-        // The wiki is the team's own (people, pay, clients): only for whoever is allowed all the agent reads.
-        if (!team) result = L('core.calls.tool.noWiki')
-        else result = q ? this.deps.wiki(call.row.agentId, q).trim().slice(0, ANSWER_MAX) || L('core.calls.tool.nothingFound') : L('core.calls.tool.sayWhat')
-      } else if (e.name === 'ver_conversa') {
-        const lines = this.recent(numberId, call.row.agentId, call.row.chat, CHAT_MESSAGES)
-          .filter((m) => m.text.trim())
-          .map((m) => `${m.fromMe ? L('core.calls.prompt.us') : L('core.calls.person')}: ${m.text.trim().replace(/\s+/g, ' ').slice(0, 400)}`)
-        result = lines.join('\n').slice(-ANSWER_MAX) || L('core.calls.tool.noMessages')
-      } else if (e.name === 'consultar_dados') {
-        const n = this.deps.port.number(numberId)
-        const now = n ? this.mayAsk(this.settingsOf(n), call) : []
-        const found = await runLookup(this.deps.lookups, stillAllowed(call.lookups ?? [], now), arg('consulta'), typeof e.args?.['dados'] === 'object' ? JSON.stringify(e.args['dados']) : arg('dados'))
-        result = found.text
-        isError = !!found.isError
-      } else if (e.name === 'anotar_recado') {
-        const note = arg('texto').slice(0, AGREED_TEXT_MAX)
-        if (!note) result = L('core.calls.tool.sayWhat')
-        else if (call.row.agreed.length >= AGREED_MAX) result = L('core.calls.tool.tooMany')
-        else {
-          call.row.agreed.push(note)
-          this.records.update(call)
-          result = L('core.calls.tool.noted')
-        }
-      } else {
-        result = L('core.calls.tool.cant')
-        isError = true
-      }
-    } catch (err) {
-      log(err)
-      result = L('core.calls.tool.cant')
-      isError = true
-    }
-    void this.deps.port.request(numberId, 'call_tool_result', { call: e.call, tool: e.tool, result, ...(isError ? { isError: true } : {}) }).catch(log)
   }
 
   // The program died on its own. Calls go off for that number when it died during a call, or just after one rang or
@@ -533,15 +526,14 @@ export class Calls {
     this.sent.delete(numberId)
     if (this.turning.has(numberId)) return
     const n = this.deps.port.number(numberId)
-    const call = this.live.get(numberId)
-    if (!call && !(n && this.settingsOf(n).enabled)) return
+    const calls = this.on(numberId)
+    if (!calls.length && !(n && this.settingsOf(n).enabled)) return
     const now = Date.now()
     const stamp = this.stamps.get(numberId)
     const around = stamp !== undefined && now - stamp <= CRASH_AROUND_CALL_MS // read before `end` stamps the call's own end
-    if (call) {
-      const agentId = call.row.agentId
-      this.end(numberId, call, 'failed', this.elapsed(call), L('core.calls.note.programStopped'))
-      this.switchOff(numberId, L('core.calls.switchedOff'), agentId)
+    if (calls.length) {
+      for (const call of calls) this.end(numberId, call, 'failed', this.elapsed(call), L('core.calls.note.programStopped'))
+      this.switchOff(numberId, L('core.calls.switchedOff'), calls[0]!.row.agentId)
       return
     }
     if (around) return this.switchOff(numberId, L('core.calls.switchedOff'))
@@ -571,14 +563,14 @@ export class Calls {
     this.deps.port.changed()
   }
 
-  // The link is about to be stopped on purpose (off, disconnected, removed): the call on it is ended first.
+  // The link is about to be stopped on purpose (off, disconnected, removed): the calls on it are ended first.
   async dropped(numberId: string): Promise<void> {
-    const call = this.live.get(numberId)
-    const hung = call ? this.deps.port.request(numberId, 'call_hangup', { call: call.id }).catch(log) : undefined
+    const calls = this.on(numberId)
+    const hung = calls.map((call) => this.deps.port.request(numberId, 'call_hangup', { call: call.id }).catch(log))
     this.capable.delete(numberId)
     this.sent.delete(numberId)
-    if (call) this.end(numberId, call, 'requested', this.elapsed(call))
-    await hung
+    for (const call of calls) this.end(numberId, call, 'requested', this.elapsed(call))
+    await Promise.all(hung)
   }
 
   // Called while the number is still there.

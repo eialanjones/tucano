@@ -1,9 +1,11 @@
 package main
 
-// Calls (PROTOCOL.md, only with -calls): who may be answered, the single call slot, and what happens
-// to the call when the connection goes. No method here calls the library while holding a lock.
+// Calls (PROTOCOL.md, only with -calls): who may be answered, the calls that are on (a few at once,
+// each on its own), and what happens to them when the connection goes. No method here calls the
+// library while holding a lock.
 
 import (
+	"context"
 	"slices"
 	"sync"
 	"time"
@@ -16,6 +18,7 @@ import (
 const (
 	endWait     = 2500 * time.Millisecond // for a call to hang up before the connection closes
 	recentCalls = 64                      // ended calls whose repeated offers are ignored
+	maxHeld     = 3                       // calls on at once, whatever the policy asks for
 )
 
 type callCenter struct {
@@ -24,14 +27,16 @@ type callCenter struct {
 
 	mu      sync.Mutex
 	policy  callPolicy
-	active  *callSession
+	active  map[string]*callSession // by call id
 	closing bool
 	recent  *recentSet
+	busy    *recentSet     // calls already reported as call_busy
 	loose   []*callSession // let go while connected: the library's side is freed once the connection goes
 }
 
 func newCallCenter(emit func(any), log waLog.Logger) *callCenter {
-	return &callCenter{out: newEventQueue(emit), log: log, recent: newRecentSet(recentCalls)}
+	return &callCenter{out: newEventQueue(emit), log: log, active: map[string]*callSession{},
+		recent: newRecentSet(recentCalls), busy: newRecentSet(recentCalls)}
 }
 
 // attach puts calls on a new client, before it connects.
@@ -47,7 +52,7 @@ func (c *callCenter) attach(cli *whatsmeow.Client) {
 }
 
 // incoming runs on whatsmeow's event dispatch, right after the gate let the offer through. It only
-// takes the slot and tells the core: nothing is answered and nothing is rejected from here.
+// takes a slot and tells the core: nothing is answered and nothing is rejected from here.
 func (c *callCenter) incoming(g *callGate, call *meowcaller.Call) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -64,11 +69,16 @@ func (c *callCenter) incoming(g *callGate, call *meowcaller.Call) {
 	}
 	s := newCallSession(c, g.cli, call)
 	c.mu.Lock()
-	if c.closing || c.active != nil {
+	if c.closing || c.active[s.id] != nil {
 		c.mu.Unlock()
 		return
 	}
-	c.active = s
+	if len(c.active) >= c.policy.slots() { // the gate has looked already: only a safeguard
+		c.mu.Unlock()
+		c.tellBusy(s.id, caller)
+		return
+	}
+	c.active[s.id] = s
 	c.mu.Unlock()
 	// The sink goes on while it rings: without one the library piles up sound and hands it over at once later.
 	call.Receive(&callSink{s})
@@ -86,43 +96,56 @@ func (c *callCenter) skipped(reason string) {
 	c.out.put(callSkippedEvent{Event: "call_skipped", Reason: reason})
 }
 
+// tellBusy reports, once per call, one the policy allows while every slot is taken. It keeps ringing.
+func (c *callCenter) tellBusy(id string, caller callerID) {
+	if c.busy.has(id) {
+		return
+	}
+	c.busy.add(id)
+	c.out.put(callBusyEvent{Event: "call_busy", Call: id, Chat: caller.chat, Phone: caller.phone, At: time.Now().UnixMilli()})
+}
+
 // find is the call with this id while it is on.
 func (c *callCenter) find(id string) (*callSession, error) {
 	c.mu.Lock()
-	s := c.active
+	s := c.active[id]
 	c.mu.Unlock()
-	if s == nil || s.id != id || s.over() {
+	if s == nil || s.over() {
 		return nil, perr(codeNoCall, "there is no such call")
 	}
 	return s, nil
 }
 
-// release frees the slot. Its one caller is the end of a session's run.
+// release frees the call's slot. Its one caller is the end of a session's run.
 func (c *callCenter) release(s *callSession) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.recent.add(s.id)
-	if c.active == s {
-		c.active = nil
+	if c.active[s.id] == s {
+		delete(c.active, s.id)
 	}
 }
 
-func (c *callCenter) activeOn(cli *whatsmeow.Client) *callSession {
+// activeOn are the calls on cli (on any client, when nil).
+func (c *callCenter) activeOn(cli *whatsmeow.Client) []*callSession {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.active == nil || (cli != nil && c.active.cli != cli) {
-		return nil
+	var on []*callSession
+	for _, s := range c.active {
+		if cli == nil || s.cli == cli {
+			on = append(on, s)
+		}
 	}
-	return c.active
+	return on
 }
 
-// end marks the call on cli (any client, when nil) as over, without waiting for it.
-func (c *callCenter) end(cli *whatsmeow.Client, reason string) *callSession {
-	s := c.activeOn(cli)
-	if s != nil {
+// end marks the calls on cli (any client, when nil) as over, without waiting for them.
+func (c *callCenter) end(cli *whatsmeow.Client, reason string) []*callSession {
+	on := c.activeOn(cli)
+	for _, s := range on {
 		s.end(reason, "")
 	}
-	return s
+	return on
 }
 
 // keepLoose holds on to a call let go while the connection is up, until its library side can be freed
@@ -170,19 +193,25 @@ func (c *callCenter) forgetLoose(cli *whatsmeow.Client) {
 	}
 }
 
-// wait holds until the ended call has hung up (s may be nil). The function it returns goes after cli has
-// disconnected: it frees the library's side of a call that was never answered, without a word to the
-// phone, which keeps ringing, and of every call of cli that was let go of while connected.
-func (c *callCenter) wait(cli *whatsmeow.Client, s *callSession) (afterDisconnect func()) {
-	if s != nil {
+// wait holds until the ended calls have hung up, all within one endWait. The function it returns goes
+// after cli has disconnected: it frees the library's side of a call that was never answered, without a
+// word to the phone, which keeps ringing, and of every call of cli that was let go of while connected.
+func (c *callCenter) wait(cli *whatsmeow.Client, calls []*callSession) (afterDisconnect func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), endWait)
+	defer cancel()
+	for _, s := range calls {
 		select {
 		case <-s.done:
-		case <-time.After(endWait):
-			c.log.Warnf("a call took too long to end")
+		case <-ctx.Done():
+			select {
+			case <-s.done:
+			default:
+				c.log.Warnf("a call took too long to end")
+			}
 		}
 	}
 	return func() {
-		if s != nil {
+		for _, s := range calls {
 			select {
 			case <-s.done: // a finished call is held in loose if it still needs freeing
 			default:
@@ -193,12 +222,12 @@ func (c *callCenter) wait(cli *whatsmeow.Client, s *callSession) (afterDisconnec
 	}
 }
 
-// stop ends the call of cli and waits for it (see wait).
+// stop ends the calls of cli and waits for them (see wait).
 func (c *callCenter) stop(cli *whatsmeow.Client, reason string) func() {
 	return c.wait(cli, c.end(cli, reason))
 }
 
-// shutdown: the program is stopping. Nothing new is taken, and the call there is ends.
+// shutdown: the program is stopping. Nothing new is taken, and the calls there are end.
 func (c *callCenter) shutdown() {
 	c.mu.Lock()
 	c.closing = true

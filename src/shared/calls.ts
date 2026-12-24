@@ -18,6 +18,7 @@ export interface CallLookup {
   chat: string
   by: string
   own?: boolean // only their own account, as any client; otherwise all the agent reads, as someone of the team
+  change?: boolean // with `own`: may also have it changed during the call
 }
 
 // How one number takes calls. Kept with the number's other settings (WhatsAppSettings.calls).
@@ -27,7 +28,7 @@ export interface CallSettings {
   chats: string[] // 'chosen': conversation ids
   greeting: string // the first sentence; empty: the one Tucano writes from the agent's name
   instructions: string // more for the agent to know on the phone, besides its own instructions
-  clients: { see: boolean; by: string } // whoever is recognised as a client may ask about their own account; `by` as above
+  clients: { see: boolean; change: boolean; by: string } // whoever is recognised as a client may ask about their own account, and have it changed; `by` as above
   lookups: CallLookup[] // whoever may ask, on a call, for what the agent reads in its connectors
   hours: CallHours
   minutesPerDay: number
@@ -35,6 +36,7 @@ export interface CallSettings {
 }
 
 export const CALL_LIMITS = { minutesPerDay: 60, minutesPerDayMax: 1_440, minutesPerCall: 5, minutesPerCallMax: 30, chatsMax: 500 } as const
+export const CALLS_AT_ONCE = 3 // on one number
 export const GREETING_MAX = 300
 export const CALL_INSTRUCTIONS_MAX = 3_000
 export const CALL_LOOKUPS_MAX = 20
@@ -46,7 +48,7 @@ export const defaultCallSettings = (): CallSettings => ({
   greeting: '',
   instructions: '',
   lookups: [],
-  clients: { see: false, by: '' },
+  clients: { see: false, change: false, by: '' },
   hours: { on: false, days: [1, 2, 3, 4, 5], from: '08:00', to: '20:00' },
   minutesPerDay: CALL_LIMITS.minutesPerDay,
   minutesPerCall: CALL_LIMITS.minutesPerCall
@@ -77,7 +79,7 @@ export function clampCallSettings(s: Partial<CallSettings> | undefined): CallSet
   const isChat = (c: unknown): c is string => typeof c === 'string' && !!c && c.length <= 100 && !isGroupChat(c)
   const chats = Array.isArray(s?.chats) ? s.chats.filter(isChat) : []
   const lookups = new Map<string, CallLookup>()
-  for (const l of Array.isArray(s?.lookups) ? s.lookups : []) if (l && isChat(l.chat)) lookups.set(l.chat, { chat: l.chat, by: typeof l.by === 'string' ? l.by : '', ...(l.own === true ? { own: true } : {}) })
+  for (const l of Array.isArray(s?.lookups) ? s.lookups : []) if (l && isChat(l.chat)) lookups.set(l.chat, { chat: l.chat, by: typeof l.by === 'string' ? l.by : '', ...(l.own === true ? { own: true, ...(l.change === true ? { change: true } : {}) } : {}) })
   return {
     enabled: s?.enabled === true,
     scope: s?.scope === 'all' ? 'all' : 'chosen',
@@ -85,7 +87,7 @@ export function clampCallSettings(s: Partial<CallSettings> | undefined): CallSet
     greeting: typeof s?.greeting === 'string' ? s.greeting.trim().slice(0, GREETING_MAX) : '',
     instructions: typeof s?.instructions === 'string' ? s.instructions.trim().slice(0, CALL_INSTRUCTIONS_MAX) : '',
     lookups: [...lookups.values()].slice(0, CALL_LOOKUPS_MAX),
-    clients: { see: s?.clients?.see === true, by: typeof s?.clients?.by === 'string' ? s.clients.by : '' },
+    clients: { see: s?.clients?.see === true, change: s?.clients?.see === true && s.clients.change === true, by: typeof s?.clients?.by === 'string' ? s.clients.by : '' },
     // Hours that end before they start, or no day at all, switch the limit off rather than closing the number for good.
     hours: { on: h.on === true && days.length > 0 && from < to, days: days.length ? days : d.hours.days, from, to, ...(tz ? { tz } : {}) },
     minutesPerDay: whole(s?.minutesPerDay, d.minutesPerDay, 1, CALL_LIMITS.minutesPerDayMax),
@@ -113,6 +115,13 @@ export interface CallTurn {
   text: string
 }
 
+// A change too heavy for a call (it deletes, or reaches many at once): done only once the person confirms by message.
+export interface CallToConfirm {
+  summary: string
+  change: string // the tool
+  args: string // its fields, as JSON, with the caller's own account in them
+}
+
 // Message.call: the live line while it is on, the card when it is over.
 export interface CallCard {
   id: string
@@ -126,6 +135,8 @@ export interface CallCard {
   seconds?: number
   speaking?: 'agent' | 'person' // while live: who spoke last
   summary?: string
+  done?: string[] // what was changed in the caller's account during the call
+  toConfirm?: CallToConfirm[]
   agreed?: string[] // what the agent wrote down as agreed during the call
   turns?: CallTurn[] // also while live
   note?: string // in words: why it failed, or why there is no summary

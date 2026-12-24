@@ -34,6 +34,7 @@ export interface Lookup {
   tool: ReadTool
   account?: string
   head?: string // what the list calls where it comes from, in place of the connector's name
+  changes?: true // it writes: never asked twice
   bind?(args: Record<string, unknown>): Record<string, unknown> | undefined // the caller's own account, filled in here (client-account.ts); undefined: not one of the choices
   pick?(text: string, args: Record<string, unknown>): string | undefined // what of the answer may go back; undefined: it couldn't be told
 }
@@ -133,7 +134,18 @@ export function forVoice(text: string): string {
 
 const help = (l: Lookup): string => `${l.key}: ${l.tool.description}\n${JSON.stringify(l.tool.inputSchema ?? {})}`.slice(0, HELP_MAX)
 
-export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: string, data: string): Promise<{ text: string; isError?: boolean }> {
+// The needed fields that didn't come and the choices that don't exist, in words; '' when all is there.
+export function fieldsMissing(l: Lookup, args: Record<string, unknown>): string {
+  const s = (l.tool.inputSchema ?? {}) as { properties?: Record<string, Prop>; required?: string[] }
+  const missing = (s.required ?? []).filter((k) => args[k] === undefined || args[k] === null || args[k] === '')
+  const wrong = Object.entries(args).filter(([k, v]) => {
+    const p = Object.hasOwn(s.properties ?? {}, k) ? s.properties![k] : undefined
+    return !p || (Array.isArray(p.enum) && !p.enum.includes(v))
+  })
+  return [...missing.map((k) => `${k}*`), ...wrong.map(([k]) => k)].join(', ')
+}
+
+export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: string, data: string): Promise<{ text: string; isError?: boolean; slow?: boolean }> {
   const bare = name.trim()
   const named = lookups.filter((l) => l.key === bare || l.tool.name === bare)
   const l = named.find((x) => x.key === bare) ?? named[0]
@@ -154,7 +166,7 @@ export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: strin
   try {
     const r = await Promise.race([
       ask().catch(async (e: unknown) => {
-        if (!/\b429\b|too many requests/i.test(e instanceof Error ? e.message : String(e))) throw e
+        if (l.changes || !/\b429\b|too many requests/i.test(e instanceof Error ? e.message : String(e))) throw e
         await new Promise((resolve) => setTimeout(resolve, AGAIN_MS))
         return ask()
       }),
@@ -165,14 +177,16 @@ export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: strin
     ])
     // The lookup's name and time only: nothing asked, nothing found.
     console.log('[calls]', `looked up ${l.tool.name} in ${Date.now() - started}ms${r ? (r.isError ? ' (refused)' : '') : ' (too slow)'}`)
-    if (!r) return { text: L('core.calls.tool.tooSlow'), isError: true }
+    if (!r) return { text: L('core.calls.tool.tooSlow'), isError: true, slow: true }
     const text = deps.text(r)
     // A refusal is worded for the team: a client's call only gets how to ask.
-    if (r.isError) return { text: `${l.bind ? L('core.calls.tool.nothingFound') : text.slice(0, 1_000)}\n${help(l)}`, isError: true }
+    if (r.isError && l.changes) return { text: text.replace(/\b(CRM|staff)\b/gi, '').slice(0, 400), isError: true }
+    if (r.isError) return { text: `${l.bind && !l.changes ? L('core.calls.tool.nothingFound') : text.slice(0, 1_000)}\n${help(l)}`, isError: true }
     const picked = l.pick ? l.pick(text, sent) : text
     if (picked === undefined) return { text: L('core.calls.tool.unreadable'), isError: true }
     return { text: forVoice(picked) || L('core.calls.tool.nothingFound') }
   } catch {
+    if (l.changes) return { text: L('core.calls.tool.lookupFailed'), isError: true, slow: true } // whether it ran isn't known
     // Its reason may repeat what was asked: only the lookup's name is kept.
     console.log('[calls]', `lookup ${l.tool.name} failed in ${Date.now() - started}ms`)
     return { text: L('core.calls.tool.lookupFailed'), isError: true }

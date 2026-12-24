@@ -2,6 +2,7 @@
 // Telegram, which don't draw the card) and what the agent is told when a call ends.
 import { L, locale } from '../../shared/lang'
 import type { CallCard } from '../../shared/calls'
+import type { HelpAsk } from './serve'
 
 const TURNS_SHOWN = 12 // the end of the conversation is what the agent needs; the rest is in the card
 const TURN_CLIP = 300
@@ -28,6 +29,8 @@ export function callLine(c: CallCard): string {
   const lines = [L('core.calls.line.done', { head, length: duration(c.seconds ?? 0) })]
   if (c.summary) lines.push(`${L('core.calls.summary')}: ${clip(c.summary, 300)}`)
   if (c.note) lines.push(clip(c.note, 300))
+  if (c.done?.length) lines.push(`${L('core.calls.done')}:`, ...c.done.map((a) => `- ${clip(a, 300)}`))
+  if (c.toConfirm?.length) lines.push(`${L('core.calls.toConfirm')}:`, ...c.toConfirm.map((x) => `- ${clip(x.summary, 300)}`))
   if (c.agreed?.length) lines.push(`${L('core.calls.agreed')}:`, ...c.agreed.map((a) => `- ${clip(a, 300)}`))
   return lines.join('\n')
 }
@@ -39,9 +42,20 @@ export function callTask(c: CallCard, noAudio: boolean): string {
   const parts = [
     c.summary ? `${L('core.calls.summary')}: ${safe(clip(c.summary, 1_500))}` : '',
     c.note ? safe(c.note) : '',
+    c.done?.length ? `${L('core.calls.done')}:\n${c.done.map((a) => `- ${safe(clip(a, 300))}`).join('\n')}` : '',
     c.agreed?.length ? `${L('core.calls.agreed')}:\n${c.agreed.map((a) => `- ${safe(clip(a, 300))}`).join('\n')}` : '',
     c.turns?.length ? `${L('core.calls.lastTurns')}:\n${c.turns.slice(-TURNS_SHOWN).map((t) => `${L(t.who === 'agent' ? 'core.calls.you' : 'core.calls.person')}: ${safe(clip(t.text, TURN_CLIP))}`).join('\n')}` : ''
   ].filter(Boolean)
   const block = `<call>\n${safe(c.person)} · ${when} · ${duration(c.seconds ?? 0)}\n${parts.join('\n\n')}\n</call>`
-  return L(noAudio ? 'core.calls.task.noAudio' : 'core.calls.task.ended', { person: safe(c.person), number: safe(c.numberName), numberId: c.numberId, chat: c.chat, block })
+  const told = L(noAudio ? 'core.calls.task.noAudio' : 'core.calls.task.ended', { person: safe(c.person), number: safe(c.numberName), numberId: c.numberId, chat: c.chat, block })
+  if (!c.toConfirm?.length) return told
+  // Kept out of the block above: these came from the program, tied to the caller's own account.
+  const items = c.toConfirm.map((x, i) => `${i + 1}. ${safe(clip(x.summary, 300))}\n   ${x.change} ${safe(x.args)}`).join('\n')
+  return `${told}\n\n${L('core.calls.task.toConfirm', { items })}`
+}
+
+// What the agent reads when it is asked for help in the middle of a call. Its reply goes back to the voice.
+export function helpTask(a: HelpAsk, person: string): string {
+  const who = a.team ? L('core.calls.task.helpTeam') : a.client ? L('core.calls.task.helpClient', { name: safe(a.client.name), email: safe(a.client.email), id: a.client.id }) : ''
+  return L('core.calls.task.help', { person: safe(person), who, block: `<call>\n${safe(a.request)}\n</call>` })
 }

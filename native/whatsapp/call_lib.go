@@ -15,6 +15,7 @@ import (
 	"unsafe"
 
 	"github.com/purpshell/meowcaller"
+	"github.com/purpshell/meowcaller/mlow"
 	"github.com/rs/zerolog"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -46,6 +47,9 @@ func newCallClient(cli *whatsmeow.Client, gate func(meowcaller.Offer) bool, log 
 	if gate == nil {
 		gate = func(meowcaller.Offer) bool { return false }
 	}
+	// The codec builds these tables on first use without a lock, and two calls may start together:
+	// built here, before any call (probeCalls comes through at startup).
+	mlow.LoadCcTables()
 	logger := zerolog.New(libraryWriter{log.Sub("meowcaller")}).Level(zerolog.WarnLevel)
 	c = meowcaller.NewClient(cli, meowcaller.WithLogger(logger), meowcaller.WithOfferGate(gate))
 	if err := c.HookError(); err != nil {

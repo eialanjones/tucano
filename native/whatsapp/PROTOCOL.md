@@ -229,10 +229,16 @@ too (`preaccept`) and may open the media path with silence, even if the core nev
 go of unanswered keeps that until the phone's end of call arrives or the connection closes. If the
 network drops, the hang-up can't be sent and the caller's phone notices by itself.
 
-Left alone without a word: every group call, every video call, a caller outside the policy, a caller whose number
-can't be told, and any call while another one is on. Those are not reported either, except as
+Left alone without a word: every group call, every video call, a caller outside the policy, and a caller whose number
+can't be told. Those are not reported either, except as
 `call_skipped`. A caller known only by a hidden id (`@lid`) counts as told only when `all` is false
 and `chats` names that `@lid`; its `call_ringing` has no `phone`.
+
+Up to `maxCalls` calls are on at once on the number (1 unless the policy says otherwise, 3 at most),
+each with its own voice connection, limits and end; every command and event names its call by `call`.
+A call the policy allows while all of them are taken is left ringing like the others, and reported
+once as `call_busy`. A new policy (fewer calls, off, a chat taken out) holds for the calls that ring
+from then on: the ones already on stay until something ends them.
 
 The program connects to the voice service (ElevenLabs Agents) by itself, so a slow core never
 stutters the sound. Audio is never written to disk and never crosses this protocol. The person's sound
@@ -242,10 +248,10 @@ reaches the voice service only once the greeting is playing: before that the voi
 
 | cmd | fields | result |
 | --- | --- | --- |
-| `calls_policy` | `on`, `all`, `chats[]`, `except[]` | `{}`. Who may be answered from now on. `all`: every one-to-one chat but `except`; else only `chats`. Ids as in `message`. Until the first one, nobody. |
+| `calls_policy` | `on`, `all`, `chats[]`, `except[]`, `maxCalls?` | `{}`. Who may be answered from now on, and how many calls at once (`maxCalls`: missing or under 1 is 1, over 3 is 3). `all`: every one-to-one chat but `except`; else only `chats`. Ids as in `message`. Until the first one, nobody. |
 | `call_answer` | `call`, `url`, `init`, `maxSeconds` | `{}` once the call is answered. `url` is the voice service's signed `wss://` address and `init` the JSON object sent first on it (`conversation_initiation_client_data`). The call is answered only after the service is ready (5 s at most, else `voice_unavailable`, and it keeps ringing). |
 | `call_hangup` | `call` | `{}`. A call not answered yet keeps ringing on the phone; this side just lets go of it. |
-| `call_tool_result` | `call`, `tool`, `result`, `isError?` | `{}`. Answers a `call_tool`. After 15 s the voice is told there was no answer, and a late result is `bad_request`. |
+| `call_tool_result` | `call`, `tool`, `result`, `isError?` | `{}`. Answers a `call_tool`. After 15 s (120 s for the tool named `pedir_ajuda`) the voice is told there was no answer, and a late result is `bad_request`; for a call that is over it is `no_call`. |
 
 Errors of its own: `no_call` (it is over, or never was), `voice_unavailable`, `calls_off`.
 
@@ -254,7 +260,8 @@ Errors of its own: `no_call` (it is over, or never was), `voice_unavailable`, `c
 | event | fields | when |
 | --- | --- | --- |
 | `call_ringing` | `call`, `chat`, `phone?`, `at` | A call inside the policy. The core answers it with `call_answer`, or does nothing. |
-| `call_skipped` | `reason` | `busy`, `video`, `group`, `unknown_caller` or `policy`. No ids. |
+| `call_busy` | `call`, `chat`, `phone?`, `at` | A call inside the policy with every slot taken: it keeps ringing, neither answered nor rejected. Once per call; `chat` and `phone` as in `call_ringing`. |
+| `call_skipped` | `reason` | `video`, `group`, `unknown_caller` or `policy`. No ids. |
 | `call_started` | `call`, `conversation?` | Answered. `conversation` is the voice service's id. |
 | `call_turn` | `call`, `who`, `text`, `fix?` | Something was said. `who`: `agent` or `person`. `fix: true` replaces the agent's last turn (it was cut off). |
 | `call_tool` | `call`, `tool`, `name`, `args` | The voice asks for something. `tool` is the request's id. |

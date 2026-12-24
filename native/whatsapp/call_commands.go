@@ -36,6 +36,8 @@ func registerCalls(srv *Server, c *callCenter) {
 			All    bool     `json:"all"`
 			Chats  []string `json:"chats"`
 			Except []string `json:"except"`
+
+			MaxCalls int `json:"maxCalls"` // optional: see callPolicy.slots
 		}](raw)
 		if err != nil {
 			return nil, err
@@ -65,7 +67,7 @@ func registerCalls(srv *Server, c *callCenter) {
 		if err != nil {
 			return nil, err
 		}
-		c.setPolicy(callPolicy{on: p.On, all: p.All, chats: chats, except: except})
+		c.setPolicy(callPolicy{on: p.On, all: p.All, chats: chats, except: except, maxCalls: p.MaxCalls})
 		return nil, nil
 	})
 

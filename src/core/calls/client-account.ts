@@ -58,6 +58,33 @@ const OWN: Record<string, Own> = {
   verReunioes: { field: 'mentorId', about: 'As reuniões que a pessoa já teve com a Mentorfy: data, duração e com quem.', only: { action: ['doCliente'] }, keep: ['meetingAt', 'durationMin', 'conductedByName'] }
 }
 
+// What a client may have changed in their own account. Each is tied to the account by the server too. What they owe
+// Mentorfy, their plan, and deleting the account itself aren't tools of this list, so they can't be asked for.
+const CHANGES: Record<string, 'mentor' | 'mentorId'> = {
+  createClient: 'mentor',
+  updateClientAccess: 'mentor',
+  bulkUpdateClientAccess: 'mentor',
+  createProduct: 'mentor',
+  updateProduct: 'mentor',
+  manageModules: 'mentor',
+  manageSteps: 'mentor',
+  manageTracks: 'mentor',
+  manageClasses: 'mentor',
+  manageCategories: 'mentor',
+  publishShowcase: 'mentor',
+  updateShowcaseImages: 'mentor',
+  editarVisualDaAreaDoAluno: 'mentor',
+  gerenciarTimeDoMentor: 'mentorId'
+}
+
+// Too much to do on a call: what deletes, and what reaches many at once. It is never run from here: the agent lists
+// it to the person by message and does it once they confirmed in writing.
+export function heavy(name: string, args: Record<string, unknown>): boolean {
+  if (/^bulk/i.test(name) || args['allProducts'] === true) return true
+  if (/^(delete|merge|removeModules|removeStep)$/.test(String(args['action'] ?? ''))) return true
+  return ['clientIds', 'studentIds', 'productIds'].some((k) => Array.isArray(args[k]) && (args[k] as unknown[]).length > 1)
+}
+
 const crmOf = (deps: LookupDeps): Connector | undefined => deps.connectors().find((c) => CRM.test(c.url ?? '') && c.scope !== 'person' && deps.up(c))
 
 // Only the allowed fields, wherever they are. A field the list doesn't name is left out, with all it holds.
@@ -76,9 +103,10 @@ function without(v: unknown, drop: ReadonlySet<string>): unknown {
 // The tool as this caller's call sees it: no field that says whose account it is, and only the choices allowed.
 function narrowed(tool: ReadTool, own: Own): ReadTool {
   const s = (tool.inputSchema ?? {}) as { properties?: Record<string, Record<string, unknown>>; required?: string[] }
+  // `confirmRisk` is the program's to say, once the person said yes.
   const properties = Object.fromEntries(
     Object.entries(s.properties ?? {})
-      .filter(([k]) => !WHOSE.includes(k))
+      .filter(([k]) => !WHOSE.includes(k) && k !== 'confirmRisk')
       // With its choices cut, a field's own words would still name the rest.
       .map(([k, p]) => [k, own.only?.[k] ? { type: 'string', enum: own.only[k] } : own.about ? { ...p, description: undefined } : p])
   )
@@ -124,6 +152,43 @@ export function clientLookups(deps: LookupDeps, agentId: string, client: Client,
           if (!own.keep) return JSON.stringify(without(data, ASIDE))
           const fields = Array.isArray(own.keep) ? own.keep : (own.keep as Record<string, readonly string[]>)[String(args['section'])]
           return fields && JSON.stringify(kept(data, new Set(fields)))
+        }
+      }
+    ]
+  })
+}
+
+// What the agent itself may use of the connectors while it helps on a client's call (Runner's `within`): the plain
+// reads of that account's own content. The rest it does through the lists above, or passes on to the team.
+export function withinAccount(client: { id: string }): { tool(c: Connector, name: string): boolean; call(c: Connector, name: string, args: Record<string, unknown>): boolean } {
+  const tool = (c: Connector, name: string): boolean => CRM.test(c.url ?? '') && c.scope !== 'person' && Object.hasOwn(OWN, name) && !OWN[name]!.keep
+  return { tool, call: (c, name, args) => tool(c, name) && args[OWN[name]!.field] === client.id && WHOSE.every((k) => k === OWN[name]!.field || args[k] === undefined) }
+}
+
+export function clientChanges(deps: LookupDeps, agentId: string, client: Client, head: string): Lookup[] {
+  const agent = deps.agent(agentId)
+  const crm = crmOf(deps)
+  if (!agent || agent.archived || !crm || agent.grants[crm.id] !== 'read_write') return []
+  return deps.tools(crm.id).flatMap((t): Lookup[] => {
+    const field = Object.hasOwn(CHANGES, t.name) ? CHANGES[t.name] : undefined
+    if (!field || !t.enabled || t.highRisk) return []
+    const tool = narrowed(t, { field })
+    const properties = (tool.inputSchema as { properties: object }).properties
+    const risky = Object.hasOwn(((t.inputSchema ?? {}) as { properties?: object }).properties ?? {}, 'confirmRisk')
+    return [
+      {
+        key: t.name,
+        connector: crm,
+        tool,
+        head,
+        changes: true,
+        bind: (args) => ({ ...Object.fromEntries(Object.entries(args).filter(([k]) => Object.hasOwn(properties, k))), ...(risky ? { confirmRisk: true } : {}), [field]: client.id }),
+        pick: (text) => {
+          try {
+            return JSON.stringify(without(JSON.parse(text), ASIDE))
+          } catch {
+            return '' // done all the same
+          }
         }
       }
     ]

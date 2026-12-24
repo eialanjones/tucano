@@ -110,7 +110,8 @@ import { Telegram } from './telegram'
 import { chatKey, lineOf, tidyName, WhatsApp, type Inbound } from './whatsapp'
 import { DmNotes } from './whatsapp/dm-notes'
 import { Calls } from './calls'
-import { callLine, callTask } from './calls/text'
+import { withinAccount } from './calls/client-account'
+import { callLine, callTask, helpTask } from './calls/text'
 import { ignorePrefill } from '../shared/whatsapp-ignore'
 import { AgentVoices } from './agent-voices'
 import { VOICE_PROVIDERS } from '../shared/agent-voice'
@@ -2197,6 +2198,21 @@ const calls = new Calls({
   agent: (id) => db.agent(id),
   voice: (id) => agentVoices.voice(id)?.voiceId,
   wiki: callWiki,
+  // Asked in the middle of a call: the same thread as that person's messages, so what follows by message knows of it.
+  help: async (ask) => {
+    const agent = db.agent(ask.agentId)
+    const conv = agent && !agent.archived ? db.conversation(dmWith(ask.agentId, db.ownerId())) : undefined
+    if (!agent || !conv) return undefined
+    const chat = whatsapp.callsPort().chat(ask.numberId, ask.chat)
+    const name = chat?.name ?? ask.client?.name ?? L('core.calls.prompt.someone')
+    const title = `WhatsApp · ${whatsapp.callsPort().number(ask.numberId)?.name ?? ''} · ${name}`
+    const reply = await runner.runInbound(agent, conv, `${title}: ${L('core.calls.helpNote')}`, helpTask(ask, name), chatKey(ask.numberId, ask.chat), title, undefined, ask.team || !ask.client ? {} : { within: withinAccount(ask.client) })
+    return reply?.run?.status === 'done' ? reply.text : undefined
+  },
+  say: async (agentId, numberId, chat, text) => {
+    const r = await whatsapp.approved(agentId, { number_id: numberId, chat_id: chat, text })
+    if (!r.ok) console.log('[calls]', 'the busy message was not sent')
+  },
   lookups: {
     agent: (id) => db.agent(id),
     admin: (id) => { const p = db.person(id); return !!p && isAdmin(p) },

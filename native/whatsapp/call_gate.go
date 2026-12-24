@@ -1,12 +1,13 @@
 package main
 
 // The offer gate: the only calls this program engages with are one-to-one voice calls of a person
-// the policy lets through, one at a time. Everything else is left alone (nothing is sent, the phone
-// keeps ringing). It runs on whatsmeow's event dispatch and decides from memory and the stored ids.
-// No phone number is ever logged.
+// the policy lets through, as many at once as it says. Everything else is left alone (nothing is
+// sent, the phone keeps ringing). It runs on whatsmeow's event dispatch and decides from memory and
+// the stored ids. No phone number is ever logged.
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,7 +25,11 @@ const lookupWait = 500 * time.Millisecond
 type callPolicy struct {
 	on, all       bool
 	chats, except map[string]bool
+	maxCalls      int // at once; see slots
 }
+
+// slots is how many calls may be on at once: at least one, at most maxHeld.
+func (p callPolicy) slots() int { return min(max(p.maxCalls, 1), maxHeld) }
 
 // userKey is how an id of the policy and a caller are compared. Brazilian mobiles are often known
 // without their ninth digit, so both forms make one key. Never sent anywhere.
@@ -69,6 +74,7 @@ type offerExtra struct {
 	id    string
 	alt   types.JID
 	group bool
+	dead  bool // already over, or too old to answer: the library ignores it
 }
 
 type callGate struct {
@@ -94,11 +100,12 @@ func newCallGate(center *callCenter, cli *whatsmeow.Client) *callGate {
 func (g *callGate) onEvent(evt any) {
 	switch e := evt.(type) {
 	case *events.CallOffer:
-		if callEndedOnPhone(e.Data) {
+		ended := callEndedOnPhone(e.Data)
+		if ended {
 			g.pickedUp(e.CallID)
 		}
 		g.mu.Lock()
-		g.extra = offerExtra{id: e.CallID, alt: e.CallCreatorAlt, group: !e.GroupJID.IsEmpty()}
+		g.extra = offerExtra{id: e.CallID, alt: e.CallCreatorAlt, group: !e.GroupJID.IsEmpty(), dead: ended || staleOffer(e.Data)}
 		g.mu.Unlock()
 	case *events.CallAccept:
 		g.pickedUp(e.CallID)
@@ -114,10 +121,19 @@ func callEndedOnPhone(data *waBinary.Node) bool {
 	return ag.OptionalString("is_call_ended") == "1" || ag.OptionalString("terminate_reason") != ""
 }
 
+// staleOffer: replayed from the offline queue after the caller has given up (the library's own rule).
+func staleOffer(data *waBinary.Node) bool {
+	if data == nil {
+		return false
+	}
+	elapsed, err := strconv.Atoi(data.AttrGetter().OptionalString("e"))
+	return err == nil && elapsed > 90
+}
+
 // pickedUp ends the call with this id if it still rings here: the person answered it on their phone.
 func (g *callGate) pickedUp(callID string) {
-	if s := g.center.activeOn(g.cli); s != nil {
-		s.endUnanswered(callID, "not_answered")
+	for _, s := range g.center.activeOn(g.cli) {
+		s.endUnanswered(callID, "not_answered") // only the one with this id
 	}
 }
 
@@ -139,10 +155,10 @@ func (g *callGate) allow(offer meowcaller.Offer) (ok bool) {
 	}
 	c := g.center
 	c.mu.Lock()
-	policy, active, closing := c.policy, c.active, c.closing
+	policy, held, full, closing := c.policy, c.active[offer.CallID] != nil, len(c.active) >= c.policy.slots(), c.closing
 	c.mu.Unlock()
 	// The same call offered again must not reach the library: it would replace the call already held.
-	if closing || (active != nil && active.id == offer.CallID) || c.recent.has(offer.CallID) {
+	if closing || held || c.recent.has(offer.CallID) {
 		return false
 	}
 	reason := ""
@@ -156,12 +172,18 @@ func (g *callGate) allow(offer meowcaller.Offer) (ok bool) {
 		pn, lid, sure := g.identify(offer, extra.alt)
 		if !sure {
 			reason = "unknown_caller"
-		} else if caller, reason = policy.allows(pn, lid); reason == "" && active != nil {
-			reason = "busy"
+		} else {
+			caller, reason = policy.allows(pn, lid)
 		}
 	}
 	if reason != "" {
 		c.skipped(reason)
+		return false
+	}
+	if full {
+		if !extra.dead {
+			c.tellBusy(offer.CallID, caller)
+		}
 		return false
 	}
 	g.mu.Lock()

@@ -21,6 +21,9 @@ const (
 	voiceReadMax   = 16 << 20 // one audio message can be far over the library's 32 KiB default
 	voiceWriteWait = 5 * time.Second
 	toolWait       = 15 * time.Second
+
+	helpTool     = "pedir_ajuda"     // the core asks a person, and the talk goes on meanwhile
+	helpToolWait = 120 * time.Second // it answers within 115 s
 )
 
 // voiceEvents is what the call hears from the socket. None of these may block.
@@ -174,8 +177,16 @@ func (v *voiceBridge) handle(m voiceMessage) {
 		if id == "" {
 			return
 		}
+		wait := toolWait
+		if m.Tool.Name == helpTool {
+			wait = helpToolWait
+		}
 		v.mu.Lock()
-		v.tools[id] = time.AfterFunc(toolWait, func() {
+		if v.closing.Load() { // close has dropped the timers already
+			v.mu.Unlock()
+			return
+		}
+		v.tools[id] = time.AfterFunc(wait, func() {
 			defer v.guard("giving up on a tool")
 			v.toolResult(id, "No answer in time.", true)
 		})

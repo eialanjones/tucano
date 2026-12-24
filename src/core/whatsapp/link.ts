@@ -130,6 +130,7 @@ export interface LinkCallPolicy {
 export type LinkCallEvent =
   | { event: 'call_ringing'; call: string; chat: string; phone?: string; at: number }
   | { event: 'call_skipped'; reason: LinkCallSkipReason }
+  | { event: 'call_busy'; call: string; chat: string; phone?: string; at: number } // rang with every line taken: left ringing
   | { event: 'call_started'; call: string; conversation?: string }
   | { event: 'call_turn'; call: string; who: 'agent' | 'person'; text: string; fix?: boolean }
   | { event: 'call_tool'; call: string; tool: string; name: string; args: Record<string, unknown> }

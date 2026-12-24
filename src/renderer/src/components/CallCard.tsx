@@ -62,6 +62,23 @@ function Said({ turns, person }: { turns: CallTurn[]; person: string }): ReactNo
 const titleOf = (state: Call['state']): string =>
   state === 'live' ? L('ui.calls.live') : state === 'done' ? L('ui.calls.done') : state === 'missed' ? L('ui.calls.missed') : L('ui.calls.failed')
 
+function Items({ title, items, icon }: { title: string; items: string[]; icon: 'check' | 'clock' }): ReactNode {
+  if (!items.length) return null
+  return (
+    <div className="wa-call__agreed">
+      <strong>{title}</strong>
+      <ul>
+        {items.map((item, i) => (
+          <li key={i}>
+            <Icon name={icon} size={13} />
+            <span>{item}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export function CallMessage({ message }: { message: Message }): ReactNode {
   const c = message.call!
   const live = c.state === 'live'
@@ -75,6 +92,8 @@ export function CallMessage({ message }: { message: Message }): ReactNode {
     return s.agents.find((a) => a.id === id)?.name
   })
   const turns = (c.turns ?? []).filter((t) => t.text.trim())
+  const changed = (c.done ?? []).filter(Boolean)
+  const toConfirm = (c.toConfirm ?? []).map((x) => x.summary).filter(Boolean)
   const agreed = (c.agreed ?? []).filter(Boolean)
   const waiting = done && !c.summary && !c.note && Date.now() - (c.startedAt + (c.seconds ?? 0) * 1000) < SUMMARY_WAIT_MS
   // A summary that never comes stops being waited for, even on a screen left open.
@@ -126,7 +145,7 @@ export function CallMessage({ message }: { message: Message }): ReactNode {
             {error && <p className="note note--error" role="alert">{error}</p>}
           </div>
         ) : (
-          (c.summary || agreed.length > 0 || c.note || waiting) && (
+          (c.summary || changed.length > 0 || toConfirm.length > 0 || agreed.length > 0 || c.note || waiting) && (
             <div className="wa-call__body">
               {c.summary && <p className="wa-call__summary">{c.summary}</p>}
               {waiting && (
@@ -135,19 +154,9 @@ export function CallMessage({ message }: { message: Message }): ReactNode {
                   {L('ui.calls.summaryComing')}
                 </p>
               )}
-              {agreed.length > 0 && (
-                <div className="wa-call__agreed">
-                  <strong>{L('ui.calls.agreed')}</strong>
-                  <ul>
-                    {agreed.map((item, i) => (
-                      <li key={i}>
-                        <Icon name="check" size={13} />
-                        <span>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              <Items title={L('ui.calls.done')} items={changed} icon="check" />
+              <Items title={L('ui.calls.toConfirm')} items={toConfirm} icon="clock" />
+              <Items title={L('ui.calls.agreed')} items={agreed} icon="check" />
               {c.note && <p className="muted small wa-call__note">{c.note}</p>}
             </div>
           )

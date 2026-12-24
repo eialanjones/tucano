@@ -202,11 +202,23 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
   }
   const seeOwn = async (see: boolean): Promise<void> => {
     const ok = !see || (await confirmDialog({ title: L('ui.calls.clientsSee'), body: L('ui.calls.clientsSeeConfirm'), confirm: L('ui.calls.lookupsConfirm') }))
-    if (ok) calls.save({ clients: { see, by: '' }, ...zone() })
+    if (ok) calls.save({ clients: { see, change: false, by: '' }, ...zone() })
   }
-  const setOwn = async (id: string, own: boolean): Promise<void> => {
-    const ok = own || (await confirmDialog({ title: L('ui.calls.lookupsConfirmTitle'), body: L('ui.calls.lookupsConfirmBody', { names: nameOf(id) }), confirm: L('ui.calls.lookupsConfirm') }))
-    if (ok) calls.save({ lookups: (calls.current()?.lookups ?? []).map((l) => (l.chat === id ? { ...l, own } : l)) })
+  const changeOwn = async (change: boolean): Promise<void> => {
+    const ok = !change || (await confirmDialog({ title: L('ui.calls.clientsChange'), body: L('ui.calls.clientsChangeConfirm'), confirm: L('ui.calls.lookupsConfirm') }))
+    if (ok) calls.save({ clients: { see: true, change, by: '' } })
+  }
+  const setReach = async (id: string, reach: 'own' | 'change' | 'all'): Promise<void> => {
+    const own = reach !== 'all'
+    const change = reach === 'change'
+    const ok =
+      reach === 'own' ||
+      (await confirmDialog(
+        change
+          ? { title: L('ui.calls.changeConfirmTitle'), body: L('ui.calls.changeConfirmBody', { names: nameOf(id) }), confirm: L('ui.calls.lookupsConfirm') }
+          : { title: L('ui.calls.lookupsConfirmTitle'), body: L('ui.calls.lookupsConfirmBody', { names: nameOf(id) }), confirm: L('ui.calls.lookupsConfirm') }
+      ))
+    if (ok) calls.save({ lookups: (calls.current()?.lookups ?? []).map((l) => (l.chat === id ? { ...l, own, change } : l)) })
   }
   const allow = async (list: WhatsAppChat[]): Promise<void> => {
     for (const c of list) picked.current.set(c.id, c)
@@ -325,7 +337,7 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
         <span className="hint">{s.lookups.length ? L('ui.calls.lookupsHint') : L('ui.calls.lookupsNone')}</span>
         {s.lookups.length > 0 && (
           <ul className="wa-calls__list">
-            {s.lookups.map(({ chat: id, own }) => (
+            {s.lookups.map(({ chat: id, own, change }) => (
               <li className="wa-chat" key={id}>
                 <div className="wa-chat__who">
                   <ChatWho chat={chatOf(id)} />
@@ -340,9 +352,9 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
                   <div className="wa-select">
                     <Select
                       aria-label={L('ui.calls.lookupsWhat', { name: nameOf(id) })}
-                      value={own ? 'own' : 'all'}
-                      onChange={(v) => void setOwn(id, v === 'own')}
-                      options={[{ value: 'own', label: L('ui.calls.lookupsOwn') }, { value: 'all', label: L('ui.calls.lookupsAll') }]}
+                      value={!own ? 'all' : change ? 'change' : 'own'}
+                      onChange={(v) => void setReach(id, v as 'own' | 'change' | 'all')}
+                      options={[{ value: 'own', label: L('ui.calls.lookupsOwn') }, { value: 'change', label: L('ui.calls.lookupsChange') }, { value: 'all', label: L('ui.calls.lookupsAll') }]}
                     />
                   </div>
                   <button
@@ -374,6 +386,15 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
         </div>
         <Toggle label={L('ui.calls.clientsSee')} on={s.clients.see} onChange={(v) => void seeOwn(v)} />
       </div>
+      {s.clients.see && (
+        <div className="key-row" role="group" aria-labelledby="wa-calls-change">
+          <div className="grow">
+            <strong id="wa-calls-change">{L('ui.calls.clientsChange')}</strong>
+            <p className="muted small">{L('ui.calls.clientsChangeText')}</p>
+          </div>
+          <Toggle label={L('ui.calls.clientsChange')} on={s.clients.change} onChange={(v) => void changeOwn(v)} />
+        </div>
+      )}
 
       <div>
         <div className="key-row" role="group" aria-labelledby="wa-calls-hours">

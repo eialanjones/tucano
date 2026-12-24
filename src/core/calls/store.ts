@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import type { CallState, CallTurn } from '../../shared/calls'
+import type { CallState, CallToConfirm, CallTurn } from '../../shared/calls'
 
 export interface CallRow {
   id: string
@@ -18,6 +18,8 @@ export interface CallRow {
   seconds: number
   summary?: string
   agreed: string[]
+  done?: string[] // what was changed during the call
+  toConfirm?: CallToConfirm[]
   turns: CallTurn[]
   messageId?: string
   note?: string
@@ -68,6 +70,8 @@ const rowOf = (r: Raw): CallRow => ({
   seconds: Number(r['seconds']) || 0,
   ...(r['summary'] ? { summary: str(r['summary']) } : {}),
   agreed: list<string>(r['agreed']).filter((x) => typeof x === 'string'),
+  ...(r['done'] ? { done: list<string>(r['done']).filter((x) => typeof x === 'string') } : {}),
+  ...(r['to_confirm'] ? { toConfirm: list<CallToConfirm>(r['to_confirm']).filter((x) => x && typeof x.summary === 'string') } : {}),
   turns: list<CallTurn>(r['turns']).filter((t) => t && typeof t.text === 'string'),
   ...(r['message_id'] ? { messageId: str(r['message_id']) } : {}),
   ...(r['note'] ? { note: str(r['note']) } : {})
@@ -89,6 +93,8 @@ export class CallStore {
       CREATE INDEX IF NOT EXISTS calls_by_number ON calls (number_id, started_at);
       CREATE TABLE IF NOT EXISTS calls_pending (id TEXT PRIMARY KEY, until INTEGER NOT NULL);
     `)
+    const columns = new Set((db.prepare('PRAGMA table_info(calls)').all() as Raw[]).map((c) => str(c['name'])))
+    for (const c of ['done', 'to_confirm']) if (!columns.has(c)) db.exec(`ALTER TABLE calls ADD COLUMN ${c} TEXT`)
     return (this.db = db)
   }
 
@@ -99,8 +105,8 @@ export class CallStore {
 
   put(c: CallRow): void {
     this.open()
-      .prepare('INSERT OR REPLACE INTO calls (id, number_id, chat, agent_id, conversation_id, direction, state, started_at, seconds, summary, agreed, turns, message_id, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(c.id, c.numberId, c.chat, c.agentId, c.conversationId ?? null, c.direction, c.state, c.startedAt, Math.max(0, Math.round(c.seconds)), c.summary ?? null, JSON.stringify(c.agreed), JSON.stringify(c.turns), c.messageId ?? null, c.note ?? null)
+      .prepare('INSERT OR REPLACE INTO calls (id, number_id, chat, agent_id, conversation_id, direction, state, started_at, seconds, summary, agreed, turns, message_id, note, done, to_confirm) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(c.id, c.numberId, c.chat, c.agentId, c.conversationId ?? null, c.direction, c.state, c.startedAt, Math.max(0, Math.round(c.seconds)), c.summary ?? null, JSON.stringify(c.agreed), JSON.stringify(c.turns), c.messageId ?? null, c.note ?? null, c.done?.length ? JSON.stringify(c.done) : null, c.toConfirm?.length ? JSON.stringify(c.toConfirm) : null)
   }
 
   call(id: string): CallRow | undefined {

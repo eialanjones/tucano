@@ -39,6 +39,13 @@ export interface Live {
   shownAt: number
   client?: Client // recognised by their phone, and only their own account is theirs to ask about
   lookups?: Lookup[] // what this caller may have looked up
+  maxSeconds?: number // the most it may last: what the other calls of the day count on
+  // Waiting for their yes. `read`: the agent spoke since; `heard`: what the person said after that; `no`: a no among it.
+  pending?: { change: Lookup; args: string; summary: string; read?: boolean; heard?: boolean; no?: boolean }
+  running?: string // the change being made right now, in words
+  helping?: string // what the agent itself was asked and hasn't answered yet
+  helped?: number
+  late?: boolean // the help asked for was already written down to be answered by message
   timer?: NodeJS.Timeout
 }
 
@@ -91,6 +98,8 @@ export class CallRecords {
       ...(row.state !== 'live' ? { seconds: row.seconds } : speaking ? { speaking } : {}),
       ...(row.summary ? { summary: row.summary } : {}),
       ...(row.agreed.length ? { agreed: row.agreed } : {}),
+      ...(row.done?.length ? { done: row.done } : {}),
+      ...(row.toConfirm?.length ? { toConfirm: row.toConfirm } : {}),
       ...(row.turns.length ? { turns: row.turns } : {}),
       ...(row.note ? { note: row.note } : {})
     }
@@ -112,7 +121,7 @@ export class CallRecords {
 
   // The card of a call that is on: now when a second has passed since the last one, else at that second's end.
   update(call: Live): void {
-    if (!call.shown || call.timer) return
+    if (!call.shown || call.timer || call.row.state !== 'live') return // over: what is kept of it isn't touched from here
     const wait = call.shownAt + CARD_EVERY_MS - Date.now()
     const show = (): void => {
       call.timer = undefined
@@ -193,7 +202,7 @@ export class CallRecords {
 
   private wake(row: CallRow, noAudio: boolean): void {
     // A wake is a run of the agent: only a call with something to act on, and at most WAKES_PER_DAY a day per number.
-    const owed = noAudio || (row.state === 'done' && (!!row.summary || row.agreed.length > 0 || row.turns.some((t) => t.who === 'person')))
+    const owed = noAudio || (row.state === 'done' && (!!row.summary || row.agreed.length > 0 || !!row.toConfirm?.length || row.turns.some((t) => t.who === 'person')))
     if (!owed || this.closed) return
     if (this.deps.paused()) {
       try {

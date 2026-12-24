@@ -9,7 +9,7 @@ import { UserError } from '../../shared/errors'
 
 const API = 'https://api.elevenlabs.io/v1/convai'
 const NAME = 'Tucano · atendente'
-const VERSION = 4 // bumped when the attendant's configuration below changes: it is then made again
+const VERSION = 5 // bumped when the attendant's configuration below changes: it is then made again
 const TIMEOUT_MS = 20_000
 const SIGNED_URL_TIMEOUT_MS = 4_000
 export const RETENTION_DAYS = 30
@@ -29,17 +29,19 @@ export interface Said {
 
 const text = (description: string): { type: 'string'; description: string } => ({ type: 'string', description })
 
-// What the attendant can do during a call, answered by the core (never sends or changes anything).
+// What the attendant can do during a call, answered by the core, which decides what each caller may (serve.ts).
 const tools = (): Record<string, unknown>[] => {
   // `speak`: a short sentence comes before a lookup, so the line is never silent while it runs.
-  const client = (name: string, description: string, speak: boolean, props?: Record<string, unknown>): Record<string, unknown> => ({
+  const client = (name: string, description: string, speak: boolean, props?: Record<string, unknown>, more?: Record<string, unknown>): Record<string, unknown> => ({
     type: 'client',
     name,
     description,
     expects_response: true,
     response_timeout_secs: 15,
+    tool_error_handling_mode: 'passthrough', // why it failed: the service keeps that from the voice otherwise
     pre_tool_speech: speak ? 'force' : 'auto',
-    ...(props ? { parameters: { type: 'object', required: Object.keys(props), properties: props } } : {})
+    ...(props ? { parameters: { type: 'object', required: Object.keys(props), properties: props } } : {}),
+    ...more
   })
   return [
     client('consultar_wiki', "Searches the team's knowledge base. Use it before answering any question about products, prices, rules or how something works. Summarise in your own words; do not read it out.", true, { pergunta: text('What to look for, in a few words.') }),
@@ -48,6 +50,13 @@ const tools = (): Record<string, unknown>[] => {
       consulta: text('The name of the lookup, exactly as in the list.'),
       dados: text('Its fields as a JSON object, like {"action":"listar","mes":12}. Fields marked * are required. {} for none.')
     }),
+    client('preparar_mudanca', 'Prepares ONE change in the account of the person who is calling, only with a name from the list of changes in your instructions; with no list there, never call it. Nothing is changed yet: afterwards say out loud exactly what will change and ask if you may go ahead.', true, {
+      mudanca: text('The name of the change, exactly as in the list.'),
+      dados: text('Its fields as a JSON object. Fields marked * are required. Ids come from a lookup, never from memory.'),
+      resumo: text('In one plain sentence, exactly what will change, with names and values, in the language of the call.')
+    }),
+    client('confirmar_mudanca', 'Runs the change you prepared. Only after the person heard what will change and clearly said yes. If they said no or changed anything, do not call it.', true),
+    client('pedir_ajuda', "Asks yourself, with all your tools, to work on something the lists in your instructions can't solve, while you keep talking. It may take up to two minutes: say you are checking and go on with the conversation. Only when your instructions say you may.", true, { pedido: text('Everything needed to solve it: what the person wants, what happened, what was already tried.') }, { execution_mode: 'async', response_timeout_secs: 120 }),
     client('anotar_recado', 'Writes down, in one clear sentence, each thing you promised or the person asked for, so it is done after the call. Call it once for each.', false, { texto: text('What was agreed.') })
   ]
 }
