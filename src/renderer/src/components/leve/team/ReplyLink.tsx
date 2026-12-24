@@ -8,6 +8,7 @@ import { isMine, openThread, personName, useStore } from '../../../store'
 import { Icon } from '../../ui'
 import { clock, firstLine } from '../leve-data'
 import { firstName } from './bits'
+import { saidText } from '../../../../../shared/said'
 
 export function LeveReplyLink({ message, replies }: { message: Message; replies: Message[] }): ReactNode {
   const open = useStore((s) => s.panel?.kind === 'thread' && s.panel.id === message.id)
@@ -38,7 +39,7 @@ export function LeveReplyLink({ message, replies }: { message: Message; replies:
       {fresh > 0 && <span className="lv-dot" aria-label={L('ui.leve.team.replyLink.thereIsANewReply')} />}
       {each && last && lastWho && (
         <span className="lvt-replies-link__last">
-          <strong>{lastWho}:</strong> {firstLine(last.text, 90)}
+          <strong>{lastWho}:</strong> {firstLine(saidText(last), 90)}
         </span>
       )}
       <span className="lvt-replies-link__count">

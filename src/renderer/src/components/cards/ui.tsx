@@ -63,6 +63,13 @@ export function Bar({ b, v }: { b: Board; v: Pick<CardView, 'tasks'> }): ReactNo
   )
 }
 
+// A text field as tall as what is written in it.
+export function fit(el: HTMLTextAreaElement | null): void {
+  if (!el) return
+  el.style.height = 'auto'
+  if (el.scrollHeight) el.style.height = `${el.scrollHeight + 1}px` // scrollHeight is rounded: a fraction short shows a scrollbar. 0: not on screen
+}
+
 // ---------- the menu ----------
 
 export interface MenuItem {

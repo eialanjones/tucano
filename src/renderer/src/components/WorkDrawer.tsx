@@ -4,6 +4,7 @@ import { L } from '../../../shared/lang'
 import type { Message } from '../../../shared/types'
 import { allWorkingIds, messagesIn, stopRun, useStore } from '../store'
 import { Icon, duration } from './ui'
+import { saidText } from '../../../shared/said'
 
 // What the drawer keeps about one conversation while the app is open: whether it is open, and the
 // replies that ended here. Those stay as rows, marked with how they ended, until someone takes them
@@ -81,13 +82,13 @@ export function WorkDrawer({
   const into = (m: Message): string => {
     const root = threadRoot(m)
     if (!root) return L('ui.workDrawer.openThisReplysThread')
-    return L('ui.workDrawer.openTheThreadNoText', { oneLine: oneLine(root.text, 60), hasOneLine: !!oneLine(root.text, 60) })
+    return L('ui.workDrawer.openTheThreadNoText', { oneLine: oneLine(saidText(root), 60), hasOneLine: !!oneLine(saidText(root), 60) })
   }
   // What it says about a reply: the prompt it answers, not its own words.
   const asked = (m: Message): string => {
     const from = m.run?.replyTo ?? m.run?.routineAsk
     const mine = from ? messages.find((x) => x.id === from) : undefined
-    return oneLine(mine?.text ?? m.run?.work ?? '', 90) || L('ui.workDrawer.reply')
+    return oneLine((mine && saidText(mine)) ?? m.run?.work ?? '', 90) || L('ui.workDrawer.reply')
   }
   const paint = (next: boolean): void => {
     remember.open = next

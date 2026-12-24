@@ -12,6 +12,7 @@ import { ago, firstLine } from '../leve-data'
 import { useNow } from '../hooks'
 import { Pick, PersonFace, Sheet, firstName, othersOf, personLine } from './bits'
 import { calledMe, groupCount, groupPeople, groupTint, lastAt, lastLine, talksOf } from './talk-data'
+import { saidText } from '../../../../../shared/said'
 
 export function Talks({ saved = false }: { saved?: boolean }): ReactNode {
   const state = useStore((s) => s)
@@ -29,7 +30,7 @@ export function Talks({ saved = false }: { saved?: boolean }): ReactNode {
     const m = lastLine(state, c)
     return m ? (
       <span className="lvt-talk__last">
-        <strong>{who(m)}:</strong> {firstLine(m.text, 120)}
+        <strong>{who(m)}:</strong> {firstLine(saidText(m), 120)}
       </span>
     ) : (
       <span className="lvt-talk__last lvt-talk__last--none">{L('ui.leve.team.talks.nothingSaidYet')}</span>

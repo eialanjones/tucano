@@ -4,7 +4,7 @@
 import type { BoardKind, BoardNote, Message, Task } from '../shared/types'
 import type { Db } from './db'
 
-const KINDS: readonly BoardKind[] = ['start', 'again', 'review', 'nudge', 'clock', 'train', 'adjust', 'free', 'passed', 'ask', 'other']
+const KINDS: readonly BoardKind[] = ['start', 'again', 'review', 'nudge', 'clock', 'train', 'adjust', 'free', 'passed', 'ask', 'question', 'other']
 const OUTCOMES = ['passed', 'adjust', 'person', 'head'] as const
 const MAX_BODY = 8_000
 
@@ -26,6 +26,7 @@ export function parseBoardNote(raw: unknown): BoardNote | undefined {
     const v = JSON.parse(raw) as Record<string, unknown> | null
     if (!v || typeof v !== 'object' || !KINDS.includes(v['kind'] as BoardKind)) return undefined
     const taskId = text(v['taskId'], 100)
+    const cardId = text(v['cardId'], 100)
     const title = text(v['title'], 300)
     const from = text(v['from'], 100)
     const body = text(v['body'], MAX_BODY)
@@ -34,6 +35,7 @@ export function parseBoardNote(raw: unknown): BoardNote | undefined {
     return {
       kind: v['kind'] as BoardKind,
       ...(taskId ? { taskId } : {}),
+      ...(cardId ? { cardId } : {}),
       ...(title ? { title } : {}),
       ...(v['by'] === 'board' || v['by'] === 'person' ? { by: v['by'] } : {}),
       ...(from ? { from } : {}),

@@ -15,6 +15,7 @@ import { useNow } from '../hooks'
 import { askOf, clock, firstLine } from '../leve-data'
 import { PersonFace, firstName } from './bits'
 import { isPaying, keeperOf, sinceWords } from './home-data'
+import { saidText } from '../../../../../shared/said'
 
 export function WaitingPage({ id }: { id: string }): ReactNode {
   const approval = useStore((s) => s.approvals.find((a) => a.id === id) ?? s.inbox.approvals.find((a) => a.id === id))
@@ -136,7 +137,7 @@ export function WaitingPage({ id }: { id: string }): ReactNode {
               <span className="lvt-h-step__body">
                 <span>
                   <strong>{L('ui.leve.team.waiting.youAsked')}</strong>
-                  {ask?.text.trim() && <span className="lvt-h-step__what"> “{firstLine(ask.text, 90)}”</span>}
+                  {ask && saidText(ask).trim() && <span className="lvt-h-step__what"> “{firstLine(saidText(ask), 90)}”</span>}
                 </span>
                 {ask && <span className="lvt-h-step__at">{clock(ask.at)}</span>}
               </span>

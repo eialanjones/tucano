@@ -6,7 +6,6 @@ import {
   dropBetween,
   epicPriority,
   isPriority,
-  MAX_CARD_NOTE,
   MAX_CARD_TEXT,
   MAX_CARD_TITLE,
   METRICS,
@@ -54,7 +53,7 @@ const mineCard = (db: Db, id: string, owner: string): Card => {
   return c
 }
 // A card work can still be put on.
-const liveCard = (db: Db, id: string, owner: string): Card => {
+export const liveCard = (db: Db, id: string, owner: string): Card => {
   const c = mineCard(db, id, owner)
   if (c.archivedAt) throw new UserError(L('core.cards.thatCardIsArchived'))
   return c
@@ -252,15 +251,14 @@ export function placeCard(deps: CardDeps, p: { id: string; above?: string; below
 
 // ---------- notes ----------
 
-export function addCardNote(deps: CardDeps, cardId: string, text: string, owner: string, by: string): CardNote {
-  const { db } = deps
-  liveCard(db, cardId, owner)
-  const clean = cleanTaskText(text, MAX_CARD_NOTE)
-  if (!clean) throw new UserError(L('core.cards.writeSomethingFirst'))
-  const note: CardNote = { id: randomUUID(), cardId, at: Date.now(), by, text: clean }
-  db.board.addNote(note)
-  changed(deps, owner)
-  return note
+// A note as it is read. One asked of an agent (src/core/card-talk.ts) says which thread holds the answers, read off its
+// message; with the message gone it is a plain note again.
+export function noteView(db: Db, note: CardNote): CardNote {
+  if (!note.messageId) return note
+  const m = db.message(note.messageId)
+  if (m) return { ...note, threadId: m.threadId ?? m.id }
+  const { agentId: _a, messageId: _m, ...plain } = note
+  return plain
 }
 
 // Only one's own, on one's own board.
@@ -319,7 +317,7 @@ export function listCards(db: Db, docs: Docs, person: Person): CardsState {
   return {
     cards,
     docs: db.board.docRows(person.id).flatMap((row) => ('cardId' in row && !on.has(row.cardId) ? [] : (viewOf(docs, folders, row) ?? []))),
-    notes: db.board.notes(person.id).filter((n) => on.has(n.cardId)),
+    notes: db.board.notes(person.id).filter((n) => on.has(n.cardId)).map((n) => noteView(db, n)),
     targets: db.board.targets(person.id)
   }
 }

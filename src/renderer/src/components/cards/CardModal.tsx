@@ -1,29 +1,22 @@
 // One card, open: title, who is on it, what it asks of the person, its documents and subtasks, and what was said.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
-import { MAX_BATCH, MAX_CARD_NOTE, MAX_CARD_TEXT, MAX_CARD_TITLE } from '../../../../shared/cards'
+import { MAX_BATCH, MAX_CARD_TEXT, MAX_CARD_TITLE } from '../../../../shared/cards'
 import { MAX_TASK_TITLE, type Task } from '../../../../shared/types'
-import { navigate, openThread, useStore } from '../../store'
 import { Modal } from '../Modal'
-import { ago } from '../ui'
-import { addNote, claim, join, removeNote, renameCard, saveDescription, setCardPriority, setProject, archive, type CardDocTarget } from './actions'
+import { claim, join, renameCard, saveDescription, setCardPriority, setProject, archive, type CardDocTarget } from './actions'
 import { moveItems } from './BoardView'
 import { AddDocDialog, DocSection, DocSheet, useAttach } from './CardDocs'
 import { JoinDialog, ShareDialog } from './Dialogs'
 import { crewOf, doneCount, dueOf, dueSoon, dueWords, openTasks, type Board, type CardView, projectColor } from './model'
 import { Clamp } from './SubtaskMore'
 import { Subtasks } from './Subtasks'
-import { Bar, CqIcon, Face, Menu, menuFrom, PriorityMenu, type MenuAt } from './ui'
+import { Bar, CqIcon, Face, fit, Menu, menuFrom, PriorityMenu, type MenuAt } from './ui'
 import type { CardsData } from './useCards'
 import { YouBox, waitingOnYou } from './YouBox'
 import { GuideHostContext, isGuided } from './guide'
 import { GuideStage } from './GuideStage'
-
-export function fit(el: HTMLTextAreaElement | null): void {
-  if (!el) return
-  el.style.height = 'auto'
-  el.style.height = `${el.scrollHeight + 1}px` // scrollHeight is rounded: a fraction short shows a scrollbar
-}
+import { CardTalk } from './CardTalk'
 
 function Title({ v }: { v: CardView }): ReactNode {
   const [text, setText] = useState(v.title)
@@ -88,73 +81,8 @@ function Description({ v }: { v: CardView }): ReactNode {
   )
 }
 
-function Talk({ b, v, data }: { b: Board; v: CardView; data: CardsData }): ReactNode {
-  const [text, setText] = useState('')
-  const [sending, setSending] = useState(false)
-  const conversations = useStore((s) => s.conversations)
-  const notes = [...v.notes].sort((x, y) => x.at - y.at)
-  const list = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (list.current) list.current.scrollTop = list.current.scrollHeight
-  }, [notes.length])
-  // Where each agent is working on this card.
-  const seen = new Set<string>()
-  const talks = v.tasks.filter((t) => t.workMessageId && t.state !== 'done' && !seen.has(t.workMessageId) && !!seen.add(t.workMessageId))
-  const see = (t: Task): void => {
-    const card = data.talk.find((c) => c.requestId === t.workMessageId || c.threadId === t.workMessageId || c.id === t.workMessageId)
-    const conversationId = card?.conversationId ?? t.conversationId ?? conversations.find((c) => c.kind === 'dm' && c.members.includes(t.agentId ?? ''))?.id
-    if (!conversationId) return
-    navigate({ kind: 'conversation', id: conversationId, message: card?.threadId ?? t.workMessageId })
-    if (card?.threadId) openThread(card.threadId)
-  }
-  const send = async (): Promise<void> => {
-    const words = text.trim()
-    if (!words || sending) return
-    setSending(true)
-    if (await addNote(v, words)) setText('')
-    setSending(false)
-  }
-  return (
-    <aside className="cq-talk">
-      <h3>{L('ui.cards.conversation')}</h3>
-      {talks.length > 0 && (
-        <div className="cq-talk-with">
-          {talks.map((t) => (
-            <button key={t.id} className="cq-chip" onClick={() => see(t)}>
-              <Face id={t.agentId} data={data} size={18} />
-              <span>{L('ui.cards.seeConversationWithName', { name: t.agentId ? data.first(t.agentId) : '' })}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="cq-talk-list" ref={list} aria-live="polite">
-        {!notes.length && <p className="cq-empty">{v.foreign ? L('ui.cards.notesStayWithOwner') : L('ui.cards.nobodyWrote')}</p>}
-        {notes.map((n) => (
-          <div key={n.id} className={`cq-note ${n.by === b.you ? 'is-mine' : ''}`}>
-            <Face id={n.by} data={data} size={24} />
-            <div>
-              <b>{n.by === b.you ? L('ui.cards.you') : data.name(n.by)}</b>
-              <small>{ago(n.at)}</small>
-              {n.by === b.you && <button className="cq-link" onClick={() => removeNote(n.id)}>{L('ui.cards.delete')}</button>}
-              <p>{n.text}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-      {!v.foreign && (
-        <form className="cq-compose" onSubmit={(e) => (e.preventDefault(), void send())}>
-          <textarea rows={1} value={text} maxLength={MAX_CARD_NOTE} placeholder={L('ui.cards.writeAMessage')} aria-label={L('ui.cards.writeAMessage')} onChange={(e) => (setText(e.target.value), fit(e.currentTarget))} onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) (e.preventDefault(), void send())
-          }} />
-          <button className="cq-send" aria-label={L('ui.cards.send')} disabled={sending || !text.trim()}><CqIcon name="send" /></button>
-        </form>
-      )}
-    </aside>
-  )
-}
-
-export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, onOpen }: { b: Board; v: CardView; data: CardsData; openRow: string | null; setOpenRow: (id: string | null) => void; onClose: () => void; onDecide: (t: Task) => void; onOpen: (v: CardView) => void }): ReactNode {
-  const [pane, setPane] = useState<'subs' | 'talk'>('subs')
+export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, onOpen, talkFirst }: { talkFirst?: boolean; b: Board; v: CardView; data: CardsData; openRow: string | null; setOpenRow: (id: string | null) => void; onClose: () => void; onDecide: (t: Task) => void; onOpen: (v: CardView) => void }): ReactNode {
+  const [pane, setPane] = useState<'subs' | 'talk'>(talkFirst ? 'talk' : 'subs')
   const [sel, setSel] = useState<string[] | null>(null)
   const [share, setShare] = useState(false)
   const [joining, setJoining] = useState(false)
@@ -284,7 +212,7 @@ export function CardModal({ b, v, data, openRow, setOpenRow, onClose, onDecide, 
               </div>
             )}
           </div>
-          <Talk b={b} v={v} data={data} />
+          <CardTalk b={b} v={v} data={data} />
         </div>
         </GuideHostContext.Provider>
         )}

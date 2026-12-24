@@ -155,6 +155,7 @@ import { ContextActions, ContextBlock } from './AskContext'
 import { AgentCardButton } from './AgentCard'
 import { RequestRow, isRequestRow, requestState } from './RequestRows'
 import { BoardEvent, BoardRow, isBoardRow } from './BoardRows'
+import { isAsked, isQuadro, saidText } from '../../../shared/said'
 import { FollowChip, FollowMessageBits, type FollowChipState } from './FollowBits'
 import { addressedPerson, followCandidate, hasMention } from '../../../shared/continuation'
 import { DelegationActions } from './DelegationActions'
@@ -954,7 +955,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   // whole again once the reply ends.
   const said = useLiveText(message, message.run?.status === 'working' ? STREAM_MS : 0)
   // A request written before what counts as finished left the conversation still carries that line: not shown.
-  const text = message.run?.delegation?.rootId === message.id ? said.replace(/\n\n\*\*(Pronto quando|Done when):\*\* [^\n]*/, '') : said
+  const text = isAsked(message) ? saidText(message) : message.run?.delegation?.rootId === message.id ? said.replace(/\n\n\*\*(Pronto quando|Done when):\*\* [^\n]*/, '') : said
   // A reply that only handed work on says what's going on in the line under it, not in words: whatever it
   // wrote anyway is in its activity, and the agent speaks when the work comes back.
   const [showAsk, setShowAsk] = useState(false)
@@ -985,8 +986,9 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
   const agentMarkdown = useMemo(() => ({ pre: CodeBlock, a: localLinkFor(message.id), span: MentionSpan }), [message.id])
 
   // What the Quadro said inside a thread is one quiet line; where it came in the conversation, a card: in the Leve too.
-  if (message.board && message.threadId && message.author.kind === 'person') return <BoardEvent message={message} />
-  if (boardRow) return <BoardRow message={message} replies={replies ?? NO_REPLIES} plain={!!plain} />
+  if (isQuadro(message) && message.threadId && message.author.kind === 'person') return <BoardEvent message={message} />
+  // A question asked on a card reads as the person's own message inside its thread.
+  if (boardRow && !(plain && isAsked(message))) return <BoardRow message={message} replies={replies ?? NO_REPLIES} plain={!!plain} />
 
   if (message.author.kind === 'system') {
     if (message.stop) return <StopNote message={message} />
@@ -1332,7 +1334,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
   const mine = (a: Author): boolean => isMine({ you }, a)
   const someone = (id: string): string => personName({ you, people, me, former }, id)
 
-  const said = replies.filter((m) => m.author.kind !== 'system' && !m.board)
+  const said = replies.filter((m) => m.author.kind !== 'system' && !isQuadro(m))
   const done = said.filter((m) => m.run?.status !== 'working')
   const working = said.filter((m) => m.run?.status === 'working')
   const nameOf = (m: Message): string => {
@@ -1342,7 +1344,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
   const busy = [...new Set(working.map(nameOf))]
   const asks = said.findLast((m) => m.run?.status === 'waiting_input' || m.run?.status === 'waiting_approval')
   const last = done.at(-1)
-  const lastWithText = [...done].reverse().find((m) => threadPreviewText(m.text).length > 0)
+  const lastWithText = [...done].reverse().find((m) => threadPreviewText(saidText(m)).length > 0)
   const fresh = open ? 0 : done.filter((m) => !mine(m.author) && saidAt(m) > seen).length
 
   // Lead speaker: prefer the currently working agent, else the latest agent who spoke, else latest author, else delegator.
@@ -1357,7 +1359,7 @@ function ThreadResponseCard({ message, replies, asked }: { message: Message; rep
   const leadName = leadAgent?.name ?? (leadMsg ? nameOf(leadMsg) : L('ui.conversation.team'))
   const leadBusy = !!leadAgent && working.some((m) => m.author.kind === 'agent' && m.author.id === leadAgent.id)
   const liveStep = working.length === 1 ? runStep(working[0]!.run) : undefined
-  const preview = lastWithText ? threadPreviewText(lastWithText.text) : ''
+  const preview = lastWithText ? threadPreviewText(saidText(lastWithText)) : ''
 
   const pendingApprovals = asked
     .map((d) => (d.state === 'open' && d.approval ? approvals.find((a) => a.id === d.approval && a.state === 'pending') : undefined))
@@ -2161,7 +2163,7 @@ function ThreadLink({ message, replies, noReply }: { message: Message; replies: 
   const mine = (a: Author): boolean => isMine({ you }, a)
   const someone = (id: string): string => personName({ you, people, me, former }, id)
   const open = useStore((s) => s.panel?.kind === 'thread' && s.panel.id === message.id)
-  const said = replies.filter((m) => m.author.kind !== 'system' && !m.board)
+  const said = replies.filter((m) => m.author.kind !== 'system' && !isQuadro(m))
   const done = said.filter((m) => m.run?.status !== 'working')
   const nameOf = (m: Message): string => {
     const a = m.author
@@ -2234,7 +2236,7 @@ function ThreadPanel({ rootId, conv, title, members, focusId, focusKey, onJump }
   }, [rootId, !root])
   const agents = useStore((s) => s.agents)
   const [showSummary, setShowSummary] = useState(false)
-  const said = replies.filter((m) => m.author.kind !== 'system' && !m.board && m.run?.status !== 'working').length // the Quadro's own lines are not replies
+  const said = replies.filter((m) => m.author.kind !== 'system' && !isQuadro(m) && m.run?.status !== 'working').length // the Quadro's own lines are not replies
   const replying = [...new Set(replies.flatMap((m) => (m.run?.status === 'working' && m.author.kind === 'agent' ? [m.author.id] : [])))].map((id) => agents.find((a) => a.id === id)?.name ?? L('ui.conversation.agent3'))
   // Open, the thread is seen as it goes; closed, up to when it closed.
   const latest = replies.at(-1)?.at

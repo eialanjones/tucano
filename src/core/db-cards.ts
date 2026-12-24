@@ -46,7 +46,15 @@ const toDocRow = (r: Row): DocRow => ({
   at: Number(r['added_at'])
 })
 
-const toNote = (r: Row): CardNote => ({ id: String(r['id']), cardId: String(r['card_id']), at: Number(r['at']), by: String(r['by']), text: String(r['text']) })
+const toNote = (r: Row): CardNote => ({
+  id: String(r['id']),
+  cardId: String(r['card_id']),
+  at: Number(r['at']),
+  by: String(r['by']),
+  text: String(r['text']),
+  ...(text(r['agent_id']) ? { agentId: text(r['agent_id'])! } : {}),
+  ...(text(r['message_id']) ? { messageId: text(r['message_id'])! } : {})
+})
 
 export function cardStore(db: DatabaseSync, now = Date.now()) {
   return {
@@ -112,7 +120,7 @@ export function cardStore(db: DatabaseSync, now = Date.now()) {
       return r && toNote(r)
     },
     addNote(n: CardNote): void {
-      db.prepare('INSERT INTO card_notes (id, card_id, at, by, text) VALUES (?, ?, ?, ?, ?)').run(n.id, n.cardId, n.at, n.by, n.text)
+      db.prepare('INSERT INTO card_notes (id, card_id, at, by, text, agent_id, message_id) VALUES (?, ?, ?, ?, ?, ?, ?)').run(n.id, n.cardId, n.at, n.by, n.text, n.agentId ?? null, n.messageId ?? null)
     },
     removeNote(id: string): void {
       db.prepare('DELETE FROM card_notes WHERE id = ?').run(id)

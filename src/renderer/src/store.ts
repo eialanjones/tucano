@@ -107,7 +107,7 @@ export type View =
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
-  | { kind: 'board'; tab?: 'epics'; epic?: string; task?: string } // task: opens that task's panel on arrival; every agent's work as cards (components/Board.tsx); the Épicos tab, or one epic's page (components/epics)
+  | { kind: 'board'; tab?: 'epics'; epic?: string; task?: string; card?: string } // card: opens that card on its conversation. task: opens that task's panel on arrival; every agent's work as cards (components/Board.tsx); the Épicos tab, or one epic's page (components/epics)
   | { kind: 'settings' }
   | { kind: 'missions' } // what to try next, each bringing a part of the sidebar on a new install
   | { kind: 'store'; item?: string; tab?: 'agents' | 'teams' | 'mine' } // the Loja (components/store): its home on one kind (agents when unset), the person's own publications, or an item's page
@@ -1256,7 +1256,7 @@ const NAV_STEPS = 50 // how far back the history goes
 
 // A view as it goes into the history: without the "scroll to this message" cue, so going
 // back lands on the conversation itself, not on some old message.
-const cleanView = (v: View): View => (v.kind === 'conversation' ? { kind: 'conversation', id: v.id } : v)
+const cleanView = (v: View): View => (v.kind === 'conversation' ? { kind: 'conversation', id: v.id } : v.kind === 'board' && v.card ? { kind: 'board' } : v)
 
 // Every navigation goes here: the current screen steps into the back stack, and the forward
 // stack (a branch we went back from) clears — the same screen again keeps both, like Slack.

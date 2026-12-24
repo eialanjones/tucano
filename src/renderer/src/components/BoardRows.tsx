@@ -4,8 +4,9 @@ import remarkGfm from 'remark-gfm'
 import { L } from '../../../shared/lang'
 import { onHold, onTrain } from '../../../shared/board-work'
 import { saidAt, type BoardNote, type Message, type Task } from '../../../shared/types'
-import { agentById, attachedTo, getState, isMine, loadTasks, messagesIn, navigate, openThread, personName, useStore, type State } from '../store'
+import { agentById, attachedTo, getState, isLeve, isMine, loadTasks, messagesIn, navigate, openThread, personName, useStore, type State } from '../store'
 import { safeUrl } from '../links'
+import { isAsked, isQuadro, saidText } from '../../../shared/said'
 import { Face, freshReplies, threadLabel } from './RequestRows'
 import { ArtifactCard } from './Panel'
 import { MeAvatar, Icon, ago, time } from './ui'
@@ -46,6 +47,7 @@ function ensureTasks(): void {
 const FENCE = /<<<TAREFA\n([\s\S]*?)\nTAREFA>>>/
 const TASK_HEAD = /^## (A tarefa|The task)\s*$/m
 export function readableBody(message: Message): string {
+  if (isAsked(message)) return saidText(message)
   const note = message.board?.body?.trim()
   if (note) return note
   if (!message.board) return message.text
@@ -115,7 +117,7 @@ export function BoardGlyph({ size = 20 }: { size?: number }): ReactNode {
 function SenderFace({ message, size }: { message: Message; size: number }): ReactNode {
   const me = useStore((s) => s.me)
   const mine = useStore((s) => isMine(s, message.author))
-  const person = message.board?.by === 'person' || (!message.board && !!message.via)
+  const person = message.board?.by === 'person' || isAsked(message) || (!message.board && !!message.via)
   if (!person) return <BoardGlyph size={size} />
   if (mine) return <MeAvatar initials={me.initials} size={size} />
   return message.author.kind === 'person' ? <PersonFace id={message.author.id} size={size} /> : <BoardGlyph size={size} />
@@ -125,6 +127,10 @@ function SenderFace({ message, size }: { message: Message; size: number }): Reac
 function headWords(message: Message, agent: string, person: string, mine: boolean): string {
   const note = message.board
   if (!note) return mine ? L('ui.boardRows.youAskedAgent', { agent }) : L('ui.boardRows.personAskedAgent', { person, agent })
+  if (note.kind === 'question') {
+    const title = note.title ?? ''
+    return mine ? L('ui.boardRows.youAskedOnCard', { title }) : L('ui.boardRows.personAskedOnCard', { person, title })
+  }
   if (note.kind === 'start' && note.by === 'person') return mine ? L('ui.boardRows.youPassedATaskToAgent', { agent }) : L('ui.boardRows.personPassedATaskToAgent', { person, agent })
   if (note.kind === 'start') return L('ui.boardRows.boardPassedATaskToAgent', { agent })
   if (note.kind === 'again') return L('ui.boardRows.boardResumedATaskWithAgent', { agent })
@@ -148,6 +154,7 @@ export const BoardRow = memo(function BoardRow({ message, replies = NO_REPLIES, 
   const mine = useStore((s) => isMine(s, message.author))
   const person = useStore((s) => (message.author.kind === 'person' ? personName(s, message.author.id).split(' ')[0] ?? '' : ''))
   const you = useStore((s) => s.you)
+  const leve = useStore(isLeve)
   const threadOpen = useStore((s) => s.panel?.kind === 'thread' && s.panel.id === message.id)
   const seen = useStore((s) => s.threadSeen[message.id] ?? 0)
   const attached = useStore((s) => attachedTo(s, message.id))
@@ -163,7 +170,7 @@ export const BoardRow = memo(function BoardRow({ message, replies = NO_REPLIES, 
     () => [...replies, ...conversationMessages.filter((m) => m.author.kind === 'agent' && !m.threadId && m.run?.replyTo === message.id)],
     [replies, conversationMessages, message.id]
   )
-  const isReply = (m: Message): boolean => m.author.kind !== 'system' && !m.board && m.run?.status !== 'working'
+  const isReply = (m: Message): boolean => m.author.kind !== 'system' && !isQuadro(m) && m.run?.status !== 'working'
   const done = replies.filter(isReply)
   // Only what is in the thread can be new: an older answer is already read, right below the card.
   const fresh = threadOpen ? 0 : freshReplies(done, you, seen)
@@ -172,7 +179,7 @@ export const BoardRow = memo(function BoardRow({ message, replies = NO_REPLIES, 
   const state = note ? workChip(note, message, task, answers, nameOf, addressee?.id, Date.now()) : replyChip(answers)
   const body = useMemo(() => readableBody(message), [message])
   const title = note?.title ?? task?.title
-  const sum = note?.kind === 'review' && title ? (note.from ? L('ui.boardRows.reviewSummary', { title, from: nameOf(note.from) }) : title) : title ?? flat(body)
+  const sum = note?.kind === 'review' && title ? (note.from ? L('ui.boardRows.reviewSummary', { title, from: nameOf(note.from) }) : title) : note?.kind === 'question' ? flat(body) : title ?? flat(body) // a question's head already names the card
   const head = headWords(message, agentName, person, mine)
   // The button opens the thread: its label counts the thread's replies only.
   const label = threadLabel(done.length)
@@ -266,6 +273,12 @@ export const BoardRow = memo(function BoardRow({ message, replies = NO_REPLIES, 
             {task && (
               <button className="btn btn--sm" onClick={() => navigate({ kind: 'board', task: task.id })}>
                 {L('ui.boardRows.seeOnTheBoard')}
+              </button>
+            )}
+            {/* Leve has no board to open it on. */}
+            {note?.kind === 'question' && note.cardId && mine && !leve && (
+              <button className="btn btn--sm" onClick={() => navigate({ kind: 'board', card: note.cardId! })}>
+                {L('ui.cards.openTheCard')}
               </button>
             )}
             <span className="request-row__hint">{!note && message.via ? L('ui.boardRows.sentThroughVia', { via: message.via }) : ref ? L('ui.boardRows.taskRef', { ref }) : ''}</span>

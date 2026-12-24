@@ -13,6 +13,7 @@ import { nodeOf } from '../shared/node-link'
 import type { CoreEvent } from '../shared/rpc'
 import { ErrorCode, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { GrantLevel, LeaveAsk, TucaLeave } from '../shared/types'
+import { saidText } from '../shared/said'
 import { ACCESS_REQUEST, QUIET_IDLE_STOP, inQuietHours, reservesOf, CONNECT_ACCOUNT, REQUEST_ACCOUNT, CONTINUE_IN_DM, CACHE_READ_WEIGHT, inChannel, isTeam, describeSchedule, workIn, ENGINES, ERRORS_STOP, usable, modelInfo, PENDING_WAIT_MINUTES, REPEAT_STOP, REPEAT_WARN, SAME_TOOL_STOP, SAME_TOOL_WARN, SLEEPS_FREE, SLEEPS_STOP, RUN_BUDGET_PCT, AUTO_CONTINUES, RUN_STALL_MINUTES, IMAGE_MIMES, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, type FileUpload, type Account, type Agent, type Approval, type Artifact, type ImageUpload, type Connector, type ConnectorTool, type Conversation, type EngineId, type Message, type Quota, type Receipt, type Person, type Proposal, type Question, type Routine, type Run, type RunStatus, type Settings, type Step, wikiAccess, MAX_PROPOSALS, proposalKey, proposalsOf, isAccessChange, onlyAccessChanges } from '../shared/types'
 import { SEARCH_THREADS, clock, HISTORY_LIMIT, READ_THREAD, liveContext, mentioned, NO_LIVE, snip, systemPrompt, transcript, transcriptBlocks, type GitHubAccess, type PromptOpts, type Waiting } from './context'
 import { SEARCH_MEMORIES, contextWindow, ESQUECER, REMEMBER, searchThreads, type Memories } from './memory'
@@ -4191,7 +4192,7 @@ ${note}`,
           const replies = db.recentMessages(c.id, HISTORY_LIMIT + 1, root.id).filter((m) => m.id !== msg.id && sees.visibleAt(requester, m))
           const older = replies.length > HISTORY_LIMIT && root.threadSummary?.text.trim()
           const where = c.kind === 'dm' ? L('core.runs.dmWithWorkspacename', { workspaceName: settings.workspaceName }) : `#${c.name}`
-          looked({ id: randomUUID(), label: L('core.runs.readAThread'), detail: snip(root.text, 80), status: 'done', work: 'look' })
+          looked({ id: randomUUID(), label: L('core.runs.readAThread'), detail: snip(saidText(root), 80), status: 'done', work: 'look' })
           return textResult(
             [
               L('core.runs.threadInWhere', { where }),

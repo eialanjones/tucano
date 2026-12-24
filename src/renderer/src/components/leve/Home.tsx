@@ -25,6 +25,7 @@ import { askedToday, coveringFor, doneForMe, forLine, isPaying, keeperOf, otherT
 import { EmailBanner } from '../EmailBanner'
 import { useWholeDay } from '../../opening-rest'
 import { Waiting } from '../Later'
+import { saidText } from '../../../../shared/said'
 
 // Ask the Tuca from anywhere: a new request of its own, and the page goes to it.
 export async function askTuca(text: string): Promise<void> {
@@ -572,8 +573,8 @@ function TeamNow(): ReactNode {
       // What it's on, in the words it was asked: the last thing a person said there before it began.
       const asked = (messages[n.conversationId] ?? []).findLast((m) => m.author.kind === 'person' && m.at <= n.since)
       if (!asked) return L('ui.leve.home.workingNow')
-      if (!team || asked.author.kind !== 'person') return L('ui.leve.home.doingFirstline', { firstLine: firstLine(asked.text, 60) })
-      return asked.author.id === names.you ? L('ui.leve.home.forYouFirstline', { firstLine: firstLine(asked.text, 60) }) : L('ui.leve.home.forFirstFirstline', { first: first(asked.author.id), firstLine: firstLine(asked.text, 60) })
+      if (!team || asked.author.kind !== 'person') return L('ui.leve.home.doingFirstline', { firstLine: firstLine(saidText(asked), 60) })
+      return asked.author.id === names.you ? L('ui.leve.home.forYouFirstline', { firstLine: firstLine(saidText(asked), 60) }) : L('ui.leve.home.forFirstFirstline', { first: first(asked.author.id), firstLine: firstLine(saidText(asked), 60) })
     }
     if (n.kind === 'waiting') {
       const pending = approvals.findLast((p) => p.agentId === a.id && p.state === 'pending')

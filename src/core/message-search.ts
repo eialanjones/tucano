@@ -3,6 +3,7 @@
 // found, who wrote it and where, to open the conversation on that message.
 import { foldText } from '../shared/fold-text'
 import { L } from '../shared/lang'
+import { isAsked, saidText } from '../shared/said'
 import type { Db } from './db'
 import { pairLabelFor } from './access-policy'
 import type { People } from './people'
@@ -28,6 +29,7 @@ export function searchMessages(db: Db, people: People, person: Person, q: string
   for (const m of found) groups.set(m.conversationId, [...(groups.get(m.conversationId) ?? []), m])
   const visible = [...groups.values()].flatMap((list) => people.pageFor(person, list).filter((m) => !m.id.startsWith('heritage:')))
   return visible
+    .filter((m) => !isAsked(m) || foldText(saidText(m)).includes(foldText(query))) // found in the card it carries, not in what was asked
     .sort((a, b) => b.at - a.at)
     .slice(0, max)
     .map((m) => {
@@ -35,7 +37,7 @@ export function searchMessages(db: Db, people: People, person: Person, q: string
       // The name as this person sees it: a conversation between two people by the other one's name, a channel by its label.
       const shown = c ? pairLabelFor(db, person.id, c) : undefined
       const where = !shown ? '' : shown.pair ? (shown.label ?? '') : shown.kind === 'channel' ? `#${shown.label || shown.name}` : (db.agent(shown.members[0] ?? '')?.name ?? '')
-      return { conversationId: m.conversationId, messageId: m.id, ...(m.threadId ? { threadId: m.threadId } : {}), at: m.at, author: authorName(db, people, person, m), where, snippet: snippetOf(m.text, query) }
+      return { conversationId: m.conversationId, messageId: m.id, ...(m.threadId ? { threadId: m.threadId } : {}), at: m.at, author: authorName(db, people, person, m), where, snippet: snippetOf(saidText(m), query) }
     })
 }
 

@@ -25,7 +25,7 @@ export function CardsPage(): ReactNode {
   const [tab, setTab] = useState<CardsTab>(asked?.tab === 'epics' ? 'projects' : 'board')
   const [filters, setFilters] = useState<Filters>({ q: '', project: '', who: '' })
   // The open card is remembered by one of its tasks too: a card of one gets its real id while it is open.
-  const [open, setOpen] = useState<{ key: string; task?: string } | null>(null)
+  const [open, setOpen] = useState<{ key: string; task?: string; talk?: boolean } | null>(null)
   // A done task the board doesn't list, opened from a link: shown as a card of one while it is open.
   const [orphan, setOrphan] = useState<CardView | null>(null)
   const [row, setRow] = useState<string | null>(null)
@@ -59,6 +59,18 @@ export function CardsPage(): ReactNode {
     } else toast(L('ui.personTask.notHereAnymore'))
     navigate({ kind: 'board', ...(asked.tab ? { tab: asked.tab } : {}), ...(asked.epic ? { epic: asked.epic } : {}) })
   }, [b, asked, show])
+
+  // A question's "open the card", from the conversation.
+  useEffect(() => {
+    if (!b || !asked?.card) return
+    const found = b.views.find((v) => v.card?.id === asked.card)
+    if (found) {
+      setTab('board')
+      setOpen({ key: found.key, ...(found.tasks[0] ? { task: found.tasks[0].id } : {}), talk: true })
+      setRow(null)
+    } else toast(L('ui.cards.cardNotHereAnymore'))
+    navigate({ kind: 'board' })
+  }, [b, asked])
 
   useEffect(() => {
     const keys = (e: KeyboardEvent): void => {
@@ -149,7 +161,7 @@ export function CardsPage(): ReactNode {
           <AgentsView {...part} />
         )}
       </main>
-      {b && current && !deciding && <CardModal key={open!.task ?? open!.key} b={b} v={current} data={data} openRow={row} setOpenRow={setRow} onOpen={show} onClose={() => setOpen(null)} onDecide={setDeciding} />}
+      {b && current && !deciding && <CardModal key={open!.task ?? open!.key} b={b} v={current} data={data} openRow={row} setOpenRow={setRow} onOpen={show} onClose={() => setOpen(null)} onDecide={setDeciding} talkFirst={!!open!.talk} />}
       {b && creating && <NewCardDialog b={b} data={data} project={creating.project} onClose={() => setCreating(null)} onDone={(id) => setOpen({ key: id })} />}
       {b && deciding && (
         <div className="bd cq-bd cq-deciding">

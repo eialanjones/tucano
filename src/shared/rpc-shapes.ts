@@ -71,7 +71,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   mergeCards: { from: 's', into: 's' },
   setPriority: { kind: '[card,task,epic]', id: 's', priority: 'n|null' },
   placeCard: { id: 's', above: 's?', below: 's?' },
-  addCardNote: { cardId: 's', text: 's' },
+  addCardNote: { cardId: 's', text: 's', agentId: 's?' },
   removeCardNote: { id: 's' },
   linkDoc: { cardId: 's?', taskId: 's?', epicId: 's?', docId: 's?', url: 's?', name: 's?' },
   unlinkDoc: { id: 's' },

@@ -27,6 +27,7 @@ import { askOf } from './leve-data'
 import { useNow } from './hooks'
 import { PersonFace, firstName } from './team/bits'
 import { isPaying, keeperOf, otherThan, untilWords, whenWords, whyMine, type Why } from './team/home-data'
+import { saidText } from '../../../../shared/said'
 
 // The usual fields by the words people use for them.
 const KEYS = (): Record<string, string> => ({
@@ -126,7 +127,7 @@ function Asked({ person, ask, now }: { person: Person; ask?: Message; now: numbe
         <span className="lvt-h-asked__who">
           <strong>{firstName(person.name)}</strong> {ask ? L('ui.leve.decide.askedWhenwords', { whenWords: whenWords(ask.at, now) }) : L('ui.leve.decide.asked')}
         </span>
-        {ask?.text.trim() && <p className="lvt-h-asked__words">{ask.text.trim()}</p>}
+        {ask && saidText(ask).trim() && <p className="lvt-h-asked__words">{saidText(ask).trim()}</p>}
       </div>
     </div>
   )

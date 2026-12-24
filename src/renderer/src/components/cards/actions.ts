@@ -518,7 +518,19 @@ export function unhang(doc: CardDoc): void {
   })
 }
 
-export async function addNote(v: CardView, text: string): Promise<boolean> {
-  return run(async () => void (await call('addCardNote', { cardId: await ensureCard(v), text })))
+// Asks `agentId` what was written on the card. The reason it couldn't, to be said by the field (`say`: in a toast too).
+export async function addNote(v: CardView, text: string, agentId: string, say?: true): Promise<string | undefined> {
+  releaseHolds()
+  try {
+    const note = await call('addCardNote', { cardId: await ensureCard(v), text, agentId })
+    patchBoard((b) => ({ ...b, cards: { ...b.cards, notes: [...b.cards.notes.filter((n) => n.id !== note.id), note] } }))
+    return undefined
+  } catch (e) {
+    const why = said(e, L('ui.cards.couldntDoThat'))
+    if (say) toast(why)
+    return why
+  } finally {
+    void loadTasks()
+  }
 }
 export const removeNote = (id: string): void => void run(() => call('removeCardNote', { id }), { say: L('ui.cards.noteRemoved') })

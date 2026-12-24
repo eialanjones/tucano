@@ -300,16 +300,53 @@ body.cq-dragging, body.cq-dragging * { cursor: grabbing !important; }
 /* conversation */
 .cq-talk { display: flex; flex-direction: column; min-height: 0; background: var(--cq-soft); border-left: 1px solid var(--cq-line); }
 .cq .cq-talk > h3 { padding: 28px 20px 10px; }
-.cq-talk-with { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 6px; }
+.cq-talk-with { flex: none; display: flex; gap: 8px; padding: 2px 20px 6px; overflow-x: auto; scrollbar-width: thin; }
+.cq-talk-with .cq-chip { flex: none; }
 .cq-talk-list { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 12px; }
 .cq-talk-list .cq-empty { padding: 0; max-width: 32ch; }
 .cq-note { display: flex; gap: 10px; padding-bottom: 20px; }
 .cq-note > div { min-width: 0; flex: 1; font-size: 13px; }
 .cq-note b { font-weight: 600; margin-right: 8px; }
 .cq-note small { color: var(--text-3); font-size: 12px; margin-right: 8px; }
-.cq .cq-note .cq-link { min-height: 0; font-size: 12px; opacity: 0; }
-.cq .cq-note:hover .cq-link, .cq .cq-note .cq-link:focus-visible { opacity: 1; }
-.cq .cq-note p { margin-top: 2px; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cq .cq-note .cq-link { min-height: 28px; font-size: 12.5px; }
+.cq .cq-note .cq-del { min-height: 0; font-size: 12px; opacity: 0; }
+.cq .cq-note:hover .cq-del, .cq .cq-note .cq-del:focus-visible { opacity: 1; }
+@media (hover: none) { .cq .cq-note .cq-del { opacity: 1; } }
+.cq .cq-note p.cq-said { margin-top: 2px; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cq-reply { margin-top: 2px; font-size: 13.5px; overflow-wrap: anywhere; }
+.cq-reply > :first-child { margin-top: 0; }
+.cq-reply > :last-child { margin-bottom: 0; }
+.cq-reply pre, .cq-reply table { max-width: 100%; overflow-x: auto; }
+.cq-reply.is-cut { max-height: 168px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 65%, transparent); mask-image: linear-gradient(#000 65%, transparent); }
+.cq-reply + .cq-link + .cq-link { margin-left: 14px; }
+/* how the last question stands */
+.cq-stand { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: -8px 0 20px 34px; font-size: 13px; color: var(--text-2); }
+.cq-stand > span { font-weight: 550; }
+.cq-stand > small { flex-basis: 100%; font-size: 12.5px; overflow-wrap: anywhere; }
+.cq-stand > .cq-btn { margin-top: 4px; }
+.cq-stand > i { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent); animation: cq-beat 1.2s ease-in-out infinite; }
+.cq-stand.is-needs > span, .cq-stand.is-limit > span { color: var(--cq-warn-ink); }
+.cq-stand.is-bad > span { color: var(--danger); }
+@keyframes cq-beat { 50% { opacity: 0.25; } }
+/* asking */
+.cq-ask { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 0 16px 16px; }
+.cq-ask .cq-compose { margin: 0; }
+.cq-ask-field { position: relative; }
+.cq .cq-who { align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 32px; padding: 0 9px 0 6px; border-radius: 10px; font-size: 13px; font-weight: 550; color: var(--text-2); }
+.cq .cq-who:hover { background: var(--hover); color: var(--text); }
+.cq .cq-who.is-none { color: var(--cq-warn-ink); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 40%, transparent); }
+.cq-who > span:not(.cq-face) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cq-who > .cq-i { transform: rotate(90deg); }
+.cq-who-none, .cq-ask-note { font-size: 12.5px; color: var(--text-2); }
+.cq-ask-note { padding: 0 4px; overflow-wrap: anywhere; }
+.cq-ask-note.is-bad { color: var(--danger); }
+.cq-paused { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--warn-soft); font-size: 13px; }
+.cq-at { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 5; max-height: 232px; overflow: auto; padding: 6px; border-radius: 14px; background: var(--panel); box-shadow: var(--shadow-lg), 0 0 0 1px var(--cq-line); }
+.cq .cq-at button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 4px 8px; border-radius: 10px; }
+.cq .cq-at button:is(:hover, [aria-selected='true']) { background: var(--hover); }
+.cq-at button > span:last-child { min-width: 0; }
+.cq-at b { display: block; font-weight: 600; font-size: 13px; line-height: 1.3; }
+.cq-at small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--text-2); }
 .cq-compose { display: flex; align-items: flex-end; gap: 6px; margin: 0 16px 16px; padding: 5px 5px 5px 14px; border-radius: 14px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--cq-line2); }
 .cq-compose:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .cq .cq-compose textarea { padding: 7px 0; }

@@ -144,7 +144,8 @@ import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './disp
 import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { extendWait } from './board-wait'
-import { addCardNote, archiveCard, checkCard, checkPriority, linkDoc, listCards, mergeCards, placeCard, removeCardNote, saveCard, setCard, setPriority, setTarget, splitTask, statRows, unlinkDoc } from './cards'
+import { askCard } from './card-talk'
+import { archiveCard, checkCard, checkPriority, linkDoc, listCards, mergeCards, placeCard, removeCardNote, saveCard, setCard, setPriority, setTarget, splitTask, statRows, unlinkDoc } from './cards'
 import { assignTo, closeLeaverNotices, closeTaskNotices, forAssignee, myTaskCant, myTaskDone, myTaskMove, myTaskPass, notifyReleased, ownView, sweepHumanTasks, takeTask } from './human-tasks'
 import { askGuideAgain, finishGuide, handBackAll, handBackGuide, leaveGuide, openGuide, type GuideDeps } from './person-guide-actions'
 import { applyGoalProposal, checkGoalUndo, undoGoalProposal } from './goal-proposals'
@@ -4335,7 +4336,7 @@ const api: Handlers = {
   mergeCards: ({ from, into }, ctx) => mergeCards(deliveryDeps, from, into, ctx.person.id),
   setPriority: (p, ctx) => setPriority(deliveryDeps, p, ctx.person.id),
   placeCard: (p, ctx) => placeCard(deliveryDeps, p, ctx.person.id),
-  addCardNote: ({ cardId, text }, ctx) => addCardNote(deliveryDeps, cardId, text, ctx.person.id, ctx.person.id),
+  addCardNote: (p, ctx) => askCard(deliveryDeps, p, ctx.person, { paused: !!settings().paused, docs }),
   removeCardNote: ({ id }, ctx) => removeCardNote(deliveryDeps, id, ctx.person.id),
   linkDoc: (p, ctx) => viaDocs(() => linkDoc(deliveryDeps, docs, p, ctx.person)),
   unlinkDoc: ({ id }, ctx) => unlinkDoc(deliveryDeps, id, ctx.person.id),

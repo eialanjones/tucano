@@ -10,6 +10,7 @@ import { doingNowText } from '../../shared/step-view'
 import { isNextSteps, questionsOf } from '../../shared/questions'
 import { shortTitle } from '../../shared/titles'
 import { mineIn } from './components/waiting'
+import { saidText } from '../../shared/said'
 
 export type Column = 'doing' | 'you' | 'done' | 'stuck'
 export type CardState =
@@ -150,7 +151,7 @@ export function boardCards(input: BoardInput, now = Date.now()): BoardCard[] {
           key = open(`m:${run.replyTo}`, {
             id: `m:${run.replyTo}`,
             agentId: m.author.id,
-            title: titleOf(p?.text ?? m.text, p?.title) || L('ui.board.request'),
+            title: titleOf(p ? saidText(p) : m.text, p?.title) || L('ui.board.request'),
             by: asker(p),
             conversationId: m.conversationId,
             ...(m.threadId ? { threadId: m.threadId } : {}),

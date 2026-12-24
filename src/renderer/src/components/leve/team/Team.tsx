@@ -17,6 +17,7 @@ import { leveWhat } from '../what'
 import { Pick, PersonFace, Sheet, firstName } from './bits'
 import { studyingWords } from '../Specialist'
 import { areaCandidates, keeperOf, newAreaPatches, newAreaReady, orgLead, orgOf, searchOrg } from './org-data'
+import { saidText } from '../../../../../shared/said'
 
 type Doing = { text: string; kind: 'busy' | 'wait' | 'free' }
 
@@ -31,7 +32,7 @@ function doingOf(s: State, a: Agent, all: State['messages'][string], now: number
     // What it's on, in the words it was asked: the last thing a person said there before it began.
     const asked = (s.messages[n.conversationId] ?? []).findLast((m) => m.author.kind === 'person' && m.at <= n.since)
     if (!asked) return { text: L('ui.leve.team.team.workingNow'), kind: 'busy' }
-    const what = firstLine(asked.text, 60)
+    const what = firstLine(saidText(asked), 60)
     const who = asked.author.kind === 'person' && asked.author.id && asked.author.id !== s.you ? first(asked.author.id) : ''
     return { text: who ? L('ui.leve.team.team.doingWhatForWho', { what, who }) : L('ui.leve.team.team.doingWhat', { what }), kind: 'busy' }
   }

@@ -1190,7 +1190,10 @@ const COLUMNS: [string, string, string][] = [
   ['tasks', 'priority', 'INTEGER'],
   ['tasks', 'batch_id', 'TEXT'],
   ['tasks', 'closed_as', 'TEXT'],
-  ['epics', 'priority', 'INTEGER']
+  ['epics', 'priority', 'INTEGER'],
+  // A card note asked of an agent (CardNote, src/core/card-talk.ts): who, and the message that asked.
+  ['card_notes', 'agent_id', 'TEXT'],
+  ['card_notes', 'message_id', 'TEXT']
 ]
 
 // Indexes on a column COLUMNS adds: they come after it, in a new file and in an old one alike.

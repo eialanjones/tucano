@@ -3,6 +3,7 @@
 import { L } from '../../shared/lang'
 import { shortTitle } from '../../shared/titles'
 import type { Agent, Conversation, State } from './store'
+import { saidText } from '../../shared/said'
 
 export const tucaOf = (s: Pick<State, 'agents'>): Agent | undefined => s.agents.find((a) => a.kind === 'tuca')
 
@@ -25,5 +26,5 @@ export function tucaConversations(s: Pick<State, 'agents' | 'conversations' | 'm
 export function tucaTitle(s: Pick<State, 'messages'>, c: Conversation): string {
   if (c.title) return c.title
   const first = (s.messages[c.id] ?? []).find((m) => m.author.kind === 'person' && !m.threadId)
-  return (first && (first.title || shortTitle(first.text))) || L('ui.tucaConversations.newConversation')
+  return (first && (first.title || shortTitle(saidText(first)))) || L('ui.tucaConversations.newConversation')
 }

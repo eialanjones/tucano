@@ -56,10 +56,12 @@ export const runningOn = (live: Live, t: Task): boolean => on(live.running, t)
 export const openOn = (live: Live, t: Task): boolean => on(live.open, t)
 
 // The replies still going on work the board handed out that nobody holds any more (its last task was just sent back to
-// A fazer). None while another task of the batch goes on, nor for work that began in a conversation: that reply is a person's.
+// A fazer). None while another task of the batch goes on, nor for work that began in a conversation (a question asked on
+// a card included): that reply is a person's.
 export function repliesLeftOver(db: Db, was: Task, now: number): string[] {
   const root = was.workMessageId
-  if (!root || !db.message(root)?.board) return []
+  const board = root ? db.message(root)?.board : undefined
+  if (!root || !board || board.kind === 'question') return []
   if (db.tasks(was.owner).some((t) => t.workMessageId === root && t.state === 'doing')) return []
   return liveWork(db, now).runs.filter((m) => m.author.kind === 'agent' && m.author.id === was.agentId && (m.threadId === root || m.run?.replyTo === root)).map((m) => m.id)
 }
