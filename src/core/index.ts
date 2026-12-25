@@ -81,6 +81,7 @@ import { createServer } from 'node:http'
 import { classifierFor, classifierJobsOf, classifierList, cleanClassifierJobs, cleanClassifiers, JEV_CLASSIFIER, keyOptional, type ClassifierConfig } from '../shared/classifiers'
 import { checkClassifierKey, classifierSecret } from './classifiers'
 import { checkJevKey, JEV_MODEL, JEV_SECRET } from './jev'
+import { boardPatch } from './board-pace'
 import { isZone, serverZone } from './due'
 import { Reach } from './reach'
 import { report } from './report'
@@ -5216,6 +5217,7 @@ const api: Handlers = {
     const why = voiceRefusal(patch.voice)
     if (why) throw new Error(why)
     if (patch.actionRules) patch.actionRules = cleanRules(patch.actionRules)
+    boardPatch(patch)
     const now = settings()
     if (patch.autonomy && freesGuard(now, { outsideGuard: now.outsideGuard, ...patch })) (patch as { outsideGuard?: boolean | null }).outsideGuard = null // unsaid again: the level says
     const removedClassifiers = settleClassifiers(patch)

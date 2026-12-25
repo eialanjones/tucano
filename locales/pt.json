@@ -14188,5 +14188,6 @@
   "ui.cards.aboutWork": "Sobre “{title}”: {words}",
   "ui.personGuide.handedTo": "Você devolveu para {name}",
   "ui.newCard.stop": "Parar e seguir sem esperar",
-  "core.boardWork.onlyThePersonStartsIt": "a pessoa criou este cartão sem começar, e quem começa é ela, no botão do Quadro"
+  "core.boardWork.onlyThePersonStartsIt": "a pessoa criou este cartão sem começar, e quem começa é ela, no botão do Quadro",
+  "core.boardPace.thoseHoursCantBeSaved": "Não deu para salvar. Confira os horários e tente de novo."
 }

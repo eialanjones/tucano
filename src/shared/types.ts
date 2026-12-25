@@ -1,4 +1,6 @@
 // Domain types shared by the core (utility process) and the renderer.
+import type { BoardPlan } from './board-hours'
+import type { BoardChecker, BoardHold } from './board-now'
 import type { Priority } from './cards'
 import type { GuideSource, PersonGuide } from './person-guide'
 import type { WaNote } from './whatsapp-ignore'
@@ -1004,6 +1006,9 @@ export interface Settings {
   rhythmAgents?: string[] | null // the agents the dispatcher hands board tasks to
   rhythmReviewer?: string | null // the agent that reviews what the dispatcher's agents hand in; unset: the person does
   rhythmSiteReviewer?: string | null // shares that reviewing: deliveries of sites and apps (src/core/review-split.ts); unset: none
+  boardPlan?: BoardPlan | null // the board's hours, the numbers of each pace and its limits (src/shared/board-now.ts); unset: any time, the usual numbers
+  boardHold?: BoardHold | null // a pace chosen for a while, over the hours
+  boardCheckers?: BoardChecker[] | null // who checks the deliveries and what each checks; unset: the two reviewers above
   boardBatch?: boolean | null // the board hands an agent several tasks of one card at once (src/core/board-batch.ts); unset: on
   quietHours?: { from: string; to: string } | null // "HH:MM": routines and triggers wait, and run late when it ends; null: off
   quota?: Quota // the Claude subscription's windows, from the last reply (spec §21)

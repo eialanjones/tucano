@@ -9945,5 +9945,6 @@
   "ui.personGuide.goesOnFromHere": "{name} aldı ve buradan devam ediyor.",
   "ui.personGuide.youWrote": "Notun",
   "ui.newCard.stop": "Durdur ve beklemeden devam et",
-  "core.boardWork.onlyThePersonStartsIt": "kişi bu kartı başlatmadan oluşturdu; Pano'daki düğmeyle kendisi başlatır"
+  "core.boardWork.onlyThePersonStartsIt": "kişi bu kartı başlatmadan oluşturdu; Pano'daki düğmeyle kendisi başlatır",
+  "core.boardPace.thoseHoursCantBeSaved": "Kaydedilemedi. Saatleri kontrol edip yeniden dene."
 }
