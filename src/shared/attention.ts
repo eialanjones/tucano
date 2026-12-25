@@ -17,6 +17,9 @@ export const NEEDS_YOU_TYPES: readonly NoticeType[] = ['approval_risk', 'approva
 // Of those, the ones that have something for the person to do (choose, check a delivery, answer whoever called them); the
 // rest only ask them to look ("Dispensar o que não é decisão").
 export const DECISION_TYPES: readonly NoticeType[] = ['approval_risk', 'approval', 'question', 'task_suggested', 'review_for_me', 'delivery_for_me', 'raised_hand']
+// Of those, the ones that wait on an answer only this person can give: they leave the list by being answered. Any other
+// row has an "OK" that takes only the notice off.
+export const NEEDS_ANSWER: readonly NoticeType[] = ['approval_risk', 'approval', 'question', 'review_for_me', 'task_suggested']
 
 export type Level = 'call' | 'quiet' | 'off'
 export type Channel = 'desktop' | 'phone' | 'watch' | 'telegram'

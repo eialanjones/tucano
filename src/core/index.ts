@@ -57,7 +57,7 @@ import { LoginTerminal, type LoginKey } from './login-terminal'
 import { Push, pushUrl } from './push'
 import { Apns } from './apns'
 import { Attention } from './attention'
-import { dismissNonDecisions, restoreDismissed } from './attention-dismiss'
+import { dismissNeed, dismissNonDecisions, restoreDismissed } from './attention-dismiss'
 import { attentionItems, COVER_KINDS, escalateNeeds, runDigests, settledByOpening, sweepNeeds, tellFinishedCards, type ItemsDeps, type RoutineProblem } from './attention-items'
 import type { NeedsPersonDeps } from './attention-jev'
 import * as attentionRpc from './attention-rpc'
@@ -157,7 +157,7 @@ import { extendWait } from './board-wait'
 import { CardDrafts } from './card-drafts'
 import { askCard } from './card-talk'
 import { archiveCard, checkCard, checkPriority, linkDoc, listCards, mergeCards, placeCard, removeCardNote, saveCard, setCard, setPriority, setTarget, splitTask, statRows, unlinkDoc } from './cards'
-import { assignTo, closeLeaverNotices, closeTaskNotices, forAssignee, myTaskCant, myTaskDone, myTaskMove, myTaskPass, notifyReleased, ownView, sweepHumanTasks, takeTask } from './human-tasks'
+import { assignTo, closeLeaverNotices, closeTaskNotices, forAssignee, myTaskCant, myTaskDone, myTaskMove, myTaskPass, notifyReleased, ownView, reopenTaskNotices, sweepHumanTasks, takeTask } from './human-tasks'
 import { askGuideAgain, finishGuide, handBackAll, handBackGuide, leaveGuide, openGuide, type GuideDeps } from './person-guide-actions'
 import { applyGoalProposal, checkGoalUndo, undoGoalProposal } from './goal-proposals'
 import { applyBoardProposal, checkBoardUndo, undoBoardProposal } from './board-sight'
@@ -1111,7 +1111,7 @@ people.needsFor = (person) => attentionItems(itemsDeps, person.id)
 // The attention RPCs' helpers (attention-rpc.ts): each person's own rows only.
 const attentionDeps: attentionRpc.RpcDeps = { db, people, prefsOf: (personId) => attention.prefsOf(personId), available: () => channelsOn() }
 // A notice is read when its person opens its conversation (suggestions count how quickly). A hand an agent raised
-// there stays on the "needs you" list until they say it is done ("Já resolvi"): looking is not settling it.
+// there stays on the "needs you" list until they say "OK": looking is not settling it.
 const readNotices = (personId: string, conversationId: string): void => {
   try {
     db.noticeActedByConversation(personId, conversationId, Date.now())
@@ -4481,6 +4481,7 @@ const api: Handlers = {
     if (prev?.closedAs && saved.state !== 'done') db.setTaskClosedAs(saved.id, null)
     // Done, or given to someone else (or to no one): what was asked of the old person, or left for the owner about it, is stale.
     if (prev && (finishing || prev.personId !== personId || (waits && prev.assignedAt))) closeTaskNotices(db, prev, now)
+    if (prev?.state === 'done' && saved.state !== 'done') reopenTaskNotices(db, saved)
     // Given to a person (or to another): saved again as theirs, with the time it reached them, and they are told.
     if (givenNow) assignTo(deliveryDeps, saved, personId!, { name: ctx.person.name, agentId: null })
     if (prev?.personId && prev.personId !== personId) emit({ type: 'tasks', for: prev.personId }) // taken back or given to another: it leaves their list
@@ -6076,7 +6077,7 @@ const api: Handlers = {
   },
   noticeWhy: (p, ctx) => attentionRpc.why(attentionDeps, ctx.person, p),
   // Something opened from the list with nothing left to do about it but look (settledByOpening: a limit, a goal, a
-  // routine problem, a board wait...; a raised hand only by its "Já resolvi" button): it leaves the list until it goes away and comes back
+  // routine problem, a board wait...; a raised hand only by its "OK" button): it leaves the list until it goes away and comes back
   // (attention-items.ts). The other kinds leave when their thing is done. Only the person's own rows: the item and its
   // "again" nudge, or the cover's own copy when they open that one. True when a row left the list.
   noticeSeen: ({ key }, ctx) => {
@@ -6098,6 +6099,12 @@ const api: Handlers = {
     const keys = dismissNonDecisions(itemsDeps, ctx.person.id)
     if (keys.length) emit({ type: 'inbox' })
     return keys
+  },
+  // "OK" on one row of that list.
+  dismissNeed: ({ key }, ctx) => {
+    const took = dismissNeed(itemsDeps, ctx.person.id, key)
+    if (took) emit({ type: 'inbox' })
+    return took
   },
   restoreDismissed: ({ keys }, ctx) => {
     restoreDismissed(itemsDeps, ctx.person.id, keys)

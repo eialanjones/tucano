@@ -56,7 +56,7 @@ const SUFFIX = /:(again|cover|knock|24h)$/
 const DECIDED = /^(approval|question):/ // closed when the inbox no longer lists them (decided, answered)
 // What opening an item from the list settles: nothing is left to do about it but look. An account limit, a goal alert, a
 // routine problem, a board wait, a person who could not do a task or left it, a person's 72 h silence. A raised hand is
-// settled only by its "Já resolvi" button: opening its conversation keeps it on the list.
+// settled only by its "OK" button: opening its conversation keeps it on the list.
 // It leaves the list until it goes away and comes back (a log row: it is done). The others leave when their thing is
 // done: decided, answered, accepted, asked again.
 // A stuck wait is not one: it waits on a choice (one more day, or back to To do, on the board).
@@ -282,11 +282,10 @@ export function attentionItems(deps: ItemsDeps, personId: string): AttentionItem
   // What the log says is still open: the row gives the item its first-told time and its notice.
   const open = db.openNeeds(person.id)
   const row = new Map(open.map((r): [string, NoticeRow] => [r.key!, r]))
-  // Opened already (noticeSeen): the item stays out of the list until it goes away and comes back.
+  // Opened already (noticeSeen), or dismissed with "OK" (attention-dismiss.ts): the item stays out of the list until it goes away and comes back.
   const seen = new Set(db.seenNeeds(person.id).map((r) => r.key!))
   for (const k of keyedFor(deps, person)) {
-    // A task given to them is open work: it leaves by being done or handed on, never by being seen.
-    if (seen.has(k.key) && k.type !== 'task_for_me') continue
+    if (seen.has(k.key)) continue
     const r = row.get(k.key)
     add({ id: k.key, type: k.type, ...(k.agentId ? { agentId: k.agentId } : {}), title: k.title, why: k.body, at: r?.at ?? (k.at || now), ref: k.ref, ...(k.conversationId ? { conversationId: k.conversationId } : {}), ...(r ? { noticeId: r.id } : {}) })
   }

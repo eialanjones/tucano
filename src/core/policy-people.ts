@@ -483,6 +483,7 @@ export const NEEDS: Record<Method, Need> = {
   muteAttention: 'anyone', // one's own
   noticeWhy: 'anyone', // one's own notices only
   dismissNonDecisions: 'anyone', // one's own list only
+  dismissNeed: 'anyone', // one's own list only
   restoreDismissed: 'anyone', // one's own rows only
   noticeSeen: 'anyone', // one's own notices only
   noticeRecent: 'anyone', // one's own

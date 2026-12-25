@@ -431,6 +431,7 @@ export const COUNTED: Record<Method, boolean> = {
   muteAttention: true,
   noticeWhy: false,
   dismissNonDecisions: true,
+  dismissNeed: true,
   restoreDismissed: true,
   noticeSeen: false,
   noticeRecent: false,

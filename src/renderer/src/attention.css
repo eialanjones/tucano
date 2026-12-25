@@ -80,6 +80,14 @@
 .att-need__text b { font-weight: 550; overflow-wrap: anywhere; }
 .att-need__line { color: var(--text-2); font-size: 13px; overflow-wrap: anywhere; }
 .att-need__why { font-size: 12.5px; color: var(--text-3); }
+.att-need__acts { display: flex; gap: 12px; align-items: center; flex: none; }
+/* On a phone the buttons go under the text, lined up with it. */
+@media (max-width: 760px) {
+  .att-need { flex-wrap: wrap; align-items: flex-start; }
+  .att-need__text { flex-basis: calc(100% - 46px); }
+  .att-need__acts { flex: 1 0 100%; padding-left: 46px; }
+  .att-need__acts .btn { min-height: 40px; }
+}
 .att-face { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--hover); color: var(--text-3); flex: none; }
 .att-tag { font-size: 11px; font-weight: 600; border-radius: 99px; padding: 1px 8px; }
 .att-tag--risk { background: var(--danger-soft); color: var(--danger); }
