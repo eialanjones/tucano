@@ -18,6 +18,7 @@ export type ReadPr = (pr: TrainPr) => Promise<PrReading>
 
 // The status the backend's CI writes about the train a PR is in: a failure means it was left out.
 const TRAIN_CHECK = 'pré-trem'
+const LEFT_OUT = 'ficou fora' // it also fails when another check of the PR does, before any train
 const STOP_RE = /rate limit|bad credentials|(?:^|[\s:])(?:401|403)(?:\s|$)/i
 
 const textOf = (r: CallToolResult): string => (r.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join(' ')
@@ -58,9 +59,9 @@ export function githubReader(call: (tool: string, args: Record<string, unknown>)
     const status = await ask('get_status')
     if (status === 'stop') return 'stop'
     if (status === 'bad') return out
-    const checks = Array.isArray(status['statuses']) ? (status['statuses'] as { state?: unknown; context?: unknown; updated_at?: unknown }[]) : []
+    const checks = Array.isArray(status['statuses']) ? (status['statuses'] as { state?: unknown; context?: unknown; description?: unknown; updated_at?: unknown }[]) : []
     // Only a check's own 'failure' counts: 'error' is the infrastructure's, and the overall state mixes the two.
-    const leftOut = checks.find((c) => c.state === 'failure' && c.context === TRAIN_CHECK)
+    const leftOut = checks.find((c) => c.state === 'failure' && c.context === TRAIN_CHECK && String(c.description).startsWith(LEFT_OUT))
     const failed = leftOut ?? checks.find((c) => c.state === 'failure')
     if (leftOut) out.outAt = String(leftOut.updated_at ?? '')
     out.failed = failed ? String(failed.context ?? '') : undefined
