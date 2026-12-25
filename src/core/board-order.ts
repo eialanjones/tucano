@@ -1,14 +1,14 @@
 // The order of a board's steps (Task.blockedBy): what happens when a wait ends. A person's task reaches them then
 // (human-tasks.ts reachPerson). An agent's made to start by itself (Task.autoStart) is started the way claim() does,
 // now or at the next chance (startWaiting, every minute). Nothing here reads a whole board.
-import { boardNow } from '../shared/board-now'
+import { boardNow, paceFor } from '../shared/board-now'
 import { activeWork } from '../shared/board-work'
 import { isFree } from '../shared/cards'
 import { inQuietHours, isTeam, type Settings, type Task } from '../shared/types'
 import { agentsFor } from './access-policy'
 import { claim } from './board-claim'
 import { liveWork, openOn, queuedFor, runningOn, type Live } from './board-return'
-import { isUrgent } from './board-sight'
+import { hoursLet } from './board-sight'
 import type { DeliveryDeps } from './delivery'
 import { load } from './dispatch'
 import { isBlocked } from './goals'
@@ -20,15 +20,17 @@ import { reachPerson } from './human-tasks'
 function busy(deps: DeliveryDeps, agentId: string, live: Live, now: number): boolean {
   const mem = load(deps.db).agents[agentId]
   if (mem?.stuck || (mem?.restUntil ?? 0) > now) return true
-  return deps.db.agentDoing(agentId).some((t) => runningOn(live, t) || queuedFor(live.queued, t) !== undefined || (activeWork(t, now) && !openOn(live, t)))
+  return handsOn(deps, agentId, live, now)
 }
+const handsOn = (deps: DeliveryDeps, agentId: string, live: Live, now: number): boolean =>
+  deps.db.agentDoing(agentId).some((t) => runningOn(live, t) || queuedFor(live.queued, t) !== undefined || (activeWork(t, now) && !openOn(live, t)))
 
 // Starts what can start of `tasks` (free of any wait), one batch per agent and board; the rest stays in "A fazer", still
 // to start by itself. 'now': something started.
 export function startAuto(deps: DeliveryDeps, tasks: Task[], now = Date.now()): 'now' | 'later' {
   const { db } = deps
   // Only what is stored: none of what is read here has a default that says otherwise.
-  const settings = db.getSettings({} as Omit<Settings, 'engines'>) as Settings
+  const settings = deps.settings?.() ?? (db.getSettings({} as Omit<Settings, 'engines'>) as Settings)
   if (settings.paused || inQuietHours(settings.quietHours)) return 'later'
   const groups = new Map<string, Task[]>()
   for (const t of tasks) {
@@ -45,9 +47,13 @@ export function startAuto(deps: DeliveryDeps, tasks: Task[], now = Date.now()): 
     const agent = db.agent(list[0]!.agentId!)
     if (!owner || !agent || agent.archived || !isTeam(agent) || !agentsFor(db, owner, [agent]).length) continue
     // Outside the board's hours an agent the app hands tasks to starts only urgent ones.
-    if (n.doing === 'off' && settings.rhythmAgents?.includes(agent.id)) list = list.filter((t) => n.plan.urgent && isUrgent(db, t))
+    const served = !!settings.rhythmAgents?.includes(agent.id)
+    list = list.filter((t) => hoursLet(settings, db, t, now))
     if (!list.length) continue
     try {
+      // With as many at work as the pace allows, it waits for a place.
+      const max = served ? paceFor(n, agent.id).speed.max : 0
+      if (max && settings.rhythmAgents!.filter((id) => handsOn(deps, id, (live ??= liveWork(db, now)), now)).length >= max) continue
       if (busy(deps, agent.id, (live ??= liveWork(db, now)), now)) continue
       claim(deps, settings, agent, list, owner, list)
       told = 'now'

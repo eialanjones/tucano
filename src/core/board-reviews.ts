@@ -6,9 +6,9 @@ import { queuedForReviewer } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import { isTeam, type Agent, type Settings, type Task } from '../shared/types'
 import { agentsFor } from './access-policy'
-import { waitsForHours } from './board-sight'
+import { hoursLet, waitsForHours } from './board-sight'
 import { askReviewerAgain, areaHead, reviewerSilent, sendToReviewer, type DeliveryDeps } from './delivery'
-import { routeAll } from './delivery-route'
+import { routeAll, sendBack } from './delivery-route'
 import { inLine, load, save } from './dispatch'
 import { bossOfReviewer, checkerFor, liveAgent, splitReviews } from './review-split'
 import type { Db } from './db'
@@ -22,10 +22,21 @@ const QUEUE_WAIT = 3 * 60 * MIN // a request still in the queue of replies is wa
 // A checker and its own boss, which checks what the reviewer hands in and is held to the same rules.
 export const checkersOf = (db: Db, reviewer: Agent | undefined): Agent[] => (reviewer ? [reviewer, bossOfReviewer(db, reviewer)].filter((a): a is Agent => !!a) : [])
 
-// Everyone on the list and their bosses, each once.
+// Who was taken off the list: what they still have in review is followed like the others', so it isn't left there for good.
+const LEFT_KEY = 'boardCheckersLeft'
+function leftList(db: Db): string[] {
+  try {
+    const raw: unknown = JSON.parse(db.meta(LEFT_KEY) ?? '[]')
+    return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+// Everyone on the list, who left it, and their bosses, each once.
 export function allCheckers(db: Db, settings: Settings): Agent[] {
   // Before the list is saved, a second reviewer with no first one still has its requests followed.
-  const ids = [...checkersIn(settings).map((c) => c.id), ...(settings.boardCheckers ? [] : [settings.rhythmSiteReviewer])]
+  const ids = [...checkersIn(settings).map((c) => c.id), ...(settings.boardCheckers ? leftList(db) : [settings.rhythmSiteReviewer])]
   return [...new Map(ids.flatMap((id) => checkersOf(db, liveAgent(db, id))).map((a) => [a.id, a])).values()]
 }
 
@@ -97,12 +108,15 @@ export function chaseReviews(deps: DeliveryDeps, checkers: Agent[], now: number,
 }
 
 // Deliveries that waited for the board's hours are sent once they don't have to any more, one request per owner,
-// reviewer and work message.
-export function releaseHeld(deps: DeliveryDeps, settings: Settings, now: number): void {
+// reviewer and work message; so are the changes a reviewer asked for meanwhile. Returns the agents told just now.
+export function releaseHeld(deps: DeliveryDeps, settings: Settings, now: number): Set<string> {
   const { db } = deps
+  const told = new Set<string>()
+  const back = new Map<string, Task[]>()
   const groups = new Map<string, Task[]>()
   for (const p of db.people())
     for (const t of db.tasks(p.id)) {
+      if (t.state === 'doing' && t.delivery?.held && t.reviewerAgentId && hoursLet(settings, db, t, now)) back.set(t.reviewerAgentId, [...(back.get(t.reviewerAgentId) ?? []), t])
       if (t.state !== 'review' || t.reviewStage !== 'agent' || !t.delivery?.held || waitsForHours(settings, db, t, now)) continue
       const key = `${t.owner}|${t.reviewerAgentId}|${t.workMessageId}`
       groups.set(key, [...(groups.get(key) ?? []), t])
@@ -115,6 +129,22 @@ export function releaseHeld(deps: DeliveryDeps, settings: Settings, now: number)
       console.error('[dispatch] review', group[0]!.id, e)
     }
   }
+  for (const [id, tasks] of back) {
+    const reviewer = db.agent(id)
+    const items = tasks.map((t, at) => {
+      const { held: _h, ...delivery } = t.delivery!
+      const task: Task = { ...t, delivery }
+      db.saveTask(task)
+      if (t.agentId) told.add(t.agentId)
+      return { at, task, note: t.reviewNote ?? '' }
+    })
+    try {
+      if (reviewer) sendBack(deps, items, reviewer, now)
+    } catch (e) {
+      console.error('[dispatch] changes', tasks[0]!.id, e)
+    }
+  }
+  return told
 }
 
 // What the served agents handed in before a checker was chosen sits waiting for the person, only because every task an
@@ -162,6 +192,7 @@ export function sendPile(deps: DeliveryDeps, settings: Settings, now: number): v
 export function reassignCheckers(db: Db, emit: (e: CoreEvent) => void, before: Settings, after: Settings): void {
   const left = new Set(checkersLeft(before, after))
   if (!left.size) return
+  db.setMeta(LEFT_KEY, JSON.stringify([...new Set([...leftList(db), ...left])].filter((id) => !!liveAgent(db, id))))
   for (const p of db.people()) {
     let changed = false
     for (const t of db.tasks(p.id)) {

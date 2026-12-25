@@ -405,7 +405,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     // Before the dispatcher's own notes are read below: this reads and saves them by itself.
     chaseReviews(deps, dispatching ? allCheckers(db, settings) : [], now, settings)
     // After the chase: a request just sent has no message yet, and would look like one to ask again.
-    releaseHeld(deps, settings, now)
+    const told = releaseHeld(deps, settings, now)
     if (!dispatching) return
     const served = servedAgents(db, settings)
     try {
@@ -427,6 +427,7 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
     // With a limit of agents at once, a free place goes to who has been free longest.
     const order = served.some((a) => paceFor(board, a.id).speed.max) ? [...served].sort((a, b) => (ends.get(a.id) ?? 0) - (ends.get(b.id) ?? 0)) : served
     for (const agent of order) {
+      if (told.has(agent.id)) continue // its changes just went out: nothing more until it answers
       try {
         const m = memOf(mem, agent.id)
         const tasksNow = owners(agent).flatMap((o) => db.tasks(o.id))

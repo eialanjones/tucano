@@ -8,6 +8,7 @@ import { L } from '../shared/lang'
 import { MAX_WAITING_ON, onTrain, prLabel } from '../shared/board-work'
 import type { Settings, Task, TrainPr } from '../shared/types'
 import { liveWork, openOn, queuedFor, type Live } from './board-return'
+import { hoursLet } from './board-sight'
 import { namesAgent } from './board-work'
 import type { Db } from './db'
 import { oneLine, wakeClock, type DeliveryDeps } from './delivery'
@@ -147,7 +148,7 @@ function wakeForNews(deps: DeliveryDeps, settings: Settings, now: number): void 
     if (wakes >= WAKES_PER_TICK) break
     try {
       const news = newsOf(t, prsOf(db, t, settings), new Set(seen[t.id]), now)
-      if (!news) continue
+      if (!news || !hoursLet(settings, db, t, now)) continue
       live ??= liveWork(db, now)
       // Something is already going on there: told on a later round.
       if (openOn(live, t) || queuedFor(live.queued, t) !== undefined) continue

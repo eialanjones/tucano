@@ -184,6 +184,13 @@ function taskLine(db: Db, t: Task, all: Task[], now: number): string {
 export const priorityOf = (t: Task, card?: Pick<Card, 'priority'>): number => (card?.priority === 0 ? 0 : taskPriority(t))
 export const isUrgent = (db: Db, t: Task): boolean => priorityOf(t, t.cardId ? db.board.card(t.cardId) : undefined) === 0
 
+// Whether work on a task may start or go on now: always inside the hours, and for an agent the app doesn't hand tasks to;
+// outside them, only an urgent one, when the plan lets it out.
+export function hoursLet(settings: NowSettings & Pick<Settings, 'rhythmAgents'>, db: Db, t: Task, now: number): boolean {
+  const n = boardNow(settings, now)
+  return n.doing !== 'off' || !t.agentId || !settings.rhythmAgents?.includes(t.agentId) || (n.plan.urgent && isUrgent(db, t))
+}
+
 // Whether a delivery waits for the board's hours before it is checked. An urgent one doesn't, when urgent work goes out.
 export function waitsForHours(settings: NowSettings, db: Db, t: Task, now: number): boolean {
   const n = boardNow(settings, now)

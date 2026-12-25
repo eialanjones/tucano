@@ -18,8 +18,9 @@ import type { Db } from './db'
 import { addNote, dmWith, settle, type GoalDeps } from './goals'
 import { raiseHandHint } from './raise-hand'
 import { holderBusy, liveWork, returnToDo, type Live } from './board-return'
-import { codeLine, saveWithBatch, sharedRoot, taskOnThread, waitsAlone } from './board-batch'
-import { escalateWork, passedToHead, route, routeAll } from './delivery-route'
+import { codeLine, sharedRoot, taskOnThread } from './board-batch'
+import { hoursLet } from './board-sight'
+import { escalateWork, passedToHead, route, routeAll, sendBack } from './delivery-route'
 import { countWake, tellStuck } from './board-wait'
 import { cleanTaskText } from './task-tools'
 import { boardNote, noteReviewOutcome, type NoteInput } from './board-message'
@@ -310,7 +311,8 @@ export function wakeTask(deps: DeliveryDeps, taskId: string, owner: string, clos
 // A few per minute at most: after the app was off for a while, the clocks that ran out meanwhile wake one batch at a time.
 const CLOCK_WAKES_PER_TICK = 3
 export function sweepClocks(deps: DeliveryDeps, now = Date.now()): void {
-  const due = deps.db.clockDue(now).slice(0, CLOCK_WAKES_PER_TICK)
+  const settings = deps.settings?.()
+  const due = deps.db.clockDue(now).filter((t) => !settings || hoursLet(settings, deps.db, t, now)).slice(0, CLOCK_WAKES_PER_TICK)
   if (!due.length) return
   const sweep = { live: liveWork(deps.db, now), woken: new Set<string>() }
   for (const t of due) {
@@ -499,44 +501,6 @@ export function reviewVerdicts(deps: DeliveryDeps, items: { task: Task; verdict:
   }
   if (heads.length) routeAll(deps, heads.map((h) => h.task), false, { split: false }).forEach((t, i) => (out[heads[i]!.at] = t))
   for (const [i, t] of sendBack(deps, back, reviewer)) out[i] = t
-  return out
-}
-
-// What goes back to an agent from one batch goes in one message, and it holds them together again. Tasks that only
-// happened to be handed in together were never one work: each goes back in its own thread.
-function sendBack(deps: DeliveryDeps, back: { at: number; task: Task; note: string }[], reviewer: Agent): [number, Task][] {
-  const { db } = deps
-  const byAgent = new Map<string, typeof back>()
-  for (const b of back) {
-    const key = `${b.task.owner}|${b.task.agentId}|${b.task.batchId ? `${b.task.workMessageId}|${b.task.batchId}` : b.task.id}`
-    byAgent.set(key, [...(byAgent.get(key) ?? []), b])
-  }
-  const out: [number, Task][] = []
-  let failed: unknown
-  for (const group of byAgent.values()) {
-    const lead = group[0]!.task
-    const ids = new Set(group.map((g) => g.task.id))
-    // A batch still being worked on in that thread takes them in.
-    const going = lead.workMessageId ? db.tasksByWorkMessage(lead.workMessageId).find((t) => !ids.has(t.id) && t.agentId === lead.agentId && t.state === 'doing' && !!t.batchId && !waitsAlone(t)) : undefined
-    const batchId = going?.batchId ?? lead.batchId
-    let tasks = group.map((g) => g.task)
-    if (batchId && (group.length > 1 || going)) {
-      tasks = tasks.map((t) => ({ ...t, batchId, workMessageId: lead.workMessageId }))
-      saveWithBatch(db, tasks)
-    }
-    const list = group.map((g) => `[${g.task.id.replace(/-/g, '').slice(0, 8)}] ${g.task.title}\n${g.note}`).join('\n\n')
-    try {
-      const told =
-        group.length > 1
-          ? tellAuthor(deps, tasks[0]!, L('core.batch.automaticReviewChangesRequested', { name: reviewer.name, list }), 'board', { kind: 'adjust', from: reviewer.id, body: list, more: tasks.slice(1).map((t) => t.title) }, { listed: true })
-          : tellAuthor(deps, tasks[0]!, L('core.delivery.automaticReviewOfTitleName', { title: lead.title, name: reviewer.name, note: group[0]!.note }), 'board', { kind: 'adjust', from: reviewer.id, body: group[0]!.note })
-      group.forEach((g, i) => out.push([g.at, i ? (db.task(g.task.id) ?? tasks[i]!) : told]))
-    } catch (e) {
-      // The others are still told; this one stays in "doing", where the dispatcher or the sweep finds it.
-      failed = e
-    }
-  }
-  if (failed) throw failed
   return out
 }
 
