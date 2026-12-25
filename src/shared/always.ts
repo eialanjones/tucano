@@ -89,7 +89,7 @@ export function alwaysRules(a: Asked, runner = isRunner(a.tool), { agent }: { ag
     // A push that only deletes a remote ref needs no rule of its own. Anything else in the line comes along
     // only when it is a commit or a push; any other kind has to be allowed already.
     const rest = kinds.filter((k) => k !== 'delete' && !(k === 'push' && !read.otherPush))
-    const along = rest.filter((k) => k === 'commit' || k === 'push')
+    const along: ActionKind[] = rest.filter((k) => k === 'commit' || k === 'push')
     if (!rest.every((k) => along.includes(k) || agent?.autoApprove?.includes(commandRule(a.connectorId, k)))) return []
     return [...along.map((k) => commandRule(a.connectorId, k)), ...read.places.map((p) => commandRule(a.connectorId, `delete:${p}`))]
   }
