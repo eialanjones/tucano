@@ -3,7 +3,7 @@
 // own agent, in its own owner's thread (wakeClock). Cards on other people's boards show up in the reply only as counts.
 // What was announced live is remembered (src/core/prs-live.ts): a card may start waiting for it afterwards.
 import { L } from '../shared/lang'
-import { carriedBack, clockWords, onTrain, prLabel } from '../shared/board-work'
+import { carriedBack, clockWords, onTrain, prLabel, stuckWait } from '../shared/board-work'
 import type { Task, TrainPr } from '../shared/types'
 import type { Db } from './db'
 import { liveWork, openOn, queuedFor, type Live } from './board-return'
@@ -135,7 +135,7 @@ const words = (prs: TrainPr[]): string => prs.map(prLabel).join(', ')
 // `andamento_tarefa` with depende_de trem: the PRs the card waits for (only the ones that wait for the train), and
 // the lines to add to the reply. An error when `prs` is missing or holds nothing left to wait for: PRs that go up by
 // themselves or were already announced live.
-export function trainPrsFor(db: Db, task: Task, raw: unknown, now = Date.now()): { wait: TrainPr[]; notes: string; error?: string } {
+export function trainPrsFor(db: Db, task: Task, raw: unknown, now = Date.now()): { wait: TrainPr[]; notes: string; error?: string; again?: boolean } {
   const { prs, bad } = parsePrs(raw)
   if (!prs.length) return { wait: [], notes: '', error: L('core.trainPrs.needsPrs', { hasBad: bad.length > 0, bad: bad.join(', ') }) }
   // A mistyped PR is reported even when others are fine: it must not be dropped in silence.
@@ -144,8 +144,11 @@ export function trainPrsFor(db: Db, task: Task, raw: unknown, now = Date.now()):
   const due = prs.filter((p) => !DIRECT_DEPLOY.has(p.repo))
   const direct = prs.filter((p) => DIRECT_DEPLOY.has(p.repo))
   if (!due.length) return { wait: due, notes: '', error: L('core.trainPrs.allDirect', { prs: words(direct) }) }
-  const wait = due.filter((p) => since[prLabel(p)] === undefined)
-  const out = due.filter((p) => since[prLabel(p)] !== undefined)
+  // Told it was live and waiting for it again: it was not there (a wrong announcement, a rollback), so the agent is believed.
+  const told = loadSeen(db)[task.id]
+  const denied = (p: TrainPr): boolean => since[prLabel(p)] !== undefined && !!told?.includes(`${prLabel(p)}:live`)
+  const wait = due.filter((p) => since[prLabel(p)] === undefined || denied(p))
+  const out = due.filter((p) => !wait.includes(p))
   const announced = out.length ? clockWords(Math.max(...out.map((p) => since[prLabel(p)]!))) : ''
   if (out.length) markTold(db, task.id, out) // said here, so the PR watch does not say it again
   if (!wait.length) return { wait, notes: '', error: L('core.trainPrs.alreadyLive', { prs: words(out), since: announced }) }
@@ -157,11 +160,11 @@ export function trainPrsFor(db: Db, task: Task, raw: unknown, now = Date.now()):
     const shared = wait.filter((p) => o.progress?.prs?.some((q) => same(p, q)))
     if (shared.length) notes.push(L('core.trainPrs.duplicate', { taskRef: taskRef(o), title: o.title, agent: (o.agentId ? db.agent(o.agentId)?.name : undefined) ?? L('core.boardWait.agent'), prs: words(shared) }))
   }
-  return { wait, notes: notes.length ? `\n\n${notes.join('\n')}` : '' }
+  return { wait, notes: notes.length ? `\n\n${notes.join('\n')}` : '', again: wait.some(denied) }
 }
 
 // Cards still followed by the PR watch (the merge not read yet, or another PR was still open) that this release leaves
-// with nothing to wait for. A PR the card's agent was already told is live calls no one again (a later release may carry
+// with nothing to wait for. Only with a backend PR: a site's card is called at the merge. A PR the card's agent was already told is live calls no one again (a later release may carry
 // it too), nor does a sentence that only mentions a PR announced before it was written. A card its agent is working on
 // is left to the PR watch.
 function followedNowLive(deps: DeliveryDeps, tasks: Task[], carried: TrainPr[], now: number): { task: Task; prs: TrainPr[] }[] {
@@ -173,12 +176,15 @@ function followedNowLive(deps: DeliveryDeps, tasks: Task[], carried: TrainPr[], 
   let going: Live | undefined
   return tasks.filter(followed).flatMap((task) => {
     const { prs, unresolved, inferred } = prsOf(db, task, settings)
-    if (unresolved || !prs.length || !prs.every((p) => since[prLabel(p)] !== undefined)) return []
+    if (unresolved || !prs.some((p) => p.repo === 'backend') || !prs.every((p) => since[prLabel(p)] !== undefined)) return []
     if (!prs.some((p) => carried.some((q) => same(p, q)) && !seen[task.id]?.includes(`${prLabel(p)}:live`) && (!inferred || since[prLabel(p)]! >= task.progress!.at))) return []
     going ??= liveWork(db, now)
     return openOn(going, task) || queuedFor(going.queued, task) !== undefined ? [] : [{ task, prs }]
   })
 }
+
+// Waits for a release: prepared, or its wait got stuck before the release came (it keeps its PRs).
+const forRelease = (t: Task): boolean => onTrain(t) || (stuckWait(t) && t.progress?.kind === 'train' && !!t.progress.prs?.length)
 
 // `trem_saiu` (an agent): `prs` wakes the cards (on any board) whose waited PRs are all live now; a card with more sites
 // stays in Preparado with the live ones removed. `tarefas` (refs on the served board) still works, alone or with prs.
@@ -197,7 +203,7 @@ export function trainLeftByAgent(deps: DeliveryDeps, ownerId: string, args: Reco
   const boards = owners.map((o) => ({ owner: o, tasks: db.tasks(o) }))
   const mine = boards.find((b) => b.owner === ownerId)!.tasks
   const unparked = followedNowLive(deps, boards.flatMap((b) => b.tasks), live, now)
-  if (!unparked.length && !boards.some((b) => b.tasks.some(onTrain))) return { reply: live.length ? L('core.trainPrs.recorded') : L('core.boardTrain.noTaskIsWaitingForTheTrain'), error: !given.length }
+  if (!unparked.length && !boards.some((b) => b.tasks.some(forRelease))) return { reply: live.length ? L('core.trainPrs.recorded') : L('core.boardTrain.noTaskIsWaitingForTheTrain'), error: !given.length }
 
   // Explicit references: only the served board.
   const wake = new Map<string, string[]>() // owner -> task ids to call
@@ -222,13 +228,14 @@ export function trainLeftByAgent(deps: DeliveryDeps, ownerId: string, args: Reco
   const changed = new Set<string>()
   for (const b of boards) {
     for (const t of b.tasks) {
-      const waited = onTrain(t) ? t.progress?.prs : undefined
+      const waited = forRelease(t) ? t.progress?.prs : undefined
       if (!waited?.length) continue
       const now_ = waited.filter((p) => live.some((q) => same(p, q)))
       matched.push(...now_)
       if (!now_.length || explicit.has(t.id)) continue
       if (now_.length === waited.length) {
-        add(t)
+        if (onTrain(t)) add(t)
+        else unparked.push({ task: t, prs: waited })
       } else {
         markTold(db, t.id, now_)
         const left = waited.filter((p) => !now_.some((q) => same(p, q)))

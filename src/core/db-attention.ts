@@ -192,7 +192,7 @@ export function raisesToday(db: DatabaseSync, agentId: string, personId: string,
 }
 
 // The keys the sweep lets go of when their item ends (attention-items.ts, MANAGED): while one is held, its item is live.
-const LIVE_KEY = `((${['delivery', 'suggest', 'stuck', 'goal', 'limit', 'routine', 'wait', 'task_for_me'].map((k) => `key GLOB '${k}:*'`).join(' OR ')}) AND key NOT GLOB '*:72h')`
+const LIVE_KEY = `(${['delivery', 'suggest', 'stuck', 'goal', 'limit', 'routine', 'wait', 'task_for_me'].map((k) => `key GLOB '${k}:*'`).join(' OR ')})`
 
 // Old rows go; one still waiting on the person stays, and so does one they dismissed while its item is live (without
 // the row it would come back to their list).

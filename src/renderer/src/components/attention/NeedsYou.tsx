@@ -167,31 +167,34 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
       )
       .finally(() => setBusy(null))
   }
-  // What left the list goes at once, with "Desfazer" on the toast.
-  const hide = (keys: string[], text: string): void => {
-    setGone((g) => new Set([...g, ...keys]))
+  const back = (keys: string[]): void => setGone((g) => new Set([...g].filter((id) => !keys.includes(id))))
+  // What left the list, with "Desfazer" on the toast.
+  const offerUndo = (keys: string[], text: string): void =>
     toast(text, {
       label: L('ui.attention.needsYou.undo'),
       run: () => {
         call('restoreDismissed', { keys }).then(
-          () => setGone((g) => new Set([...g].filter((id) => !keys.includes(id)))),
+          () => back(keys),
           () => toast(L('ui.attention.needsYou.iCouldntBringThemBack'))
         )
       }
     })
-  }
   // "OK": seen, and only the notice goes. A delivery or a task it was about stays on the board.
   const ok = (n: AttentionItem): void => {
     if (busy) return
     setBusy(n.id)
+    // Gone before the answer: the new list may come first, and hiding the row after it would also hide the item if it is asked again.
+    setGone((g) => new Set(g).add(n.id))
     call('dismissNeed', { key: n.id })
       .then(
         (took) => {
-          // false: it was already handled somewhere else, so the row goes all the same, with nothing to undo.
-          if (!took) return setGone((g) => new Set(g).add(n.id))
-          hide([n.id], L(ON_BOARD.includes(n.type) ? 'ui.attention.needsYou.dismissedStaysOnBoard' : 'ui.attention.needsYou.dismissedOne'))
+          // false: it was already handled somewhere else, so there is nothing to undo.
+          if (took) offerUndo([n.id], L(ON_BOARD.includes(n.type) ? 'ui.attention.needsYou.dismissedStaysOnBoard' : 'ui.attention.needsYou.dismissedOne'))
         },
-        () => toast(L('ui.attention.needsYou.iCouldntDismissItTryAgain'))
+        () => {
+          back([n.id])
+          toast(L('ui.attention.needsYou.iCouldntDismissItTryAgain'))
+        }
       )
       .finally(() => setBusy(null))
   }
@@ -217,7 +220,8 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
       .then(
         (keys) => {
           if (keys.length === 0) return
-          hide(keys, L('ui.attention.needsYou.nDismissed', { n: keys.length }))
+          setGone((g) => new Set([...g, ...keys]))
+          offerUndo(keys, L('ui.attention.needsYou.nDismissed', { n: keys.length }))
         },
         () => toast(L('ui.attention.needsYou.iCouldntDismissItTryAgain'))
       )

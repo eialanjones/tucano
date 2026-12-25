@@ -279,7 +279,7 @@ function report(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: str
     const train = trainPrsFor(db, t, args['prs'], now)
     if (train.error) return { reply: train.error, error: true }
     // A backend release is announced by hand: with no time given, the card is checked again anyway.
-    const until = at.until ?? (train.wait.some((p) => p.repo === 'backend') ? now + (sameWait(kind, about) && prev?.rounds ? RELEASE_RECHECK_MS : RELEASE_CHECK_MS) : undefined)
+    const until = at.until ?? (train.again || train.wait.some((p) => p.repo === 'backend') ? now + (sameWait(kind, about) && prev?.rounds ? RELEASE_RECHECK_MS : RELEASE_CHECK_MS) : undefined)
     db.saveTask({ ...t, ...(t.blockedBy ? { blockedBy: undefined } : {}), progress: { ...progressFor(waitingOn || L('core.boardWork.trainWaitingOn'), until), prs: train.wait } })
     emit({ type: 'tasks', for: ownerId })
     return { task: t, reply: L('core.boardWork.trainNoted', { title: t.title, hasUntil: until !== undefined, clockWords: until !== undefined ? clockWords(until) : undefined, hasPrs: train.wait.length > 0, prs: prsWords(train.wait) }) + train.notes }

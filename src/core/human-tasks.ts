@@ -265,6 +265,7 @@ export function handToPerson(deps: AssignDeps, agent: Agent, ownerId: string, ag
     db.saveTask(task)
     reopenTaskNotices(db, task) // new words: back on their list if they had said "OK"
     emitBoard(deps, task, person.id)
+    deps.emit({ type: 'inbox' })
   } else {
     if (open.filter((t) => t.personId === person.id).length >= MAX_OPEN_PER_PERSON) return fail(L('core.humanTasks.youAlreadyHaveMaxopenperperson', { maxOpenPerPerson: MAX_OPEN_PER_PERSON, name: person.name }))
     if (open.length >= MAX_OPEN_PER_AGENT) return fail(L('core.humanTasks.youAlreadyHaveOpencountOpen', { openCount: open.length }))
@@ -314,6 +315,7 @@ export function createForPerson(deps: AssignDeps, agent: Agent, owner: Person, a
     db.saveTask(again)
     reopenTaskNotices(db, again) // new words: back on their list if they had said "OK"
     emitBoard(deps, again, person.id)
+    deps.emit({ type: 'inbox' })
     return { task: again, reply: L('core.humanTasks.requestUpdated', { name: person.name, what: title }) }
   }
   const task: Task = { id: randomUUID(), owner: owner.id, title, position: topPosition(mine), createdAt: now, createdBy: agent.id, notes, guide, ...(from ? { guideFrom: from } : {}), ...(routine ? { fromRoutine: routine.name } : {}) }

@@ -154,7 +154,7 @@ function wakeForNews(deps: DeliveryDeps, settings: Settings, now: number): void 
         const out = news.merged.some((p) => p.repo === 'backend') && due.every((p) => since[prLabel(p)] !== undefined)
         const direct = news.merged.filter((p) => DIRECT_DEPLOY.has(p.repo)).map(prLabel)
         const words = (out ? [L('core.prWatch.live', { count: due.length, prs: due.map(prLabel).join(', ') }), ...(direct.length ? [L('core.prWatch.merged', { count: direct.length, prs: direct.join(', ') })] : [])] : news.words).join('; ')
-        const body = (noted: string): string => L('core.prWatch.message', { title: t.title, news: words, noted, problem: news.problem, merged: news.merged.length > 0 && !out, live: out, confirm: direct.length > 0 || due.some((p) => p.repo === 'backend' && since[prLabel(p)] === undefined) })
+        const body = (noted: string): string => L('core.prWatch.message', { title: t.title, news: words, noted, problem: news.problem, merged: news.merged.length > 0 && !out, live: out, confirm: direct.length > 0 || (news.merged.some((p) => p.repo === 'backend') && due.some((p) => since[prLabel(p)] === undefined)) })
         wakeClock(deps, t, 'pr', now, { by: 'board', pr: { news: words, body } }, { live, woken })
         wakes++
       }
