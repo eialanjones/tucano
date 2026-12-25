@@ -9,6 +9,7 @@ import { BoardView, type Filters } from './BoardView'
 import { CardModal } from './CardModal'
 import { NewCard } from './NewCard'
 import { cardOfOne, holderOf, type CardView } from './model'
+import { PaceButton } from './pace/PaceButton'
 import { ProjectsView } from './ProjectsView'
 import { StatsView } from './StatsView'
 import { TeamView } from './TeamView'
@@ -104,6 +105,7 @@ export function CardsPage(): ReactNode {
           <p>{b ? L('ui.cards.openCards', { n: openCount }) : L('ui.cards.loading')}</p>
         </div>
         <span className="cq-gap" />
+        {b && <PaceButton data={data} />}
         <button className="cq-btn is-ink cq-new" disabled={!b} onClick={() => setCreating({ project: filters.project })}><CqIcon name="plus" />{L('ui.cards.newCard')}</button>
       </header>
       <nav className="cq-tabs" aria-label={L('ui.cards.views')}>

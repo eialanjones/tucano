@@ -28,6 +28,7 @@ import './cards.css'
 import './new-card.css'
 import './cards-projects.css'
 import './cards-team.css'
+import './cards-pace.css'
 import './cards-stats.css'
 import './completo.css'
 
