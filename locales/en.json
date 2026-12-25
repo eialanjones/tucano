@@ -14343,5 +14343,6 @@
   "ui.cards.pace.keepCheckingNote": "If off, they wait for the next hours.",
   "core.boardSight.outsideTheBoardsHours": "The app hands {agents} their tasks by itself. It is now outside the board's hours: it hands out no new tasks, only urgent ones if the person set it so. Don't ask them to start board tasks.",
   "core.boardRhythm.outsideTheHoursOnlyAPerson": "It is outside the board's hours now, and only a person changes that, on the Board screen. Nothing changed.",
-  "core.boardRhythm.theQuotaBrakeHoldsItAtNormal": "The quota brake is holding the pace at Normal. It lifts by itself when the quota frees up. Nothing changed."
+  "core.boardRhythm.theQuotaBrakeHoldsItAtNormal": "The quota brake is holding the pace at Normal. It lifts by itself when the quota frees up. Nothing changed.",
+  "ui.cards.pace.noAnswer": "no answer from the server. Check your connection and try again."
 }

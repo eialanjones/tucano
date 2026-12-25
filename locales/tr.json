@@ -10074,8 +10074,8 @@
   "ui.cards.pace.brakeOff": "Kota azalınca Hızlı kendiliğinden Normal olur.",
   "ui.cards.pace.brakeOn": "En boş hesap 5 saatlik pencerenin %{n} sınırını geçince Normal olur. Hesap boşalınca kendiliğinden geri döner.",
   "ui.cards.pace.brakeAt": "Fren sınırı",
-  "ui.cards.pace.batch": "Aynı karttan birkaç görev birden",
-  "ui.cards.pace.batchNote": "Ajan karttaki boş görevleri birlikte alır.",
+  "ui.cards.pace.batch": "Aynı karttan birden çok görev",
+  "ui.cards.pace.batchNote": "Ajan, karttaki boş görevleri birlikte alır.",
   "ui.cards.pace.zoneSaoPaulo": "São Paulo saati",
   "ui.cards.pace.zoneManaus": "Manaus saati",
   "ui.cards.pace.zoneLisbon": "Lizbon saati",
@@ -10115,5 +10115,6 @@
   "core.boardSight.outsideTheBoardsHours": "Uygulama {agents} için görevleri kendisi dağıtır. Şu an Pano saatleri dışında: yeni görev dağıtmaz, yalnızca kişi öyle ayarladıysa acil olanları verir. Onlardan Pano görevlerine başlamalarını isteme.",
   "core.boardRhythm.outsideTheHoursOnlyAPerson": "Şu an Pano saatleri dışında ve bunu yalnızca bir kişi Pano ekranında değiştirebilir. Hiçbir şey değişmedi.",
   "core.boardRhythm.theQuotaBrakeHoldsItAtNormal": "Kota freni hızı Normal'de tutuyor. Kota açıldığında kendiliğinden kalkar. Hiçbir şey değişmedi.",
-  "core.boardRhythm.changesTheBoardsPace": "Uygulamanın Pano görevlerini ekibe verme hızını değiştirir: normal (görevler arasında daha çok boşluk) veya hızlı (sıradaki daha erken gelir, duran iş daha erken sorulur). Hızlı mod kotayı daha çok harcar: sebep bitince normale dön. Panoyu durdurmaz veya yeniden başlatmaz, saatler dışında da bir şey değiştirmez: bu kişinin işidir."
+  "core.boardRhythm.changesTheBoardsPace": "Uygulamanın Pano görevlerini ekibe verme hızını değiştirir: normal (görevler arasında daha çok boşluk) veya hızlı (sıradaki daha erken gelir, duran iş daha erken sorulur). Hızlı mod kotayı daha çok harcar: sebep bitince normale dön. Panoyu durdurmaz veya yeniden başlatmaz, saatler dışında da bir şey değiştirmez: bu kişinin işidir.",
+  "ui.cards.pace.noAnswer": "sunucudan yanıt yok. Bağlantını kontrol edip yeniden dene."
 }

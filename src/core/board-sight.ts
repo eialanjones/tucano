@@ -11,7 +11,7 @@ import { clockWords, lastNews, onClock, onHold, onTrain, prLabel, quietFor, retu
 import type { CoreEvent } from '../shared/rpc'
 import { boardNow, paceFor, type NowSettings } from '../shared/board-now'
 import { inOrder, taskPriority, type Card, cardPriority } from '../shared/cards'
-import { isTeam, type Agent, type BoardAction, type BoardCard as BoardProposal, type BoardItem, type Rhythm, type Task } from '../shared/types'
+import { isTeam, type Agent, type BoardAction, type BoardCard as BoardProposal, type BoardItem, type Rhythm, type Settings, type Task } from '../shared/types'
 import type { Db } from './db'
 import type { ToolDef } from './gateway'
 import { cleanTaskText } from './task-tools'

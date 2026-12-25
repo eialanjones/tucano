@@ -73,7 +73,8 @@ export function PaceDialog({ data, start = 'when', onClose }: { data: CardsData;
     saveBoard(patch).then(
       () => (toast(stopped ? L('ui.cards.pace.savedStopped') : L('ui.cards.pace.saved')), open.current && onClose()),
       (e: unknown) => {
-        const reason = e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')
+        const said = e instanceof Error && e.message ? e.message : L('ui.store.tryAgain')
+        const reason = said === L('ui.rpc.noConfirmation') ? L('ui.cards.pace.noAnswer') : said
         if (!open.current) return toast(L('ui.cards.pace.couldntSave', { reason }))
         setSaving(false)
         setError(reason)

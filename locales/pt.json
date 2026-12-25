@@ -14303,8 +14303,8 @@
   "ui.cards.pace.brakeOff": "O Acelerado vira Normal sozinho quando a cota estiver acabando.",
   "ui.cards.pace.brakeOn": "Vira Normal quando a conta com mais folga passar de {n}% da janela de 5 horas. Volta sozinho quando ela liberar.",
   "ui.cards.pace.brakeAt": "Frear em",
-  "ui.cards.pace.batch": "Várias tarefas do mesmo card de uma vez",
-  "ui.cards.pace.batchNote": "O agente pega as tarefas livres do card juntas.",
+  "ui.cards.pace.batch": "Várias tarefas do mesmo cartão de uma vez",
+  "ui.cards.pace.batchNote": "O agente pega juntas as tarefas livres do cartão.",
   "ui.cards.pace.zoneSaoPaulo": "Horário de São Paulo",
   "ui.cards.pace.zoneManaus": "Horário de Manaus",
   "ui.cards.pace.zoneLisbon": "Horário de Lisboa",
@@ -14343,5 +14343,6 @@
   "ui.cards.pace.keepCheckingNote": "Se desligar, elas esperam o próximo horário.",
   "core.boardSight.outsideTheBoardsHours": "O app entrega as tarefas a {agents} sozinho. Agora está fora do horário do Quadro: ele não entrega tarefas novas, só as urgentes se a pessoa deixou assim. Não peça a eles para começar tarefas do Quadro.",
   "core.boardRhythm.outsideTheHoursOnlyAPerson": "Agora está fora do horário do Quadro, e só uma pessoa muda isso, na tela do Quadro. Nada mudou.",
-  "core.boardRhythm.theQuotaBrakeHoldsItAtNormal": "O freio de cota está segurando o ritmo em Normal. Ele volta sozinho quando a cota liberar. Nada mudou."
+  "core.boardRhythm.theQuotaBrakeHoldsItAtNormal": "O freio de cota está segurando o ritmo em Normal. Ele volta sozinho quando a cota liberar. Nada mudou.",
+  "ui.cards.pace.noAnswer": "sem resposta do servidor. Confira a internet e tente de novo."
 }
