@@ -1,7 +1,7 @@
 // The board's state for the screens: tasks, cards, what waits on the person and who is who, from the store.
 import { useEffect, useMemo, useState } from 'react'
 import { locale } from '../../../../shared/lang'
-import { bossOf } from '../../../../shared/org'
+import { boardNow, checkersIn } from '../../../../shared/board-now'
 import type { Epic } from '../../../../shared/goals'
 import { boardCards, type BoardCard } from '../../board'
 import { useWholeDay } from '../../opening-rest'
@@ -56,8 +56,9 @@ export function useCards(): CardsData {
   )
   const board = useMemo(() => {
     if (!tasks || !cards) return null
-    const reviewerId = (settings.rhythm === 'normal' || settings.rhythm === 'fast') && !settings.paused && team.some((a) => a.id === settings.rhythmReviewer) ? (settings.rhythmReviewer ?? undefined) : undefined
-    const reviewer = team.find((a) => a.id === reviewerId)
+    // Deliveries are on their way to a checker only while the board hands work out.
+    const { doing } = boardNow(settings, Date.now())
+    const checkers = doing === 'normal' || doing === 'fast' ? checkersIn(settings).filter((c) => team.some((a) => a.id === c.id)) : []
     return buildBoard({
       you,
       now: Math.max(Date.now(), minute * 60_000),
@@ -68,8 +69,7 @@ export function useCards(): CardsData {
       approvals: new Map([...approvals, ...inbox.approvals].map((a) => [a.id, a])),
       questions: new Map(inbox.questions.map((q) => [q.id, q])),
       team,
-      reviewerId,
-      bossId: reviewer ? bossOf(team, reviewer)?.id : undefined
+      checkers
     })
   }, [you, tasks, forMe, cards, talk, approvals, inbox, team, settings, minute])
 

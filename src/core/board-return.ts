@@ -11,8 +11,9 @@ import { taskRef } from './board-sight'
 import type { Db } from './db'
 import { batchNote, batchWith, resumeBatchText, saveWithBatch, startBatchText } from './board-batch'
 import { escalateAll, lastSaid, nudgeWork, oneLine, ownerName, type DeliveryDeps } from './delivery'
-import { checkerFor, launch, startText } from './dispatch'
+import { launch, startText } from './dispatch'
 import { raiseHandHint } from './raise-hand'
+import { checkerFor } from './review-split'
 
 const MIN = 60_000
 const JUST_NOW = 2 * MIN // work with news this recent is left alone: its next run may not show yet
@@ -146,12 +147,12 @@ export function backToDoing(db: Db, emit: (e: CoreEvent) => void, task: Task, ag
 }
 
 // Tells the agent to go on from where it stopped, in the same thread (a new one when that is gone). The tasks of its
-// batch that can still go on go with it, in one message; `rest`: those, as saved.
-export function resumeWork(deps: DeliveryDeps, task: Task, now = Date.now()): { msgId: string; saved: Task; rest: { task: Task; before: Task }[] } {
+// batch that can still go on go with it, in one message; `rest`: those, as saved. `only`: which of those may go now.
+export function resumeWork(deps: DeliveryDeps, task: Task, now = Date.now(), only?: (t: Task) => boolean): { msgId: string; saved: Task; rest: { task: Task; before: Task }[] } {
   const { db, emit } = deps
   const agent = db.agent(task.agentId!)!
   const owner = ownerName(db, task)
-  const before = batchWith(db, task).filter((t) => t.id === task.id || !gaveUp(t))
+  const before = batchWith(db, task).filter((t) => t.id === task.id || (!gaveUp(t) && (!only || only(t))))
   const all = before.map((t) => resumed(t, now))
   const [saved, ...mates] = all as [Task, ...Task[]]
   const note = task.progress?.text.trim()

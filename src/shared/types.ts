@@ -519,7 +519,7 @@ export interface DispatchAgent {
 }
 export interface DispatchState {
   rhythm: Rhythm | null
-  held?: 'paused' | 'quiet' // nothing is handed out for now: "Pausar tudo" is on, or it is quiet hours
+  held?: 'paused' | 'quiet' | 'off' // nothing is handed out for now: "Pausar tudo" is on, it is quiet hours, or outside the board's hours
   agents: DispatchAgent[]
   queued: number // tasks of the served agents that can be started
   clocked: number // their tasks on the clock

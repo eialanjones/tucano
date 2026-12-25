@@ -4525,10 +4525,10 @@ export class Db {
     return new Map(rows.map((r) => [String(r['reviewer_agent_id']), Number(r['n'])]))
   }
 
-  // Which of these two reviewer agents got the latest delivery, on any board.
-  lastReviewer(a: string, b: string): string | undefined {
-    const row = this.db.prepare("SELECT reviewer_agent_id FROM tasks WHERE reviewer_agent_id IN (?, ?) AND delivery IS NOT NULL ORDER BY json_extract(delivery, '$.at') DESC LIMIT 1").get(a, b) as Row | undefined
-    return row ? String(row['reviewer_agent_id']) : undefined
+  // When each of these reviewer agents got its latest delivery, on any board; one that never did is absent.
+  latestDeliveries(ids: string[]): Map<string, number> {
+    const rows = this.db.prepare(`SELECT reviewer_agent_id, MAX(json_extract(delivery, '$.at')) AS at FROM tasks WHERE reviewer_agent_id IN (${ids.map(() => '?').join(', ')}) AND delivery IS NOT NULL GROUP BY reviewer_agent_id`).all(...ids) as Row[]
+    return new Map(rows.map((r) => [String(r['reviewer_agent_id']), Number(r['at'])]))
   }
 
   // Every task there ever was on this board: what the indicators count.

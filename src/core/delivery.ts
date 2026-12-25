@@ -497,7 +497,7 @@ export function reviewVerdicts(deps: DeliveryDeps, items: { task: Task; verdict:
     const req = noteReviewOutcome(db, requestId, worst)
     if (req) emit({ type: 'message', message: req })
   }
-  if (heads.length) routeAll({ ...deps, settings: undefined }, heads.map((h) => h.task)).forEach((t, i) => (out[heads[i]!.at] = t))
+  if (heads.length) routeAll(deps, heads.map((h) => h.task), false, { split: false }).forEach((t, i) => (out[heads[i]!.at] = t))
   for (const [i, t] of sendBack(deps, back, reviewer)) out[i] = t
   return out
 }

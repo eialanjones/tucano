@@ -1,12 +1,14 @@
 // The order of a board's steps (Task.blockedBy): what happens when a wait ends. A person's task reaches them then
 // (human-tasks.ts reachPerson). An agent's made to start by itself (Task.autoStart) is started the way claim() does,
 // now or at the next chance (startWaiting, every minute). Nothing here reads a whole board.
+import { boardNow } from '../shared/board-now'
 import { activeWork } from '../shared/board-work'
 import { isFree } from '../shared/cards'
 import { inQuietHours, isTeam, type Settings, type Task } from '../shared/types'
 import { agentsFor } from './access-policy'
 import { claim } from './board-claim'
 import { liveWork, openOn, queuedFor, runningOn, type Live } from './board-return'
+import { isUrgent } from './board-sight'
 import type { DeliveryDeps } from './delivery'
 import { load } from './dispatch'
 import { isBlocked } from './goals'
@@ -37,10 +39,14 @@ export function startAuto(deps: DeliveryDeps, tasks: Task[], now = Date.now()): 
   }
   let live: Live | undefined
   let told: 'now' | 'later' = 'later'
-  for (const list of groups.values()) {
+  const n = boardNow(settings, now)
+  for (let list of groups.values()) {
     const owner = db.person(list[0]!.owner)
     const agent = db.agent(list[0]!.agentId!)
     if (!owner || !agent || agent.archived || !isTeam(agent) || !agentsFor(db, owner, [agent]).length) continue
+    // Outside the board's hours an agent the app hands tasks to starts only urgent ones.
+    if (n.doing === 'off' && settings.rhythmAgents?.includes(agent.id)) list = list.filter((t) => n.plan.urgent && isUrgent(db, t))
+    if (!list.length) continue
     try {
       if (busy(deps, agent.id, (live ??= liveWork(db, now)), now)) continue
       claim(deps, settings, agent, list, owner, list)

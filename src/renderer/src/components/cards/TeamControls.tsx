@@ -3,12 +3,14 @@ import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { amAdmin, useStore } from '../../store'
 import { QueuedCount, RhythmPanel, useDispatch } from '../epics/BoardRhythm'
+import { PaceDialog } from './pace/PaceDialog'
 import type { ViewProps } from './viewProps'
 
 export function TeamControls({ b, data, onOpen }: Pick<ViewProps, 'b' | 'data' | 'onOpen'>): ReactNode {
   const admin = useStore(amAdmin)
   // Closed until asked for: a full queue would leave the team below no room.
   const [open, setOpen] = useState(false)
+  const [choosing, setChoosing] = useState(false)
   const dispatch = useDispatch(data.team.length > 0)
   if (!data.team.length) return null
   const openTask = (taskId: string): void => {
@@ -24,8 +26,9 @@ export function TeamControls({ b, data, onOpen }: Pick<ViewProps, 'b' | 'data' |
         </div>
       </div>
       <div className="bd cq-bd cq-tm-queue">
-        <RhythmPanel dispatch={dispatch} team={data.team} admin={admin} open={open} onOpenTask={openTask} />
+        <RhythmPanel dispatch={dispatch} team={data.team} admin={admin} open={open} onOpenTask={openTask} onChoose={() => setChoosing(true)} />
       </div>
+      {choosing && <PaceDialog data={data} start="who" onClose={() => setChoosing(false)} />}
     </section>
   )
 }

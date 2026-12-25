@@ -137,6 +137,7 @@ export interface Delivery {
   artifactIds: string[]
   at: number
   requestId?: string // the message that asked the reviewer agent to look at it (src/core/delivery.ts)
+  held?: true // in review, not sent to the reviewer yet: it waits for the board's hours (src/core/delivery-route.ts)
   unfinished?: true // not a hand-in: the app sent the work to the reviewer because its agent stopped moving on it
 }
 export interface GoalsState {

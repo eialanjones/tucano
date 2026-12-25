@@ -1,9 +1,12 @@
-// The board's rhythm changed by an agent (`mudar_ritmo`). The person sets it on the board (Settings.rhythm); the head
-// of the team the dispatcher serves may move it between normal and fast too, for an admin it works for. Stopping the
-// board, or starting it again once stopped, stays the person's: an agent never undoes that.
+// The board's rhythm changed by an agent (`mudar_ritmo`). The person sets it on the board (Settings.rhythm, boardPlan);
+// the head of the team the dispatcher serves may move it between normal and fast too, for an admin it works for, unless the
+// plan says otherwise. With hours set, its change lasts until they next turn. Stopping the board, starting it again once
+// stopped, and working outside the hours stay the person's: an agent never undoes that.
+import type { Pace } from '../shared/board-hours'
+import { boardNow, type NowSettings } from '../shared/board-now'
 import { L } from '../shared/lang'
 import { bossOf, reportsOf } from '../shared/org'
-import { isTeam, type Agent, type Rhythm } from '../shared/types'
+import { isTeam, type Agent, type Rhythm, type Settings } from '../shared/types'
 import type { ToolDef } from './gateway'
 
 const MAX_REASON = 200
@@ -41,13 +44,19 @@ export function inServedTeam(agents: Agent[], agent: Agent, served: readonly str
   return leadsServed(agents, head, served)
 }
 
-// `mudar_ritmo`: the pace to save, or why nothing changes. `now`: the pace as it stands at the call.
-export function rhythmFrom(args: Record<string, unknown>, now: Rhythm | null | undefined): { rhythm?: 'normal' | 'fast'; reason?: string; reply: string; error?: boolean } {
+export type RhythmPatch = Partial<Pick<Settings, 'rhythm' | 'boardHold'>>
+
+// `mudar_ritmo`: what to save, or why nothing changes. `settings`: as they stand at the call.
+export function rhythmFrom(args: Record<string, unknown>, settings: NowSettings, now = Date.now()): { patch?: RhythmPatch; pace?: Pace; reason?: string; reply: string; error?: boolean } {
   const next = args['ritmo'] === 'acelerado' ? 'fast' : args['ritmo'] === 'normal' ? 'normal' : undefined
   if (!next) return { reply: L('core.boardRhythm.sayNormalOrFast'), error: true }
   const reason = typeof args['motivo'] === 'string' ? args['motivo'].replace(/\s+/g, ' ').trim().slice(0, MAX_REASON) : ''
   if (!reason) return { reply: L('core.boardRhythm.sayWhy'), error: true }
-  if (!now || now === 'stop') return { reply: L('core.boardRhythm.thePersonStoppedTheBoard'), error: true }
-  if (now === next) return { reply: L('core.boardRhythm.itIsAlreadyAtThatPace', { pace: paceName(next) }) }
-  return { rhythm: next, reason, reply: L('core.boardRhythm.thePaceIsNow', { pace: paceName(next) }) }
+  const n = boardNow({ ...settings, paused: false }, now)
+  if (!settings.rhythm || n.doing === 'stop') return { reply: L('core.boardRhythm.thePersonStoppedTheBoard'), error: true }
+  if (n.doing === 'off') return { reply: L('core.boardRhythm.outsideTheHoursOnlyAPerson'), error: true }
+  if (n.braked) return { reply: L('core.boardRhythm.theQuotaBrakeHoldsItAtNormal') }
+  if (n.doing === next) return { reply: L('core.boardRhythm.itIsAlreadyAtThatPace', { pace: paceName(next) }) }
+  const patch: RhythmPatch = n.hold ? { boardHold: { pace: next, until: n.hold.until } } : n.plan.mode === 'week' ? { boardHold: { pace: next, until: n.nextAt ?? null } } : { rhythm: next, boardHold: null }
+  return { patch, pace: next, reason, reply: L('core.boardRhythm.thePaceIsNow', { pace: paceName(next) }) }
 }

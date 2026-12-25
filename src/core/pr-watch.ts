@@ -3,6 +3,7 @@
 // Each sweep first reads GitHub (src/core/pr-read.ts), then decides and wakes with no await in between, on the board
 // as it is then. Each fact is told once: what was told is kept in db.meta, since a card's progress is rewritten freely.
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
+import { checkersIn } from '../shared/board-now'
 import { L } from '../shared/lang'
 import { MAX_WAITING_ON, onTrain, prLabel } from '../shared/board-work'
 import type { Settings, Task, TrainPr } from '../shared/types'
@@ -40,9 +41,11 @@ function prsOf(db: Db, t: Task, settings: Settings): { prs: TrainPr[]; unresolve
   const p = t.progress!
   if (p.prs?.length) return { prs: p.prs, unresolved: false, inferred: false }
   const waitingOn = p.waitingOn!
-  const reviewer = settings.rhythmReviewer ? db.agent(settings.rhythmReviewer)?.name : undefined
-  const onReviewer = !!reviewer && (namesAgent(p.about ?? '', reviewer) || namesAgent(waitingOn, reviewer))
-  return { ...citedPrs(waitingOn, onReviewer ? reviewer : undefined, waitingOn.length >= MAX_WAITING_ON - 5), inferred: true }
+  // Waiting on anyone who checks deliveries counts.
+  const reviewer = checkersIn(settings)
+    .flatMap((c) => db.agent(c.id)?.name ?? [])
+    .find((name) => namesAgent(p.about ?? '', name) || namesAgent(waitingOn, name))
+  return { ...citedPrs(waitingOn, reviewer, waitingOn.length >= MAX_WAITING_ON - 5), inferred: true }
 }
 
 const followedTasks = (db: Db): Task[] => db.people().flatMap((p) => db.tasks(p.id)).filter(followed)

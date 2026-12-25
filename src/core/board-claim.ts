@@ -6,8 +6,9 @@ import { L } from '../shared/lang'
 import type { Agent, Person, Settings, Task } from '../shared/types'
 import { goWith, startBatchText } from './board-batch'
 import type { DeliveryDeps } from './delivery'
-import { checkerFor, launch, startText } from './dispatch'
+import { launch, startText } from './dispatch'
 import { assertFree } from './goals'
+import { checkerFor } from './review-split'
 
 // The tasks as they may be claimed, all checked before anything is changed.
 export function claimable(deps: DeliveryDeps, taskIds: string[], owner: Person): Task[] {

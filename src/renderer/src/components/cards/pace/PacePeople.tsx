@@ -1,24 +1,20 @@
 // Who gets tasks from the app, at what pace each, who checks what they hand in, and whether the head changes the pace.
 import { useState, type ReactNode } from 'react'
 import type { BoardPlan, Pace } from '../../../../../shared/board-hours'
+import type { BoardChecker, CheckPart } from '../../../../../shared/board-now'
+import { L } from '../../../../../shared/lang'
 import { bossOf } from '../../../../../shared/org'
 import { useStore, type Agent } from '../../../store'
 import { CqIcon, Face, Menu, menuFrom, type MenuAt } from '../ui'
 import type { CardsData } from '../useCards'
 import { Check, Pick } from './fields'
 
-// What one of them checks. Work with no code in it goes to any of them.
-export type Part = 'all' | 'backend' | 'sites'
-export interface Checker {
-  id: string
-  part: Part
-}
 export interface Crew {
   gets: string[]
-  checks: Checker[]
+  checks: BoardChecker[]
 }
-const PARTS: [Part, string][] = [['all', 'Confere tudo'], ['backend', 'Só backend'], ['sites', 'Só sites e apps']]
-const PACES: [Pace | 'board', string][] = [['board', 'Segue o quadro'], ['normal', 'Sempre Normal'], ['fast', 'Sempre Acelerado']]
+const PARTS = (): [CheckPart, string][] => [['all', L('ui.cards.pace.checksAll')], ['backend', L('ui.cards.pace.checksBackend')], ['sites', L('ui.cards.pace.checksSites')]]
+const PACES = (): [Pace | 'board', string][] => [['board', L('ui.cards.pace.followsBoard')], ['normal', L('ui.cards.pace.alwaysNormal')], ['fast', L('ui.cards.pace.alwaysFast')]]
 
 // The head above whoever gets tasks: the only agent that may change the pace.
 function headOf(team: Agent[], gets: string[]): Agent | undefined {
@@ -32,10 +28,11 @@ export function PacePeople({ plan, data, crew, change, setCrew }: { plan: BoardP
   const tasks = useStore((x) => x.tasks)
   const [menu, setMenu] = useState<MenuAt | null>(null)
   const checks = crew.checks.filter((c) => team.some((a) => a.id === c.id))
-  const setChecks = (next: Checker[]): void => setCrew({ ...crew, checks: next })
+  const gets = team.filter((a) => crew.gets.includes(a.id)).length
+  const setChecks = (next: BoardChecker[]): void => setCrew({ ...crew, checks: next })
   const queue = (id: string): number => (tasks ?? []).filter((t) => t.state === 'review' && t.reviewStage === 'agent' && t.reviewerAgentId === id).length
-  const covers = (part: Part): boolean => checks.some((c) => c.part === 'all' || c.part === part)
-  const gap = !checks.length ? '' : !covers('backend') ? 'backend' : !covers('sites') ? 'sites e apps' : ''
+  const covers = (part: CheckPart): boolean => checks.some((c) => c.part === 'all' || c.part === part)
+  const gap = !checks.length ? '' : !covers('backend') ? L('ui.cards.pace.gapBackend') : !covers('sites') ? L('ui.cards.pace.gapSites') : ''
   const list = [...team.filter((a) => crew.gets.includes(a.id)), ...team.filter((a) => !crew.gets.includes(a.id))]
   const head = headOf(team, crew.gets)
   const toggle = (id: string, on: boolean): void => setCrew({ ...crew, gets: on ? [...crew.gets, id] : crew.gets.filter((x) => x !== id) })
@@ -49,18 +46,18 @@ export function PacePeople({ plan, data, crew, change, setCrew }: { plan: BoardP
   const rest = team.filter((a) => !checks.some((c) => c.id === a.id))
   const helpers = [...rest.filter(near), ...rest.filter((a) => !near(a))]
   const add = (el: Element): void =>
-    setMenu(menuFrom(el, 'Quem vai ajudar a conferir?', helpers.map((a) => ({
+    setMenu(menuFrom(el, L('ui.cards.pace.whoHelps'), helpers.map((a) => ({
       key: a.id,
       label: a.name,
-      note: crew.gets.includes(a.id) ? `${a.role} · também recebe tarefas` : a.role,
+      note: crew.gets.includes(a.id) ? L('ui.cards.pace.alsoGetsTasks', { role: a.role }) : a.role,
       icon: <Face id={a.id} data={data} size={28} />,
-      run: () => setChecks([...checks, { id: a.id, part: 'all' }])
+      run: () => setChecks([...crew.checks, { id: a.id, part: 'all' }])
     }))))
   return (
     <>
-      <h3>Quem confere as entregas {checks.length > 0 && <span>{checks.length}</span>}</h3>
+      <h3>{L('ui.cards.pace.whoChecks')} {checks.length > 0 && <span>{checks.length}</span>}</h3>
       <p className="cq-hint">
-        {!checks.length ? 'Ninguém confere antes: toda entrega espera o seu OK.' : checks.length === 1 ? 'Olha as entregas antes de elas chegarem a você. Juntou muita coisa? Adicione mais alguém.' : 'Cada entrega passa por um deles antes de chegar a você. Se mais de um puder conferir, vai para quem tem menos na fila.'}
+        {!checks.length ? L('ui.cards.pace.noChecker') : checks.length === 1 ? L('ui.cards.pace.oneChecker') : L('ui.cards.pace.manyCheckers')}
       </p>
       <ul className="cq-rows cq-crew">
         {checks.map((c) => {
@@ -68,19 +65,19 @@ export function PacePeople({ plan, data, crew, change, setCrew }: { plan: BoardP
           return (
             <li key={c.id} className="cq-row">
               <Face id={c.id} data={data} size={34} />
-              <div><b>{data.name(c.id)}</b><small>{n ? `${n} na fila agora` : 'Fila vazia'}</small></div>
-              <Pick label={`O que ${data.name(c.id)} confere`} value={c.part} options={PARTS} onPick={(part) => setChecks(checks.map((x) => (x.id === c.id ? { ...x, part } : x)))} />
-              <button type="button" className="cq-icon" aria-label={`Tirar ${data.name(c.id)}`} title="Tirar" onClick={() => setChecks(checks.filter((x) => x.id !== c.id))}><CqIcon name="x" size={15} /></button>
+              <div><b>{data.name(c.id)}</b><small>{n ? L('ui.cards.pace.inLine', { n }) : L('ui.cards.pace.lineEmpty')}</small></div>
+              <Pick label={L('ui.cards.pace.whatChecks', { name: data.name(c.id) })} value={c.part} options={PARTS()} onPick={(part) => setChecks(crew.checks.map((x) => (x.id === c.id ? { ...x, part } : x)))} />
+              <button type="button" className="cq-icon" aria-label={L('ui.cards.pace.removeName', { name: data.name(c.id) })} title={L('ui.cards.pace.remove')} onClick={() => setChecks(crew.checks.filter((x) => x.id !== c.id))}><CqIcon name="x" size={15} /></button>
             </li>
           )
         })}
-        {checks.length < team.length && <li><button type="button" className="cq-row cq-row-add" onClick={(e) => add(e.currentTarget)}><CqIcon name="plus" /><span>{checks.length ? 'Adicionar mais um' : 'Escolher quem confere'}</span></button></li>}
+        {checks.length < team.length && <li><button type="button" className="cq-row cq-row-add" onClick={(e) => add(e.currentTarget)}><CqIcon name="plus" /><span>{checks.length ? L('ui.cards.pace.addOne') : L('ui.cards.pace.pickChecker')}</span></button></li>}
       </ul>
-      {gap && <p className="cq-hint is-warn" role="status">Ninguém confere {gap}: essas entregas vêm direto para você.</p>}
-      {checks.some((c) => crew.gets.includes(c.id)) && <p className="cq-hint">Ninguém confere o próprio trabalho: ele vai para outro da lista ou para você.</p>}
+      {gap && <p className="cq-hint is-warn" role="status">{gap}</p>}
+      {checks.some((c) => crew.gets.includes(c.id)) && <p className="cq-hint">{L('ui.cards.pace.ownWork')}</p>}
       {menu && <Menu at={menu} onClose={() => setMenu(null)} />}
-      {head && <Check on={plan.head} label={`${head.name} pode mudar o ritmo`} note="Entre Normal e Acelerado, até o próximo horário. Parar é só com você." onPick={(on) => change({ head: on })} />}
-      <h3>Quem recebe tarefas <span>{crew.gets.length} de {team.length}</span></h3>
+      {head && <Check on={plan.head} label={L('ui.cards.pace.headMayChange', { name: head.name })} note={L('ui.cards.pace.headNote')} onPick={(on) => change({ head: on })} />}
+      <h3>{L('ui.cards.pace.whoGetsTasks')} <span>{L('ui.cards.pace.ofTotal', { n: gets, total: team.length })}</span></h3>
       <ul className="cq-rows cq-crew">
         {list.map((a) => {
           const on = crew.gets.includes(a.id)
@@ -88,8 +85,8 @@ export function PacePeople({ plan, data, crew, change, setCrew }: { plan: BoardP
             <li key={a.id} className={`cq-row ${on ? '' : 'is-out'}`}>
               <Face id={a.id} data={data} size={34} />
               <div><b>{a.name}</b><small>{a.role}</small></div>
-              {on && <Pick label={`Ritmo de ${a.name}`} value={plan.own[a.id] ?? 'board'} options={PACES} onPick={(v) => own(a.id, v)} />}
-              <button type="button" className="cq-switch" role="switch" aria-checked={on} aria-label={`${a.name} recebe tarefas`} onClick={() => toggle(a.id, !on)}><i aria-hidden="true" /></button>
+              {on && <Pick label={L('ui.cards.pace.paceOf', { name: a.name })} value={plan.own[a.id] ?? 'board'} options={PACES()} onPick={(v) => own(a.id, v)} />}
+              <button type="button" className="cq-switch" role="switch" aria-checked={on} aria-label={L('ui.cards.pace.getsTasks', { name: a.name })} onClick={() => toggle(a.id, !on)}><i aria-hidden="true" /></button>
             </li>
           )
         })}

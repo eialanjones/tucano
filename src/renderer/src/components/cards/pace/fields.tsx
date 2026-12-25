@@ -1,12 +1,13 @@
 // The fields of the board's pace dialog.
 import type { ReactNode } from 'react'
 import type { Pace } from '../../../../../shared/board-hours'
+import { L } from '../../../../../shared/lang'
 import { CqIcon } from '../ui'
-import { NAMES } from './words'
+import { nameOf } from './words'
 
 export const PaceSwitch = ({ value, onPick }: { value: Pace; onPick: (p: Pace) => void }): ReactNode => (
-  <span className="cq-seg cq-ps-seg" role="group" aria-label="Ritmo">
-    {(['normal', 'fast'] as Pace[]).map((p) => <button key={p} type="button" className={`is-${p}`} aria-pressed={value === p} onClick={() => onPick(p)}>{NAMES[p]}</button>)}
+  <span className="cq-seg cq-ps-seg" role="group" aria-label={L('ui.cards.pace.pace')}>
+    {(['normal', 'fast'] as Pace[]).map((p) => <button key={p} type="button" className={`is-${p}`} aria-pressed={value === p} onClick={() => onPick(p)}>{nameOf(p)}</button>)}
   </span>
 )
 

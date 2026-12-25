@@ -82,6 +82,7 @@ import { classifierFor, classifierJobsOf, classifierList, cleanClassifierJobs, c
 import { checkClassifierKey, classifierSecret } from './classifiers'
 import { checkJevKey, JEV_MODEL, JEV_SECRET } from './jev'
 import { boardPatch } from './board-pace'
+import { reassignCheckers } from './board-reviews'
 import { isZone, serverZone } from './due'
 import { Reach } from './reach'
 import { report } from './report'
@@ -2272,8 +2273,8 @@ const runner = new Runner({
   engines: engineImpls,
   settings: () => enginesReady.then(settings),
   settingsNow: () => settings(),
-  setRhythm: (rhythm) => {
-    db.setSettings({ rhythm })
+  setRhythm: (patch) => {
+    db.setSettings(patch)
     emit({ type: 'settings', settings: settings() })
   },
   emit,
@@ -5222,6 +5223,7 @@ const api: Handlers = {
     if (patch.autonomy && freesGuard(now, { outsideGuard: now.outsideGuard, ...patch })) (patch as { outsideGuard?: boolean | null }).outsideGuard = null // unsaid again: the level says
     const removedClassifiers = settleClassifiers(patch)
     db.setSettings(patch)
+    if (patch.boardCheckers !== undefined) reassignCheckers(db, emit, now, settings())
     for (const c of removedClassifiers) {
       db.setSecret(classifierSecret(c.id), undefined)
       if (c.id === JEV_CLASSIFIER.id) db.setSecret(JEV_SECRET, undefined)

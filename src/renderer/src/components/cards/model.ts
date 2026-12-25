@@ -1,5 +1,7 @@
 // The board as the screens read it: cards with their tasks, each task's standing and what waits on the person.
 // Pure: it takes what the store has and derives, so every view (Quadro, Projetos, Time) reads the same thing.
+import type { BoardChecker } from '../../../../shared/board-now'
+import { bossOf } from '../../../../shared/org'
 import { byRank, cardColumn, cardPriority, inCard, isFree, standingOf, taskPriority, type Card, type CardColumn, type CardDoc, type CardNote, type CardsState, type Priority, type Standing } from '../../../../shared/cards'
 import { onClock, onTrain, queuedForReviewer, returnedWork } from '../../../../shared/board-work'
 import { L, locale } from '../../../../shared/lang'
@@ -47,7 +49,7 @@ export interface Board {
   you: string
   now: number
   asked: Map<string, Asked> // by task id
-  queued: Set<string> // deliveries on their way to the reviewing agent
+  queued: Set<string> // deliveries on their way to a checking agent
 }
 
 export interface BoardModelInput {
@@ -60,8 +62,7 @@ export interface BoardModelInput {
   approvals: Map<string, Approval>
   questions: Map<string, Inbox['questions'][number]>
   team: Agent[]
-  reviewerId?: string | undefined
-  bossId?: string | undefined // the reviewer's own boss, who checks the reviewer's deliveries
+  checkers?: BoardChecker[] | undefined // who checks deliveries now (team agents); none while nothing is handed out
 }
 
 export const isForeign = (t: Task, you: string): boolean => !!you && t.owner !== you
@@ -96,13 +97,24 @@ function askedOf(input: BoardModelInput): Map<string, Asked> {
   return out
 }
 
+const coversAll = (list: BoardChecker[]): boolean => list.some((c) => c.part === 'all') || (list.some((c) => c.part === 'backend') && list.some((c) => c.part === 'sites'))
+
+// Who a delivery is on its way to: another checker or, for a checker's own work, their boss. Its kind isn't known
+// here, so with a kind nobody covers it stays with the person rather than being hidden from them.
+function checkerOf(input: BoardModelInput, t: Task): string | undefined {
+  const list = input.checkers ?? []
+  const others = list.filter((c) => c.id !== t.agentId)
+  if (coversAll(others)) return others[0]!.id
+  if (others.length === list.length || !coversAll(list)) return undefined
+  const author = input.team.find((a) => a.id === t.agentId)
+  return author && bossOf(input.team, author)?.id
+}
+
 export function buildBoard(input: BoardModelInput): Board {
   const { you, now, tasks, cards } = input
   const asked = askedOf(input)
   const teamIds = new Set(input.team.map((a) => a.id))
-  const queued = new Set(
-    tasks.filter((t) => queuedForReviewer(t, teamIds, input.reviewerId) || (!!input.bossId && t.agentId === input.reviewerId && queuedForReviewer(t, teamIds, input.bossId))).map((t) => t.id)
-  )
+  const queued = new Set(tasks.filter((t) => queuedForReviewer(t, teamIds, checkerOf(input, t))).map((t) => t.id))
   const foreign = input.forMe.filter((t) => isForeign(t, you))
   const all = [...tasks, ...foreign]
   // One of mine that still waits for another task isn't with me yet.

@@ -44,12 +44,14 @@ import { createForPerson } from './human-tasks'
 import { noNewsPhrase, noNewsRun } from '../shared/routine-news'
 import { epicBriefing, goalOfRoutine } from './goals'
 import { ANOTAR_NO_EPICO, GOAL_TOOL_NAMES, noteToEpic, recordMeasure, REGISTRAR_MEDIDA } from './goal-tools'
-import { checkerFor, servedAgents } from './dispatch'
-import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, taskRef, VER_QUADRO, type Busy } from './board-sight'
+import { servedAgents } from './dispatch'
+import { checkerFor } from './review-split'
+import { planOf } from '../shared/board-now'
+import { ARRUMAR_QUADRO, BOARD_SIGHT_TOOL_NAMES, boardLine, boardProposalFrom, boardReport, COMECAR_TAREFA, inForce, paceOf, taskRef, VER_QUADRO, type Busy } from './board-sight'
 import { ARRUMAR_QUADRO_HEAD, isHead, tidyAsHead } from './board-head'
 import { taskForRequest, taskPlace } from './task-thread'
 import { TREM_SAIU, BOARD_TRAIN_TOOL_NAMES } from './board-train'
-import { inServedTeam, leadsServed, MUDAR_RITMO, paceName, rhythmFrom } from './board-rhythm'
+import { inServedTeam, leadsServed, MUDAR_RITMO, paceName, rhythmFrom, type RhythmPatch } from './board-rhythm'
 import { trainLeftByAgent } from './train-prs'
 import { backToDoing } from './board-return'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startedBy, startNow, startWork } from './board-work'
@@ -438,7 +440,7 @@ export interface RunnerDeps {
   engines: Record<EngineId, Engine>
   settings: () => Promise<Settings> // resolves once engine detection is done
   settingsNow?: () => Settings // without waiting: what a hand-in reads
-  setRhythm?: (rhythm: 'normal' | 'fast') => void // the board's pace, changed by the head of the team it serves (src/core/board-rhythm.ts)
+  setRhythm?: (patch: RhythmPatch) => void // the board's pace, changed by the head of the team it serves (src/core/board-rhythm.ts)
   emit: (e: CoreEvent) => void
   workDir: string // per-agent empty directories live here
   dataDir?: string // the app's data: images I attach are kept in its artifact store; without it, they're dropped
@@ -2930,7 +2932,7 @@ export class Runner {
     // The release train (src/core/board-train.ts): a team agent that reads the board says when it left, and the prepared work's agents are called.
     const callsTrain = seesBoard && !!board && isTeam(agent)
     // The board's pace (src/core/board-rhythm.ts): the head of the served team changes it, working for an admin, and never in a reply woken from outside.
-    const setsRhythm = seesBoard && !!this.deps.setRhythm && !!settings.rhythm && !opts.outside && !opts.webhook && !routineAsk?.routine?.event && isAdmin(boardOwner!) && leadsServed(db.agents(), agent, settings.rhythmAgents ?? [])
+    const setsRhythm = seesBoard && !!this.deps.setRhythm && !!settings.rhythm && planOf(settings).head && !opts.outside && !opts.webhook && !routineAsk?.routine?.event && isAdmin(boardOwner!) && leadsServed(db.agents(), agent, settings.rhythmAgents ?? [])
     // An agent the dispatcher serves (src/core/dispatch.ts) is handed its tasks by the app: it doesn't pull them.
     const dispatched = !!settings.rhythm && !!settings.rhythmAgents?.includes(agent.id)
     const pulls = seesBoard && agent.pullsTasks === true && isTeam(agent) && !dispatched
@@ -3987,7 +3989,7 @@ ${note}`,
             }
             return out
           }
-          const r = boardReport(db, boardOwner!.id, db.agent(agent.id) ?? agent, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), args, Date.now(), busy, settings.rhythm ? { ids: new Set(servedAgents(db, settings).map((a) => a.id)), rhythm: settings.rhythm } : undefined, headEdits)
+          const r = boardReport(db, boardOwner!.id, db.agent(agent.id) ?? agent, agentsFor(db, boardOwner!, db.agents()).filter(isTeam), args, Date.now(), busy, settings.rhythm ? { ids: new Set(servedAgents(db, settings).map((a) => a.id)), rhythm: inForce(settings) } : undefined, headEdits)
           return textResult(r.reply, r.error)
         }
         if (name === COMECAR_TAREFA.name && pulls) {
@@ -4001,10 +4003,10 @@ ${note}`,
           return textResult(r.reply, r.error)
         }
         if (name === MUDAR_RITMO.name && setsRhythm) {
-          const r = rhythmFrom(args, (await this.deps.settings()).rhythm)
-          if (r.rhythm) {
-            this.deps.setRhythm!(r.rhythm)
-            addSteps({ id: randomUUID(), label: L('core.runs.changedTheBoardsPace'), detail: `${paceName(r.rhythm)} · ${r.reason}`, status: 'done' })
+          const r = rhythmFrom(args, await this.deps.settings())
+          if (r.patch) {
+            this.deps.setRhythm!(r.patch)
+            addSteps({ id: randomUUID(), label: L('core.runs.changedTheBoardsPace'), detail: `${paceName(r.pace!)} · ${r.reason}`, status: 'done' })
           }
           return textResult(r.reply, r.error)
         }
@@ -5462,7 +5464,7 @@ ${note}`,
       suggests,
       creates,
       ...(managesGoals ? { goalTools: { direct: creates, reads: seesBoard } } : {}),
-      ...(seesBoard ? { boardTools: { tidy: proposes, direct: headEdits && proposes, pulls, works: keepsWork }, board: boardLine(db, boardOwner!.id, db.agent(agent.id) ?? agent, boardOwner!.name, Date.now(), inServedTeam(db.agents(), agent, settings.rhythmAgents ?? []) ? settings.rhythm : undefined) } : {}),
+      ...(seesBoard ? { boardTools: { tidy: proposes, direct: headEdits && proposes, pulls, works: keepsWork }, board: boardLine(db, boardOwner!.id, db.agent(agent.id) ?? agent, boardOwner!.name, Date.now(), inServedTeam(db.agents(), agent, settings.rhythmAgents ?? []) ? paceOf(settings, agent.id) : undefined) } : {}),
       epicBrief,
       openEpics: suggests ? db.epics(requester.id).filter((e) => e.state === 'open').slice(0, 15).map((e) => e.title) : undefined,
       skills: skills && mySkills,

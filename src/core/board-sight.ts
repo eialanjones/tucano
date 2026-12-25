@@ -9,6 +9,7 @@ import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import { clockWords, lastNews, onClock, onHold, onTrain, prLabel, quietFor, returnedWork, startsLater } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
+import { boardNow, paceFor, type NowSettings } from '../shared/board-now'
 import { inOrder, taskPriority, type Card, cardPriority } from '../shared/cards'
 import { isTeam, type Agent, type BoardAction, type BoardCard as BoardProposal, type BoardItem, type Rhythm, type Task } from '../shared/types'
 import type { Db } from './db'
@@ -181,6 +182,21 @@ function taskLine(db: Db, t: Task, all: Task[], now: number): string {
 
 // 0 (urgent) … 3: the field, else "P0" … "P3" in the title, else normal. A card a person marked urgent makes its tasks so.
 export const priorityOf = (t: Task, card?: Pick<Card, 'priority'>): number => (card?.priority === 0 ? 0 : taskPriority(t))
+export const isUrgent = (db: Db, t: Task): boolean => priorityOf(t, t.cardId ? db.board.card(t.cardId) : undefined) === 0
+
+// Whether a delivery waits for the board's hours before it is checked. An urgent one doesn't, when urgent work goes out.
+export function waitsForHours(settings: NowSettings, db: Db, t: Task, now: number): boolean {
+  const n = boardNow(settings, now)
+  return n.doing === 'off' && !n.plan.review && !(n.plan.urgent && isUrgent(db, t))
+}
+
+// The pace in force, as an agent is told of it: a pause is not a pace, so it is left out.
+export const inForce = (settings: NowSettings, now = Date.now()): Rhythm | 'off' => boardNow({ ...settings, paused: false }, now).doing as Rhythm | 'off'
+// The pace one agent works at right now; undefined when the board hands out nothing.
+export function paceOf(settings: NowSettings, agentId: string, now = Date.now()): Rhythm | undefined {
+  const n = boardNow({ ...settings, paused: false }, now)
+  return settings.rhythm && (n.doing === 'normal' || n.doing === 'fast') ? paceFor(n, agentId).pace : undefined
+}
 
 // What an agent can start by itself, in the board's one order (src/shared/cards.ts inOrder; `cards`: the owner's). An epic's task is
 // left out for the agent (the person starts it from the board), but not for the dispatcher (`epics`): the app starts
@@ -196,7 +212,7 @@ export const startableTasks = (all: Task[], agentId: string, now: number, epics 
 // `rhythm`: 'stop' means the app hands out nothing for now.
 export interface ServedAgents {
   ids: ReadonlySet<string>
-  rhythm: Rhythm
+  rhythm: Rhythm | 'off' // 'off': outside the hours
 }
 
 // What an agent is doing right now (asked only when the team part shows), from its replies still running: working, held on an approval, or waiting on an answer.
@@ -238,7 +254,9 @@ function teamSection(all: Task[], cards: Card[], agents: Agent[], busy: Readonly
     ? '\n' +
       (served.rhythm === 'stop'
         ? L('core.boardSight.appsTaskHandoutIsPausedAs')
-        : L('core.boardSight.appHandsTasksToAgentsByItself', { pace: paceName(served.rhythm), agents: agents.filter((a) => served.ids.has(a.id)).map((a) => a.name).join(', ') }))
+        : served.rhythm === 'off'
+          ? L('core.boardSight.outsideTheBoardsHours', { agents: agents.filter((a) => served.ids.has(a.id)).map((a) => a.name).join(', ') })
+          : L('core.boardSight.appHandsTasksToAgentsByItself', { pace: paceName(served.rhythm), agents: agents.filter((a) => served.ids.has(a.id)).map((a) => a.name).join(', ') }))
     : ''
   if (!lines.length) return `\n## ${L('core.boardSight.team')}\n${L('core.boardSight.noOneOnTheTeamHasATaskOn')}`
   return `\n## ${L('core.boardSight.teamWhoCanTakeMore')}\n${lines.join('\n')}\n${L('core.boardSight.toHandWorkToSomeoneFreeAsk')}${dispatch}`

@@ -1,7 +1,16 @@
-// Review requests the reviewer answered without a verdict, or never got to (src/core/dispatch.ts calls this each tick).
-import { isTeam, type Agent, type Task } from '../shared/types'
-import { askReviewerAgain, areaHead, reviewerSilent, type DeliveryDeps } from './delivery'
-import { bossOfReviewer, inLine, load, save } from './dispatch'
+// The dispatcher's part of the checking (src/core/dispatch.ts calls these each tick): requests the reviewer answered without
+// a verdict or never got to, deliveries that waited for the board's hours, and old ones still waiting for the person.
+import { checkersIn } from '../shared/board-now'
+import { checkersLeft } from './board-pace'
+import { queuedForReviewer } from '../shared/board-work'
+import type { CoreEvent } from '../shared/rpc'
+import { isTeam, type Agent, type Settings, type Task } from '../shared/types'
+import { agentsFor } from './access-policy'
+import { waitsForHours } from './board-sight'
+import { askReviewerAgain, areaHead, reviewerSilent, sendToReviewer, type DeliveryDeps } from './delivery'
+import { routeAll } from './delivery-route'
+import { inLine, load, save } from './dispatch'
+import { bossOfReviewer, checkerFor, liveAgent, splitReviews } from './review-split'
 import type { Db } from './db'
 
 const MIN = 60_000
@@ -10,11 +19,15 @@ const REVIEW_ASKS = 3 // asked again this many times; then the delivery goes to 
 const ANSWER_WAIT = 15 * MIN // an answer with no verdict: a while before it is asked again
 const QUEUE_WAIT = 3 * 60 * MIN // a request still in the queue of replies is waited for this long
 
-// The configured reviewer and its own boss, which checks what the reviewer hands in and is held to the same rules.
+// A checker and its own boss, which checks what the reviewer hands in and is held to the same rules.
 export const checkersOf = (db: Db, reviewer: Agent | undefined): Agent[] => (reviewer ? [reviewer, bossOfReviewer(db, reviewer)].filter((a): a is Agent => !!a) : [])
 
-// Both reviewers and their bosses, each once.
-export const allCheckers = (db: Db, ...reviewers: (Agent | undefined)[]): Agent[] => [...new Map(reviewers.flatMap((r) => checkersOf(db, r)).map((a) => [a.id, a])).values()]
+// Everyone on the list and their bosses, each once.
+export function allCheckers(db: Db, settings: Settings): Agent[] {
+  // Before the list is saved, a second reviewer with no first one still has its requests followed.
+  const ids = [...checkersIn(settings).map((c) => c.id), ...(settings.boardCheckers ? [] : [settings.rhythmSiteReviewer])]
+  return [...new Map(ids.flatMap((id) => checkersOf(db, liveAgent(db, id))).map((a) => [a.id, a])).values()]
+}
 
 // A request the reviewer answered without a verdict (it replied about something else), or never got to in an hour, would
 // hold every delivery behind it for good: it is asked once more, then the delivery goes on up (reviewerSilent).
@@ -22,7 +35,7 @@ export const allCheckers = (db: Db, ...reviewers: (Agent | undefined)[]): Agent[
 // whatever the pace: nothing else would bring them back. So is one whose reviewer is gone (passed on at once), and one
 // the app had passed up (it has a note) to someone who no longer heads the area. A reviewer someone chose by hand is left be.
 // Tasks asked about in one request are asked again together: only the ones still with no verdict.
-export function chaseReviews(deps: DeliveryDeps, checkers: Agent[], now: number): void {
+export function chaseReviews(deps: DeliveryDeps, checkers: Agent[], now: number, settings = deps.settings?.()): void {
   const { db } = deps
   const mem = load(db)
   const gone = (t: Task): boolean => {
@@ -42,6 +55,9 @@ export function chaseReviews(deps: DeliveryDeps, checkers: Agent[], now: number)
   const requests = new Map<string, Task[]>()
   for (const t of held) requests.set(t.delivery!.requestId!, [...(requests.get(t.delivery!.requestId!) ?? []), t])
   for (const [requestId, group] of requests) {
+    // Outside the hours, what waits for them isn't asked again.
+    const due = settings ? group.filter((x) => !waitsForHours(settings, db, x, now)) : group
+    if (!due.length) continue
     const t = group[0]!
     const lost = gone(t)
     // A request about several names only the first task: the request itself may be the one still queued.
@@ -66,11 +82,11 @@ export function chaseReviews(deps: DeliveryDeps, checkers: Agent[], now: number)
     }
     try {
       if (lost || asks >= REVIEW_ASKS) {
-        reviewerSilent(deps, group)
-        for (const x of group) delete reviews[keyOf(x)]
+        reviewerSilent(deps, due, now)
+        for (const x of due) delete reviews[keyOf(x)]
       } else {
-        for (const x of group) reviews[keyOf(x)] = { n: asks + 1, at: now }
-        askReviewerAgain(deps, group)
+        for (const x of due) reviews[keyOf(x)] = { n: asks + 1, at: now }
+        askReviewerAgain(deps, due, now)
       }
       break // one per tick; one that fails doesn't hold the others back
     } catch (e) {
@@ -78,4 +94,82 @@ export function chaseReviews(deps: DeliveryDeps, checkers: Agent[], now: number)
     }
   }
   save(db, mem)
+}
+
+// Deliveries that waited for the board's hours are sent once they don't have to any more, one request per owner,
+// reviewer and work message.
+export function releaseHeld(deps: DeliveryDeps, settings: Settings, now: number): void {
+  const { db } = deps
+  const groups = new Map<string, Task[]>()
+  for (const p of db.people())
+    for (const t of db.tasks(p.id)) {
+      if (t.state !== 'review' || t.reviewStage !== 'agent' || !t.delivery?.held || waitsForHours(settings, db, t, now)) continue
+      const key = `${t.owner}|${t.reviewerAgentId}|${t.workMessageId}`
+      groups.set(key, [...(groups.get(key) ?? []), t])
+    }
+  for (const group of groups.values()) {
+    try {
+      // One whose reviewer was cleared meanwhile goes to the person: with neither, it would be accepted unseen.
+      routeAll(deps, group.map((t) => (t.reviewerAgentId ? t : { ...t, personOk: true })), false, { split: false, hold: false, now })
+    } catch (e) {
+      console.error('[dispatch] review', group[0]!.id, e)
+    }
+  }
+}
+
+// What the served agents handed in before a checker was chosen sits waiting for the person, only because every task an
+// agent starts used to ask for their ok. It goes to a checker one at a time, the next when it has none left to look at,
+// so a pile of them doesn't land on it at once. Whether it is busy with something else doesn't count: a checker that also
+// merges and deploys is rarely idle, and the request waits its turn in its DM. Never one a reviewer already saw, and one
+// of a kind no one covers stays with the person. Every team agent's delivery counts, not only the served ones'.
+export function sendPile(deps: DeliveryDeps, settings: Settings, now: number): void {
+  const { db } = deps
+  const ids = checkersIn(settings).map((c) => c.id)
+  if (!ids.length) return
+  const listed = new Set(ids)
+  const people = db.people()
+  const team = new Set(db.agents().filter(isTeam).map((a) => a.id))
+  const tasks = people.flatMap((p) => db.tasks(p.id))
+  const free = (id: string): boolean => !tasks.some((t) => t.state === 'review' && t.reviewStage === 'agent' && t.reviewerAgentId === id)
+  // One bucket for what goes to the list and one per boss standing in for a checker: at most one from each a tick.
+  const buckets = new Map<string, Task[]>()
+  for (const t of tasks) {
+    if (!queuedForReviewer(t, team, 'any') || waitsForHours(settings, db, t, now)) continue
+    const owner = people.find((p) => p.id === t.owner)!
+    const base = checkerFor(db, settings, t.agentId ? db.agent(t.agentId) : undefined, owner)
+    if (!base || base.id === t.agentId || !agentsFor(db, owner, [base]).length) continue
+    // Before the list is saved, the second reviewer is never the boss that takes the first one's own deliveries.
+    if (!settings.boardCheckers && base.id !== ids[0] && listed.has(base.id)) continue
+    const key = listed.has(base.id) ? '' : base.id
+    buckets.set(key, [...(buckets.get(key) ?? []), { ...t, reviewerAgentId: base.id }])
+  }
+  for (const list of buckets.values()) {
+    const next = list
+      .sort((a, b) => a.delivery!.at - b.delivery!.at)
+      .map((t) => splitReviews(deps, [t], false)[0]!)
+      .find((t) => !!t.reviewerAgentId && free(t.reviewerAgentId))
+    if (!next) continue
+    try {
+      sendToReviewer(deps, next, next.reviewerAgentId!, now)
+    } catch (e) {
+      console.error('[dispatch] review', next.id, e)
+    }
+  }
+}
+
+// Someone was taken off the list: what was not handed in yet passes to another checker, or to the person when there is
+// none. What is already in review stays.
+export function reassignCheckers(db: Db, emit: (e: CoreEvent) => void, before: Settings, after: Settings): void {
+  const left = new Set(checkersLeft(before, after))
+  if (!left.size) return
+  for (const p of db.people()) {
+    let changed = false
+    for (const t of db.tasks(p.id)) {
+      if ((t.state && t.state !== 'todo' && t.state !== 'doing') || !t.reviewerAgentId || !left.has(t.reviewerAgentId)) continue
+      const checker = checkerFor(db, after, t.agentId ? db.agent(t.agentId) : undefined, p)
+      db.saveTask({ ...t, reviewerAgentId: checker?.id, ...(checker ? {} : { personOk: true }) })
+      changed = true
+    }
+    if (changed) emit({ type: 'tasks', for: p.id })
+  }
 }
