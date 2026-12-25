@@ -84,7 +84,7 @@ import { sessionConfig, Sessions, type SessionPlan, type Shown } from './session
 import { formatAnswers, MAX_DESCRIPTION_LENGTH, MAX_LABEL_LENGTH, MAX_OPTIONS, MAX_QUESTION_LENGTH, MAX_QUESTIONS, MAX_STEPS, MIN_OPTIONS, hasOpenSteps, isNextSteps, parseNextSteps, questionEnded, looksSecret, parseQuestions, questionHeadline, questionsAsText, questionsOf, type Answer, type AskContext as QuestionContext, type Decision } from '../shared/questions'
 import { askerOf, askFirstSchema, follow, asksTakeover, headForPerson, heldForBoss, heldRaise, isBelow, onePerson, readAskFirst, sameAsk, sweepStale, typedBy, wakeFollowers, wakePending, withTentei, type AskFirstHost } from './ask-first'
 import { askForContext, checkContext, clarifyEnded, contextSchema, explainQuestion, EXPLICAR_PERGUNTA, questionBody, redirectQuestion, seesConversation, type AskHost } from './ask-context'
-import { alwaysRules, commandsAllowed, whatsappAlways } from '../shared/always'
+import { alwaysRules, commandsAllowed, deletesAllowed, kindOfRule, whatsappAlways } from '../shared/always'
 import { classifierFor, providerSpec, type ClassifierJob, type ClassifierConfig } from '../shared/classifiers'
 import { JEV_MODEL, routeJev } from './jev'
 import { decideFollow, FOLLOW_OFFER_AT, FOLLOW_RUN_AT } from './continuation'
@@ -3214,14 +3214,16 @@ export class Runner {
     const SHELL_KINDS: ActionKind[] = ['commit', 'push', 'pr', 'merge', 'delete', 'publish']
     const withRules = (t: ToolDef): ToolDef => {
       const allowedHere = commandsAllowed(COMPUTADOR, agent.autoApprove)
+      const wipes = actionMode('delete', policy) === 'off' || actionMode('delete', policy) === 'auto' ? [] : deletesAllowed(COMPUTADOR, agent.autoApprove, agent)
       const by = (m: 'ask' | 'off'): string => SHELL_KINDS.filter((k) => actionMode(k, policy) === m && !(m === 'ask' && allowedHere.includes(k))).map((k) => kindLabel(k).toLowerCase()).join(', ')
       const asks = by('ask')
       const never = by('off')
-      if (!asks && !never) return t
+      if (!asks && !never && !wipes.length) return t
       const note = [
         asks &&
           L('core.runs.commandsThatDoThisAskWorkspacename', { workspaceName: settings.workspaceName, asks }),
-        never && L('core.runs.neverRunForYouNever', { never })
+        never && L('core.runs.neverRunForYouNever', { never }),
+        wipes.length && L('core.runs.youMayAlreadyDeleteAlone', { places: wipes.map((p) => kindOfRule(`delete:${p}`) ?? p).join(' · ') })
       ]
         .filter(Boolean)
         .join(' ')
@@ -4580,7 +4582,7 @@ ${note}`,
             // he read someone's service in this reply, waits for an ok whatever it does, unless he acts with no guardrails.
             const p = await policyNow()
             const tucaHeld = agent.kind === 'tuca' && readPrivate && name === 'bash' && !(nothingAsks(p) && p.guard === false)
-            const rules: Verdict = kinds.length ? shellVerdict({ kinds, p, outside, allowed: commandsAllowed(COMPUTADOR, db.agent(agent.id)?.autoApprove) }) : tucaHeld ? { run: false, why: 'guard', kinds: [] } : { run: true, why: 'class', kinds: [] }
+            const rules: Verdict = kinds.length ? shellVerdict({ kinds, p, outside, allowed: commandsAllowed(COMPUTADOR, db.agent(agent.id)?.autoApprove, command, db.agent(agent.id)) }) : tucaHeld ? { run: false, why: 'guard', kinds: [] } : { run: true, why: 'class', kinds: [] }
             const words = (rules.kinds.length ? rules.kinds : kinds).map((k) => kindLabel(k).toLowerCase()).join(', ') || L('core.runs.runACommandAfterReadingA')
             if (rules.off) {
               addSteps({ id: randomUUID(), label: L('core.runs.didntRun'), detail: L('core.runs.wordsTurnedOffForThisAgent', { words }), status: 'error' })
@@ -4592,7 +4594,7 @@ ${note}`,
             if (!rules.run) {
               if (name === 'start_service') return textResult(L('core.runs.thatCommandDoesWordsWhich', { words }), true)
               const keysToo = strict.length ? L('core.runs.usesStrict', { strict: strict.join(', ') }) : ''
-              // Deleting is held to approve, like any high-risk action, and never allowed for good from the card.
+              // Deleting is held to approve, like any high-risk action; for good only by where it deletes (always.ts).
               const asked = askToRun(command, rules.kinds.length ? L('core.runs.nameWantsToKinds2', { name: agent.name, kinds: rules.kinds.map(actionVerb).join(' e '), kinds2: rules.kinds.map(actionVerb).join(' and ') }) : L('core.runs.nameWantsToRunACommandOn', { name: agent.name }), words + keysToo, kinds.includes('delete'), rules.why === 'guard' ? guardNote() : undefined)
               return asked.isError ? asked : { ...asked, content: [{ type: 'text', text: resultText(asked) + askedBecause(rules) }] }
             }
@@ -6037,7 +6039,8 @@ ${note}`,
 
   // The first decision wins. Approving runs exactly the stored call (after
   // checking the grant again); either way the agent gets a new turn with the outcome.
-  // `always` ("Sempre permitir"): from now on this agent uses that tool without asking; never a high-risk one.
+  // `always` ("Sempre permitir"): from now on this agent uses that tool without asking; a high-risk one only
+  // when it is a command whose deletions may all be allowed by place (shared/always.ts).
   // `by`: the person deciding (the owner when left out: the phone); the agent hears it in their name.
   async decide(id: string, decision: 'approved' | 'refused' | 'expired', reason?: string, always?: boolean, by?: string, askEach?: boolean): Promise<void> {
     const { db } = this.deps
@@ -6090,7 +6093,7 @@ ${note}`,
     const runner = perCallTool(this.deps.connectors?.list().find((c) => c.id === ap.connectorId)?.url, ap.tool)
     // A command is never either (an `ls` allowed for good would let every command after it past its class and the
     // outside-content guard): "always" allows the kind of action in it, on that computer.
-    const fresh = alwaysRules(ap, runner).filter((r) => !owner?.autoApprove?.includes(r))
+    const fresh = alwaysRules(ap, runner, { agent: owner }).filter((r) => !owner?.autoApprove?.includes(r))
     if (always && decision === 'approved' && owner && fresh.length) {
       db.saveAgent({ ...owner, autoApprove: [...(owner.autoApprove ?? []), ...fresh] })
       emit({ type: 'agent', agent: db.agent(owner.id)! })

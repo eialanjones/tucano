@@ -3,6 +3,7 @@
 import { ACTION_KINDS, COMPUTADOR, kindLabel, policyOf, shellActions, toolActions, verdict, type ActionKind } from './actions'
 import { neverAllowedForGood, runnerRules } from './classify'
 import { isRunner } from './composio'
+import { readDeletions, type DeleteScope } from './delete-scope'
 import { L } from './lang'
 import { ACCESS_REQUEST, CONNECT_ACCOUNT, type Agent, type Approval, type ConnectorTool, type Settings } from './types'
 import { COFRE, COFRE_CHAVE, COFRE_LOGIN, REQUEST_WEBHOOK } from './vault'
@@ -13,26 +14,86 @@ type Asked = Pick<Approval, 'connectorId' | 'tool' | 'args' | 'highRisk' | 'acco
 export const isCommand = (a: Pick<Approval, 'connectorId' | 'tool'>): boolean => a.connectorId === COMPUTADOR || a.tool === 'node_bash'
 
 // A command is never allowed for good itself, only the kind of action in it, on that computer:
-// "computador:publish", beside the connectors' "<connector>:<tool>".
-export const commandRule = (connectorId: string, kind: ActionKind): string => `${connectorId}:${kind}`
-export const commandsAllowed = (connectorId: string, rules: readonly string[] | undefined): ActionKind[] => ACTION_KINDS.filter((k) => k !== 'delete' && !!rules?.includes(commandRule(connectorId, k)))
+// "computador:publish", beside the connectors' "<connector>:<tool>". Deleting is allowed by where it deletes
+// ("computador:delete:work"), never as a whole and never what delete-scope.ts can't place.
+type Placed = Exclude<DeleteScope, 'other'>
+const PLACED: readonly Placed[] = ['work', 'git', 'remote']
+export const commandRule = (connectorId: string, kind: ActionKind | `delete:${Placed}`): string => `${connectorId}:${kind}`
+
+// What a command's deletions need allowed; undefined when they can't be allowed for good. On the computer of
+// the agent the answer depends on which computer it is (its own, or the person's Mac): without the agent, none.
+type Where = Pick<Agent, 'computerKind' | 'folders' | 'autoApprove'> | undefined
+
+// "Always" for a deletion exists only on the agent's own isolated computer with no folder of anyone's lent to
+// it: never on a lent computer, never on a person's Mac. Asked when offering and again at each command, so a
+// saved rule sleeps once a folder is lent.
+export const ownComputer = (connectorId: string, agent: Where): boolean => connectorId === COMPUTADOR && !!agent && (agent.computerKind ?? 'linux') === 'linux' && !agent.folders?.length
+
+// What a command's deletions need allowed; undefined when they can't be allowed for good.
+function placesOf(command: string): { places: Placed[]; otherPush: boolean } | undefined {
+  const { scopes, otherPush } = readDeletions(command)
+  return scopes.length && !scopes.includes('other') ? { places: scopes as Placed[], otherPush } : undefined
+}
+
+// The kinds of action a command may do without asking. Deleting is one only for this command, when every place
+// it deletes in was allowed; a push that only deletes a remote branch or tag comes with that.
+export function commandsAllowed(connectorId: string, rules: readonly string[] | undefined, command?: string, agent?: Where): ActionKind[] {
+  const out = ACTION_KINDS.filter((k) => k !== 'delete' && !!rules?.includes(commandRule(connectorId, k)))
+  if (command === undefined || !ownComputer(connectorId, agent) || !rules?.some((r) => r.startsWith(`${connectorId}:delete:`)) || !shellActions(command).includes('delete')) return out
+  const read = placesOf(command)
+  if (!read?.places.every((p) => rules.includes(commandRule(connectorId, `delete:${p}`)))) return out
+  return [...out, 'delete', ...(!read.otherPush && read.places.includes('remote') && !out.includes('push') ? (['push'] as const) : [])]
+}
+
+// The places whose deletions the agent was allowed, where that still holds.
+export const deletesAllowed = (connectorId: string, rules: readonly string[] | undefined, agent: Where): Placed[] =>
+  ownComputer(connectorId, agent) ? PLACED.filter((p) => !!rules?.includes(commandRule(connectorId, `delete:${p}`))) : []
+
+const placeLabel = (p: Placed): string => (p === 'git' ? L('shared.always.deleteGit') : p === 'remote' ? L('shared.always.deleteRemote') : L('shared.always.deleteWork'))
 
 // How the agent's page names a rule of a command: the kind of action, and this computer (one lent is a connector
 // with a name of its own). Undefined: a connector tool's, named by its words.
-export const kindOfRule = (tool: string): string | undefined => ((ACTION_KINDS as readonly string[]).includes(tool) ? kindLabel(tool as ActionKind) : undefined)
+export function kindOfRule(tool: string): string | undefined {
+  const place = PLACED.find((p) => tool === `delete:${p}`)
+  if (place) return placeLabel(place)
+  return (ACTION_KINDS as readonly string[]).includes(tool) ? kindLabel(tool as ActionKind) : undefined
+}
 export const computerOfRule = (connectorId: string): string | undefined => (connectorId === COMPUTADOR ? L('shared.always.computer') : undefined)
+
+// What a card's "hold to always allow" would save, in one line. Listed, not made into a sentence, so no name
+// ever needs another case.
+export function forGoodLabel(rules: readonly string[], name: string): string {
+  return rules
+    .map((r) => {
+      const tool = r.slice(r.indexOf(':') + 1)
+      return tool === 'delete:work' ? L('shared.always.deleteWorkOf', { name }) : (kindOfRule(tool) ?? tool)
+    })
+    .join(' · ')
+}
 
 // What asks each time by design: the browser and the apps (each click is its own), a key, an access, an account.
 const EACH_TIME_IN = new Set(['navegador', 'apps', COFRE, COFRE_LOGIN, COFRE_CHAVE, 'github', 'whatsapp']) // WhatsApp's is the number's: whatsappAlways
 const EACH_TIME = new Set([ACCESS_REQUEST, CONNECT_ACCOUNT, REQUEST_WEBHOOK, 'open_pr'])
 
-// The rules "always allow" saves on the agent; none when this can't be allowed for good.
-export function alwaysRules(a: Asked, runner = isRunner(a.tool)): string[] {
-  if (a.highRisk || a.account || EACH_TIME_IN.has(a.connectorId) || EACH_TIME.has(a.tool)) return []
+// The rules "always allow" saves on the agent; none when this can't be allowed for good. A high-risk one can
+// only when it is a command whose deletions all fall in places that may be allowed. `agent`: who asked.
+export function alwaysRules(a: Asked, runner = isRunner(a.tool), { agent }: { agent?: Where } = {}): string[] {
+  if (a.account || EACH_TIME_IN.has(a.connectorId) || EACH_TIME.has(a.tool)) return []
   if (isCommand(a)) {
-    const kinds = shellActions(String(a.args['command'] ?? ''))
-    return kinds.includes('delete') ? [] : kinds.map((k) => commandRule(a.connectorId, k))
+    const command = String(a.args['command'] ?? '')
+    const kinds = shellActions(command)
+    if (!kinds.includes('delete')) return a.highRisk ? [] : kinds.map((k) => commandRule(a.connectorId, k))
+    // Only the card that is held to approve saves a deleting rule.
+    const read = a.highRisk && ownComputer(a.connectorId, agent) ? placesOf(command) : undefined
+    if (!read) return []
+    // A push that only deletes a remote ref needs no rule of its own. Anything else in the line comes along
+    // only when it is a commit or a push; any other kind has to be allowed already.
+    const rest = kinds.filter((k) => k !== 'delete' && !(k === 'push' && !read.otherPush))
+    const along: ActionKind[] = rest.filter((k) => k === 'commit' || k === 'push')
+    if (!rest.every((k) => along.includes(k) || agent?.autoApprove?.includes(commandRule(a.connectorId, k)))) return []
+    return [...along.map((k) => commandRule(a.connectorId, k)), ...read.places.map((p) => commandRule(a.connectorId, `delete:${p}`))]
   }
+  if (a.highRisk) return []
   if (runner) return runnerRules(a.connectorId, a.tool, a.args) ?? []
   return neverAllowedForGood(a.tool) ? [] : [`${a.connectorId}:${a.tool}`]
 }
@@ -42,7 +103,8 @@ export function alwaysRules(a: Asked, runner = isRunner(a.tool)): string[] {
 export const whatsappAlways = (a: Pick<Approval, 'connectorId' | 'tool' | 'args' | 'highRisk'>): boolean =>
   a.connectorId === 'whatsapp' && a.tool === 'whatsapp_send' && !a.highRisk && !(a.args['first_contact'] === true && a.args['template'] !== undefined)
 
-export const canAlways = (a: Asked): boolean => alwaysRules(a).length > 0 || whatsappAlways(a)
+// What the phones are told: never for high risk, whose "always" takes a hold their button doesn't have.
+export const canAlways = (a: Asked): boolean => !a.highRisk && (alwaysRules(a).length > 0 || whatsappAlways(a))
 
 // Whether a connector's tool waits for an ok when whoever looks after the agent asks for it, with nothing from
 // outside read yet: what the agent's page counts, by the same verdict its calls get (src/core/runs.ts).

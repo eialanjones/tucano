@@ -10,6 +10,7 @@ import { agentNow, type AgentNow } from '../../agent-card'
 import { amAdmin, authorizeConnector, canDecide, canInvite, channelTitle, chatWith, decideApproval, decideMemory, decideSkill, deciderOf, ensureTuca, navigate, personById, personName, sendMessage, teamMode, toast, useStore } from '../../store'
 import { resetsIn } from '../../../../shared/quota-window'
 import { asksAccount, asksKey, leveArgs, leveWhat, noWayBack, verbOf } from './what'
+import { useForGood } from '../hold'
 import { setComposerDraft, useDictation, VoiceButton } from '../Conversation'
 import { AgentAvatar, Icon, TucaMark } from '../ui'
 import { useDone, useNeeds, useNow, useWaiting } from './hooks'
@@ -274,6 +275,8 @@ function NeedCard({ need, now }: { need: Need; now: number }): ReactNode {
   const saver = need.file ? parseActor(need.file.doc.updatedBy) : undefined
   const saverName = useStore((s) => (saver?.kind === 'agent' ? (s.agents.find((a) => a.id === saver.id)?.name ?? '') : saver?.kind === 'person' ? firstName(personName(s, saver.id)) : ''))
   const open = (): void => (need.conversationId ? navigate({ kind: 'conversation', id: need.conversationId, message: need.messageId }) : undefined)
+  // A deletion that may be allowed for good isn't said to be the person's for ever.
+  const allowable = useForGood(need.approval).length > 0
   const decide = (d: 'approved' | 'refused'): void => {
     if (!need.approval) return
     setBusy(true)
@@ -380,7 +383,7 @@ function NeedCard({ need, now }: { need: Need; now: number }): ReactNode {
                 : L('ui.leve.home.youLookAfterName', { name })}
         </span>
       )
-    else if (always)
+    else if (always && !allowable)
       note = (
         <span className="lv-lock">
           <Icon name="lock" size={12} /> {verb ? L('ui.leve.home.verbIsAlwaysUpToYou', { charAt: verb.charAt(0).toLocaleUpperCase(locale()) + verb.slice(1), verb }) : L('ui.leve.home.thisIsAlwaysUpToYou')}

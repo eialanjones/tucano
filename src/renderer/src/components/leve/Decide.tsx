@@ -1,7 +1,8 @@
 // One approval on its own, as Leve shows it: who stopped and before what, the agent's browser when
 // the step is a click there (the page as it is, the person can take over), what will be done in
 // plain lines, and one bar with the buttons. A step that can't be undone says so, and has no
-// "always allow": paying, buying, sending and deleting are always the person's.
+// "always allow": paying, buying, sending and deleting are the person's. The one exception is a command
+// that deletes only in places that may be allowed for good (always.ts): then both yeses are held.
 // With a team, an approval someone else asked for also shows their own words, why it waits for me (I look
 // after the colleague, answer for whoever does, or look after the Tucano) and a way to ask them about it.
 // An ok on the person's own account (a service each person links) is theirs alone: it says so, and names no one else.
@@ -12,6 +13,8 @@ import { L, lang, locale } from '../../../../shared/lang'
 import { amAdmin, browserAction, browserOf, browserProfiles, browserWhose, decideApproval, deciderOf, navigate, openExternal, openPair, personById, sendMessage, teamMode, toast, useStore } from '../../store'
 import type { Approval, ApprovalSource, Message, Person } from '../../../../shared/types'
 import { requesterDecides } from '../../../../shared/actions'
+import { forGoodLabel } from '../../../../shared/always'
+import { useForGood, useFreed, useHold } from '../hold'
 import { ROTINA_WEBHOOK } from '../../../../shared/vault'
 import { WebhookBody, WebhookRoutineLink } from '../WebhookApproval'
 import { toolWords } from '../Conversation'
@@ -170,9 +173,13 @@ export function Decide({ id }: { id: string }): ReactNode {
   const [busy, setBusy] = useState(false)
   // A step with no way back, once allowed: what happened, said so, and the inverse when there is one.
   const [done, setDone] = useState<Approval | null>(null)
+  const forGood = useForGood(approval)
+  const admin = useStore(amAdmin)
+  const { line: freedLine, freed } = useFreed(approval?.agentId)
+  const hold = useHold({ id, live: approval?.state === 'pending' && !busy, onHeld: (which) => decide('approved', which === 'always') })
   // The person's own account on a service, asked for by a colleague: linked on its page, never allowed with a yes.
   if (approval && asksAccount(approval)) return <ConnectPage approval={approval} />
-  if (done) return <Done approval={done} name={name} />
+  if (done) return <Done approval={done} name={name} freed={freedLine} />
   if (!approval || approval.state !== 'pending')
     return (
       <div className="lv-solo">
@@ -206,11 +213,13 @@ export function Decide({ id }: { id: string }): ReactNode {
   const verb = verbOf(approval)
   const yes = verb ? L('ui.leve.decide.goAhead', { verb }) : L('ui.leve.decide.goAhead2')
   const no = verb ? L('ui.leve.decide.dontVerb', { verb }) : L('ui.leve.decide.no')
-  const decide = (d: 'approved' | 'refused'): void => {
+  function decide(d: 'approved' | 'refused', always = false): void {
+    if (!approval || busy) return
     setBusy(true)
-    void decideApproval(approval.id, d).then((ok) => {
+    void decideApproval(approval.id, d, undefined, always).then((ok) => {
       setBusy(false)
       if (!ok) return
+      if (always && forGood.length) freed(forGood, forGoodLabel(forGood, name))
       if (d === 'approved' && (noWayBack(approval) || (!!verb && NO_WAY_BACK.includes(verb)))) setDone(approval)
       else navigate({ kind: 'home' })
     })
@@ -246,6 +255,7 @@ export function Decide({ id }: { id: string }): ReactNode {
   ) : null
 
   // A step with no way back (prototype "Clique sem volta"): the page wide, what's on screen, one bar.
+  const holdAlways = forGood.length > 0
   if (approval.highRisk)
     return (
       <div className="lv-solo lv-solo--wide">
@@ -272,10 +282,12 @@ export function Decide({ id }: { id: string }): ReactNode {
             card
           )}
           {own && ownWhy}
-          <p className="lv-decide__lockline">
-            <Icon name="lock" size={13} />
-            {verb ? L('ui.leve.decide.capitalIsAlwaysUpToYouAfter', { capital: capital(verb) }) : L('ui.leve.decide.thisIsAlwaysUpToYouAfter')}
-          </p>
+          {!holdAlways && (
+            <p className="lv-decide__lockline">
+              <Icon name="lock" size={13} />
+              {verb ? L('ui.leve.decide.capitalIsAlwaysUpToYouAfter', { capital: capital(verb) }) : L('ui.leve.decide.thisIsAlwaysUpToYouAfter')}
+            </p>
+          )}
           <div className="lv-bar-actions">
             <span className="lv-bar-actions__what">
               <strong>{money ?? what}</strong>
@@ -287,12 +299,27 @@ export function Decide({ id }: { id: string }): ReactNode {
               </button>
             )}
             {askThem}
+            {holdAlways && (
+              <button {...hold('once', 'lv-btn lv-btn--go lv-btn--tall lv-btn--yes')} disabled={busy}>
+                <span>{L('ui.conversation.holdToApproveJustThis')}</span>
+              </button>
+            )}
             <button className="lv-btn lv-btn--tall" disabled={busy} onClick={() => decide('refused')}>
               {no}
             </button>
-            <button className="lv-btn lv-btn--go lv-btn--tall lv-btn--yes" disabled={busy} onClick={() => decide('approved')}>
-              {yes}
-            </button>
+            {holdAlways ? (
+              <div className="approval__forgood">
+                <button {...hold('always', 'lv-btn lv-btn--tall approval__forgood-btn')} disabled={busy}>
+                  <span>{L('ui.conversation.holdToAlwaysAllow')}</span>
+                  <span className="approval__forgood-what">{forGoodLabel(forGood, name)}</span>
+                </button>
+                <p className="approval__forgood-note">{L(admin ? 'ui.leve.decide.otherDeletionsStillAsk' : 'ui.leve.decide.otherDeletionsStillAskAdminUndoes', { name })}</p>
+              </div>
+            ) : (
+              <button className="lv-btn lv-btn--go lv-btn--tall lv-btn--yes" disabled={busy} onClick={() => decide('approved')}>
+                {yes}
+              </button>
+            )}
           </div>
           {after}
         </div>
@@ -388,7 +415,7 @@ const PAST: Record<string, string> = {
 
 // After the ok on a step with no way back (prototype "Comprado"): it's done, it can't be undone here, and
 // the inverse as a request of its own when there is one ("Pedir devolução").
-function Done({ approval: decided, name }: { approval: Approval; name: string }): ReactNode {
+function Done({ approval: decided, name, freed }: { approval: Approval; name: string; freed: string | undefined }): ReactNode {
   // The ok is kept at once; the call runs after it. What it says waits for how that ended.
   const approval = useStore((s) => s.approvals.find((a) => a.id === decided.id)) ?? decided
   const ended = approval.result ?? (approval.outcome ? 'done' : undefined)
@@ -433,6 +460,7 @@ function Done({ approval: decided, name }: { approval: Approval; name: string })
             )}
           </div>
         </header>
+        {freed && <p className="approval__forgood-note">{freed}</p>}
         <section className="lv-card lv-decide__what">
           <div className="lv-decide__head">
             <h2 className="lv-decide__title">{leveApp(approval) || what}</h2>
