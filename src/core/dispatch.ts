@@ -442,11 +442,12 @@ export function dispatchTick(deps: DeliveryDeps, settings: Settings, now = Date.
         if (m.stuck) continue
         const since = now - (ends.get(agent.id) ?? 0)
         const boards = owners(agent).map((o) => ({ owner: o, all: db.tasks(o.id), cards: db.board.cards(o.id) }))
-        // One active task per agent, on whoever's board it is: with one held, the only thing to do is ask about it.
+        // One active task per agent, on whoever's board it is: with one held, the only thing to do is ask about it. One that
+        // waits for the hours isn't in the way of an urgent task.
         const held = heldWork(boards.flatMap((b) => b.all), agent.id, now, busy.asked, may)
         const { speed } = paceFor(board, agent.id)
-        if (held) {
-          if (!may(held) || since < speed.nudge * MIN) continue
+        if (held && may(held)) {
+          if (since < speed.nudge * MIN) continue
           const at = db.messageConversation(held.workMessageId!)
           const group = batchWith(db, held).filter((t) => t.id === held.id || (holding(t, now, busy.asked) && may(t)))
           const [, ...others] = group

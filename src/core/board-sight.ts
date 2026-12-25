@@ -188,13 +188,13 @@ export const isUrgent = (db: Db, t: Task): boolean => priorityOf(t, t.cardId ? d
 // outside them, only an urgent one, when the plan lets it out.
 export function hoursLet(settings: NowSettings & Pick<Settings, 'rhythmAgents'>, db: Db, t: Task, now: number): boolean {
   const n = boardNow(settings, now)
-  return n.doing !== 'off' || !t.agentId || !settings.rhythmAgents?.includes(t.agentId) || (n.plan.urgent && isUrgent(db, t))
+  return !n.closed || !t.agentId || !settings.rhythmAgents?.includes(t.agentId) || (n.plan.urgent && isUrgent(db, t))
 }
 
 // Whether a delivery waits for the board's hours before it is checked. An urgent one doesn't, when urgent work goes out.
 export function waitsForHours(settings: NowSettings, db: Db, t: Task, now: number): boolean {
   const n = boardNow(settings, now)
-  return n.doing === 'off' && !n.plan.review && !(n.plan.urgent && isUrgent(db, t))
+  return n.closed && !n.plan.review && !(n.plan.urgent && isUrgent(db, t))
 }
 
 // The pace in force, as an agent is told of it: a pause is not a pace, so it is left out.

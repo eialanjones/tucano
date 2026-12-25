@@ -56,9 +56,9 @@ export function useCards(): CardsData {
   )
   const board = useMemo(() => {
     if (!tasks || !cards) return null
-    // Deliveries are on their way to a checker only while the board hands work out.
-    const { doing, plan } = boardNow(settings, Date.now())
-    const checkers = doing === 'normal' || doing === 'fast' || (doing === 'off' && plan.review) ? checkersIn(settings).filter((c) => team.some((a) => a.id === c.id)) : []
+    // Deliveries are on their way to a checker while the board hands work out, or will when its hours open.
+    const { doing } = boardNow(settings, Date.now())
+    const checkers = doing === 'normal' || doing === 'fast' || doing === 'off' ? checkersIn(settings).filter((c) => team.some((a) => a.id === c.id)) : []
     return buildBoard({
       you,
       now: Math.max(Date.now(), minute * 60_000),

@@ -10116,5 +10116,6 @@
   "core.boardRhythm.outsideTheHoursOnlyAPerson": "Şu an Pano saatleri dışında ve bunu yalnızca bir kişi Pano ekranında değiştirebilir. Hiçbir şey değişmedi.",
   "core.boardRhythm.theQuotaBrakeHoldsItAtNormal": "Kota freni hızı Normal'de tutuyor. Kota açıldığında kendiliğinden kalkar. Hiçbir şey değişmedi.",
   "core.boardRhythm.changesTheBoardsPace": "Uygulamanın Pano görevlerini ekibe verme hızını değiştirir: normal (görevler arasında daha çok boşluk) veya hızlı (sıradaki daha erken gelir, duran iş daha erken sorulur). Hızlı mod kotayı daha çok harcar: sebep bitince normale dön. Panoyu durdurmaz veya yeniden başlatmaz, saatler dışında da bir şey değiştirmez: bu kişinin işidir.",
-  "ui.cards.pace.noAnswer": "sunucudan yanıt yok. Bağlantını kontrol edip yeniden dene."
+  "ui.cards.pace.noAnswer": "sunucudan yanıt yok. Bağlantını kontrol edip yeniden dene.",
+  "ui.epics.deliveryPanel.waitsForTheHours": "Panonun saatleri dışında: {hasName, select, true {{name} bunu saatler açılınca inceler} other {inceleme saatler açılınca başlar}}. İstersen şimdi sen karar ver."
 }

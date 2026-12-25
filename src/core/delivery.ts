@@ -270,11 +270,12 @@ export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now
     const body = `${lead}${theirs}${noted}${L('core.delivery.goOnFromWhereYouStoppedCheck')}`
     const onIt: Task = { ...freed, progress: { ...carriedBack(freed.progress), text: freed.progress?.text ?? '', at: now } }
     db.saveTask(onIt) // the wait is over: the agent's work again, in Fazendo even if it can't be told
-    // Its agent is on another task: the card waits in "A fazer". Not when a person did it: the agent is told, in line if busy.
+    // Its agent is on another task, or the board's hours are over: the card waits in "A fazer". Not when a person did it: the agent is told, in line if busy.
     if (!byPerson) {
       live ??= liveWork(db, now)
       const note = [lead.trim(), onIt.progress!.text].filter(Boolean).join(' · ')
-      if (holderBusy(db, onIt, live, woken) && returnToDo(deps, { ...onIt, progress: { ...onIt.progress!, text: note } }, now, { live })) {
+      const settings = deps.settings?.()
+      if ((holderBusy(db, onIt, live, woken) || (!!settings && !hoursLet(settings, db, onIt, now))) && returnToDo(deps, { ...onIt, progress: { ...onIt.progress!, text: note } }, now, { live })) {
         later()
         continue
       }
@@ -517,7 +518,8 @@ export function decideDelivery(deps: DeliveryDeps, p: { taskId: string; decision
   }
   const note = cleanTaskText(p.note, 1_500)
   if (!note) throw new UserError(L('core.delivery.sayWhatNeedsChanging'))
-  const saved: Task = { ...task, state: 'doing', reviewStage: undefined, reviewRound: (task.reviewRound ?? 0) + 1, reviewNote: note, ...adjustedProgress(task, note, Date.now()) }
+  const { held: _h, ...delivery } = task.delivery ?? { text: '', artifactIds: [], at: 0 } // the person's word goes out now, whatever the hours
+  const saved: Task = { ...task, ...(task.delivery ? { delivery } : {}), state: 'doing', reviewStage: undefined, reviewRound: (task.reviewRound ?? 0) + 1, reviewNote: note, ...adjustedProgress(task, note, Date.now()) }
   db.saveTask(saved)
   emit({ type: 'tasks', for: owner })
   tellAuthor(deps, saved, L('core.delivery.changesRequestedOnTheDelivery', { title: task.title, note }), 'person', { kind: 'adjust', body: note })

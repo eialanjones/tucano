@@ -182,7 +182,7 @@ export function resumeWork(deps: DeliveryDeps, task: Task, now = Date.now(), onl
 // A served agent works on one task (or one batch): its other plain ones in "Fazendo" go back, so there are never several.
 // `keep`: what it was last asked about, else what it holds. Being set aside like this doesn't count as a return.
 export function returnExtra(deps: DeliveryDeps, agent: Agent, tasks: Task[], keep: ReadonlySet<string>, live: Live, now: number): void {
-  const ours = (t: Task): boolean => t.agentId === agent.id && !!t.startedBy && activeWork(t, now) && !runningOn(live, t)
+  const ours = (t: Task): boolean => t.agentId === agent.id && !!t.startedBy && activeWork(t, now) && !t.delivery?.held && !runningOn(live, t)
   for (const listed of tasks) {
     if (!ours(listed)) continue
     // Read again: a batch goes back whole, with its first task.
@@ -219,7 +219,7 @@ export function sweepStalled(deps: DeliveryDeps, settings: Settings, served: Rea
       const t = db.task(listed.id)
       if (!t) continue
       try {
-        if (t.state !== 'doing' || !t.agentId || !t.workMessageId || (served.has(t.agentId) && t.startedBy)) continue
+        if (t.state !== 'doing' || !t.agentId || !t.workMessageId || (served.has(t.agentId) && t.startedBy) || t.delivery?.held) continue
         if (!canReturn(live, t) || askPending(t, now)) continue
         const queued = queuedFor(live.queued, t)
         if (queued !== undefined) {

@@ -14344,5 +14344,6 @@
   "core.boardSight.outsideTheBoardsHours": "O app entrega as tarefas a {agents} sozinho. Agora está fora do horário do Quadro: ele não entrega tarefas novas, só as urgentes se a pessoa deixou assim. Não peça a eles para começar tarefas do Quadro.",
   "core.boardRhythm.outsideTheHoursOnlyAPerson": "Agora está fora do horário do Quadro, e só uma pessoa muda isso, na tela do Quadro. Nada mudou.",
   "core.boardRhythm.theQuotaBrakeHoldsItAtNormal": "O freio de cota está segurando o ritmo em Normal. Ele volta sozinho quando a cota liberar. Nada mudou.",
-  "ui.cards.pace.noAnswer": "sem resposta do servidor. Confira a internet e tente de novo."
+  "ui.cards.pace.noAnswer": "sem resposta do servidor. Confira a internet e tente de novo.",
+  "ui.epics.deliveryPanel.waitsForTheHours": "Fora do horário do quadro: {hasName, select, true {{name} confere} other {a conferência começa}} quando o horário abrir. Se quiser, decida você agora."
 }

@@ -107,7 +107,7 @@ export function DeliveryPanel({ t, allTasks, epic, agents, onClose }: { t: Task;
           {/* Passed to the area's head: the note is the earlier reviewer's and names them, not the one looking now. */}
           {t.reviewStage === 'agent' && t.reviewNote && <div className="rv-note" style={{ marginTop: 16 }}><span /><span className="tx">{t.reviewNote}</span></div>}
           {t.reviewStage === 'agent' && (
-            <div className="rv-note" style={{ marginTop: 16 }}><span /><span className="tx">{L('ui.epics.deliveryPanel.reviewerHasntAnsweredYet', { name: reviewer?.name, hasName: reviewer?.name != null })}</span></div>
+            <div className="rv-note" style={{ marginTop: 16 }}><span /><span className="tx">{L(t.delivery?.held ? 'ui.epics.deliveryPanel.waitsForTheHours' : 'ui.epics.deliveryPanel.reviewerHasntAnsweredYet', { name: reviewer?.name, hasName: reviewer?.name != null })}</span></div>
           )}
 
           <div className="rv-sec">{L('ui.epics.deliveryPanel.ifYouApprove')}</div>

@@ -43,6 +43,7 @@ export function quotaUsed(s: QuotaSettings, now: number): number | undefined {
 export interface BoardNow {
   doing: Doing | 'stop' | 'paused' // 'off': outside the hours
   plan: BoardPlan
+  closed: boolean // outside the hours, also with the board stopped then: what waits for them goes on waiting
   hold: BoardHold | null // the change for a while in force
   braked: boolean // the quota brake turned Fast into Normal
   next?: Change // when the hours change it, whatever is in force now
@@ -59,6 +60,7 @@ export function boardNow(s: NowSettings, now: number): BoardNow {
   const braked = plan.brake !== null && (doing === 'fast' || (doing === 'normal' && Object.values(plan.own).includes('fast'))) && (quotaUsed(s, now) ?? 0) >= plan.brake
   return {
     doing: braked && doing === 'fast' ? 'normal' : doing,
+    closed: doing === 'off' || (doing === 'stop' && sch?.now === 'off'),
     plan, hold, braked,
     // To the minute the hours turn, not that many minutes from now.
     ...(sch?.next ? { next: sch.next, nextAt: now - (now % 60_000) + sch.next.inMin * 60_000 } : {})

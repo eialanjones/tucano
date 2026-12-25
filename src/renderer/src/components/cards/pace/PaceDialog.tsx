@@ -48,7 +48,7 @@ export function PaceDialog({ data, start = 'when', onClose }: { data: CardsData;
   const wrong = plan.mode === 'week' ? clashes(plan.week) : new Set<number>()
   const total = weekMinutes(plan.week)
   const fast = weekMinutes(plan.week, 'fast')
-  const problem = wrong.size ? L('ui.cards.pace.periodsCross') : plan.mode === 'week' && !total ? L('ui.cards.pace.needOnePeriod') : !gets ? L('ui.cards.pace.needOneAgent') : ''
+  const problem = wrong.size ? L('ui.cards.pace.periodsCross') : plan.mode === 'week' && !total ? L('ui.cards.pace.needOnePeriod') : !gets && was.crew.gets.length ? L('ui.cards.pace.needOneAgent') : ''
   const dirty = !same(now, was)
   const sum =
     plan.mode === 'always' ? (stopped ? L('ui.cards.pace.sumStopped') : L('ui.cards.pace.sumAlways', { pace: nameOf(now.base) }))
@@ -61,8 +61,9 @@ export function PaceDialog({ data, start = 'when', onClose }: { data: CardsData;
     const patch: Parameters<typeof saveBoard>[0] = {}
     if (!same(now.plan, was.plan)) {
       patch.boardPlan = mergePlan(was.plan, now.plan, planOf(settings))
-      // New hours end a change for a while; who takes part doesn't.
-      if (!same({ ...now.plan, own: 0, head: 0 }, { ...was.plan, own: 0, head: 0 })) patch.boardHold = null
+      // New hours end a change for a while; the numbers and who takes part don't.
+      const hours = ({ mode, week, tz }: typeof plan): unknown => ({ mode, week, tz })
+      if (!same(hours(now.plan), hours(was.plan))) patch.boardHold = null
     }
     if (!stopped && now.base !== was.base) patch.rhythm = now.base
     if (!same(now.crew.gets, was.crew.gets)) patch.rhythmAgents = mergeList(was.crew.gets, now.crew.gets, settings.rhythmAgents ?? [], (id) => id)

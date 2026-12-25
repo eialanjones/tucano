@@ -17,13 +17,14 @@ import { reachPerson } from './human-tasks'
 // Whether the agent has its hands on something: one task at a time, on whoever's board. A task it asked about and waits on
 // is not in the way, and neither is one on the clock or waiting. One the dispatcher stopped asking, or is letting rest,
 // gets nothing new.
-function busy(deps: DeliveryDeps, agentId: string, live: Live, now: number): boolean {
+function busy(deps: DeliveryDeps, settings: Settings, agentId: string, live: Live, now: number): boolean {
   const mem = load(deps.db).agents[agentId]
   if (mem?.stuck || (mem?.restUntil ?? 0) > now) return true
-  return handsOn(deps, agentId, live, now)
+  return handsOn(deps, settings, agentId, live, now)
 }
-const handsOn = (deps: DeliveryDeps, agentId: string, live: Live, now: number): boolean =>
-  deps.db.agentDoing(agentId).some((t) => runningOn(live, t) || queuedFor(live.queued, t) !== undefined || (activeWork(t, now) && !openOn(live, t)))
+// Work that waits for the board's hours isn't in its hands.
+const handsOn = (deps: DeliveryDeps, settings: Settings, agentId: string, live: Live, now: number): boolean =>
+  deps.db.agentDoing(agentId).some((t) => runningOn(live, t) || queuedFor(live.queued, t) !== undefined || (activeWork(t, now) && !openOn(live, t) && hoursLet(settings, deps.db, t, now)))
 
 // Starts what can start of `tasks` (free of any wait), one batch per agent and board; the rest stays in "A fazer", still
 // to start by itself. 'now': something started.
@@ -53,8 +54,8 @@ export function startAuto(deps: DeliveryDeps, tasks: Task[], now = Date.now()): 
     try {
       // With as many at work as the pace allows, it waits for a place.
       const max = served ? paceFor(n, agent.id).speed.max : 0
-      if (max && settings.rhythmAgents!.filter((id) => handsOn(deps, id, (live ??= liveWork(db, now)), now)).length >= max) continue
-      if (busy(deps, agent.id, (live ??= liveWork(db, now)), now)) continue
+      if (max && settings.rhythmAgents!.filter((id) => handsOn(deps, settings, id, (live ??= liveWork(db, now)), now)).length >= max) continue
+      if (busy(deps, settings, agent.id, (live ??= liveWork(db, now)), now)) continue
       claim(deps, settings, agent, list, owner, list)
       told = 'now'
       live = undefined // what is queued changed
