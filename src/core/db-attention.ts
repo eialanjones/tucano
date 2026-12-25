@@ -191,9 +191,13 @@ export function raisesToday(db: DatabaseSync, agentId: string, personId: string,
   return Number((db.prepare("SELECT COUNT(*) AS n FROM notice_log WHERE agent_id = ? AND person_id = ? AND type = 'raised_hand' AND at >= ? AND (key IS NULL OR (key NOT LIKE '%:again' AND key NOT LIKE '%:cover'))").get(agentId, personId, sinceAt) as Row)['n'])
 }
 
-// Old rows go; one still waiting on the person stays.
+// The keys the sweep lets go of when their item ends (attention-items.ts, MANAGED): while one is held, its item is live.
+const LIVE_KEY = `((${['delivery', 'suggest', 'stuck', 'goal', 'limit', 'routine', 'wait', 'task_for_me'].map((k) => `key GLOB '${k}:*'`).join(' OR ')}) AND key NOT GLOB '*:72h')`
+
+// Old rows go; one still waiting on the person stays, and so does one they dismissed while its item is live (without
+// the row it would come back to their list).
 export function pruneNotices(db: DatabaseSync, before: number): number {
-  const r = db.prepare(`DELETE FROM notice_log WHERE at < ? AND NOT (key IS NOT NULL AND acted_at IS NULL AND type IN (${NEEDS_SQL}))`).run(before)
+  const r = db.prepare(`DELETE FROM notice_log WHERE at < ? AND NOT (key IS NOT NULL AND ((acted_at IS NULL AND type IN (${NEEDS_SQL})) OR (acted_at IS NOT NULL AND ${LIVE_KEY})))`).run(before)
   return Number(r.changes)
 }
 

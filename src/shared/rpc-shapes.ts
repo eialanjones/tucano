@@ -433,6 +433,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   muteAttention: { kind: '[agent,conversation,type]', id: 's', for: '[1h,tomorrow,forever]|null' },
   noticeWhy: { id: 's' },
   dismissNonDecisions: {},
+  dismissNeed: { key: 's' },
   restoreDismissed: { keys: 'S' },
   noticeSeen: { key: 's' },
   noticeRecent: { before: 'n?' },

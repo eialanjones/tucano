@@ -4,6 +4,10 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Added
+
+- **OK on each notice in "Needs you".** It takes only the notice off the list, with **Undo**. A delivery or a task it was about stays on the Board. Questions, approvals and suggestions still need an answer.
+
 ## [0.9.0] - 2026-12-24
 
 > **Em português:**

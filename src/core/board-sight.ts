@@ -19,7 +19,7 @@ import { paceName } from './board-rhythm'
 import { releaseDependents, type DeliveryDeps } from './delivery'
 import { unblocked } from './board-order'
 import { isBlocked } from './goals'
-import { closeTaskNotices } from './human-tasks'
+import { closeTaskNotices, reopenTaskNotices } from './human-tasks'
 
 export const MAX_BOARD_ITEMS = 40 // on one card: past that the person can't really check each one
 const MAX_LINES = 60 // per column, in ver_quadro
@@ -496,6 +496,7 @@ export function undoBoardProposal(db: Db, emit: (e: CoreEvent) => void, p: Board
     // Back to waiting: what its person was told about it is stale.
     const back = db.task(t.id)
     if (current?.personId && back?.personId && isBlocked(db, back)) closeTaskNotices(db, current, Date.now())
+    else if (back && back.state !== 'done' && (!current || current.state === 'done')) reopenTaskNotices(db, back)
   }
   emit({ type: 'tasks', for: personId })
   for (const id of people) emit({ type: 'tasks', for: id })

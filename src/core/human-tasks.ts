@@ -263,6 +263,7 @@ export function handToPerson(deps: AssignDeps, agent: Agent, ownerId: string, ag
     // Their request as it is (when it reached them, whether they started it), saying it anew: no second notice.
     task = { ...holds, ...asked }
     db.saveTask(task)
+    reopenTaskNotices(db, task) // new words: back on their list if they had said "OK"
     emitBoard(deps, task, person.id)
   } else {
     if (open.filter((t) => t.personId === person.id).length >= MAX_OPEN_PER_PERSON) return fail(L('core.humanTasks.youAlreadyHaveMaxopenperperson', { maxOpenPerPerson: MAX_OPEN_PER_PERSON, name: person.name }))
@@ -311,6 +312,7 @@ export function createForPerson(deps: AssignDeps, agent: Agent, owner: Person, a
   if (theirs) {
     const again: Task = { ...theirs, notes, guide, ...(from ? { guideFrom: from } : {}) }
     db.saveTask(again)
+    reopenTaskNotices(db, again) // new words: back on their list if they had said "OK"
     emitBoard(deps, again, person.id)
     return { task: again, reply: L('core.humanTasks.requestUpdated', { name: person.name, what: title }) }
   }
@@ -359,6 +361,11 @@ export function closeTaskNotices(db: Db, t: Task, now: number, assignee: string 
   }
 }
 
+// Open again: what closeTaskNotices closed waits on its person again (a row that already left the log is told anew).
+export function reopenTaskNotices(db: Db, t: Task): void {
+  if (t.personId) db.noticeUnacted(t.personId, `task_for_me:${t.id}:${assignedWhen(t)}`)
+}
+
 // A person leaves the company: what was given to them (`held`, read before they go) is no longer theirs, so their notices
 // close (the owners hear of it from notifyReleased).
 export function closeLeaverNotices(db: Db, personId: string, held: Task[], now = Date.now()): void {
@@ -388,6 +395,7 @@ export function myTaskMove(deps: DeliveryDeps, taskId: string, personId: string,
   // `assignedAt` stays: a new one is a new notice key, and whoever reopened it would be told of their own click.
   db.saveTask({ ...rest, ...(result && t.state !== 'done' ? { result } : {}), ...(state === 'doing' ? { state } : {}) })
   db.setTaskClosedAs(taskId, null) // open again: no longer closed as a repeat
+  if (t.state === 'done') reopenTaskNotices(db, t)
   emitBoard(deps, t, personId)
 }
 
@@ -478,7 +486,8 @@ export function sweepHumanTasks(deps: AssignDeps, now = Date.now()): void {
     if (t.personId === t.owner && !db.noticeByKey(t.owner, key)) continue // the owner took it or made it for themself: no one asked, so no reminder
     const person = db.people().find((p) => p.id === t.personId)
     if (!person) continue
-    if (now - at >= 24 * HOUR && !told.has(`${key}:24h`)) {
+    // Dismissed with "OK" while still open: they know, so no reminder.
+    if (now - at >= 24 * HOUR && !told.has(`${key}:24h`) && !db.noticeByKey(person.id, key)?.actedAt) {
       told.add(`${key}:24h`)
       deps.notice?.({ type: 'task_for_me', origin: 'board', title: L('core.humanTasks.stillWaitingForYouOneline', { oneLine: oneLine(t.title, 80) }), body: L('core.humanTasks.itWasAskedADayAgoMarkItDone'), to: [person.id], key: `${key}:24h`, meta: { taskId: t.id } })
     }

@@ -1,8 +1,8 @@
 // "Precisa de você · N": what waits on this person, in the order the core ranked it. Each row has one
-// button that goes where the thing is, and a quiet link to why it reached them.
+// button that goes where the thing is, an "OK" that only takes the notice off, and a quiet link to why it reached them.
 import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
-import { DECISION_TYPES, typeLabel, type AttentionItem, type NoticeType } from '../../../../shared/attention'
+import { DECISION_TYPES, NEEDS_ANSWER, typeLabel, type AttentionItem, type NoticeType } from '../../../../shared/attention'
 import { call } from '../../rpc'
 import { agentById, getState, isLeve, navigate, toast, useStore } from '../../store'
 import { AgentAvatar, ago, Icon } from '../ui'
@@ -52,6 +52,9 @@ const taskOf = (item: AttentionItem): string | undefined => {
 }
 // The kinds that may leave the list when opened (the core says which rows really do: noticeSeen).
 const LOOK_KINDS: readonly NoticeType[] = ['account_limit', 'goal_alert', 'task_waiting', 'failed']
+
+// About a task that stays on the board when the notice goes: the toast says so.
+const ON_BOARD: readonly NoticeType[] = ['delivery_for_me', 'task_for_me', 'task_waiting']
 
 // How many rows show before "Ver mais".
 const FIRST = 5
@@ -164,18 +167,31 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
       )
       .finally(() => setBusy(null))
   }
-  // "Já resolvi" on a raised hand: what the agent called about is done, so the row leaves without going there.
-  const resolved = (n: AttentionItem): void => {
+  // What left the list goes at once, with "Desfazer" on the toast.
+  const hide = (keys: string[], text: string): void => {
+    setGone((g) => new Set([...g, ...keys]))
+    toast(text, {
+      label: L('ui.attention.needsYou.undo'),
+      run: () => {
+        call('restoreDismissed', { keys }).then(
+          () => setGone((g) => new Set([...g].filter((id) => !keys.includes(id)))),
+          () => toast(L('ui.attention.needsYou.iCouldntBringThemBack'))
+        )
+      }
+    })
+  }
+  // "OK": seen, and only the notice goes. A delivery or a task it was about stays on the board.
+  const ok = (n: AttentionItem): void => {
     if (busy) return
     setBusy(n.id)
-    call('noticeSeen', { key: n.id })
+    call('dismissNeed', { key: n.id })
       .then(
-        // false: it was already handled somewhere else, so the row goes all the same.
-        () => {
-          setGone((g) => new Set(g).add(n.id))
-          toast(L('ui.attention.needsYou.takenOffYourList'))
+        (took) => {
+          // false: it was already handled somewhere else, so the row goes all the same, with nothing to undo.
+          if (!took) return setGone((g) => new Set(g).add(n.id))
+          hide([n.id], L(ON_BOARD.includes(n.type) ? 'ui.attention.needsYou.dismissedStaysOnBoard' : 'ui.attention.needsYou.dismissedOne'))
         },
-        () => toast(L('ui.attention.needsYou.iCouldntTakeItOffTryAgain'))
+        () => toast(L('ui.attention.needsYou.iCouldntDismissItTryAgain'))
       )
       .finally(() => setBusy(null))
   }
@@ -201,16 +217,7 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
       .then(
         (keys) => {
           if (keys.length === 0) return
-          setGone((g) => new Set([...g, ...keys]))
-          toast(L('ui.attention.needsYou.nDismissed', { n: keys.length }), {
-            label: L('ui.attention.needsYou.undo'),
-            run: () => {
-              call('restoreDismissed', { keys }).then(
-                () => setGone((g) => new Set([...g].filter((id) => !keys.includes(id)))),
-                () => toast(L('ui.attention.needsYou.iCouldntBringThemBack'))
-              )
-            }
-          })
+          hide(keys, L('ui.attention.needsYou.nDismissed', { n: keys.length }))
         },
         () => toast(L('ui.attention.needsYou.iCouldntDismissItTryAgain'))
       )
@@ -250,19 +257,21 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
                   </button>
                 )}
               </div>
-              {n.type === 'task_suggested' && (
-                <button className="btn btn--sm" disabled={busy === n.id} onClick={() => notNow(n)}>
-                  {L('ui.attention.needsYou.notNow')}
+              <div className="att-need__acts">
+                {n.type === 'task_suggested' && (
+                  <button className="btn btn--sm" disabled={busy === n.id} onClick={() => notNow(n)}>
+                    {L('ui.attention.needsYou.notNow')}
+                  </button>
+                )}
+                {!NEEDS_ANSWER.includes(n.type) && (
+                  <button className="btn btn--sm" title={L('ui.attention.needsYou.okTitle')} disabled={busy === n.id} onClick={() => ok(n)}>
+                    {L('ui.attention.needsYou.ok')}
+                  </button>
+                )}
+                <button className="btn btn--sm btn--primary" disabled={busy === n.id} onClick={() => (n.type === 'task_suggested' ? accept(n) : go(n))}>
+                  {BUTTON(n.type)}
                 </button>
-              )}
-              {n.type === 'raised_hand' && (
-                <button className="btn btn--sm" disabled={busy === n.id} onClick={() => resolved(n)}>
-                  {L('ui.attention.needsYou.alreadyResolved')}
-                </button>
-              )}
-              <button className="btn btn--sm btn--primary" disabled={busy === n.id} onClick={() => (n.type === 'task_suggested' ? accept(n) : go(n))}>
-                {BUTTON(n.type)}
-              </button>
+              </div>
             </div>
           )
         })
