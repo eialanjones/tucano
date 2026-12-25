@@ -5,11 +5,15 @@ import { toast, updateSettings, useStore } from '../../../store'
 import { Modal } from '../../Modal'
 import { CqIcon } from '../ui'
 import type { CardsData } from '../useCards'
-import { PacePeople, type Crew } from './PacePeople'
+import { PacePeople, type Checker, type Crew } from './PacePeople'
 import { PaceRules } from './PaceRules'
 import { PaceWeek } from './PaceWeek'
 import { savePlan, setBase, type PaceNow } from './usePace'
 import { NAMES, span } from './words'
+
+// The two reviewers of today: with a second one, it takes the sites and the first the backend.
+const checkersNow = (first?: string | null, sites?: string | null): Checker[] =>
+  !first ? [] : sites && sites !== first ? [{ id: first, part: 'backend' }, { id: sites, part: 'sites' }] : [{ id: first, part: 'all' }]
 
 type Part = 'when' | 'pace' | 'who'
 const PARTS: [Part, string][] = [['when', 'Horário'], ['pace', 'Ritmo'], ['who', 'Quem participa']]
@@ -20,7 +24,7 @@ export function PaceDialog({ p, data, onClose }: { p: PaceNow; data: CardsData; 
   const first: { plan: BoardPlan; base: 'normal' | 'fast'; crew: Crew; batch: boolean } = {
     plan: p.plan,
     base: p.base === 'normal' ? 'normal' : 'fast',
-    crew: { gets: settings.rhythmAgents ?? [], checks: settings.rhythmReviewer ?? null, shares: settings.rhythmSiteReviewer ?? null },
+    crew: { gets: settings.rhythmAgents ?? [], checks: p.checks ?? checkersNow(settings.rhythmReviewer, settings.rhythmSiteReviewer) },
     batch: batchNow
   }
   const [was] = useState(first)
@@ -35,9 +39,9 @@ export function PaceDialog({ p, data, onClose }: { p: PaceNow; data: CardsData; 
   const dirty = JSON.stringify(now) !== JSON.stringify(was)
   const sum = plan.mode === 'always' ? `${NAMES[now.base]}, a qualquer hora` : `${span(total)} por semana${fast && fast < total ? `, ${span(fast)} em Acelerado` : fast ? ', em Acelerado' : ', em Normal'}`
   const save = (): void => {
-    savePlan(plan)
+    savePlan(plan, now.crew.checks)
     if (p.base !== 'stop' && now.base !== p.base) setBase(now.base)
-    updateSettings({ rhythmAgents: now.crew.gets, rhythmReviewer: now.crew.checks, rhythmSiteReviewer: now.crew.shares, boardBatch: now.batch })
+    updateSettings({ rhythmAgents: now.crew.gets, rhythmReviewer: now.crew.checks[0]?.id ?? null, rhythmSiteReviewer: now.crew.checks[1]?.id ?? null, boardBatch: now.batch })
     toast(p.base === 'stop' ? 'Salvo. O quadro continua parado até você escolher um ritmo.' : 'Pronto. O quadro já segue o novo ritmo.')
     onClose()
   }

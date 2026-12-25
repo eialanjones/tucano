@@ -4,12 +4,13 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { PRESETS, scheduled, SPEEDS, type BoardPlan, type Change, type Doing } from '../../../../../shared/board-hours'
 import type { Rhythm } from '../../../../../shared/types'
 import { updateSettings, useStore } from '../../../store'
+import type { Checker } from './PacePeople'
 
 export interface Hold {
   pace: Rhythm
   until: number | null // null: until someone changes it
 }
-let saved: { plan: BoardPlan; hold: Hold | null } = {
+let saved: { plan: BoardPlan; hold: Hold | null; checks?: Checker[] } = {
   plan: { mode: 'always', week: PRESETS.office, tz: 'America/Sao_Paulo', urgent: true, review: true, speeds: SPEEDS, brake: null, own: {}, head: true },
   hold: null
 }
@@ -19,7 +20,7 @@ const set = (next: Partial<typeof saved>): void => {
   listeners.forEach((l) => l())
 }
 const listen = (l: () => void): (() => void) => (listeners.add(l), () => void listeners.delete(l))
-export const savePlan = (plan: BoardPlan): void => set({ plan, hold: null })
+export const savePlan = (plan: BoardPlan, checks: Checker[]): void => set({ plan, checks, hold: null })
 export const setHold = (hold: Hold | null): void => set({ hold })
 export const setBase = (rhythm: Rhythm): void => updateSettings({ rhythm })
 
@@ -30,6 +31,7 @@ export interface PaceNow {
   hold: Hold | null
   next?: Change
   at: number
+  checks?: Checker[] // unset: the reviewers in the settings
 }
 export function usePace(): PaceNow {
   const s = useSyncExternalStore(listen, () => saved)
@@ -45,5 +47,5 @@ export function usePace(): PaceNow {
   const sch = s.plan.mode === 'week' ? scheduled(s.plan.week, at, s.plan.tz) : undefined
   // Stopped by a person beats the hours: only a person starts the board again.
   const doing = paused ? 'paused' : hold ? hold.pace : base === 'stop' ? 'stop' : sch ? sch.now : base
-  return { plan: s.plan, base, doing, hold, at, ...(sch?.next ? { next: sch.next } : {}) }
+  return { plan: s.plan, base, doing, hold, at, ...(s.checks ? { checks: s.checks } : {}), ...(sch?.next ? { next: sch.next } : {}) }
 }
