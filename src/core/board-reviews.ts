@@ -122,9 +122,11 @@ export function releaseHeld(deps: DeliveryDeps, settings: Settings, now: number)
       groups.set(key, [...(groups.get(key) ?? []), t])
     }
   for (const group of groups.values()) {
+    // Passed up to a head, or a wait that got stuck: it was sent to that one agent.
+    const chosen = group.some((t) => t.delivery!.unfinished || t.reviewNote)
     try {
       // One whose reviewer was cleared meanwhile goes to the person: with neither, it would be accepted unseen.
-      routeAll(deps, group.map((t) => (t.reviewerAgentId ? t : { ...t, personOk: true })), false, { hold: false, now })
+      routeAll(deps, group.map((t) => (t.reviewerAgentId ? t : { ...t, personOk: true })), false, { hold: false, now, ...(chosen ? { split: false } : {}) })
     } catch (e) {
       console.error('[dispatch] review', group[0]!.id, e)
     }
@@ -140,6 +142,7 @@ export function releaseHeld(deps: DeliveryDeps, settings: Settings, now: number)
     })
     try {
       if (reviewer) sendBack(deps, items, reviewer, now)
+      if (leftList(db).includes(id) && !checkersIn(settings).some((c) => c.id === id)) for (const { task } of items) passOn(db, settings, db.task(task.id) ?? task)
     } catch (e) {
       console.error('[dispatch] changes', tasks[0]!.id, e)
     }
@@ -187,6 +190,12 @@ export function sendPile(deps: DeliveryDeps, settings: Settings, now: number): v
   }
 }
 
+// To another checker, or to the person when there is none.
+function passOn(db: Db, settings: Settings, t: Task): void {
+  const checker = checkerFor(db, settings, t.agentId ? db.agent(t.agentId) : undefined, db.person(t.owner))
+  db.saveTask({ ...t, reviewerAgentId: checker?.id, ...(checker ? {} : { personOk: true, ...(t.state === 'review' ? { reviewStage: 'person' as const } : {}) }) })
+}
+
 // Someone was taken off the list: what was not handed in yet passes to another checker, or to the person when there is
 // none. What is already in review stays.
 export function reassignCheckers(db: Db, emit: (e: CoreEvent) => void, before: Settings, after: Settings): void {
@@ -199,8 +208,7 @@ export function reassignCheckers(db: Db, emit: (e: CoreEvent) => void, before: S
       // Changes already asked for go out in the name of who asked; a delivery not sent yet passes on like the rest.
       const unsent = t.state === 'review' && t.reviewStage === 'agent' && !!t.delivery?.held
       if ((t.state && t.state !== 'todo' && t.state !== 'doing' && !unsent) || (t.state === 'doing' && t.delivery?.held) || !t.reviewerAgentId || !left.has(t.reviewerAgentId)) continue
-      const checker = checkerFor(db, after, t.agentId ? db.agent(t.agentId) : undefined, p)
-      db.saveTask({ ...t, reviewerAgentId: checker?.id, ...(checker ? {} : { personOk: true, ...(unsent ? { reviewStage: 'person' as const } : {}) }) })
+      passOn(db, after, t)
       changed = true
     }
     if (changed) emit({ type: 'tasks', for: p.id })
