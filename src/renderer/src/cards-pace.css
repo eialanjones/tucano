@@ -85,7 +85,7 @@
 .cq .cq-ps-seg .is-fast[aria-pressed='true'] { color: var(--accent); }
 
 /* the queue's line in "Time" */
-.cq .bd.cq-bd.cq-tm-rh { flex-wrap: nowrap; width: max-content; background: none; }
+.cq .bd.cq-bd.cq-tm-rh { flex-direction: row; flex-wrap: nowrap; width: max-content; background: none; }
 .cq .cq-wk-e .cq-err { color: var(--danger); }
 
 /* rows: a choice and what it does */
