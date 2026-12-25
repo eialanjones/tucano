@@ -19,6 +19,7 @@ import { cleanTaskText, taskBody } from './task-tools'
 import { blockerError, MAX_ABOUT, normAbout, WAIT_KIND_OF, type Notify } from './board-wait'
 import { handToPerson } from './human-tasks'
 import { guideArgs, type GuideSource } from '../shared/person-guide'
+import { RELEASE_CHECK_MS, RELEASE_RECHECK_MS } from './prs-live'
 import { parsePrs, trainPrsFor } from './train-prs'
 
 export const ANDAMENTO_TAREFA: ToolDef = {
@@ -275,11 +276,13 @@ function report(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: str
     const at = parseClock(args['volta_em'], now)
     if (at.error) return { reply: at.error, error: true }
     // Which PR it waits for is required: Preparado is for a PR already merged whose site is not live yet (src/core/train-prs.ts).
-    const train = trainPrsFor(db, t, args['prs'])
+    const train = trainPrsFor(db, t, args['prs'], now)
     if (train.error) return { reply: train.error, error: true }
-    db.saveTask({ ...t, ...(t.blockedBy ? { blockedBy: undefined } : {}), progress: { ...progressFor(waitingOn || L('core.boardWork.trainWaitingOn'), at.until), prs: train.wait } })
+    // A backend release is announced by hand: with no time given, the card is checked again anyway.
+    const until = at.until ?? (train.wait.some((p) => p.repo === 'backend') ? now + (sameWait(kind, about) && prev?.rounds ? RELEASE_RECHECK_MS : RELEASE_CHECK_MS) : undefined)
+    db.saveTask({ ...t, ...(t.blockedBy ? { blockedBy: undefined } : {}), progress: { ...progressFor(waitingOn || L('core.boardWork.trainWaitingOn'), until), prs: train.wait } })
     emit({ type: 'tasks', for: ownerId })
-    return { task: t, reply: L('core.boardWork.trainNoted', { title: t.title, hasUntil: at.until !== undefined, clockWords: at.until !== undefined ? clockWords(at.until) : undefined, hasPrs: train.wait.length > 0, prs: prsWords(train.wait) }) + train.notes }
+    return { task: t, reply: L('core.boardWork.trainNoted', { title: t.title, hasUntil: until !== undefined, clockWords: until !== undefined ? clockWords(until) : undefined, hasPrs: train.wait.length > 0, prs: prsWords(train.wait) }) + train.notes }
   }
   const clock = parseClock(args['volta_em'], now)
   if (clock.error) return { reply: clock.error, error: true }

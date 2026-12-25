@@ -4,6 +4,10 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 
 ## [Unreleased]
 
+### Changed
+
+- **A merged backend pull request waits for its release.** The card goes to **Prepared** by itself, without waking its agent, and the agent is called when `trem_saiu` announces it live, or two hours later to check. A release announced before the card started waiting is remembered. Pull requests of `agendafy` are now followed too; they go live on their own after the merge.
+
 ## [0.9.0] - 2026-12-24
 
 > **Em português:**

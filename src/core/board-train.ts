@@ -37,13 +37,11 @@ function callable(deps: DeliveryDeps, t: Task): boolean {
   return !!t.agentId && !!t.workMessageId && !!deps.db.agent(t.agentId) && !!deps.db.messageConversation(t.workMessageId)
 }
 
-// The train left. `only`: the tasks it carried (ids), or none for every prepared task of the board's owner. Each one's
-// agent is called to check it in production. Returns how many were called and how many prepared tasks could not be.
-export function trainLeft(deps: DeliveryDeps, ownerId: string, what: string | undefined, only: string[] | undefined, by: 'board' | 'person', now = Date.now()): { called: Task[]; failed: number } {
-  const ready = deps.db.tasks(ownerId).filter((t) => onTrain(t) && (!only || only.includes(t.id)))
+// Calls each card's agent to check in production, in the card's own thread.
+export function callToCheck(deps: DeliveryDeps, tasks: Task[], what: string | undefined, by: 'board' | 'person', now: number): { called: Task[]; failed: number } {
   const called: Task[] = []
   let failed = 0
-  for (const t of ready) {
+  for (const t of tasks) {
     if (!callable(deps, t)) {
       failed++
       continue
@@ -57,6 +55,12 @@ export function trainLeft(deps: DeliveryDeps, ownerId: string, what: string | un
     }
   }
   return { called, failed }
+}
+
+// The train left. `only`: the tasks it carried (ids), or none for every prepared task of the board's owner. Each one's
+// agent is called to check it in production. Returns how many were called and how many prepared tasks could not be.
+export function trainLeft(deps: DeliveryDeps, ownerId: string, what: string | undefined, only: string[] | undefined, by: 'board' | 'person', now = Date.now()): { called: Task[]; failed: number } {
+  return callToCheck(deps, deps.db.tasks(ownerId).filter((t) => onTrain(t) && (!only || only.includes(t.id))), what, by, now)
 }
 
 // `trainLeft` (the person): the "O trem subiu" button. `taskIds`: only these; none: every prepared task.

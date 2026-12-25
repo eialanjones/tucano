@@ -1,16 +1,20 @@
 // Which pull requests a prepared card waits for ("Preparado"), and the release agent's `trem_saiu` matched against
 // them. A release goes up for everyone, so the PRs are matched on every person's board; the wake goes to each card's
 // own agent, in its own owner's thread (wakeClock). Cards on other people's boards show up in the reply only as counts.
+// What was announced live is remembered (src/core/prs-live.ts): a card may start waiting for it afterwards.
 import { L } from '../shared/lang'
-import { carriedBack, onTrain, prLabel } from '../shared/board-work'
+import { carriedBack, clockWords, onTrain, prLabel } from '../shared/board-work'
 import type { Task, TrainPr } from '../shared/types'
 import type { Db } from './db'
+import { liveWork, openOn, queuedFor, type Live } from './board-return'
 import { findTask, notFound, taskRef } from './board-sight'
-import { MAX_WHAT, trainLeft } from './board-train'
+import { callToCheck, MAX_WHAT, trainLeft } from './board-train'
 import type { DeliveryDeps } from './delivery'
+import { followed, prsOf } from './pr-cards'
+import { livePrs, loadSeen, markTold, rememberLive } from './prs-live'
 
-// These repos go up by themselves at merge (the backend deploys on push), so no card waits for the train on them.
-export const DIRECT_DEPLOY: ReadonlySet<string> = new Set(['backend'])
+// These repos go up by themselves at merge, so no card waits for the train on them.
+export const DIRECT_DEPLOY: ReadonlySet<string> = new Set(['agendafy'])
 
 export const ALIASES: Record<string, string> = { 'mentorfy-web-nextjs': 'web', 'mentorfy2.0-aluno': 'aluno', 'mentorfy-backend': 'backend', back: 'backend', api: 'backend' }
 const URL_RE = /github\.com\/[^/\s]+\/([^/\s#?]+)\/pull\/(\d+)/i
@@ -37,9 +41,11 @@ export function parsePrs(raw: unknown): { prs: TrainPr[]; bad: string[] } {
 }
 
 // The repos whose pull requests the app follows while a card waits (src/core/pr-watch.ts): short name -> the one on
-// GitHub, all of Mentorfy-Team. Backend and web numbers overlap, so a PR is always shown with its repo.
-export const PR_OWNER = 'Mentorfy-Team'
-export const WATCHED_REPOS: Readonly<Record<string, string>> = { web: 'mentorfy-web-nextjs', aluno: 'mentorfy2.0-aluno', backend: 'mentorfy-backend', 'new-dash': 'new-dash', 'brand-studio': 'brand-studio', 'mentoria-app': 'mentoria-app' }
+// GitHub, of Mentorfy-Team unless said here. Backend and web numbers overlap, so a PR is always shown with its repo.
+export const WATCHED_REPOS: Readonly<Record<string, string>> = { web: 'mentorfy-web-nextjs', aluno: 'mentorfy2.0-aluno', backend: 'mentorfy-backend', 'new-dash': 'new-dash', 'brand-studio': 'brand-studio', 'mentoria-app': 'mentoria-app', agendafy: 'agendafy' }
+const PR_OWNER = 'Mentorfy-Team'
+const OTHER_OWNERS: Readonly<Record<string, string>> = { agendafy: 'rafael-sant-ana' }
+export const githubRepo = (short: string): { owner: string; repo: string } => ({ owner: OTHER_OWNERS[short] ?? PR_OWNER, repo: WATCHED_REPOS[short]! })
 
 const NAME = `(${[...Object.keys(WATCHED_REPOS), ...Object.keys(ALIASES)].sort((a, b) => b.length - a.length).map((n) => n.replace(/\./g, '\\.')).join('|')})`
 const ANY_REPO_RE = new RegExp(`(?<![\\w-])${NAME}(?![\\w-])`, 'i')
@@ -78,8 +84,8 @@ export function citedPrs(sentence: string, reviewer: string | undefined, cut: bo
       unresolved = true
       return ' | '
     }
-    const repo = Object.keys(WATCHED_REPOS).find((r) => WATCHED_REPOS[r] === name.toLowerCase())
-    if (repo && owner.toLowerCase() === PR_OWNER.toLowerCase()) add(repo, Number(n))
+    const repo = Object.keys(WATCHED_REPOS).find((r) => WATCHED_REPOS[r] === name.toLowerCase() && githubRepo(r).owner.toLowerCase() === owner.toLowerCase())
+    if (repo) add(repo, Number(n))
     else unresolved = true
     return ' | '
   })
@@ -127,16 +133,24 @@ const same = (a: TrainPr, b: TrainPr): boolean => a.repo === b.repo && a.n === b
 const words = (prs: TrainPr[]): string => prs.map(prLabel).join(', ')
 
 // `andamento_tarefa` with depende_de trem: the PRs the card waits for (only the ones that wait for the train), and
-// the lines to add to the reply. An error when `prs` is missing or only holds PRs that go up by themselves.
-export function trainPrsFor(db: Db, task: Task, raw: unknown): { wait: TrainPr[]; notes: string; error?: string } {
+// the lines to add to the reply. An error when `prs` is missing or holds nothing left to wait for: PRs that go up by
+// themselves or were already announced live.
+export function trainPrsFor(db: Db, task: Task, raw: unknown, now = Date.now()): { wait: TrainPr[]; notes: string; error?: string } {
   const { prs, bad } = parsePrs(raw)
   if (!prs.length) return { wait: [], notes: '', error: L('core.trainPrs.needsPrs', { hasBad: bad.length > 0, bad: bad.join(', ') }) }
   // A mistyped PR is reported even when others are fine: it must not be dropped in silence.
   if (bad.length) return { wait: [], notes: '', error: L('core.trainPrs.badPrs', { bad: bad.join(', ') }) }
-  const wait = prs.filter((p) => !DIRECT_DEPLOY.has(p.repo))
+  const since = livePrs(db, now)
+  const due = prs.filter((p) => !DIRECT_DEPLOY.has(p.repo))
   const direct = prs.filter((p) => DIRECT_DEPLOY.has(p.repo))
-  if (!wait.length) return { wait, notes: '', error: L('core.trainPrs.allDirect', { prs: words(direct) }) }
+  if (!due.length) return { wait: due, notes: '', error: L('core.trainPrs.allDirect', { prs: words(direct) }) }
+  const wait = due.filter((p) => since[prLabel(p)] === undefined)
+  const out = due.filter((p) => since[prLabel(p)] !== undefined)
+  const announced = out.length ? clockWords(Math.max(...out.map((p) => since[prLabel(p)]!))) : ''
+  if (out.length) markTold(db, task.id, out) // said here, so the PR watch does not say it again
+  if (!wait.length) return { wait, notes: '', error: L('core.trainPrs.alreadyLive', { prs: words(out), since: announced }) }
   const notes: string[] = []
+  if (out.length) notes.push(L('core.trainPrs.someLive', { prs: words(out), since: announced }))
   if (direct.length) notes.push(L('core.trainPrs.directPart', { waited: words(wait), direct: words(direct) }))
   for (const o of db.tasks(task.owner)) {
     if (o.id === task.id || !onTrain(o)) continue
@@ -146,21 +160,44 @@ export function trainPrsFor(db: Db, task: Task, raw: unknown): { wait: TrainPr[]
   return { wait, notes: notes.length ? `\n\n${notes.join('\n')}` : '' }
 }
 
+// Cards still followed by the PR watch (the merge not read yet, or another PR was still open) that this release leaves
+// with nothing to wait for. A PR the card's agent was already told is live calls no one again (a later release may carry
+// it too), nor does a sentence that only mentions a PR announced before it was written. A card its agent is working on
+// is left to the PR watch.
+function followedNowLive(deps: DeliveryDeps, tasks: Task[], carried: TrainPr[], now: number): { task: Task; prs: TrainPr[] }[] {
+  if (!carried.length) return []
+  const { db } = deps
+  const since = livePrs(db, now)
+  const settings = deps.settings?.()
+  const seen = loadSeen(db)
+  let going: Live | undefined
+  return tasks.filter(followed).flatMap((task) => {
+    const { prs, unresolved, inferred } = prsOf(db, task, settings)
+    if (unresolved || !prs.length || !prs.every((p) => since[prLabel(p)] !== undefined)) return []
+    if (!prs.some((p) => carried.some((q) => same(p, q)) && !seen[task.id]?.includes(`${prLabel(p)}:live`) && (!inferred || since[prLabel(p)]! >= task.progress!.at))) return []
+    going ??= liveWork(db, now)
+    return openOn(going, task) || queuedFor(going.queued, task) !== undefined ? [] : [{ task, prs }]
+  })
+}
+
 // `trem_saiu` (an agent): `prs` wakes the cards (on any board) whose waited PRs are all live now; a card with more sites
 // stays in Preparado with the live ones removed. `tarefas` (refs on the served board) still works, alone or with prs.
 export function trainLeftByAgent(deps: DeliveryDeps, ownerId: string, args: Record<string, unknown>, now = Date.now()): { reply: string; error?: boolean } {
   const { db } = deps
+  const { prs: given, bad } = parsePrs(args['prs'])
+  const live = given.filter((p) => !DIRECT_DEPLOY.has(p.repo))
+  // Remembered before anything can return: a card may start waiting for these after this call.
+  rememberLive(db, live, now)
   const what = typeof args['subiu'] === 'string' ? args['subiu'].replace(/\s+/g, ' ').trim().slice(0, MAX_WHAT) : ''
   if (!what) return { reply: L('core.boardTrain.sayInSubiuWhatWentUp'), error: true }
-  const { prs: given, bad } = parsePrs(args['prs'])
   if (bad.length) return { reply: L('core.trainPrs.badPrs', { bad: bad.join(', ') }), error: true }
   const refs = Array.isArray(args['tarefas']) ? args['tarefas'] : []
   if (!given.length && !refs.length) return { reply: L('core.trainPrs.needsPrsOrTasks'), error: true }
   const owners = [...new Set([ownerId, ...db.people().map((p) => p.id)])]
   const boards = owners.map((o) => ({ owner: o, tasks: db.tasks(o) }))
   const mine = boards.find((b) => b.owner === ownerId)!.tasks
-  const live = given.filter((p) => !DIRECT_DEPLOY.has(p.repo))
-  if (!boards.some((b) => b.tasks.some(onTrain))) return { reply: L('core.boardTrain.noTaskIsWaitingForTheTrain'), error: true }
+  const unparked = followedNowLive(deps, boards.flatMap((b) => b.tasks), live, now)
+  if (!unparked.length && !boards.some((b) => b.tasks.some(onTrain))) return { reply: live.length ? L('core.trainPrs.recorded') : L('core.boardTrain.noTaskIsWaitingForTheTrain'), error: !given.length }
 
   // Explicit references: only the served board.
   const wake = new Map<string, string[]>() // owner -> task ids to call
@@ -193,6 +230,7 @@ export function trainLeftByAgent(deps: DeliveryDeps, ownerId: string, args: Reco
       if (now_.length === waited.length) {
         add(t)
       } else {
+        markTold(db, t.id, now_)
         const left = waited.filter((p) => !now_.some((q) => same(p, q)))
         db.saveTask({ ...t, progress: { ...t.progress!, prs: left } })
         changed.add(t.owner)
@@ -207,6 +245,14 @@ export function trainLeftByAgent(deps: DeliveryDeps, ownerId: string, args: Reco
     const r = trainLeft(deps, o, what, ids, 'board', now)
     called.push(...r.called)
     failed += r.failed
+    for (const t of r.called) markTold(db, t.id, t.progress?.prs ?? [])
+  }
+  for (const { task, prs } of unparked) {
+    matched.push(...prs)
+    const r = callToCheck(deps, [task], what, 'board', now)
+    called.push(...r.called)
+    failed += r.failed
+    if (r.called.length) markTold(db, task.id, prs)
   }
   // A card whose work is live but that could not be called would stay in Preparado: its release is not announced again,
   // so the wait is over and the card goes back to Doing.

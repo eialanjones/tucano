@@ -8,7 +8,7 @@ import type { Db } from './db'
 import type { DeliveryDeps } from './delivery'
 import { ALIASES, WATCHED_REPOS } from './train-prs'
 
-const MORE_SITES = ['agendafy', 'opnform'] // cited in deliveries, not followed by pr-watch
+const MORE_SITES = ['opnform'] // cited in deliveries, not followed by pr-watch
 const LINK_RE = /github\.com\/[\w.-]+\/([\w.-]+)\/pull\/\d+\S*/gi
 
 // Which kinds of pull request a text cites: links, "web PR #931", "owner/repo#12", "Backend: PR 12", "#907 do backend". A lone "#907" is none.

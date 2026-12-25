@@ -1,7 +1,7 @@
 // Reads one pull request from GitHub through the team's GitHub connector (`pull_request_read`), for src/core/pr-watch.ts.
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { TrainPr } from '../shared/types'
-import { PR_OWNER, WATCHED_REPOS } from './train-prs'
+import { githubRepo } from './train-prs'
 
 export interface PrState {
   state: 'open' | 'closed'
@@ -22,7 +22,7 @@ const textOf = (r: CallToolResult): string => (r.content ?? []).map((c) => (c.ty
 export function githubReader(call: (tool: string, args: Record<string, unknown>) => Promise<CallToolResult>): ReadPr {
   return async (pr) => {
     const ask = async (method: 'get' | 'get_status'): Promise<Record<string, unknown> | 'bad' | 'stop'> => {
-      const r = await call('pull_request_read', { owner: PR_OWNER, repo: WATCHED_REPOS[pr.repo], pullNumber: pr.n, method })
+      const r = await call('pull_request_read', { ...githubRepo(pr.repo), pullNumber: pr.n, method })
       const text = textOf(r)
       if (r.isError) {
         const stop = STOP_RE.test(text)

@@ -210,7 +210,9 @@ export function wakeClock(deps: DeliveryDeps, held: Task, why: ClockWake, now = 
       ? L('core.delivery.clockOfTheTaskTitleThePerson', { title: task.title, noted })
       : why === 'now'
         ? L('core.delivery.clockOfTheTaskTitleThePerson2', { title: task.title, noted })
-        : L('core.delivery.clockOfTheTaskTitleTheSet', { title: task.title, noted })
+        : p?.kind === 'train' && p.waitingOn
+          ? L('core.delivery.releaseNotAnnounced', { title: task.title, noted, hasPrs: !!p.prs?.length, prs: (p.prs ?? []).map(prLabel).join(', ') })
+          : L('core.delivery.clockOfTheTaskTitleTheSet', { title: task.title, noted })
   try {
     // The clock's own time is the board's doing; the person's click ('now' / 'close') is theirs.
     const by = why === 'time' || why === 'pr' || (why === 'train' && train?.by === 'board') ? 'board' : 'person'
