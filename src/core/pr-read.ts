@@ -10,11 +10,14 @@ export interface PrState {
   mergeable?: string | undefined // GitHub's mergeable_state; 'dirty' is a conflict, 'unknown' says nothing
   sha?: string | undefined
   failed?: string | undefined // the name of a check that failed on `sha`
+  outAt?: string | undefined // left out of the backend's tested train (TRAIN_CHECK failed): when, '' if unsaid
 }
 // 'bad': this PR can't be read (missing, or an answer that makes no sense); 'stop': none can for now (limit, sign-in).
 export type PrReading = PrState | 'bad' | 'stop'
 export type ReadPr = (pr: TrainPr) => Promise<PrReading>
 
+// The status the backend's CI writes about the train a PR is in: a failure means it was left out.
+const TRAIN_CHECK = 'pré-trem'
 const STOP_RE = /rate limit|bad credentials|(?:^|[\s:])(?:401|403)(?:\s|$)/i
 
 const textOf = (r: CallToolResult): string => (r.content ?? []).map((c) => (c.type === 'text' ? c.text : '')).join(' ')
@@ -55,9 +58,11 @@ export function githubReader(call: (tool: string, args: Record<string, unknown>)
     const status = await ask('get_status')
     if (status === 'stop') return 'stop'
     if (status === 'bad') return out
-    const checks = Array.isArray(status['statuses']) ? (status['statuses'] as { state?: unknown; context?: unknown }[]) : []
+    const checks = Array.isArray(status['statuses']) ? (status['statuses'] as { state?: unknown; context?: unknown; updated_at?: unknown }[]) : []
     // Only a check's own 'failure' counts: 'error' is the infrastructure's, and the overall state mixes the two.
-    const failed = checks.find((c) => c.state === 'failure')
+    const leftOut = checks.find((c) => c.state === 'failure' && c.context === TRAIN_CHECK)
+    const failed = leftOut ?? checks.find((c) => c.state === 'failure')
+    if (leftOut) out.outAt = String(leftOut.updated_at ?? '')
     out.failed = failed ? String(failed.context ?? '') : undefined
     return out
   }

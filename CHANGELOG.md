@@ -8,6 +8,10 @@ What changed in each version of Tucano. The format follows [Keep a Changelog](ht
 
 - **OK on each notice in "Needs you".** It takes only the notice off the list, with **Undo**. A delivery or a task it was about stays on the Board. Questions, approvals and suggestions still need an answer.
 
+### Fixed
+
+- **A backend pull request left out of the tested train always calls its agent.** Before, an agent already told of another failed check on the same commit heard nothing.
+
 ### Changed
 
 - **A merged backend pull request waits for its release.** The card goes to **Prepared** by itself, without waking its agent, and the agent is called when `trem_saiu` announces it live, or two hours later to check. A release announced before the card started waiting is remembered. Pull requests of `agendafy` are now followed too; they go live on their own after the merge.

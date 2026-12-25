@@ -104,7 +104,8 @@ function newsOf(t: Task, cited: ReturnType<typeof prsOf>, told: ReadonlySet<stri
     else {
       const before = news.words.length
       if (s.mergeable === 'dirty') tell(`${label}:conflict:${s.sha}`, L('core.prWatch.conflict', { pr: label }))
-      else if (s.failed !== undefined && s.mergeable !== 'clean') tell(`${label}:failed:${s.sha}`, L('core.prWatch.failed', { pr: label, check: oneLine(s.failed.replace(/[<>]{3,}/g, ' '), 60) }))
+      // Left out of the train is told on its own, even after another check of the same commit was, and each time it happens.
+      else if (s.failed !== undefined && s.mergeable !== 'clean') tell(s.outAt === undefined ? `${label}:failed:${s.sha}` : `${label}:out:${s.sha}:${s.outAt}`, L('core.prWatch.failed', { pr: label, check: oneLine(s.failed.replace(/[<>]{3,}/g, ' '), 60) }))
       if (news.words.length > before) news.problem = true
     }
   }
