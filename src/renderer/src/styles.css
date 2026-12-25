@@ -1588,6 +1588,48 @@ h3 {
 .btn--hold span {
   position: relative;
 }
+/* "Hold to always allow": a row of its own under the other two, so the two holds are never confused. Its
+   track takes the text's colour, the white one would not show on a plain button. */
+.approval__actions.approval__actions--forgood {
+  flex-wrap: wrap;
+}
+.approval__forgood {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.btn.approval__forgood-btn,
+.lv-btn.approval__forgood-btn,
+.approval__actions .btn.approval__forgood-btn {
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  height: auto;
+  min-height: 52px;
+  padding: 8px 14px;
+  white-space: normal;
+  text-align: center;
+}
+.approval__forgood-btn.btn--hold::before {
+  background: currentColor;
+}
+.approval__forgood-what {
+  font-size: 12.5px;
+  font-weight: 400;
+  opacity: 0.8;
+}
+.lv-bar-actions .approval__forgood-note {
+  color: var(--lv-ink-3);
+}
+.approval__forgood-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12.5px;
+  text-align: center;
+}
 .saved {
   color: var(--ok);
   font-size: 12.5px;
@@ -2596,6 +2638,9 @@ p.group-start__title {
     width: 100%;
     min-width: 0;
   }
+  .approval__forgood {
+    flex: 0 0 auto;
+  }
 }
 /* The same, for a card narrower than its window: a thread's side panel at any window size. Below
    this the long label would be squeezed to a sliver instead of reading on two lines. */
@@ -2610,6 +2655,9 @@ p.group-start__title {
   }
   .approval__actions .approval__approve:not(.btn--hold) {
     max-width: none;
+  }
+  .approval__forgood {
+    flex: 0 0 auto;
   }
 }
 .approval__call {

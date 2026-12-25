@@ -6,7 +6,8 @@ import { L, lang, locale } from '../../../shared/lang'
 import { overMonthlyLimit } from '../../../shared/limits'
 import { sectorName } from '../../../shared/org'
 import { actionLabel, innerActions, isRunner } from '../../../shared/composio'
-import { alwaysRules, whatsappAlways } from '../../../shared/always'
+import { alwaysRules, forGoodLabel, whatsappAlways } from '../../../shared/always'
+import { toastFreed, useForGood, useHold } from './hold'
 import { ruleTool, runnerRules } from '../../../shared/classify'
 import { kindLabel, actionVerb, COMPUTADOR, shellActions } from '../../../shared/actions'
 import { isValidElement, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent, type ReactNode, type RefObject } from 'react'
@@ -3827,6 +3828,7 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
     void decideApproval(approval.id, how, why, always).then((acknowledged) => {
       setAsking(false)
       setUnconfirmed(!acknowledged)
+      if (acknowledged && always && keepable.length) toastFreed(approval.agentId, keepable, forGoodLabel(keepable, agent?.name ?? L('ui.conversation.agent')))
     })
   }
   const summary = argSummary(approval.args)
@@ -3839,24 +3841,8 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
         ?.map(ruleTool)
         .map(({ tool, account }) => accountLabel(tool, account))
     : undefined
-  // Hold to approve: CSS fills a 3px track in 1.5s (.is-holding) and this timer approves, so the
-  // approval no longer depends on a transitionend that a re-render or a throttled window can drop.
-  // Letting go drains the fill back and clears the timer. Space or Enter hold too.
-  const [holding, setHolding] = useState(false)
-  const startHold = (): void => setHolding(true)
-  const cancelHold = (): void => setHolding(false)
-  // Decided on another device mid-hold: the button is gone, so its release never comes.
-  const pendingNow = approval.state === 'pending'
-  useEffect(() => {
-    if (!holding) return
-    if (!pendingNow) return setHolding(false)
-    const t = setTimeout(() => {
-      setHolding(false)
-      decide('approved')
-    }, 1500)
-    return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [holding, pendingNow, approval.id])
+  const keepable = useForGood(approval)
+  const hold = useHold({ id: approval.id, live: approval.state === 'pending' && !asking && !refusing, onHeld: (which) => decide('approved', undefined, which === 'always') })
 
   const decided = approval.state !== 'pending'
   // A command on the agent's computer: what it does, in words.
@@ -3873,7 +3859,9 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
   const held = heldInVault(approval.connectorId)
   // It changes who answers alone on the number, which is the admins' to set (Configurações › Celular).
   const admin = useStore(amAdmin)
-  const canAlways = whatsapp ? admin && whatsappAlways(approval) : !runner && alwaysRules(approval).length > 0
+  // High risk that may be allowed for good (deleting in places that can be): a second button, held too.
+  const canAlways = whatsapp ? admin && whatsappAlways(approval) : approval.highRisk ? keepable.length > 0 : !runner && alwaysRules(approval).length > 0
+  const holdAlways = approval.highRisk && canAlways && !whatsapp
   // The agent answers every conversation of the number: "always" lets it answer all of them alone, and says so.
   const everyChat = whatsapp && approval.args['every_chat'] === true
   const alwaysTitle = everyChat
@@ -4090,27 +4078,12 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
           {unconfirmed && <span className="approval__unconfirmed">{L('ui.conversation.couldntConfirmTheDecision')}</span>}
         </form>
       ) : (
-        <div className="approval__actions ticket__foot">
+        <div className={`approval__actions ticket__foot ${holdAlways ? 'approval__actions--forgood' : ''}`}>
           {approval.highRisk ? (
-            // The hold can't depend on the pointer staying inside the button: taking capture makes
-            // the browser fire pointerout/pointerleave on the button at once, and a cursor that drifts
-            // off fires them too. Capture keeps the release, and pointercancel is the real interruption.
-            <button
-              className={`btn btn--primary btn--hold approval__approve ${holding ? 'is-holding' : ''}`}
-              disabled={asking}
-              onPointerDown={(e) => {
-                e.currentTarget.setPointerCapture(e.pointerId)
-                startHold()
-              }}
-              onPointerUp={cancelHold}
-              onPointerCancel={cancelHold}
-              onKeyDown={(e) => (e.key === ' ' || e.key === 'Enter') && !e.repeat && (e.preventDefault(), startHold())}
-              onKeyUp={(e) => (e.key === ' ' || e.key === 'Enter') && cancelHold()}
-              onBlur={cancelHold}
-            >
+            <button {...hold('once', 'btn btn--primary approval__approve')} disabled={asking}>
               {/* One label for both states: swapping it to "Hold…" shrank the button under the
                   cursor, and the 3px track along its bottom is the feedback anyway. */}
-              <span>{asking ? L('ui.conversation.submitting') : L('ui.conversation.holdToApproveHighRiskAction')}</span>
+              <span>{asking ? L('ui.conversation.submitting') : holdAlways ? L('ui.conversation.holdToApproveJustThis') : L('ui.conversation.holdToApproveHighRiskAction')}</span>
             </button>
           ) : (
             <>
@@ -4142,6 +4115,15 @@ function CallApprovalCard({ approval, compact }: { approval: Approval; compact?:
             <button className="btn approval__refuse-btn" disabled={asking} onClick={() => setRefusing(true)}>
               {L('ui.conversation.refuse')}
             </button>
+          )}
+          {holdAlways && (
+            <div className="approval__forgood">
+              <button {...hold('always', 'btn approval__forgood-btn')} disabled={asking}>
+                <span>{L('ui.conversation.holdToAlwaysAllow')}</span>
+                <span className="approval__forgood-what">{forGoodLabel(keepable, agent?.name ?? L('ui.conversation.agent'))}</span>
+              </button>
+              <p className="approval__forgood-note">{L(admin ? 'ui.conversation.otherDeletionsStillAsk' : 'ui.conversation.otherDeletionsStillAskAdminUndoes')}</p>
+            </div>
           )}
           {unconfirmed && <span className="approval__unconfirmed">{L('ui.conversation.couldntConfirmTheDecision')}</span>}
         </div>

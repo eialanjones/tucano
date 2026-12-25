@@ -121,7 +121,7 @@ export interface Agent {
   compactOutput?: boolean // its computer's commands answer in summary (RTK) to spend fewer tokens; it asks for the whole output with `rtk bypass`; off unless true
   apps?: AgentApp[] // the person's own apps it may use (Notes, Mail…), each to read or to read and change
   askRequester?: ActionKind[] // kinds of action whose ok the person who asked gives themselves; the rest (and paying, always) waits for whoever looks after the agent
-  autoApprove?: string[] // "connectorId:tool" sensitive tools approved for good ("sempre permitir"), never high-risk ones
+  autoApprove?: string[] // "connectorId:tool" sensitive tools approved for good ("sempre permitir"), never high-risk ones; and a computer's kinds of action, deleting only by place ("computador:delete:work", shared/always.ts)
   askFirst?: string[] // connector ids whose every call that changes something waits for an approval, whatever its class: a connector with no read-only tool given "asking before each use"
   actionRules?: ActionRules // what it does about a commit, a push, a PR…: over settings.actionRules, kind by kind; unset kinds follow them
   autonomy?: Autonomy // how far it goes on its own (src/shared/actions.ts); unset: Settings' level

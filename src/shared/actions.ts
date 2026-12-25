@@ -357,7 +357,7 @@ export function simpleCommands(src: string, depth = 0): string[][] {
 }
 
 // Commands that run the one after them, with the options of theirs that take a value.
-const WRAPPERS: Record<string, string[]> = {
+export const WRAPPERS: Record<string, string[]> = {
   sudo: ['-u', '-g', '-C', '-D', '-h', '-p', '-r', '-t', '-U'],
   doas: ['-u', '-C'],
   env: ['-u', '-C', '-S'],
@@ -372,14 +372,14 @@ const WRAPPERS: Record<string, string[]> = {
   stdbuf: ['-i', '-o', '-e'],
   timeout: ['-s', '-k']
 }
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish'])
+export const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'fish'])
 // Folders a build makes again: wiping them isn't deleting anything of value.
 const REGENERABLE = /(^|\/)(node_modules|dist|build|out|\.next|\.nuxt|\.cache|\.turbo|\.parcel-cache|coverage|__pycache__|\.pytest_cache|\.venv|venv|target)\/?$|^\/tmp\//
-const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1)
+export const base = (w: string): string => w.slice(w.lastIndexOf('/') + 1)
 const flag = (args: string[], re: RegExp, ...long: string[]): boolean => args.some((a) => re.test(a) || long.includes(a))
 
 // git's own options before the subcommand: `git -C repo -c k=v push`.
-function gitSub(args: string[]): { sub: string; rest: string[] } {
+export function gitSub(args: string[]): { sub: string; rest: string[] } {
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!
     if (['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'].includes(a)) i++
@@ -412,7 +412,7 @@ function gitKinds(args: string[]): ActionKind[] {
   }
 }
 
-function commandKinds(words: string[], depth: number): ActionKind[] {
+export function commandKinds(words: string[], depth: number): ActionKind[] {
   let w = words
   // Skip what only sets up the real command: VAR=1, sudo, env, xargs and their options.
   for (;;) {

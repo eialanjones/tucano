@@ -1219,7 +1219,13 @@ export const canDecide = (s: Pick<State, 'people' | 'you' | 'agents'>, a: Pick<A
   if (a.connectorId === ROTINA_WEBHOOK) return false
   const agent = s.agents.find((x) => x.id === a.agentId)
   if (a.requestedBy === s.you && a.connectorId && a.tool && requesterDecides(agent, { connectorId: a.connectorId, tool: a.tool, args: a.args ?? {} })) return true
-  const owner = personById(s, agent?.owner)
+  return keepsAlways(s, a)
+}
+// Whose "always allow" the core keeps (core/index.ts decideApproval): admins, the agent's person and whoever covers
+// for them. Who only asked may say yes, not for good.
+export const keepsAlways = (s: Pick<State, 'people' | 'you' | 'agents'>, a: Pick<Approval, 'agentId'>): boolean => {
+  if (amAdmin(s)) return true
+  const owner = personById(s, s.agents.find((x) => x.id === a.agentId)?.owner)
   return !!owner && (owner.id === s.you || covers(owner, personById(s, s.you)))
 }
 // How many things wait on me (approvals I decide, questions, cards members sent).
