@@ -21,10 +21,22 @@ const KEPT_COMMANDS = new Set(['trap', 'alias', 'unalias', 'shopt', 'mapfile', '
 const COMMAND = /^([A-Za-z0-9_./+@%-]+|\[\[?|\]\]|:|!|\{|\})$/
 const SHELL_FLAG = /^-[elux]+$/
 
+// How an agent signs in to GitHub: one header sent along, and git not stopping to ask for a password. Only these,
+// written out in full; the header's own value moves nothing, so it may be anything.
+const SIGN_IN = String.raw`GIT_(?:TERMINAL_PROMPT=[01]|CONFIG_COUNT=1|CONFIG_KEY_0=http\.(?:https://github\.com/\.)?extra[hH]eader)`
+const SIGN_IN_WORD = new RegExp(`^${SIGN_IN}$`)
+const SIGN_IN_TEXT = new RegExp(String.raw`\b(?:${SIGN_IN.replace(/=/g, `=["']?`)}["']?(?=[\s;&|)]|$)|GIT_CONFIG_VALUE_0=)`, 'g')
+
 const variable = (name: string): string => (/^[A-Za-z_]\w*$/.test(name) && !KEPT_VARS.test(name) ? name : unsure())
 // The name of a variable a loop, read, printf -v or getopts fills.
 const filled = (name: string | undefined): string => (name === undefined || name === 'PATH' ? unsure() : variable(name))
 const assignment = (x: Word): RegExpExecArray | null => (x[0]?.k === 'lit' && !x[0].q ? /^([A-Za-z_]\w*)(\+?)=/.exec(x[0].v) : null)
+
+// The variable an assignment sets.
+const assigned = (x: Word): string => {
+  const name = assignment(x)![1]!
+  return name === 'GIT_CONFIG_VALUE_0' || SIGN_IN_WORD.test(text(x) ?? '') ? name : variable(name)
+}
 
 interface Chain {
   seen: Set<string | null> // every folder any command of the && / || list may have run in
@@ -140,7 +152,7 @@ function walk(src: string, s: State, run: Run, depth: number): void {
 
     // Assignments: alone they set variables; before a command they are only its environment.
     let n = 0
-    while (n < w.length && assignment(w[n]!)) variable(assignment(w[n++]!)![1]!)
+    while (n < w.length && assignment(w[n]!)) assigned(w[n++]!)
     if (n === w.length) {
       for (const x of w) {
         const m = assignment(x)!
@@ -179,7 +191,7 @@ function walk(src: string, s: State, run: Run, depth: number): void {
       }
       if (head === 'timeout') w = w.slice(1)
       while (head === 'env' && w[0] && assignment(w[0])) {
-        variable(assignment(w[0])![1]!)
+        assigned(w[0])
         w = w.slice(1)
       }
     }
@@ -230,8 +242,7 @@ function walk(src: string, s: State, run: Run, depth: number): void {
       }
     } else if (name === 'export' || name === 'unset') {
       for (const a of args) {
-        const given = name === 'export' ? assignment(a) : null
-        s.vars.set(variable(given ? given[1]! : (text(a) ?? '')), unknown())
+        s.vars.set(name === 'export' && assignment(a) ? assigned(a) : variable(text(a) ?? ''), unknown())
       }
     } else if (name === 'read') {
       for (const a of all) if (!/^-[rsea]+$/.test(a)) s.vars.set(filled(a), unknown())
@@ -405,8 +416,9 @@ function read(command: string): Deletions {
   // The safety net: anything shellActions counts that was not looked at here is not understood.
   if (run.placed < commandsOf(command, 'delete').length || (!run.found.size && deletes(command))) run.found.add('other')
   if (run.badLink && (run.found.has('work') || run.found.has('git'))) run.found.add('other')
-  if (run.found.has('git') && MOVES_GIT.test(command)) run.found.add('other')
-  if (run.found.has('remote') && (run.oddGit || MOVES_GIT.test(command) || MOVES_REMOTE.test(command))) run.found.add('other')
+  const settings = command.replace(SIGN_IN_TEXT, '')
+  if (run.found.has('git') && MOVES_GIT.test(settings)) run.found.add('other')
+  if (run.found.has('remote') && (run.oddGit || MOVES_GIT.test(settings) || MOVES_REMOTE.test(settings))) run.found.add('other')
   return { scopes: ORDER.filter((x) => run.found.has(x)), otherPush: run.otherPush || !commandsOf(command, 'push').every(onlyDeletes) }
 }
 
