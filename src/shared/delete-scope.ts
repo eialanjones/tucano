@@ -40,6 +40,9 @@ const assigned = (x: Word): string => {
   return ANY_VALUE_NAME.test(name) || SIGN_IN_WORD.test(text(x) ?? '') ? name : variable(name)
 }
 
+// A word that may become several where it isn't read as an assignment ("env A=$B"): what follows could be anything.
+const splits = (x: Word): boolean => x.some((p) => p.k === 'unk' || (p.k !== 'lit' && !p.q))
+
 interface Chain {
   seen: Set<string | null> // every folder any command of the && / || list may have run in
   length: number
@@ -193,6 +196,7 @@ function walk(src: string, s: State, run: Run, depth: number): void {
       }
       if (head === 'timeout') w = w.slice(1)
       while (head === 'env' && w[0] && assignment(w[0])) {
+        if (splits(w[0])) unsure()
         assigned(w[0])
         w = w.slice(1)
       }
@@ -243,6 +247,7 @@ function walk(src: string, s: State, run: Run, depth: number): void {
         else if (!piped && !compound && !subshells.length && chain.length === 0) s.errexit = true
       }
     } else if (name === 'export' || name === 'unset') {
+      if (wrapped && args.some(splits)) unsure()
       for (const a of args) {
         s.vars.set(name === 'export' && assignment(a) ? assigned(a) : variable(text(a) ?? ''), unknown())
       }
