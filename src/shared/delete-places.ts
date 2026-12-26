@@ -261,6 +261,11 @@ function uncounted(sub: string, rest: Word[], all: Word[], s: State, stdin: bool
   })
 }
 
+// Signing in to GitHub with one header, whose value moves nothing, and turning the repository's hooks off.
+const SAFE_SETTING = /^(http\.(https:\/\/github\.com\/\.)?extraheader=|core\.hookspath=)/i
+// Deletes only if the branch is still where the agent saw it: it can only make a deletion happen less.
+const LEASE = /^--force-with-lease(=[\w./-]+(:[0-9a-f]*)?)?$/
+
 // Only `git push [-q] <remote> --delete <names>` and `git push <remote> :<name>…`, all written out.
 export function pushScopes(rest: Word[]): DeleteScope[] {
   const words: string[] = []
@@ -270,7 +275,7 @@ export function pushScopes(rest: Word[]): DeleteScope[] {
     if (a === undefined) return ['other']
     if (a === '--delete' || a === '-d') flag = true
     else if (a.startsWith('-')) {
-      if (!/^(-q|--quiet|--no-verify)$/.test(a)) return ['other']
+      if (!/^(-q|--quiet|--no-verify)$/.test(a) && !LEASE.test(a)) return ['other']
     } else words.push(a)
   }
   const [remote, ...refs] = words
@@ -286,6 +291,7 @@ export function gitScopes(args: Word[], s: State, run: Run, stdin: boolean): Del
   const counted = kinds.includes('delete')
   if (sub && plain(args[args.length - rest.length - 1]) === undefined) run.oddGit = true
   if (sub === 'push' && !counted) run.otherPush = true
+  if (sub === 'config' || sub === 'remote') run.oddGit = true // it may change where "origin" leads
   if (!counted) return uncounted(sub, args.slice(args.length - rest.length), args, s, stdin) ? ['other'] : []
   // git's own options: a folder, who commits, and how it signs in.
   let dirs = new Set<string | null>(s.cwd)
@@ -295,6 +301,9 @@ export function gitScopes(args: Word[], s: State, run: Run, stdin: boolean): Del
     if (a === '--no-pager' || a === '-P') continue
     if (a === '-c') {
       const set = all[++i] ?? ''
+      // Unquoted, the value may split into more options, or another command of git.
+      if (args[i]?.some((p) => p.k === 'unk' || (!p.q && (p.k !== 'lit' || /[{*?[]/.test(p.v))))) return ['other']
+      if (SAFE_SETTING.test(set) && (/^http/i.test(set) || /^[^=]*=\/dev\/null$/.test(set))) continue
       const value = set.slice(set.indexOf('=') + 1)
       if (!/^(user\.[\w.]+|credential\.([^=]*\.)?helper)=/i.test(set) || shellActions(value.replace(/^!/, '')).length || HIDDEN_DELETE.test(value)) return ['other'] // a helper runs on its own: it may do nothing that matters
     } else if (a === '-C') {

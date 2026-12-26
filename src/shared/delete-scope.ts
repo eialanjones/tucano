@@ -179,6 +179,7 @@ function walk(src: string, s: State, run: Run, depth: number): void {
     w = w.slice(n)
 
     let stdin = false
+    let rewritten = false // xargs -I: what it reads may take the place of any word
     let wrapped = false
     for (;;) {
       const head = base(plain(w[0]) ?? '')
@@ -191,6 +192,8 @@ function walk(src: string, s: State, run: Run, depth: number): void {
         const o = raw(w[0])
         // Another folder, another root, or a command in one string.
         if (head === 'sudo' && /^(-[a-zA-Z]*[iDRsS]|--login|--chdir|--shell|--chroot)/.test(o)) unsure()
+        if (head === 'xargs' && /^-[^-I]+I$/.test(o)) unsure() // its placeholder is the next word
+        rewritten ||= head === 'xargs' && /^(-[^-]*[Ii]|--r)/.test(o)
         if (head === 'env' && /^(-[a-zA-Z]*[CS]|--chdir|--split-string)/.test(o)) unsure()
         w = w.slice(valued.includes(o) ? 2 : 1)
       }
@@ -291,7 +294,10 @@ function walk(src: string, s: State, run: Run, depth: number): void {
     } else if (cmd === 'find') {
       const scopes = findScopes(args, s, run)
       found(stdin && scopes.length ? ['other'] : scopes)
-    } else if (cmd === 'git') found(gitScopes(args, s, run, stdin))
+    } else if (cmd === 'git') {
+      const scopes = gitScopes(args, s, run, stdin)
+      found(rewritten && counted ? ['other'] : scopes)
+    }
     else if (cmd === 'gh') found(ghScopes(args, stdin))
     else found(counted ? ['other'] : [])
   }
