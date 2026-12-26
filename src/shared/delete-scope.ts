@@ -22,10 +22,12 @@ const COMMAND = /^([A-Za-z0-9_./+@%-]+|\[\[?|\]\]|:|!|\{|\})$/
 const SHELL_FLAG = /^-[elux]+$/
 
 // How an agent signs in to GitHub: one header sent along, and git not stopping to ask for a password. Only these,
-// written out in full; the header's own value moves nothing, so it may be anything.
+// written out in full; the header's own value moves nothing, so it may be anything, and so may who signs a commit.
 const SIGN_IN = String.raw`GIT_(?:TERMINAL_PROMPT=[01]|CONFIG_COUNT=1|CONFIG_KEY_0=http\.(?:https://github\.com/\.)?extra[hH]eader)`
 const SIGN_IN_WORD = new RegExp(`^${SIGN_IN}$`)
-const SIGN_IN_TEXT = new RegExp(String.raw`\b(?:${SIGN_IN.replace(/=/g, `=["']?`)}["']?(?=[\s;&|)]|$)|GIT_CONFIG_VALUE_0=)`, 'g')
+const ANY_VALUE = 'GIT_(?:CONFIG_VALUE_0|(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL))'
+const ANY_VALUE_NAME = new RegExp(`^${ANY_VALUE}$`)
+const SIGN_IN_TEXT = new RegExp(String.raw`\b(?:${SIGN_IN.replace(/=/g, `=["']?`)}["']?(?=[\s;&|)]|$)|${ANY_VALUE}=)`, 'g')
 
 const variable = (name: string): string => (/^[A-Za-z_]\w*$/.test(name) && !KEPT_VARS.test(name) ? name : unsure())
 // The name of a variable a loop, read, printf -v or getopts fills.
@@ -35,7 +37,7 @@ const assignment = (x: Word): RegExpExecArray | null => (x[0]?.k === 'lit' && !x
 // The variable an assignment sets.
 const assigned = (x: Word): string => {
   const name = assignment(x)![1]!
-  return name === 'GIT_CONFIG_VALUE_0' || SIGN_IN_WORD.test(text(x) ?? '') ? name : variable(name)
+  return ANY_VALUE_NAME.test(name) || SIGN_IN_WORD.test(text(x) ?? '') ? name : variable(name)
 }
 
 interface Chain {
