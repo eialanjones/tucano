@@ -348,6 +348,8 @@ export async function refusesRedirect(page: string): Promise<boolean> {
   try {
     const r = await fetch(page, { redirect: 'manual', signal: AbortSignal.timeout(8_000) })
     if (r.status < 400 || r.status >= 500) return false
+    // Cloudflare's "Just a moment..." (Conta Simples'): a check a browser passes, and its page repeats our address.
+    if (r.headers.get('cf-mitigated') === 'challenge') return false
     return /redirect/i.test((await r.text()).slice(0, 4_000))
   } catch {
     return false
