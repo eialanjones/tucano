@@ -167,7 +167,13 @@ export function standing(b: Board, t: Task): Standing {
 // A delivery the person has to decide. One still on its way to the reviewing agent (queued) is not theirs yet.
 export const reviewWithPerson = (b: Board, t: Task): boolean => t.state === 'review' && !b.queued.has(t.id) && t.reviewStage !== 'agent'
 export const free = (b: Board, t: Task): boolean => !isForeign(t, b.you) && isFree(t, b.all, b.now)
-export const blockerIn = (b: Board, t: Task): Task | undefined => (t.blockedBy ? b.all.find((x) => x.id === t.blockedBy && x.state !== 'done') : undefined)
+export function blockerIn(b: Board, t: Task): Task | undefined {
+  if (!t.blockedBy) return undefined
+  const here = b.all.find((x) => x.id === t.blockedBy)
+  if (here) return here.state === 'done' ? undefined : here
+  // A pause on another person's board isn't listed here: the card's own wait carries its title (core/board-work.ts).
+  return t.state === 'doing' && t.progress?.kind === 'task' && t.progress.about ? { ...t, id: t.blockedBy, title: t.progress.about, blockedBy: undefined } : undefined
+}
 // Who holds it: an agent's or a person's id. Something I do myself with no one named is mine.
 export const holderOf = (b: Board, t: Task): string | undefined => t.personId ?? t.suggestedBy ?? t.agentId ?? (t.state === 'doing' || t.state === 'done' ? b.you : undefined)
 

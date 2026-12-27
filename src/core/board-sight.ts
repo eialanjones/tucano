@@ -7,7 +7,7 @@
 // (src/core/board-head.ts); no agent ever removes a task by itself.
 import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { clockWords, lastNews, onClock, onHold, onTrain, prLabel, quietFor, returnedWork, startsLater } from '../shared/board-work'
+import { clockWords, isPause, lastNews, namesAgent, onClock, onHold, onTrain, prLabel, quietFor, returnedWork, startsLater } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import { boardNow, paceFor, type NowSettings } from '../shared/board-now'
 import { inOrder, taskPriority, type Card, cardPriority } from '../shared/cards'
@@ -18,7 +18,8 @@ import { cleanTaskText } from './task-tools'
 import { paceName } from './board-rhythm'
 import { releaseDependents, type DeliveryDeps } from './delivery'
 import { unblocked } from './board-order'
-import { isBlocked } from './goals'
+import { blockerOf, isBlocked } from './goals'
+import { handOver } from './board-wait'
 import { closeTaskNotices, reopenTaskNotices } from './human-tasks'
 
 export const MAX_BOARD_ITEMS = 40 // on one card: past that the person can't really check each one
@@ -36,7 +37,7 @@ export const VER_QUADRO: ToolDef = {
       type: 'object' as const,
       properties: {
         de: { type: 'string', description: L('core.boardSight.optionalOnlyOneAgentsTasks') },
-        coluna: { type: 'string', enum: ['a_fazer', 'fazendo', 'aguardando', 'preparado', 'revisao', 'sugestoes', 'feitas', 'time'], description: L('core.boardSight.optionalOnlyOneColumnOrTime') }
+        coluna: { type: 'string', enum: ['a_fazer', 'fazendo', 'aguardando', 'preparado', 'revisao', 'sugestoes', 'feitas', 'time', 'esperam_voce'], description: `${L('core.boardSight.optionalOnlyOneColumnOrTime')} ${L('core.boardSight.orTheOnesWaitingForYou')}` }
       }
     }
   }
@@ -210,7 +211,16 @@ export function paceOf(settings: NowSettings, agentId: string, now = Date.now())
 // it the way the person would. One definition for `comecar_tarefa`'s list and the dispatcher.
 export const startableTasks = (all: Task[], agentId: string, now: number, epics = false, cards: Card[] = []): Task[] =>
   inOrder(
-    all.filter((t) => columnOf(t) === 'todo' && t.agentId === agentId && t.autoStart !== false && (epics || !t.epicId) && !t.routineId && !onClock(t, now) && !(t.blockedBy && all.some((x) => x.id === t.blockedBy && x.state !== 'done'))),
+    all.filter((t) => columnOf(t) === 'todo' && t.agentId === agentId && t.autoStart !== false && (epics || !t.epicId) && !t.routineId && !isPause(t) && !onClock(t, now) && !(t.blockedBy && all.some((x) => x.id === t.blockedBy && x.state !== 'done'))),
+    all,
+    cards
+  )
+
+// Others' work whose wait names this agent: who decides sees who waits for them. One blocked by a task or on the
+// release train waits on that, not on a name.
+export const waitingFor = (all: Task[], agent: Pick<Agent, 'id' | 'name'>, cards: Card[] = []): Task[] =>
+  inOrder(
+    all.filter((t) => t.state === 'doing' && t.agentId !== agent.id && !!t.progress?.waitingOn && !t.blockedBy && !onTrain(t) && (namesAgent(t.progress.about ?? '', agent.name) || namesAgent(t.progress.waitingOn, agent.name))),
     all,
     cards
   )
@@ -284,8 +294,9 @@ export function boardReport(db: Db, ownerId: string, me: Agent, agents: Agent[],
   const counts = (['todo', 'doing', 'waiting', 'ready', 'review', 'suggested'] as ReportColumn[]).map((c) => `${columnName(c)}: ${tasks.filter((t) => reportColumn(t, all, now) === c).length}`)
   const out = [L('core.boardSight.personsBoardCounts', { name: owner?.name, hasName: owner?.name != null, hasDe: !!de, de, counts: counts.join(' · ') })]
   const teamOnly = args['coluna'] === 'time'
+  const forMe = args['coluna'] === 'esperam_voce'
   for (const c of ['todo', 'doing', 'waiting', 'ready', 'review', 'suggested', 'done'] as ReportColumn[]) {
-    if (teamOnly || (only && only !== c)) continue
+    if (teamOnly || forMe || (only && only !== c)) continue
     const list = tasks.filter((t) => reportColumn(t, all, now) === c)
     if (!list.length) {
       if (only) out.push(`\n## ${columnName(c)}\n${L('core.boardSight.none')}`)
@@ -297,7 +308,12 @@ export function boardReport(db: Db, ownerId: string, me: Agent, agents: Agent[],
     const more = left > 0 ? `\n${L('core.boardSight.sortedcountMoreAskForOne', { sortedCount: left })}` : ''
     out.push(`\n## ${columnName(c)} (${list.length})\n${shown.join('\n')}${more}`)
   }
-  if (teamOnly || (!de && !only)) out.push(teamSection(all, db.board.cards(ownerId), agents, busy(), now, served))
+  if (forMe) {
+    const list = waitingFor(all, me, db.board.cards(ownerId))
+    const more = list.length > MAX_LINES ? `\n${L('core.boardSight.sortedcountMoreAskForOne', { sortedCount: list.length - MAX_LINES })}` : ''
+    out.push(`\n## ${L('core.boardSight.waitingForYouColumn')} (${list.length})\n${list.length ? list.slice(0, MAX_LINES).map((t) => taskLine(db, t, all, now)).join('\n') : L('core.boardSight.none')}${more}`)
+  }
+  if (teamOnly || (!de && !only && !forMe)) out.push(teamSection(all, db.board.cards(ownerId), agents, busy(), now, served))
   out.push(
     direct ? L('core.boardHead.whatComesInTaskTitlesAnd') : L('core.boardSight.whatComesInTaskTitlesAnd')
   )
@@ -324,7 +340,11 @@ export function boardLine(db: Db, ownerId: string, me: Agent, ownerName: string,
     ? L('core.boardSight.yoursInFazendoDoingOwndoing2', { ownDoing: ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'sem notícia' : onTrain(t) ? (t.progress?.until !== undefined ? `em Preparado, com horário de reserva até ${clockWords(t.progress.until)}, o app chama você` : 'em Preparado, esperando o trem de release') : onClock(t, now) ? `no relógio até ${clockWords(t.progress!.until!)}, o app chama você` : t.progress?.waitingOn ? `esperando ${t.progress.waitingOn}` : t.progress ? 'com notícia' : 'em andamento'})`).join('; '), ownDoing2: ownDoing.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title} (${quietFor(t, now) !== undefined ? 'no news' : onTrain(t) ? (t.progress?.until !== undefined ? `on Prepared, with a reserve time until ${clockWords(t.progress.until)}, the app calls you` : 'on Prepared, waiting for the release train') : onClock(t, now) ? `on the clock until ${clockWords(t.progress!.until!)}, the app calls you` : t.progress?.waitingOn ? `waiting on ${t.progress.waitingOn}` : t.progress ? 'has news' : 'in progress'})`).join('; ') })
     : ''
   const fast = rhythm === 'fast' ? ` ${L('core.boardSight.thePaceIsFast')}` : ''
-  return L('core.boardSight.ownernameSBoardHeadQuiet', { ownerName, head, quiet, own }) + fast
+  const theirs = waitingFor(open, me, db.board.cards(ownerId))
+  const awaited = theirs.length
+    ? `\n${L('core.boardSight.tasksWaitForYou', { count: theirs.length, list: theirs.slice(0, 5).map((t) => `[${taskRef(t)}] ${t.title.length > 70 ? `${t.title.slice(0, 69)}…` : t.title}`).join('; ') })}`
+    : ''
+  return L('core.boardSight.ownernameSBoardHeadQuiet', { ownerName, head, quiet, own }) + fast + awaited
 }
 
 // What may go on a tidying card: a task its owner moves by hand, as the board's own rules allow.
@@ -446,17 +466,22 @@ export function applyBoardProposal(deps: DeliveryDeps, p: BoardProposal, personI
       continue
     }
     // Tasks that waited on this one no longer do; kept, to put back on undo.
+    // A pause repeated or with its own blocker passes its cards on, on every board: only what is left is freed.
+    const next = isPause(t) ? (i.action === 'duplicate' ? stays : blockerOf(db, t)) : undefined
+    if (next) handOver(db, emit, t, next, keep)
     const waiting = db.tasks(personId).filter((x) => x.blockedBy === t.id)
     for (const other of waiting) {
       keep(other)
-      db.saveTask({ ...other, blockedBy: undefined })
+      // A pause's cards are freed below (releaseDependents), which tells their agents: unlinked here, no one would.
+      if (!isPause(t)) db.saveTask({ ...other, blockedBy: undefined })
     }
     // A repeated one is closed and kept (the indicators count it); one that makes no sense is removed.
     if (i.action === 'duplicate') {
       db.saveTask({ ...t, state: 'done', doneAt: now, result: [i.why, i.proof].filter(Boolean).join('\n') })
       db.setTaskClosedAs(t.id, 'repeated')
     } else db.removeTask(t.id)
-    stopped.push(...waiting.map((x) => x.id))
+    if (isPause(t)) closing.push(t)
+    else stopped.push(...waiting.map((x) => x.id))
   }
   if (!changed.length) throw new UserError(L('core.boardSight.thoseTasksChangedOrAlready'))
   for (const closed of closing) releaseDependents(deps, closed)

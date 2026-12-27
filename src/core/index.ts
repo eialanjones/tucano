@@ -144,16 +144,17 @@ import { cleanSchedule, cleanTaskText, cleanTaskTitle, taskBody, taskState, topP
 import { receiveFeed } from './goal-feed'
 import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
 import { returnWork, setTrainWait } from './board-work'
-import { carriedBack, returnedWork } from '../shared/board-work'
+import { carriedBack, returnedWork, isPause } from '../shared/board-work'
 import { trainLeftByPerson } from './board-train'
 import { queuedFor, queueNow, repliesLeftOver, resumeWork } from './board-return'
 import { watchPrs } from './pr-watch'
 import { claim, claimable } from './board-claim'
+import { sweepRechecks } from './board-recheck'
 import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './dispatch'
 import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { startWaiting, unblocked } from './board-order'
-import { extendWait } from './board-wait'
+import { extendWait, handOver } from './board-wait'
 import { CardDrafts } from './card-drafts'
 import { askCard } from './card-talk'
 import { archiveCard, checkCard, checkPriority, linkDoc, listCards, mergeCards, placeCard, removeCardNote, saveCard, setCard, setPriority, setTarget, splitTask, statRows, unlinkDoc } from './cards'
@@ -2489,8 +2490,19 @@ void ready.then(async () => {
   const clocks = (): void => {
     if (!settings().paused) sweepClocks(deliveryDeps)
   }
+  // Old waits are asked about again (src/core/board-recheck.ts). Not at boot: the engines may not be found yet.
+  const rechecks = (): void => {
+    try {
+      if (!settings().paused) sweepRechecks(deliveryDeps)
+    } catch (e) {
+      console.error('[board-recheck]', e)
+    }
+  }
   clocks()
-  setInterval(clocks, 60_000).unref()
+  setInterval(() => {
+    clocks()
+    rechecks()
+  }, 60_000).unref()
   // A card waiting for pull requests wakes its agent as they move, ahead of its clock. Not at boot.
   setInterval(() => void watchPrs(deliveryDeps, (id, tool, args) => connectors.call(id, tool, args), settings).catch((e: unknown) => console.error('[pr-watch]', e)), 60_000).unref()
   // A task given to a person: one reminder after a day, and the one who asked is told after three.
@@ -4475,6 +4487,10 @@ const api: Handlers = {
     // Done or given to another from the board while its person drives the agent's browser for it: handed back first.
     if (prev?.personId && (finishing || prev.personId !== personId || waits)) void handBackGuide(guideDeps, prev.id, prev.personId)
     const saved: Task = { id: prev?.id ?? randomUUID(), owner: ctx.person.id, title, position, createdAt: prev?.createdAt ?? now, ...(notes ? { notes } : {}), ...(agentId ? { agentId } : {}), ...(conversationId ? { conversationId } : {}), ...(dueAt ? { dueAt } : {}), ...state, ...(prev?.suggestedBy ? { suggestedBy: prev.suggestedBy } : {}), ...(prev?.fromRoutine ? { fromRoutine: prev.fromRoutine } : {}), ...(prev?.createdBy ? { createdBy: prev.createdBy } : {}), ...(routineId ? { routineId } : {}), ...links, ...carriedWork(prev, state.state), ...(cardId ? { cardId } : {}), ...(priority !== undefined ? { priority } : {}), ...(personId && !givenNow ? { personId, ...(waits ? {} : selfMade || (waited && personId === ctx.person.id) ? { assignedAt: now } : prev?.assignedAt ? { assignedAt: prev.assignedAt } : {}) } : {}), ...(prev?.autoStart && ((agentId && prev.agentId) || isBlocked(db, links)) && state.state === prev.state ? { autoStart: true } : prev?.autoStart === false && state.state === prev.state ? { autoStart: false } : {}), ...(!agentId && prev?.guide ? { guide: prev.guide, ...(prev.guideFrom ? { guideFrom: prev.guideFrom } : {}) } : {}), ...(acceptedByHand ? { acceptedAt: now, acceptedBy: ctx.person.id } : {}) }
+    // Back to "A fazer" by hand: another board's pause would not hold it there (returnWork does the same).
+    if (prev?.state === 'doing' && !saved.state && saved.blockedBy && db.task(saved.blockedBy)?.owner !== saved.owner) delete saved.blockedBy
+    // Unlinked by hand: a wait on a task goes with its link, or the card would wait with no blocker and no clock.
+    if (prev?.blockedBy && !saved.blockedBy && saved.state === 'doing' && saved.progress?.kind === 'task') saved.progress = { ...carriedBack(saved.progress), text: saved.progress.text, at: now }
     db.saveTask(saved)
     if (cardId !== prev?.cardId) db.setTaskCard(saved.id, cardId ?? null)
     if (priority !== prev?.priority) db.setTaskPriority(saved.id, priority ?? null)
@@ -4516,8 +4532,10 @@ const api: Handlers = {
     // Tasks that waited on this one move up to what this one waited on, if that is still open: deleting the middle of a chain must not free the end of it.
     const inherited = t.state !== 'done' ? blockerOf(db, t)?.id : undefined
     const stopped: string[] = []
-    for (const other of db.tasks(ctx.person.id)) {
-      if (other.blockedBy !== id) continue
+    // A removed pause passes its cards to what held it, or frees them the way an accepted task does, on every board.
+    if (isPause(t) && inherited) handOver(db, deliveryDeps.emit, t, blockerOf(db, t)!)
+    for (const other of isPause(t) ? [] : db.waitingOn(id)) {
+      if (other.owner !== t.owner) continue // left to releaseDependents below
       if (!inherited) stopped.push(other.id)
       // An agent waiting on a request that is gone is told, so it does not wait for an answer that will never come: its wait is over, so the card is its work again.
       const wake = !inherited && other.state === 'doing' && !!other.workMessageId && !!t.personId
@@ -4532,6 +4550,8 @@ const api: Handlers = {
       }
     }
     unblocked(deliveryDeps, stopped) // a person's reaches them, one made to start starts
+    // Whatever still points at it is freed: no board keeps a link to a task that is gone.
+    releaseDependents(deliveryDeps, t)
     emit({ type: 'tasks', for: ctx.person.id })
     if (t.personId) emit({ type: 'tasks', for: t.personId }) // it leaves their list
   },
@@ -4545,6 +4565,7 @@ const api: Handlers = {
     if (!t.agentId) throw new UserError(L('core.index.pickWhoDoesItBeforeStarting'))
     // A second click, or a card that is no longer there: starting it again would take it off the board.
     if (t.workMessageId && (t.state === 'doing' || t.state === 'review' || t.state === 'done')) throw new UserError(L('core.goals.thisTaskHasAlreadyStarted2'))
+    if (isPause(t)) throw new UserError(L('core.boardWork.aPauseIsNotWork', { title: t.title }))
     assertFree(db, t)
     // Work that came back to "A fazer" goes on where it stopped, in the same thread: never a new start.
     if (returnedWork(t)) {
@@ -4600,6 +4621,7 @@ const api: Handlers = {
       emit({ type: 'tasks', for: ctx.person.id })
       return db.task(id) ?? saved
     }
+    if (isPause(t)) throw new UserError(L('core.boardWork.aPauseIsNotWork', { title: t.title }))
     // A task waiting on another, under review or already done has nothing to repeat.
     if (isBlocked(db, t)) throw new UserError(L('core.index.thisTaskIsWaitingForAnother'))
     if (t.state === 'review' || t.state === 'done') throw new UserError(L('core.index.thisTaskHasAlreadyBeenHanded'))

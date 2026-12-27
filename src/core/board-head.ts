@@ -3,11 +3,11 @@
 // deletes a row: closing keeps the task, with why as its result. Other agents keep src/core/board-sight.ts's card.
 import { L, locale } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { carriedBack } from '../shared/board-work'
+import { carriedBack, isPause } from '../shared/board-work'
 import { headsOf } from '../shared/org'
 import { boardItemKey, isTeam, MAX_TASK_NOTES, MAX_TASK_RESULT, type Agent, type BoardAction, type BoardCard, type BoardItem, type Person, type Task, type TaskInput, type WorkProgress } from '../shared/types'
 import { ARRUMAR_QUADRO, findTask, MAX_BOARD_ITEMS, notFound, taskRef, tidyable } from './board-sight'
-import { blockerError, MAX_ABOUT } from './board-wait'
+import { blockerError, handOver, MAX_ABOUT } from './board-wait'
 import { unblocked } from './board-order'
 import type { Db } from './db'
 import { afterAccept, nudgeWork, releaseDependents, type DeliveryDeps } from './delivery'
@@ -288,6 +288,8 @@ function close(deps: DeliveryDeps, t: Task, i: BoardItem, head: Agent, now: numb
   // The order holds: what waited on a repeated task now waits on the one that stays, and what waited on a task no
   // longer needed waits on what held it. Only what is left with nothing before it is released below.
   const next = i.action === 'duplicate' ? stays : i.action === 'drop' ? blockerOf(db, t) : undefined
+  // A pause also holds other boards' cards, and in any state: they follow it too.
+  if (isPause(t) && next) handOver(db, deps.emit, t, next, keep)
   for (const other of db.tasks(t.owner)) {
     if (other.blockedBy !== t.id || other.state === 'done') continue
     keep(other)

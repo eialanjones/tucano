@@ -4,7 +4,7 @@
 // the same messages as before batches existed. This module is a leaf: what it imports is only called inside functions.
 import { randomUUID } from 'node:crypto'
 import type { Requester } from '../shared/doc-access'
-import { onClock, returnedWork } from '../shared/board-work'
+import { onClock, returnedWork, isPause } from '../shared/board-work'
 import { inCard, MAX_BATCH } from '../shared/cards'
 import { L } from '../shared/lang'
 import type { Agent, BoardNote, Task } from '../shared/types'
@@ -94,7 +94,7 @@ export const newBatchId = (): string => randomUUID()
 // Whether `t` may be held together with `lead` when work is handed out.
 export const batchable = (t: Task, lead: Task, now: number): boolean =>
   !!t.cardId && t.cardId === lead.cardId && t.agentId === lead.agentId && t.owner === lead.owner && t.epicId === lead.epicId && !t.personOk && t.reviewerAgentId === lead.reviewerAgentId &&
-  !returnedWork(t) && !t.delivery && !t.reviewRound && !t.blockedBy && !onClock(t, now) && !t.routineId && !t.suggestedBy && !t.personId
+  !returnedWork(t) && !t.delivery && !t.reviewRound && !t.blockedBy && !onClock(t, now) && !t.routineId && !t.suggestedBy && !t.personId && !isPause(t)
 
 // What goes with `lead` from `list` (in the order to be done): up to MAX_BATCH in all, none when it has no live card.
 export function goWith(db: Db, list: Task[], lead: Task, now: number): Task[] {

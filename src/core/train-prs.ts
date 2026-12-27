@@ -174,7 +174,7 @@ function followedNowLive(deps: DeliveryDeps, tasks: Task[], carried: TrainPr[], 
   const settings = deps.settings?.()
   const seen = loadSeen(db)
   let going: Live | undefined
-  return tasks.filter(followed).flatMap((task) => {
+  return tasks.filter((t) => followed(db, t)).flatMap((task) => {
     const { prs, unresolved, inferred } = prsOf(db, task, settings)
     if (unresolved || !prs.some((p) => p.repo === 'backend') || !prs.every((p) => since[prLabel(p)] !== undefined)) return []
     if (!prs.some((p) => carried.some((q) => same(p, q)) && !seen[task.id]?.includes(`${prLabel(p)}:live`) && (!inferred || since[prLabel(p)]! >= task.progress!.at))) return []

@@ -2,7 +2,7 @@
 // thread, delivery and review. A card's column is never stored: it comes from its tasks (cardColumn). One order for
 // everyone (byRank): the screen shows it and the agents take work in it. A task with no card reads as a card of one.
 import type { Epic } from './goals'
-import { gaveUp, onClock, onHold, onTrain, returnedWork, startsLater, stuckWait } from './board-work'
+import { gaveUp, isPause, onClock, onHold, onTrain, returnedWork, startsLater, stuckWait } from './board-work'
 import type { Task } from './types'
 
 // 0 urgent, 1 high, 2 normal, 3 low.
@@ -208,7 +208,7 @@ export function standingOf(t: Task, all: Task[], now: number, asked = false): St
 }
 // Whether someone could take it now.
 export const isFree = (t: Task, all: Task[], now: number): boolean =>
-  !t.state && !t.suggestedBy && !t.personId && !t.routineId && !onClock(t, now) && !returnedWork(t) && !(t.blockedBy && all.some((x) => x.id === t.blockedBy && open(x)))
+  !t.state && !t.suggestedBy && !t.personId && !t.routineId && !isPause(t) && !onClock(t, now) && !returnedWork(t) && !(t.blockedBy && all.some((x) => x.id === t.blockedBy && open(x)))
 
 export type CardColumn = 'you' | 'todo' | 'doing' | 'wait' | 'done'
 export function cardColumn(tasks: Task[], all: Task[], now: number, asked: (t: Task) => boolean = () => false): CardColumn {

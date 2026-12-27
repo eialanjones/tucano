@@ -12,6 +12,7 @@ import type { CoreEvent } from '../shared/rpc'
 import { isTeam, MAX_TASK_NOTES, type Person, type Task } from '../shared/types'
 import { agentsFor, hiddenAgentError } from './access-policy'
 import { wall } from './attention-rpc'
+import { isPause } from '../shared/board-work'
 import { claim } from './board-claim'
 import type { CardDrafts } from './card-drafts'
 import { saveCard } from './cards'
@@ -145,7 +146,8 @@ export async function makeCard(drafts: CardDrafts, person: Person, d: Draft, p: 
   if (start)
     for (const agentId of new Set(list.flatMap((s) => (s.after === undefined && s.agentId ? [s.agentId] : [])))) {
       try {
-        const tasks = list.flatMap((s, i) => (s.after === undefined && s.agentId === agentId ? [db.task(ids[i]!)!] : []))
+        const tasks = list.flatMap((s, i) => (s.after === undefined && s.agentId === agentId ? [db.task(ids[i]!)!] : [])).filter((t) => !isPause(t))
+        if (!tasks.length) continue
         claim(deps.delivery, deps.settings(), agents.get(agentId)!, tasks, person, tasks) // ranked among themselves: no read of the board
       } catch (e) {
         console.error('[card-make] could not start', e)

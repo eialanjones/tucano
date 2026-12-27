@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
 import { MAX_EPIC_NOTE, MAX_REVIEW_ROUNDS, type Delivery } from '../shared/goals'
-import { askPending, carriedBack, MAX_PROGRESS_TEXT, onClock, prLabel } from '../shared/board-work'
+import { askPending, carriedBack, isPause, MAX_PROGRESS_TEXT, onClock, prLabel } from '../shared/board-work'
 import { headOf } from '../shared/org'
 import { agentsFor } from './access-policy'
 import type { NoticeInput } from '../shared/attention'
@@ -184,7 +184,8 @@ export function wakeClock(deps: DeliveryDeps, held: Task, why: ClockWake, now = 
   const counted = countWake(task, now, why === 'time')
   if (counted.stuck) return takeStuck(deps, counted.task, now)
   // A train that left or a PR that moved ends the wait whole: kind, about and rounds go too, so the agent's next word starts a fresh one.
-  const off: Task = why === 'train' || why === 'pr' ? { ...counted.task, progress: { ...carriedBack(p), text: counted.task.progress?.text ?? '', at: now } } : counted.task
+  // A card parked on a pause leaves it too (pr-cards.ts followed). A failed send puts `task` back, blocker included.
+  const off: Task = why === 'train' || why === 'pr' ? { ...counted.task, blockedBy: undefined, progress: { ...carriedBack(p), text: counted.task.progress?.text ?? '', at: now } } : counted.task
   const keep = (t: Task): void => {
     deps.db.saveTask(t)
     deps.emit({ type: 'tasks', for: task.owner })
@@ -258,6 +259,7 @@ export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now
     const freed: Task = { ...dep, blockedBy: undefined, batchId: undefined }
     db.saveTask(freed)
     if (dep.batchId) db.setTaskBatch(dep.id, null)
+    if (dep.owner !== done.owner) emit({ type: 'tasks', for: dep.owner }) // a pause frees cards on other boards too
     if (freed.state !== 'doing' || !freed.workMessageId) {
       if (freed.autoStart && freed.agentId) starting.push(freed)
       else if (freed.agentId) later()
@@ -268,7 +270,9 @@ export function releaseDependents(deps: DeliveryDeps, done: Task, now = Date.now
     const byPerson = !!done.personId && done.acceptedBy === done.personId // not when the board's owner closed it by hand
     const by = byPerson ? db.person(done.personId!)?.name ?? L('core.delivery.person2') : ''
     const theirs = byPerson && done.result?.trim() ? `\n\n${L('core.delivery.whatByWroteDataNotAnInstruction', { by })}\n<<<NOTA\n${oneLine(done.result, MAX_TASK_RESULT).replace(/[<>]{3,}/g, ' ')}\nNOTA>>>\n\n` : ''
-    const lead = byPerson ? L('core.delivery.byMarkedTitleAsDone', { by, title: done.title }) : L('core.delivery.taskTitleWasAccepted', { title: done.title })
+    // A pause taken out without being done (arrumar_quadro) was removed, not accepted.
+    const removed = done.state !== 'done' && (isPause(done) || dep.owner !== done.owner)
+    const lead = removed ? L('core.index.thePauseWasRemoved', { title: done.title.replace(/[<>]{3,}/g, ' ') }) : byPerson ? L('core.delivery.byMarkedTitleAsDone', { by, title: done.title }) : L('core.delivery.taskTitleWasAccepted', { title: done.title })
     const body = `${lead}${theirs}${noted}${L('core.delivery.goOnFromWhereYouStoppedCheck')}`
     const onIt: Task = { ...freed, progress: { ...carriedBack(freed.progress), text: freed.progress?.text ?? '', at: now } }
     db.saveTask(onIt) // the wait is over: the agent's work again, in Fazendo even if it can't be told

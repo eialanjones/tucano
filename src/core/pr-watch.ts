@@ -11,7 +11,7 @@ import { liveWork, openOn, queuedFor, type Live } from './board-return'
 import { hoursLet } from './board-sight'
 import type { Db } from './db'
 import { oneLine, wakeClock, type DeliveryDeps } from './delivery'
-import { followed, prsOf } from './pr-cards'
+import { followed, pauseNote, prsOf } from './pr-cards'
 import { githubReader, type PrReading, type PrState, type ReadPr } from './pr-read'
 import { livePrs, loadSeen, RELEASE_CHECK_MS, saveSeen } from './prs-live'
 import { DIRECT_DEPLOY, WATCHED_REPOS } from './train-prs'
@@ -33,7 +33,7 @@ const cache = new Map<string, Entry>() // by PR label; a restart reads again
 let running = false
 let stoppedUntil = 0
 
-const followedTasks = (db: Db): Task[] => db.people().flatMap((p) => db.tasks(p.id)).filter(followed)
+const followedTasks = (db: Db): Task[] => db.people().flatMap((p) => db.tasks(p.id)).filter((t) => followed(db, t))
 
 // Reads what is due, least recently read first.
 async function readDue(db: Db, read: ReadPr, settings: Settings, now: number): Promise<void> {
@@ -83,11 +83,13 @@ function newsOf(t: Task, cited: ReturnType<typeof prsOf>, told: ReadonlySet<stri
   const backend = cited.prs.some((p) => p.repo === 'backend')
   if (!cited.unresolved && prs.every((x) => x.s?.merged || (backend && since[x.label] !== undefined))) {
     // A merge older than a wait that only mentions it is not news: the agent knew (it may be waiting for the deploy).
-    const isNews = (s: PrState): boolean => !cited.inferred || s.mergedAt === undefined || s.mergedAt >= t.progress!.at
+    // Held by a pause, what was in before the card was linked to it was known then.
+    const linked = t.blockedBy ? (t.progress!.since ?? t.progress!.at) : undefined
+    const isNews = (s: PrState): boolean => s.mergedAt === undefined || (linked !== undefined ? s.mergedAt >= linked : !cited.inferred || s.mergedAt >= t.progress!.at)
     const merged = prs.some((x) => x.s && isNews(x.s) && !told.has(`${x.label}:merged`))
     // The release is news of its own: `:merged` may have been told when the card was parked to wait for it.
     const due = prs.filter((x) => !DIRECT_DEPLOY.has(x.pr.repo))
-    const released = backend && due.every((x) => since[x.label] !== undefined) && due.some((x) => !told.has(`${x.label}:live`) && (!cited.inferred || since[x.label]! >= t.progress!.at))
+    const released = backend && due.every((x) => since[x.label] !== undefined) && due.some((x) => !told.has(`${x.label}:live`) && (linked !== undefined ? since[x.label]! >= linked : !cited.inferred || since[x.label]! >= t.progress!.at))
     if (!merged && !released) return undefined
     const labels = prs.map((x) => x.label)
     const facts = [...labels.map((l) => `${l}:merged`), ...(released ? due.map((x) => `${x.label}:live`) : [])]
@@ -118,7 +120,7 @@ function parkForRelease(deps: DeliveryDeps, t: Task, prs: TrainPr[], now: number
   const p = t.progress!
   // It waits on its own from here: it never returns to a batch.
   if (t.batchId) deps.db.setTaskBatch(t.id, null)
-  deps.db.saveTask({ ...t, batchId: undefined, progress: { ...carriedBack(p), text: p.text, waitingOn: L('core.prWatch.parked', { prs: prsWords(prs) }), prs, kind: 'train', until: now + RELEASE_CHECK_MS, rounds: 0, at: now, since: now } })
+  deps.db.saveTask({ ...t, batchId: undefined, blockedBy: undefined, progress: { ...carriedBack(p), text: p.text, waitingOn: L('core.prWatch.parked', { prs: prsWords(prs) }), prs, kind: 'train', until: now + RELEASE_CHECK_MS, rounds: 0, at: now, since: now } })
   deps.emit({ type: 'tasks', for: t.owner })
 }
 
@@ -154,7 +156,9 @@ function wakeForNews(deps: DeliveryDeps, settings: Settings, now: number): void 
         // Nothing left to wait for: the release was already announced.
         const out = news.merged.some((p) => p.repo === 'backend') && due.every((p) => since[prLabel(p)] !== undefined)
         const direct = news.merged.filter((p) => DIRECT_DEPLOY.has(p.repo)).map(prLabel)
-        const words = (out ? [L('core.prWatch.live', { count: due.length, prs: due.map(prLabel).join(', ') }), ...(direct.length ? [L('core.prWatch.merged', { count: direct.length, prs: direct.join(', ') })] : [])] : news.words).join('; ')
+        const told = (out ? [L('core.prWatch.live', { count: due.length, prs: due.map(prLabel).join(', ') }), ...(direct.length ? [L('core.prWatch.merged', { count: direct.length, prs: direct.join(', ') })] : [])] : news.words).join('; ')
+        // First, so a cut never loses it: the wake takes the card off its pause, which still holds.
+        const words = [pauseNote(db, t), told].filter(Boolean).join(' ')
         const body = (noted: string): string => L('core.prWatch.message', { title: t.title, news: words, noted, problem: news.problem, merged: news.merged.length > 0 && !out, live: out, confirm: direct.length > 0 || (news.merged.some((p) => p.repo === 'backend') && due.some((p) => since[prLabel(p)] === undefined)) })
         wakeClock(deps, t, 'pr', now, { by: 'board', pr: { news: words, body } }, { live, woken })
         wakes++

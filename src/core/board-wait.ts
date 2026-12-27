@@ -6,7 +6,7 @@
 // task (blockedBy) has no clock: it is started or woken when the other is accepted (releaseDependents, in delivery.ts).
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { carriedBack, WAIT_MAX_ROUNDS, stuckWait } from '../shared/board-work'
+import { carriedBack, isPause, MAX_WAITING_ON, WAIT_MAX_ROUNDS, stuckWait } from '../shared/board-work'
 import type { NoticeInput } from '../shared/attention'
 import type { Task, WaitKind } from '../shared/types'
 import type { Db } from './db'
@@ -21,6 +21,25 @@ export const WAIT_KIND_OF: Record<string, WaitKind | 'person'> = { tarefa: 'task
 
 // What `about` is compared by: case, accents and spacing never make a wait look new.
 export const normAbout = (s: string | undefined): string => (s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
+
+// A pause holds every board: the same agents work for more than one person, so this one thing is read across them.
+export const isOpenPause = (t: Task): boolean => t.state !== 'done' && !t.suggestedBy && isPause(t)
+export const openPauses = (db: Db): Task[] => db.people().flatMap((p) => db.tasks(p.id)).filter(isOpenPause)
+
+// A pause taken off the board while something open still holds it (the one it repeated, or its own blocker) hands its
+// waits straight to that, on every board: nothing is let go early. What can't move is left for releaseDependents.
+// `keep`: snapshots for undo, only of the same board (a card never stores another person's task).
+export function handOver(db: Db, emit: DeliveryDeps['emit'], from: Task, next: Task, keep?: (t: Task) => void): void {
+  for (const other of db.waitingOn(from.id)) {
+    // Only a pause may hold another board's card.
+    if (other.id === next.id || (other.owner !== next.owner && !isPause(next)) || blockerError(db, other, next)) continue
+    if (other.owner === from.owner) keep?.(other)
+    const p = other.progress
+    const moved = p?.kind === 'task' ? { ...p, about: next.title.slice(0, MAX_ABOUT), ...(p.waitingOn ? { waitingOn: L('core.boardWork.taskTitle', { title: next.title }).slice(0, MAX_WAITING_ON) } : {}) } : p
+    db.saveTask({ ...other, blockedBy: next.id, ...(moved ? { progress: moved } : {}) })
+    emit({ type: 'tasks', for: other.owner })
+  }
+}
 
 // Why `blocker` can't be what `t` waits on, or undefined: it is itself, it is already accepted, or it waits on `t` (a loop).
 export function blockerError(db: Db, t: Task, blocker: Task): string | undefined {

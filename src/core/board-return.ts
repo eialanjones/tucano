@@ -3,7 +3,7 @@
 // own agent goes on from there later: by the dispatcher (src/core/dispatch.ts), by the person ("Continuar"), or by any run
 // of that agent in the task's thread (backToDoing).
 import { L } from '../shared/lang'
-import { activeWork, askPending, carriedBack, gaveUp, lastNews, MAX_BACKS, MAX_PROGRESS_TEXT, onClock, returnedWork } from '../shared/board-work'
+import { activeWork, askPending, carriedBack, gaveUp, isPause, lastNews, MAX_BACKS, MAX_PROGRESS_TEXT, onClock, returnedWork } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import { isTeam, type Agent, type Message, type Settings, type Task } from '../shared/types'
 import { agentsFor } from './access-policy'
@@ -278,7 +278,7 @@ export function resumeReturned(deps: DeliveryDeps, served: ReadonlySet<string>, 
       const candidates = tasks
         .filter((t) => {
           if (t.agentId !== agent.id || t.startedBy !== agent.id || !sees.has(t.owner)) return false
-          if (!returnedWork(t) || gaveUp(t) || onClock(t, now) || queuedFor(live.queued, t) !== undefined) return false
+          if (!returnedWork(t) || isPause(t) || gaveUp(t) || onClock(t, now) || queuedFor(live.queued, t) !== undefined) return false
           if (t.blockedBy && byId.has(t.blockedBy) && byId.get(t.blockedBy)!.state !== 'done') return false
           const r = tries[t.id]
           return !r || (resumesNow(r, now) < MAX_RESUMES && now - r.at >= RESUME_GAP)

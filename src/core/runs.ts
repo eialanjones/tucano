@@ -54,6 +54,7 @@ import { TREM_SAIU, BOARD_TRAIN_TOOL_NAMES } from './board-train'
 import { inServedTeam, leadsServed, MUDAR_RITMO, paceName, rhythmFrom, type RhythmPatch } from './board-rhythm'
 import { trainLeftByAgent } from './train-prs'
 import { backToDoing } from './board-return'
+import { isPause } from '../shared/board-work'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startedBy, startNow, startWork } from './board-work'
 import { cardBriefing } from './board-batch'
 import type { CardDrafts } from './card-drafts'
@@ -4489,7 +4490,7 @@ ${note}`,
               if (s.started) addSteps({ id: randomUUID(), label: L('core.runs.startedABoardTask'), detail: made.title, status: 'done' })
               return textResult(`${r.reply}\n\n${s.reply}`, r.error)
             }
-            if (dispatched && !made.blockedBy) return textResult(`${r.reply}\n\n${L('core.runs.itStaysInToDoAndTheAppStarts')}`, r.error)
+            if (dispatched && !made.blockedBy && !isPause(made)) return textResult(`${r.reply}\n\n${L('core.runs.itStaysInToDoAndTheAppStarts')}`, r.error)
           }
           return textResult(r.reply, r.error)
         }

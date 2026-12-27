@@ -96,10 +96,24 @@ export function onHold(t: Pick<Task, 'state' | 'progress' | 'blockedBy'>, now: n
   return p.until > now && (p.until - since > SHORT_WAIT_MS || now - since > SHORT_WAIT_MS)
 }
 
-// Not started and can't start yet: another open task comes first, or its time hasn't come. It shows in "Aguardando",
+// A freeze everyone waits on ("Parada: backend até segunda"): an ordinary task, told apart by how its title starts
+// (after its marks, as in "P1 · T2 · Parada: …"). Cards
+// wait on it with blockedBy, so ending it wakes them all. It is never work: not handed out, not started.
+export const isPause = (t: Pick<Task, 'title'>): boolean => /^\s*(?:[[(]?[pt]\d[\])]?\s*[·:–—-]?\s*){0,3}(parada|pause)\s*:/i.test(t.title)
+
+// Whether `text` names a teammate: its first or full name, as a whole word, ignoring case and accents (never the words for "the person").
+export function namesAgent(text: string, name: string): boolean {
+  const words = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')
+  const t = ` ${words(text)} `
+  const full = words(name).trim()
+  const first = full.split(' ')[0] ?? ''
+  return [full, first].some((n) => n.length > 1 && t.includes(` ${n} `))
+}
+
+// Not started and can't start yet: it is a pause, another open task comes first, or its time hasn't come. It shows in "Aguardando",
 // so "A fazer" holds only what can start now.
-export const startsLater = (t: Pick<Task, 'state' | 'progress' | 'blockedBy' | 'suggestedBy' | 'routineId'>, tasks: Pick<Task, 'id' | 'state'>[], now: number): boolean =>
-  !t.state && !t.suggestedBy && !t.routineId && (onClock(t, now) || (!!t.blockedBy && tasks.some((x) => x.id === t.blockedBy && x.state !== 'done')))
+export const startsLater = (t: Pick<Task, 'title' | 'state' | 'progress' | 'blockedBy' | 'suggestedBy' | 'routineId'>, tasks: Pick<Task, 'id' | 'state'>[], now: number): boolean =>
+  !t.state && !t.suggestedBy && !t.routineId && (isPause(t) || onClock(t, now) || (!!t.blockedBy && tasks.some((x) => x.id === t.blockedBy && x.state !== 'done')))
 
 // Back in "A fazer" after it was started (src/core/board-return.ts): its agent goes on from where it stopped, in the
 // same thread. Only that agent gets it.

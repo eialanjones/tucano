@@ -5,7 +5,7 @@
 // it stopped, so a task that waits on someone isn't mistaken for a forgotten one.
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { activeWork, carriedBack, clockWords, MAX_PROGRESS_TEXT, MAX_WAITING_ON, onClock, onTrain, parseClock, prsWords, quietFor, returnedWork } from '../shared/board-work'
+import { activeWork, carriedBack, clockWords, isPause, MAX_PROGRESS_TEXT, MAX_WAITING_ON, namesAgent, onClock, onTrain, parseClock, prsWords, quietFor, returnedWork } from '../shared/board-work'
 import type { CoreEvent } from '../shared/rpc'
 import type { Agent, Task, WaitKind, WorkProgress } from '../shared/types'
 import { inOrder, MAX_BATCH } from '../shared/cards'
@@ -16,7 +16,7 @@ import { backToDoing } from './board-return'
 import { columnOf, fenced, findTask, notFound, taskRef } from './board-sight'
 import { personStarted, whereItGoes } from './task-thread'
 import { cleanTaskText, taskBody } from './task-tools'
-import { blockerError, MAX_ABOUT, normAbout, WAIT_KIND_OF, type Notify } from './board-wait'
+import { blockerError, MAX_ABOUT, openPauses, normAbout, WAIT_KIND_OF, type Notify } from './board-wait'
 import { handToPerson } from './human-tasks'
 import { guideArgs, type GuideSource } from '../shared/person-guide'
 import { RELEASE_CHECK_MS, RELEASE_RECHECK_MS } from './prs-live'
@@ -37,7 +37,7 @@ export const ANDAMENTO_TAREFA: ToolDef = {
         volta_em: { type: 'string', description: L('core.boardWork.optionalWhenToCheckAgain') },
         passar_para: { type: 'string', description: L('core.boardWork.optionalTheHandleOrNameOf') },
         comeca_em: { type: 'string', description: L('core.boardWork.optionalIfYouHaveDoneNothing') },
-        prs: { type: 'array', items: { type: 'string' }, description: L('core.boardWork.withDependeDeTremThePrsItWaits') },
+        prs: { type: 'array', items: { type: 'string' }, description: `${L('core.boardWork.withDependeDeTremThePrsItWaits')} ${L('core.boardWork.prsOnAPauseToo')}` },
         depende_de: { type: 'string', enum: ['tarefa', 'evento', 'colega', 'fora', 'pessoa', 'voce', 'decisao', 'trem'], description: L('core.boardWork.requiredWithEsperandoVolta') },
         pessoa: { type: 'string', description: L('core.boardWork.withDependeDePessoaTheName') },
         o_que: { type: 'string', description: L('core.boardWork.withDependeDePessoaWhatThey') },
@@ -68,6 +68,7 @@ export function startWork(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ow
   const tasks = db.tasks(ownerId)
   const t = findTask(tasks, args['tarefa'])
   if (!t) return { reply: notFound(tasks, args['tarefa']), error: true }
+  if (isPause(t)) return { reply: L('core.boardWork.aPauseIsNotWork', { title: t.title }), error: true }
   if (t.agentId !== agent.id) return { reply: L('core.boardWork.titleIsNotYoursItBelongs', { title: t.title, hasAgentId: !!t.agentId, name: t.agentId ? db.agent(t.agentId)?.name : undefined, hasName: t.agentId ? (db.agent(t.agentId)?.name != null) : undefined }), error: true }
   // Whether this reply is in the task's own thread: there its root stays, or later messages would lose the task.
   const root = t.workMessageId
@@ -112,6 +113,7 @@ function startSeveral(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerI
   for (const ref of refs) {
     const t = findTask(tasks, ref)
     if (!t) return { reply: notFound(tasks, ref), error: true }
+    if (isPause(t)) return { reply: L('core.boardWork.aPauseIsNotWork', { title: t.title }), error: true }
     if (t.agentId !== agent.id || columnOf(t) !== 'todo' || onClock(t, now) || returnedWork(t) || t.epicId || t.routineId || t.autoStart === false || (t.blockedBy && tasks.some((x) => x.id === t.blockedBy && x.state !== 'done')))
       return { reply: L('core.batch.titleCantStartWithTheOthers', { title: t.title }), error: true }
     if (!found.some((x) => x.id === t.id)) found.push(t)
@@ -140,6 +142,7 @@ function startSeveral(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerI
 export function startNow(db: Db, emit: (e: CoreEvent) => void, agent: Agent, t: Task, messageId: string, opts: { allowed: boolean; served: boolean; reviewerId?: string }, now = Date.now()): { reply: string; started: boolean } {
   const left = (why: string): { reply: string; started: boolean } => ({ started: false, reply: L('core.boardWork.itStayedInToDoNotStarted', { why }) })
   if (!opts.allowed) return left(L('core.boardWork.youDoNotStartBoardTasksThe'))
+  if (isPause(t)) return left(L('core.boardWork.aPauseIsNotWork', { title: t.title }))
   if (t.agentId !== agent.id) return left(L('core.boardWork.comecarAgoraOnlyWorksFor'))
   if (onClock(t, now)) return left(L('core.boardWork.itHasComecaEmSoItWaitsFor'))
   if (t.blockedBy) return left(L('core.boardWork.itWaitsOnAnotherTask2'))
@@ -168,13 +171,10 @@ function namesPerson(waitingOn: string, fullName: string): boolean {
   return [full, first, 'voce', 'a pessoa', 'o dono', 'usuario', 'o usuario', 'you', 'the user', 'the owner'].some((n) => n.length > 1 && text.includes(` ${n} `))
 }
 
-// Whether `text` names a teammate: its first or full name, as a whole word (never the words for "the person").
-export function namesAgent(text: string, name: string): boolean {
-  const t = ` ${plain(text).replace(/[^\p{L}\p{N}]+/gu, ' ')} `
-  const full = plain(name).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
-  const first = full.split(' ')[0] ?? ''
-  return [full, first].some((n) => n.length > 1 && t.includes(` ${n} `))
-}
+export { namesAgent }
+
+// Words of a freeze, matched on the plain text (no accents, lower case).
+const FREEZE_WORDS = /\b(pausa|congelamento|congelado|freeze|fim da parada|(parada|trava) d[aeo]s?)\b|\bparada ?:/
 
 // `andamento_tarefa`: the agent says where its task stopped, and who or what it waits on.
 // `team`: the team agents of the board's owner a task may pass to (passar_para): the ones that take board work (the
@@ -193,8 +193,11 @@ export function reportProgress(db: Db, emit: (e: CoreEvent) => void, agent: Agen
 }
 function report(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: string, args: Record<string, unknown>, now: number, served: { ownerName: string } | undefined, team: Agent[], fed: ReadonlySet<string>, notice: Notify | undefined, from: GuideSource | undefined): { reply: string; error?: boolean; task?: Task } {
   const tasks = db.tasks(ownerId)
-  const t = findTask(tasks, args['tarefa'])
-  if (!t) return { reply: notFound(tasks, args['tarefa']), error: true }
+  const found = findTask(tasks, args['tarefa'])
+  if (!found) return { reply: notFound(tasks, args['tarefa']), error: true }
+  // A link to a task that is gone or done holds nothing: any report drops it.
+  const holds = found.blockedBy ? db.task(found.blockedBy) : undefined
+  const t: Task = found.blockedBy && (!holds || holds.state === 'done') ? { ...found, blockedBy: undefined } : found
   if (t.state !== 'doing' || t.agentId !== agent.id || !t.startedBy || !t.workMessageId) return { reply: L('core.boardWork.titleIsNotATaskOfYoursIn', { title: t.title }) + (t.agentId === agent.id && personStarted(t) ? ` ${whereItGoes(db, t)}` : ''), error: true }
   const text = cleanTaskText(args['onde_parou'], MAX_PROGRESS_TEXT).replace(/\s+/g, ' ')
   if (!text) return { reply: L('core.boardWork.sayWhereItStoppedOndeParou'), error: true }
@@ -213,6 +216,11 @@ function report(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: str
   if (picked === 'person') return { reply: L('core.boardWork.oneYouWaitOnIsThePersonThat', { ownerName: served?.ownerName, hasOwnerName: served?.ownerName != null }), error: true }
   const kind: WaitKind | undefined = picked
   const waits = !!waitingOn || given(args['volta_em']) || startGiven
+  // A freeze is one card (isPause): waiting on it in free words would copy its date, and ending it early would wake no one.
+  if (kind !== 'train' && kind !== 'task' && waits && FREEZE_WORDS.test(plain(`${waitingOn} ${cleanTaskText(args['quem'], MAX_ABOUT)}`))) {
+    const pauses = openPauses(db).filter((x) => x.id !== t.id)
+    if (pauses.length) return { reply: L('core.boardWork.thatWaitIsForAPause', { list: pauses.map((x) => `[${taskRef(x)}] ${x.title.replace(/[<>]{3,}/g, ' ')}`).join('\n') }), error: true }
+  }
   // Waiting for the release train belongs in "Preparado" (depende_de trem): parked on the clock it would sit in "Aguardando" and never be called when the train leaves.
   if (kind !== 'train' && kind !== 'task' && waits && /\b(trem|train)\b/.test(plain(`${waitingOn} ${cleanTaskText(args['quem'], MAX_ABOUT)}`))) return { reply: L('core.boardWork.thatWaitIsForTheReleaseTrain'), error: true }
   if ((!to || startGiven) && waits && !kind) return { reply: L('core.boardWork.sayWhatThisWaitDependsOn'), error: true }
@@ -225,7 +233,8 @@ function report(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: str
   if (kind === 'task' && to) return { reply: L('core.boardWork.pickOnePassarParaTheWork'), error: true }
   let blocker: Task | undefined
   if (kind === 'task') {
-    blocker = findTask(tasks, args['tarefa_antes'])
+    // A pause on another person's board holds this one too: only pauses are ever looked up there.
+    blocker = findTask(tasks, args['tarefa_antes']) ?? findTask(openPauses(db), args['tarefa_antes'])
     if (!blocker) return { reply: given(args['tarefa_antes']) ? L('core.boardWork.iDidNotFindTheTaskInTarefa', { notFound: notFound(tasks, args['tarefa_antes']) }) : L('core.boardWork.withDependeDeTarefaSayWhich'), error: true }
     const bad = blockerError(db, t, blocker)
     if (bad) return { reply: bad, error: true }
@@ -237,7 +246,10 @@ function report(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: str
   // When this wait began: the same one renewed keeps its start, so it can't stay "short" for ever.
   const sinceOf = (k: WaitKind | undefined, a: string): number => (sameWait(k, a) ? (prev?.since ?? prev?.at ?? now) : now)
   // The PRs a wait on a colleague or an event is about: the app follows them (src/core/pr-watch.ts).
-  const { prs: watched, bad } = kind === 'teammate' || kind === 'event' ? parsePrs(args['prs']) : { prs: [], bad: [] }
+  // So is a wait on a pause: the PRs go on moving while it lasts.
+  const { prs: read, bad } = kind === 'teammate' || kind === 'event' || (kind === 'task' && isPause(blocker!)) ? parsePrs(args['prs']) : { prs: [], bad: [] }
+  // Linking to a pause keeps the PRs the card had, when none are given.
+  const watched = read.length || !(kind === 'task' && isPause(blocker!)) ? read : (prev?.prs ?? [])
   // A PR that can't be read is left out, not a reason to refuse the report: the valid ones are kept and the reply names the rest.
   const badNote = bad.length ? ` ${L('core.boardWork.prsNotUnderstood', { bad: bad.join(', ') })}` : ''
   const progressFor = (w: string, until: number | undefined, k: WaitKind | undefined = kind, a: string = about): WorkProgress => ({ ...carriedBack(prev), ...(w || until !== undefined || k ? { since: sinceOf(k, a) } : {}), text, ...(w ? { waitingOn: w } : {}), ...(w && watched.length ? { prs: watched } : {}), ...(until !== undefined ? { until } : {}), at: now, ...(k ? { kind: k, ...(a ? { about: a } : {}), rounds: sameWait(k, a) ? (prev?.rounds ?? 0) : 0 } : {}) })
@@ -246,6 +258,8 @@ function report(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: str
   if (startGiven && kind === 'task') {
     // Not started and it waits on another task: back to "A fazer" with no clock; the dispatcher starts it once that one is accepted.
     if (t.delivery || t.reviewRound) return { reply: L('core.boardWork.titleWasAlreadyHandedInOnce', { title: t.title }), error: true }
+    // "A fazer" reads blockers on its own board only: there, a pause from another one would not hold the task.
+    if (blocker!.owner !== ownerId) return { reply: L('core.boardWork.thatPauseIsFromAnotherBoard', { title: t.title }), error: true }
     db.saveTask({ ...t, state: undefined, startedAt: undefined, startedBy: undefined, workMessageId: undefined, askedAt: undefined, blockedBy: blocker!.id, progress: progressFor('', undefined) })
     emit({ type: 'tasks', for: ownerId })
     return { task: t, reply: L('core.boardWork.titleWentBackToToDoAndWaits', { title: t.title, title2: blocker!.title }) }
@@ -265,10 +279,11 @@ function report(db: Db, emit: (e: CoreEvent) => void, agent: Agent, ownerId: str
   if (kind === 'task') {
     // Waiting on another task: no clock. It stays in Fazendo, off the agent's active work (it has a "waiting on"), and the
     // holder is woken when the other is accepted (src/core/delivery.ts releaseDependents).
-    const w = waitingOn || L('core.boardWork.taskTitle', { title: blocker!.title }).slice(0, MAX_WAITING_ON)
+    // A pause from another board is not on this one's screens: the card says its title, whatever the agent wrote.
+    const w = (blocker!.owner === ownerId && waitingOn) || L('core.boardWork.taskTitle', { title: blocker!.title }).slice(0, MAX_WAITING_ON)
     db.saveTask({ ...t, blockedBy: blocker!.id, progress: progressFor(w, undefined) })
     emit({ type: 'tasks', for: ownerId })
-    return { task: t, reply: L('core.boardWork.notedTitleWaitsForTitle2', { title: t.title, title2: blocker!.title }) }
+    return { task: t, reply: L('core.boardWork.notedTitleWaitsForTitle2', { title: t.title, title2: blocker!.title }) + badNote }
   }
   if (kind === 'train') {
     // Merged and waiting for the release train: shown in "Preparado" until the train leaves (trem_saiu) or its optional clock runs out.
@@ -379,6 +394,8 @@ export function returnWork(db: Db, emit: (e: CoreEvent) => void, taskId: string,
   const t = db.task(taskId)
   if (t?.owner !== owner) throw new UserError(L('core.boardWork.thatTaskNoLongerExists'))
   if ((t.state !== 'doing' && t.state !== 'review') || !t.workMessageId || t.epicId) throw new UserError(L('core.boardWork.thisTaskIsNotInProgressWith'))
-  db.saveTask({ ...t, state: undefined, startedAt: undefined, workMessageId: undefined, startedBy: undefined, progress: undefined, delivery: undefined, reviewStage: undefined, reviewRound: undefined, reviewNote: undefined, personOk: undefined, askedAt: undefined })
+  // Another board's pause would not hold it in "A fazer" (only this board's blockers are read there): the link goes.
+  const away = !!t.blockedBy && db.task(t.blockedBy)?.owner !== owner
+  db.saveTask({ ...t, ...(away ? { blockedBy: undefined } : {}), state: undefined, startedAt: undefined, workMessageId: undefined, startedBy: undefined, progress: undefined, delivery: undefined, reviewStage: undefined, reviewRound: undefined, reviewNote: undefined, personOk: undefined, askedAt: undefined })
   emit({ type: 'tasks', for: owner })
 }
