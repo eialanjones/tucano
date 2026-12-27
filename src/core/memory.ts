@@ -593,7 +593,11 @@ export class Memories {
       const since = root?.threadSummary?.until ?? 0
       const replies = db.recentMessages(t.conversationId, 1000, t.id)
       if (replies.some((m) => m.run?.status === 'working')) return false
-      return [root, ...replies].filter((m) => m && m.at > since && m.author.kind !== 'system' && m.text.trim()).length >= THREAD_MIN
+      const enough = [root, ...replies].filter((m) => m && m.at > since && m.author.kind !== 'system' && m.text.trim()).length >= THREAD_MIN
+      // Too short: it waits for something new in it, instead of being read again every minute. Not with a reply still
+      // empty: a retry fills that same reply, and its time stays the same.
+      if (!enough && replies.every((m) => m.text.trim())) this.swept.set(t.id, t.last)
+      return enough
     })
     for (const t of due.slice(0, SWEEP_BATCH)) {
       this.swept.set(t.id, t.last)
