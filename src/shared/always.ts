@@ -15,10 +15,15 @@ export const isCommand = (a: Pick<Approval, 'connectorId' | 'tool'>): boolean =>
 
 // A command is never allowed for good itself, only the kind of action in it, on that computer:
 // "computador:publish", beside the connectors' "<connector>:<tool>". Deleting is allowed by where it deletes
-// ("computador:delete:work"), never as a whole and never what delete-scope.ts can't place.
+// ("computador:delete:work"), never as a whole and never what delete-scope.ts can't place. 'computer' is anywhere
+// on the agent's own computer: it covers 'work' and 'git' too, never 'remote'.
 type Placed = Exclude<DeleteScope, 'other'>
-const PLACED: readonly Placed[] = ['work', 'git', 'remote']
+const PLACED: readonly Placed[] = ['work', 'git', 'remote', 'computer']
 export const commandRule = (connectorId: string, kind: ActionKind | `delete:${Placed}`): string => `${connectorId}:${kind}`
+
+// Whether the saved rules allow deleting in a place.
+const allows = (connectorId: string, rules: readonly string[], place: Placed): boolean =>
+  rules.includes(commandRule(connectorId, `delete:${place}`)) || (place !== 'remote' && rules.includes(commandRule(connectorId, 'delete:computer')))
 
 // What a command's deletions need allowed; undefined when they can't be allowed for good. On the computer of
 // the agent the answer depends on which computer it is (its own, or the person's Mac): without the agent, none.
@@ -41,15 +46,19 @@ export function commandsAllowed(connectorId: string, rules: readonly string[] | 
   const out = ACTION_KINDS.filter((k) => k !== 'delete' && !!rules?.includes(commandRule(connectorId, k)))
   if (command === undefined || !ownComputer(connectorId, agent) || !rules?.some((r) => r.startsWith(`${connectorId}:delete:`)) || !shellActions(command).includes('delete')) return out
   const read = placesOf(command)
-  if (!read?.places.every((p) => rules.includes(commandRule(connectorId, `delete:${p}`)))) return out
+  if (!read?.places.every((p) => allows(connectorId, rules, p))) return out
   return [...out, 'delete', ...(!read.otherPush && read.places.includes('remote') && !out.includes('push') ? (['push'] as const) : [])]
 }
 
-// The places whose deletions the agent was allowed, where that still holds.
-export const deletesAllowed = (connectorId: string, rules: readonly string[] | undefined, agent: Where): Placed[] =>
-  ownComputer(connectorId, agent) ? PLACED.filter((p) => !!rules?.includes(commandRule(connectorId, `delete:${p}`))) : []
+// The places whose deletions the agent was allowed, where that still holds; 'computer' says the narrower ones.
+export function deletesAllowed(connectorId: string, rules: readonly string[] | undefined, agent: Where): Placed[] {
+  if (!ownComputer(connectorId, agent)) return []
+  const out = PLACED.filter((p) => !!rules?.includes(commandRule(connectorId, `delete:${p}`)))
+  return out.includes('computer') ? out.filter((p) => p === 'computer' || p === 'remote') : out
+}
 
-const placeLabel = (p: Placed): string => (p === 'git' ? L('shared.always.deleteGit') : p === 'remote' ? L('shared.always.deleteRemote') : L('shared.always.deleteWork'))
+const PLACE_LABEL: Record<Placed, string> = { work: 'shared.always.deleteWork', git: 'shared.always.deleteGit', remote: 'shared.always.deleteRemote', computer: 'shared.always.deleteComputer' }
+const placeLabel = (p: Placed): string => L(PLACE_LABEL[p])
 
 // How the agent's page names a rule of a command: the kind of action, and this computer (one lent is a connector
 // with a name of its own). Undefined: a connector tool's, named by its words.
@@ -66,6 +75,7 @@ export function forGoodLabel(rules: readonly string[], name: string): string {
   return rules
     .map((r) => {
       const tool = r.slice(r.indexOf(':') + 1)
+      if (tool === 'delete:computer') return L('shared.always.deleteComputerOf', { name })
       return tool === 'delete:work' ? L('shared.always.deleteWorkOf', { name }) : (kindOfRule(tool) ?? tool)
     })
     .join(' · ')

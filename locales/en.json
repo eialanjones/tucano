@@ -4335,6 +4335,8 @@
   "shared.actions.sendBuyConfirmAButtonWith": "send, buy, confirm, a button with no name: in the agent’s browser",
   "shared.actions.sendDeleteConfirmInTheComputers": "send, delete, confirm: in the computer’s apps",
   "shared.always.computer": "Computer",
+  "shared.always.deleteComputer": "Delete on its own computer",
+  "shared.always.deleteComputerOf": "Delete on {name}’s computer",
   "shared.always.deleteGit": "Clean up local git (includes unsaved changes)",
   "shared.always.deleteRemote": "Delete a branch or tag on GitHub",
   "shared.always.deleteWork": "Delete inside the work folder",

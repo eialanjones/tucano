@@ -4335,6 +4335,8 @@
   "shared.actions.sendBuyConfirmAButtonWith": "enviar, comprar, confirmar, um botão sem nome: no navegador do agente",
   "shared.actions.sendDeleteConfirmInTheComputers": "enviar, apagar, confirmar: nos apps do computador",
   "shared.always.computer": "Computador",
+  "shared.always.deleteComputer": "Apagar no próprio computador",
+  "shared.always.deleteComputerOf": "Apagar no computador de {name}",
   "shared.always.deleteGit": "Limpar o git local (inclui mudanças não salvas)",
   "shared.always.deleteRemote": "Apagar branch ou tag no GitHub",
   "shared.always.deleteWork": "Apagar dentro da pasta de trabalho",

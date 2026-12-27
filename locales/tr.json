@@ -1681,6 +1681,8 @@
   "shared.actions.sendBuyConfirmAButtonWith": "gönder, satın al, onayla, adı olmayan bir düğme: ajanın tarayıcısında",
   "shared.actions.sendDeleteConfirmInTheComputers": "gönder, sil, onayla: bilgisayarın uygulamalarında",
   "shared.always.computer": "Bilgisayar",
+  "shared.always.deleteComputer": "Kendi bilgisayarında sil",
+  "shared.always.deleteComputerOf": "{name} adlı asistanın bilgisayarında sil",
   "shared.always.deleteGit": "Yerel git temizliği (kaydedilmemiş değişiklikler dahil)",
   "shared.always.deleteRemote": "GitHub’da dal veya etiket sil",
   "shared.always.deleteWork": "Çalışma klasörünün içinde sil",

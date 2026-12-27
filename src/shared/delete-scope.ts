@@ -1,17 +1,20 @@
 // Where the deletions of a shell command fall, so a high-risk command can be allowed for good by category:
 // 'work' (files inside the work folder or a temp folder), 'git' (local git cleanup), 'remote' (a branch or
-// tag on the server) and 'other' (everything else, and anything not surely understood: it always asks).
+// tag on the server), 'computer' (the folder isn't sure, but it surely stays on the agent's computer:
+// delete-local.ts) and 'other' (everything else, and anything not surely understood: it always asks).
 // Only for the agent's own isolated computer with nothing lent to it (shared/always.ts decides that).
 // It reads only the text of the command: it cannot see symlinks already there, the shell profile, the
 // repository's own settings and hooks, or what a script or program deletes from inside.
 import { base, commandKinds, gitSub, shellActions, simpleCommands, SHELLS, WRAPPERS } from './actions'
+import { staysHere } from './delete-local'
 import { climbs, findScopes, ghScopes, gitScopes, link, MAX_WORDS, mktemp, pushScopes, reach, resolve, rmScopes, type Run, type State, type Var } from './delete-places'
 import { deletes, HIDDEN_DELETE, plain, raw, text, tokenize, unsure, type Part, type Token, type Word } from './shell-words'
 
-export type DeleteScope = 'work' | 'git' | 'remote' | 'other'
-const ORDER: readonly DeleteScope[] = ['work', 'git', 'remote', 'other']
+export type DeleteScope = 'work' | 'git' | 'remote' | 'computer' | 'other'
+const ORDER: readonly DeleteScope[] = ['work', 'git', 'remote', 'computer', 'other']
 const MAX_DEPTH = 5
 const MAX_LENGTH = 20_000
+const MAX_FOLDERS = 64 // each `cd` may double them: many in a line would hold the app
 
 // Variables that change where commands go or how the line is read.
 const KEPT_VARS = /^(CDPATH|OLDPWD|PWD|HOME|IFS|TMPDIR|ENV|SHELLOPTS|GLOBIGNORE|POSIXLY_CORRECT|BASH\w*|GIT_\w*|GH_(HOST|REPO|CONFIG_DIR))$/
@@ -238,6 +241,7 @@ function walk(src: string, s: State, run: Run, depth: number): void {
       if (compound > 0) s.cwd.add(null)
       else if (piped || chain.tainted) for (const d of to) s.cwd.add(d)
       else s.cwd = to
+      if (s.cwd.size > MAX_FOLDERS) unsure()
     } else if (name === 'set') {
       for (let i = 0; i < all.length; i++) {
         const long = /^[-+][eux]*o$/.test(all[i]!)
@@ -435,12 +439,18 @@ function read(command: string): Deletions {
   return { scopes: ORDER.filter((x) => run.found.has(x)), otherPush: run.otherPush || !commandsOf(command, 'push').every(onlyDeletes) }
 }
 
-export function readDeletions(command: string): Deletions {
+function placed(command: string): Deletions {
   try {
     return read(command)
   } catch {
     return { scopes: ['other'], otherPush: true }
   }
+}
+
+export function readDeletions(command: string): Deletions {
+  const out = placed(command)
+  // No folder is sure; any push in the line still needs its own permission.
+  return out.scopes.includes('other') && staysHere(command) ? { scopes: ['computer'], otherPush: true } : out
 }
 
 export const deleteScopes = (command: string): DeleteScope[] => readDeletions(command).scopes
