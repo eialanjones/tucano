@@ -1301,7 +1301,7 @@ export const MessageRow = memo(function MessageRow({ message, grouped, replies, 
         {message.run?.memoryIds?.length ? <MemoryNotes ids={message.run.memoryIds} /> : null}
         {message.run?.skillChanges?.length ? <SkillNotes changes={message.run.skillChanges} /> : null}
         {message.run?.routineIds?.length ? <RoutineNotes ids={message.run.routineIds} /> : null}
-        <HandedFromHere message={message} handedTo={stillOut.filter((d) => !onCard || d.private)} from={agent?.id} />
+        <HandedFromHere message={message} handedTo={stillOut.filter((d) => !onCard || d.private)} from={agent?.id} onCard={onCard} />
         {message.run?.delegation && message.conversationId !== message.run.delegation.conversationId && <DelegationChip at={message.run.delegation} from={agent?.id} />}
         {message.run?.delegation && message.id === message.run.delegation.rootId && <RequestNote at={message.run.delegation} from={agent?.name} />}
         {message.run?.wikiChanges?.map((cid) => <WikiChip key={cid} id={cid} />)}
@@ -1693,12 +1693,12 @@ function AskedFromHere({ message }: { message: Message }): ReactNode {
 // What an agent's own message handed on, under it: a line per hand-off, or the relay card when it fanned
 // out to three or more. A message in a person's thread or under a person's message is left alone: there
 // the card already stands under the person's message (AskedFromHere).
-function HandedFromHere({ message, handedTo, from }: { message: Message; handedTo: DelegationRef[]; from?: string }): ReactNode {
+function HandedFromHere({ message, handedTo, from, onCard }: { message: Message; handedTo: DelegationRef[]; from?: string; onCard?: boolean }): ReactNode {
   const fanned = useStore((s) => s.delegations.filter((d) => d.originMessageId === message.id && !d.originThreadId && !d.private))
   const seen = useStore((s) => s.conversations.map((c) => c.id))
   const chip = (d: DelegationRef): ReactNode => <DelegationChip key={d.id} at={d} from={from} asked />
   const shared = message.threadId ? [] : fanned.filter((d) => seen.includes(d.conversationId))
-  if (shared.length < 3) return <>{handedTo.map(chip)}</>
+  if (onCard || shared.length < 3) return <>{handedTo.map(chip)}</> // the work's card already shows the shared ones
   return (
     <>
       <RequestRelay delegations={shared} renderApproval={(approval) => <ApprovalCard approval={approval} compact />} />

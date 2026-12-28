@@ -2752,7 +2752,6 @@ export class Db {
   // Threads quiet since `before`, active after `since`, with something said after their summary.
   // The thread index alone picks the ones active since then (any author), and only those are read for the last thing
   // said: this runs every minute, and reading every reply froze the app whenever the file was out of memory.
-  // Only the replies after `since` are opened: a thread's last one is among them, or the thread is out anyway.
   quietThreads(before: number, since: number): { id: string; conversationId: string; last: number }[] {
     const rows = this.db
       .prepare(
@@ -2760,7 +2759,7 @@ export class Db {
          FROM (SELECT a.thread_id, (SELECT m.at FROM messages m WHERE m.thread_id = a.thread_id AND m.author_kind != 'system' ORDER BY m.at DESC LIMIT 1) AS last
                FROM (SELECT thread_id FROM messages WHERE thread_id IS NOT NULL GROUP BY thread_id HAVING MAX(at) > ?) a) t
          CROSS JOIN messages r ON r.id = t.thread_id
-         WHERE r.thread_id IS NULL AND t.last < ? AND t.last > until ORDER BY t.last`
+         WHERE r.thread_id IS NULL AND t.last < ? AND t.last > ? AND t.last > until ORDER BY t.last`
       )
       .all(since, before, since) as Row[]
     return rows.map((r) => ({ id: str(r['id']), conversationId: str(r['conversation_id']), last: Number(r['last']) }))

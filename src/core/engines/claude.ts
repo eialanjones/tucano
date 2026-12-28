@@ -472,6 +472,7 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
       const { prompt: _p, blocks: _b, images: _i, signal: _s, session: _n, ...shape } = turn
       shapes.set(session.id, shape)
       const cost: SessionCost = (session.resume && costs.get(session.id)) || (session.resume ? {} : { used: { input: 0, cacheRead: 0, output: 0 } })
+      delete cost.total // only what this turn says: the process's own count is where it starts from
       costs.set(session.id, cost)
       files.set(session.id, join(claudeProjectDir(configDirOf(turn.account), turn.cwd), `${session.id}.jsonl`))
       const key = keptKey(path, turn, session.id, p)
@@ -606,6 +607,7 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
       const open = kept.get(id)?.cli
       close(id)
       shapes.delete(id)
+      costs.delete(id)
       const file = files.get(id)
       files.delete(id)
       if (!file) return

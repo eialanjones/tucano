@@ -2157,6 +2157,7 @@ export class Runner {
     const heard = (msg.run.steps ?? [])
       .filter((s) => s.kind === 'steer' && s.status === 'done' && s.input && !s.detail)
       .map((s) => `${s.label === L('core.runs.steer') ? L('core.runs.whoWroteThisWhileYouWere', { who }) : s.label}\n\n${s.input}`)
+      .filter((text) => !msg.run!.task?.includes(text)) // the steps stay through each try by itself, and an earlier one already added it
     const task = said || heard.length ? [msg.run.task, ...heard, ...(said ? [RETRY_NOTE(), said] : [])].filter(Boolean).join('\n\n') : undefined
     void this.startReply(agent, conv, { depth: msg.run!.depth ?? 1, existing: msg, ...(again ? { again } : {}), ...(task ? { task } : {}) }, { urgent: true, parallel: true })
   }
@@ -2658,6 +2659,7 @@ export class Runner {
             () => {
               this.dropReserved(key)
               if (this.waiting.get(key) === slot) this.waiting.delete(key)
+              this.arrived(agent.id, slot.trigger) // it never got to start
               ended()
             }
           )
@@ -8654,10 +8656,10 @@ ${note}`,
 
   // The reply an open request should have ended with: the newest one by whoever does it, since it was
   // (re)asked, finished over a minute ago, with nothing of theirs running, parked or queued there, and
-  // nothing the asker added still to be answered (owedFollowUp).
+  // nothing the asker added still to be answered (owedFollowUp). A command it left running is still that work.
   private endedWell(d: Delegation, now: number): Message | undefined {
     const reply = this.lastOf(d)
-    if (!reply?.run || reply.run.status !== 'done' || this.delegationBusy(d, reply) || this.hasOpenParts(d) || this.owedFollowUp(d, reply) || this.onPerson(d)) return undefined
+    if (!reply?.run || reply.run.status !== 'done' || this.delegationBusy(d, reply) || this.hasOpenParts(d) || this.owedFollowUp(d, reply) || this.onPerson(d) || this.leftRunning(reply)) return undefined
     return now - (reply.run.endedAt ?? reply.at) >= 60_000 ? reply : undefined
   }
 
