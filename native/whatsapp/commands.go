@@ -38,7 +38,6 @@ const (
 type Reply struct {
 	ID     string `json:"id"`
 	FromMe bool   `json:"fromMe"`
-	Author string `json:"author"` // in a group, who wrote it (its message event's author.id), unless fromMe
 	Text   string `json:"text"`
 }
 
@@ -94,14 +93,13 @@ func register(srv *Server, s *Session, stop func()) {
 	srv.Handle("check_phone", s.checkPhone)
 	srv.Handle("contacts", s.contacts)
 	srv.Handle("contact", s.contactOne)
-	srv.Handle("groups", s.groups)
 }
 
 // ---------- sending ----------
 
-// ownJID: this number, in the same kind of id as the chat (phone or hidden). Groups go by hidden ids.
+// ownJID: this number, in the same kind of id as the chat (phone or hidden).
 func ownJID(cli *whatsmeow.Client, chat types.JID) types.JID {
-	if chat.Server == types.HiddenUserServer || isGroup(chat) {
+	if chat.Server == types.HiddenUserServer {
 		if lid := cli.Store.GetLID(); !lid.IsEmpty() {
 			return lid.ToNonAD()
 		}
@@ -112,25 +110,14 @@ func ownJID(cli *whatsmeow.Client, chat types.JID) types.JID {
 	return types.EmptyJID
 }
 
-// writerOf: who wrote a message of a chat. In a one-to-one chat, this number or the other person; in a group, the core says.
-func writerOf(cli *whatsmeow.Client, chat types.JID, fromMe bool, author string) (types.JID, *ProtoError) {
-	if fromMe {
-		return ownJID(cli, chat), nil
-	}
-	if isGroup(chat) {
-		return parseAuthor(author)
-	}
-	return chat, nil
-}
-
-// contextFor: the quote of a reply.
-func contextFor(cli *whatsmeow.Client, chat types.JID, r *Reply) (*waE2E.ContextInfo, *ProtoError) {
+// contextFor: the quote of a reply. In a one-to-one chat the author is this number or the other person.
+func contextFor(cli *whatsmeow.Client, chat types.JID, r *Reply) *waE2E.ContextInfo {
 	if r == nil || r.ID == "" {
-		return nil, nil
+		return nil
 	}
-	author, pe := writerOf(cli, chat, r.FromMe, r.Author)
-	if pe != nil {
-		return nil, pe
+	author := chat
+	if r.FromMe {
+		author = ownJID(cli, chat)
 	}
 	text := strings.TrimSpace(r.Text)
 	if text == "" {
@@ -140,7 +127,7 @@ func contextFor(cli *whatsmeow.Client, chat types.JID, r *Reply) (*waE2E.Context
 		StanzaID:      proto.String(r.ID),
 		Participant:   proto.String(author.String()),
 		QuotedMessage: &waE2E.Message{Conversation: proto.String(text)},
-	}, nil
+	}
 }
 
 // send sends one message with an id of ours, known before it leaves so its echo is never taken for a person.
@@ -196,12 +183,8 @@ func (s *Session) sendText(_ context.Context, raw json.RawMessage) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	ci, pe := contextFor(cli, chat, p.Reply)
-	if pe != nil {
-		return nil, pe
-	}
 	msg := &waE2E.Message{Conversation: proto.String(p.Text)}
-	if ci != nil {
+	if ci := contextFor(cli, chat, p.Reply); ci != nil {
 		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(p.Text), ContextInfo: ci}}
 	}
 	return s.send(cli, chat, msg, sendTimeout)
@@ -290,10 +273,6 @@ func (s *Session) sendFile(_ context.Context, raw json.RawMessage) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	ci, pe := contextFor(cli, chat, p.Reply)
-	if pe != nil {
-		return nil, pe
-	}
 	data, err := os.ReadFile(p.Path)
 	if err != nil {
 		return nil, perr(codeNotFound, "the file could not be read")
@@ -307,7 +286,7 @@ func (s *Session) sendFile(_ context.Context, raw json.RawMessage) (any, error) 
 		}
 		return nil, perr(codeFailed, "WhatsApp did not take the file")
 	}
-	return s.send(cli, chat, fileMessage(p, up, ci), sendTimeout)
+	return s.send(cli, chat, fileMessage(p, up, contextFor(cli, chat, p.Reply)), sendTimeout)
 }
 
 func (s *Session) sendPoll(_ context.Context, raw json.RawMessage) (any, error) {
@@ -368,7 +347,6 @@ func checkPoll(name string, options []string, selectable int) (string, []string,
 type target struct {
 	ID     string `json:"id"`
 	FromMe bool   `json:"fromMe"`
-	Author string `json:"author"` // as in Reply
 }
 
 func (s *Session) react(_ context.Context, raw json.RawMessage) (any, error) {
@@ -394,9 +372,9 @@ func (s *Session) react(_ context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	sender, pe := writerOf(cli, chat, p.Target.FromMe, p.Target.Author)
-	if pe != nil {
-		return nil, pe
+	sender := chat
+	if p.Target.FromMe {
+		sender = ownJID(cli, chat)
 	}
 	return s.send(cli, chat, cli.BuildReaction(chat, sender, p.Target.ID, p.Emoji), actionTimeout)
 }
@@ -451,9 +429,8 @@ func (s *Session) revoke(_ context.Context, raw json.RawMessage) (any, error) {
 
 func (s *Session) markRead(_ context.Context, raw json.RawMessage) (any, error) {
 	p, err := decode[struct {
-		Chat   string   `json:"chat"`
-		IDs    []string `json:"ids"`
-		Author string   `json:"author"` // in a group: who wrote them, one person per call
+		Chat string   `json:"chat"`
+		IDs  []string `json:"ids"`
 	}](raw)
 	if err != nil {
 		return nil, err
@@ -471,19 +448,13 @@ func (s *Session) markRead(_ context.Context, raw json.RawMessage) (any, error) 
 	if len(ids) == 0 {
 		return nil, perr(codeBadRequest, "ids is empty")
 	}
-	sender := types.EmptyJID
-	if isGroup(chat) {
-		if sender, pe = parseAuthor(p.Author); pe != nil {
-			return nil, pe
-		}
-	}
 	cli, err := s.live()
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(s.root, actionTimeout)
 	defer cancel()
-	if err := cli.MarkRead(ctx, ids, time.Now(), chat, sender); err != nil {
+	if err := cli.MarkRead(ctx, ids, time.Now(), chat, types.EmptyJID); err != nil {
 		return nil, perr(codeFailed, "WhatsApp did not take the read mark: %v", err)
 	}
 	return nil, nil
@@ -740,7 +711,7 @@ func (s *Session) contacts(ctx context.Context, _ json.RawMessage) (any, error) 
 	r := lidResolver{ctx: s.root, dev: dev}
 	byChat := map[string]Contact{}
 	for jid, c := range all {
-		if !isPerson(jid) {
+		if !keepChat(jid) {
 			continue
 		}
 		ct := contactOf(r, jid, c)
@@ -777,9 +748,6 @@ func (s *Session) contactOne(ctx context.Context, raw json.RawMessage) (any, err
 	if pe != nil {
 		return nil, pe
 	}
-	if !isPerson(chat) {
-		return nil, perr(codeUnsupportedChat, "a group is not a contact")
-	}
 	dev, err := s.storeDevice(ctx)
 	if err != nil {
 		return nil, err
@@ -801,36 +769,4 @@ func (s *Session) contactOne(ctx context.Context, raw json.RawMessage) (any, err
 	}
 	ct := contactOf(lidResolver{ctx: s.root, dev: dev}, chat, c)
 	return map[string]any{"contact": ct}, nil
-}
-
-type Group struct {
-	Chat string `json:"chat"`
-	Name string `json:"name,omitempty"`
-}
-
-// groupsOf: the groups a person can write or read in. A community itself is not one: its groups are.
-func groupsOf(all []*types.GroupInfo) []Group {
-	out := make([]Group, 0, len(all))
-	for _, g := range all {
-		if g == nil || !isGroup(g.JID) || g.IsParent {
-			continue
-		}
-		out = append(out, Group{Chat: g.JID.ToNonAD().String(), Name: label(g.Name)})
-	}
-	return out
-}
-
-// groups asks WhatsApp for the groups this number is in, with their names.
-func (s *Session) groups(context.Context, json.RawMessage) (any, error) {
-	cli, err := s.live()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(s.root, actionTimeout)
-	defer cancel()
-	all, err := cli.GetJoinedGroups(ctx)
-	if err != nil {
-		return nil, perr(codeFailed, "could not read the groups: %v", err)
-	}
-	return map[string]any{"groups": groupsOf(all)}, nil
 }
