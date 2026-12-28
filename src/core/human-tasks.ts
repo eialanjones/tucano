@@ -8,7 +8,8 @@
 import { randomUUID } from 'node:crypto'
 import { L } from '../shared/lang'
 import { UserError } from '../shared/errors'
-import { restricted, seesAgent } from '../shared/access'
+import { restricted } from '../shared/access'
+import { seesAgent } from './access-policy'
 import { cameBack, carriedBack, MAX_PROGRESS_TEXT, MAX_WAITING_ON } from '../shared/board-work'
 import type { NoticeInput } from '../shared/attention'
 import type { CoreEvent } from '../shared/rpc'
@@ -47,7 +48,7 @@ const fence = (s: string): string => oneLine(s, MAX_REASON).replace(/[<>]{3,}/g,
 export const assignedWhen = (t: Task): number => t.assignedAt ?? t.createdAt
 
 // Whether an agent is out of what this person may see.
-const hiddenFrom = (db: Db, person: Person, agentId: string): boolean => restricted(person) && !seesAgent(person, db.agents(), agentId)
+const hiddenFrom = (db: Db, person: Person, agentId: string): boolean => restricted(person) && !seesAgent(db, person, agentId)
 
 const emitBoard = (deps: AssignDeps, task: Task, ...also: (string | undefined)[]): void => {
   deps.emit({ type: 'tasks', for: task.owner })

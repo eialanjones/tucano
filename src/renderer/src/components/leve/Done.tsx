@@ -11,7 +11,7 @@ import { amAdmin, channelTitle, navigate, personName, teamMode, useStore } from 
 import { agentHex, Icon } from '../ui'
 import { useDone, useNeeds, useNow } from './hooks'
 import { DoneRow, Face, startWithTuca } from './Home'
-import { clock, DAY, dayStart, dayTitle, mostActive, type Done as DoneItem } from './leve-data'
+import { clock, DAY, dayStart, dayTitle, mostActive, routineRuns, type Done as DoneItem } from './leve-data'
 import { PageHead, Tabs } from './Leve'
 import { RoutineTracks } from './RoutineTracks'
 import { ActivityLog } from './team/ActivityLog'
@@ -73,6 +73,7 @@ export function Done({ tab: route, agent }: { tab: 'feito' | 'rotinas'; agent?: 
 
 // How many rows of a day the history shows before "Ver as outras".
 const DAY_ROWS = 15
+const NO_ASKERS: [string, Asker][] = []
 
 function History({ agent }: { agent?: string }): ReactNode {
   const colleagues = useStore((s) => s.agents.filter(isTeam))
@@ -89,11 +90,11 @@ function History({ agent }: { agent?: string }): ReactNode {
   const me = useStore((s) => s.me)
   const people = useStore((s) => s.people)
   const former = useStore((s) => s.former)
-  const messages = useStore((s) => s.messages)
+  const asking = useStore((s) => (teamMode(s) ? askersOf(s.messages) : NO_ASKERS))
   const routines = useStore((s) => s.routines)
   const conversations = useStore((s) => s.conversations)
   const [filter, setFilter] = useState<DoneFilter>(agent ? `colega:${agent}` : 'todos')
-  const askers = useMemo(() => (team ? askersOf(messages) : new Map<string, Asker>()), [team, messages])
+  const askers = useMemo(() => new Map(asking), [asking])
   const areas = useMemo(() => (team ? areasOf(agents) : []), [team, agents])
   const asked = (id: string): AskedLine | undefined =>
     askedLine(askers.get(id), {

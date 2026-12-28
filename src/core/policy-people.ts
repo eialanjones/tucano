@@ -94,6 +94,7 @@ export const NEEDS: Record<Method, Need> = {
   routineRuns: 'anyone', // only from the conversations the person sees
   runSteps: 'anyone', // each id is checked against what the person reaches (reachMessage)
   stepOutput: 'anyone', // whoever the reply was for, and admins (the core checks)
+  stopBackground: 'anyone',
   stopRun: 'anyone',
   followAccept: 'anyone',
   followDecline: 'anyone',

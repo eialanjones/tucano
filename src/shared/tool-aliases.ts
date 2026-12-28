@@ -2,6 +2,7 @@
 // under the old ones still arrives: a skill, an agent's instructions or a wiki page that names
 // `navegador_abrir`, a model that remembers it, an approval or an "always allow" saved before. This is
 // the one place that knows the old words, and it turns a call made with them into today's call.
+import { ownValue } from './own-value'
 
 // Old tool name → today's.
 export const TOOL_RENAMES: Readonly<Record<string, string>> = {
@@ -191,7 +192,7 @@ const VALUE_RENAMES: Readonly<Record<string, Readonly<Record<string, string>>>> 
 }
 
 // Today's name for a tool, whether it was called by the old one or not.
-export const toolName = (name: string): string => TOOL_RENAMES[name] ?? name
+export const toolName = (name: string): string => ownValue(TOOL_RENAMES, name) ?? name
 
 // A connector:tool pair (an "always allow"), with the tool under today's name.
 export const toolKey = (key: string): string => {
@@ -200,10 +201,10 @@ export const toolKey = (key: string): string => {
 }
 
 const renameValue = (key: string, v: unknown): unknown => {
-  const values = VALUE_RENAMES[key]
+  const values = ownValue(VALUE_RENAMES, key)
   if (!values) return v
-  if (typeof v === 'string') return values[v] ?? v
-  if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? (values[x] ?? x) : x))
+  if (typeof v === 'string') return ownValue(values, v) ?? v
+  if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? (ownValue(values, x) ?? x) : x))
   return v
 }
 
@@ -212,10 +213,11 @@ const renameArgs = (v: unknown, own?: Readonly<Record<string, string>>): unknown
   if (!v || typeof v !== 'object') return v
   const out: Record<string, unknown> = {}
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-    const key = own?.[k] ?? ARG_RENAMES[k] ?? k
+    const key = (own && ownValue(own, k)) ?? ownValue(ARG_RENAMES, k) ?? k
     // Today's word wins when a call somehow has both.
-    if (key !== k && key in (v as Record<string, unknown>)) continue
-    out[key] = renameValue(key, renameArgs(x, own))
+    if (key !== k && Object.hasOwn(v as Record<string, unknown>, key)) continue
+    // defineProperty, not out[key]: an argument named __proto__ must stay an own argument, not the prototype.
+    Object.defineProperty(out, key, { value: renameValue(key, renameArgs(x, own)), enumerable: true, writable: true, configurable: true })
   }
   return out
 }
@@ -223,6 +225,6 @@ const renameArgs = (v: unknown, own?: Readonly<Record<string, string>>): unknown
 // A call as it is made today. Only a call under an old name has its arguments renamed: today's tools
 // take today's words, and an argument of today's that happens to look Portuguese is left alone.
 export function upgradeCall(name: string, args: Record<string, unknown>): { name: string; args: Record<string, unknown> } {
-  const now = TOOL_RENAMES[name]
+  const now = ownValue(TOOL_RENAMES, name)
   return now ? { name: now, args: renameArgs(args, TOOL_ARG_RENAMES[name]) as Record<string, unknown> } : { name, args }
 }

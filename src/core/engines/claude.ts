@@ -6,10 +6,14 @@ import { lastLines, LiveCli, num, parseJson, runCli, type Parser } from './cli'
 import { lastCostState } from './claude-cost'
 import type { Engine, EngineEvent, Turn, TurnShape } from './types'
 import { L } from '../../shared/lang'
+import { wholeText } from '../../shared/whole-characters'
 
 export const GATEWAY_NAME = 'tucano'
 const WEB_TOOLS = ['WebSearch', 'WebFetch'] // run on Anthropic's side, on the subscription
 const TOOL_SEARCH = 'ToolSearch' // loads a deferred MCP tool by name; touches nothing on the computer
+// Opens helpers (Claude Code's subagents), which it uses when it judges they're worth it. They get the tools
+// in this list and no others, so whatever they do goes through the gateway and is judged like the agent's.
+const HELPERS = 'Agent'
 
 // How the user's own Claude Code reaches the model, from their settings.json:
 // the `env` block (a company gateway: ANTHROPIC_BASE_URL and its token, or
@@ -42,12 +46,14 @@ export function userProvider(dir = process.env['CLAUDE_CONFIG_DIR'] || join(home
 // connector tool in every model call (measured: 198 tools, 239k tokens a call, up to 7.8 s to the
 // first token; with it, 11k). The CLI then lists the connector tools by name and the model loads
 // the ones it needs; the app's own tools stay in the prompt (ALWAYS_LOAD in the gateway).
+// And Agent, so it can divide work among helpers of its own when it judges that's worth it (see HELPERS).
 export const GATEWAY_ENV = 'TUCANO_MCP_URL'
 
 export function claudeArgs(turn: Pick<Turn, 'model' | 'effort' | 'system' | 'mcpUrl' | 'web' | 'blocks' | 'images' | 'session'>, apiKeyHelper?: string): string[] {
   const web = turn.web ? WEB_TOOLS : []
   const search = turn.mcpUrl ? [TOOL_SEARCH] : []
-  const allowed = [...(turn.mcpUrl ? [`mcp__${GATEWAY_NAME}`] : []), ...search, ...web]
+  const agents = turn.mcpUrl ? [HELPERS] : []
+  const allowed = [...(turn.mcpUrl ? [`mcp__${GATEWAY_NAME}`] : []), ...search, ...web, ...agents]
   // The address carries the gateway's token: the CLI fills it in from the environment, so it
   // never shows in the arguments, which any program on the computer can list.
   const gateway = turn.mcpUrl ? ['--mcp-config', JSON.stringify({ mcpServers: { [GATEWAY_NAME]: { type: 'http', url: `\${${GATEWAY_ENV}}` } } })] : []
@@ -60,7 +66,7 @@ export function claudeArgs(turn: Pick<Turn, 'model' | 'effort' | 'system' | 'mcp
     '--model', turn.model,
     '--effort', turn.effort,
     '--system-prompt', turn.system,
-    '--tools', [...search, ...web].join(','),
+    '--tools', [...search, ...web, ...agents].join(','),
     '--strict-mcp-config',
     '--setting-sources', '',
     ...(turn.session ? [turn.session.resume ? '--resume' : '--session-id', turn.session.id] : ['--no-session-persistence']),
@@ -94,10 +100,22 @@ export function claudeInput(turn: Pick<Turn, 'prompt' | 'blocks' | 'images' | 's
     }
   })
   if (!content.length) return turn.prompt
-  return `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`
+  return `${JSON.stringify({ type: 'user', message: { role: 'user', content } }, wholeText)}\n`
 }
 
-export function claudeParser(): Parser {
+// What a kept session has reported so far. Claude Code counts the whole session, not the reply, in both: the process
+// kept open adds each reply, and one started with --resume picks it up where the last one left it.
+export interface SessionCost {
+  total?: number // the last total_cost_usd its result said: a reply's own cost is taken from it in run() (Kept.total)
+  used?: SessionTokens // its tokens so far, when Claude Code says (its helpers' too)
+}
+interface SessionTokens {
+  input: number // everything sent, cache reads included
+  cacheRead: number
+  output: number
+}
+
+export function claudeParser(session?: SessionCost): Parser {
   let doneTokens = 0 // tokens of model calls already finished in this turn
   let doneCache = 0
   let callInput = 0
@@ -107,6 +125,14 @@ export function claudeParser(): Parser {
   let wroteText = false // text from an earlier model call in this turn
   let newCall = false
   let model: string | undefined // as the API named the one that answered
+  // Its helpers' model calls, one entry per message: their tokens count while they work, and in the total.
+  const helped = new Map<string, { sent: number; cacheRead: number; output: number }>()
+  const helpers = (): { sent: number; cacheRead: number; output: number } =>
+    [...helped.values()].reduce((t, u) => ({ sent: t.sent + u.sent, cacheRead: t.cacheRead + u.cacheRead, output: t.output + u.output }), { sent: 0, cacheRead: 0, output: 0 })
+  const progress = (): EngineEvent => {
+    const h = helpers()
+    return { type: 'progress', tokens: doneTokens + callInput + callOutput + h.sent + h.output, cacheRead: doneCache + callCache + h.cacheRead }
+  }
 
   return {
     line(line) {
@@ -115,6 +141,7 @@ export function claudeParser(): Parser {
       const out: EngineEvent[] = []
 
       if (ev['type'] === 'stream_event') {
+        if (ev['parent_tool_use_id']) return [] // a helper's words aren't the reply's
         const e = ev['event'] as Record<string, unknown> | undefined
         if (!e) return []
         if (e['type'] === 'message_start') {
@@ -127,7 +154,7 @@ export function claudeParser(): Parser {
           callInput = num(u['input_tokens']) + callCache + num(u['cache_creation_input_tokens'])
           callOutput = 0
           newCall = true
-          out.push({ type: 'progress', tokens: doneTokens + callInput, cacheRead: doneCache + callCache })
+          out.push(progress())
         } else if (e['type'] === 'content_block_delta') {
           const d = e['delta'] as Record<string, unknown> | undefined
           if (d?.['type'] === 'text_delta' && typeof d['text'] === 'string') {
@@ -139,14 +166,23 @@ export function claudeParser(): Parser {
           }
         } else if (e['type'] === 'message_delta') {
           callOutput = num((e['usage'] as Record<string, unknown> | undefined)?.['output_tokens'])
-          out.push({ type: 'progress', tokens: doneTokens + callInput + callOutput, cacheRead: doneCache + callCache })
+          out.push(progress())
         }
       } else if (ev['type'] === 'assistant') {
         // The full message after its stream: where built-in tool calls show up whole.
-        const content = ((ev['message'] as Record<string, unknown> | undefined)?.['content'] ?? []) as Record<string, unknown>[]
+        const message = (ev['message'] ?? {}) as Record<string, unknown>
+        const content = (message['content'] ?? []) as Record<string, unknown>[]
+        const helper = !!ev['parent_tool_use_id']
+        if (helper) {
+          const u = (message['usage'] ?? {}) as Record<string, unknown>
+          const cacheRead = num(u['cache_read_input_tokens'])
+          helped.set(String(message['id'] ?? helped.size), { sent: num(u['input_tokens']) + cacheRead + num(u['cache_creation_input_tokens']), cacheRead, output: num(u['output_tokens']) })
+          out.push(progress())
+        }
         for (const c of Array.isArray(content) ? content : []) {
           const input = (c['input'] ?? {}) as Record<string, unknown>
           if (c['type'] !== 'tool_use') continue
+          if (helper && typeof c['id'] === 'string') out.push({ type: 'helper', call: c['id'] })
           if (c['name'] === 'WebSearch') out.push({ type: 'web', action: 'search', detail: String(input['query'] ?? '') })
           else if (c['name'] === 'WebFetch') out.push({ type: 'web', action: 'fetch', detail: String(input['url'] ?? '') })
         }
@@ -164,19 +200,28 @@ export function claudeParser(): Parser {
         finished = true
         const u = (ev['usage'] ?? {}) as Record<string, unknown>
         const text = typeof ev['result'] === 'string' ? ev['result'] : ''
+        const apiCostUsd = typeof ev['total_cost_usd'] === 'number' ? ev['total_cost_usd'] : undefined // the session's so far: run() takes the reply's own from it
+        if (session && apiCostUsd !== undefined) session.total = apiCostUsd // a stopped turn's too: the next one's total has it
+        const own = tokensOf(ev['modelUsage'], session)
         if (ev['is_error'] === true || ev['subtype'] !== 'success') {
-          out.push({ type: 'error', message: text || L('core.engines.claude.claudeCodeEndedWithAnError', { subtype: String(ev['subtype']) }) })
+          // terminal_reason: aborted_streaming or aborted_tools, when it was asked to stop.
+          const stopped = /^aborted/.test(String(ev['terminal_reason'] ?? ''))
+          out.push({ type: 'error', message: text || L('core.engines.claude.claudeCodeEndedWithAnError', { subtype: String(ev['subtype']) }), ...(stopped ? { stopped: { context: callInput + callOutput || undefined } } : {}) })
         } else {
           const cacheRead = num(u['cache_read_input_tokens'])
+          const mine: SessionTokens = { input: num(u['input_tokens']) + cacheRead + num(u['cache_creation_input_tokens']), cacheRead, output: num(u['output_tokens']) }
+          // `usage` leaves its helpers out. The session's total has them whole; without one to go by, what their messages said.
+          const h = helpers()
+          const all = !helped.size ? mine : (own ?? { input: mine.input + h.sent, cacheRead: mine.cacheRead + h.cacheRead, output: mine.output + h.output })
           out.push({
             type: 'done',
             text,
             context: callInput + callOutput,
             usage: {
-              inputTokens: num(u['input_tokens']) + cacheRead + num(u['cache_creation_input_tokens']),
-              cacheReadTokens: cacheRead,
-              outputTokens: num(u['output_tokens']),
-              apiCostUsd: typeof ev['total_cost_usd'] === 'number' ? ev['total_cost_usd'] : undefined,
+              inputTokens: all.input,
+              cacheReadTokens: all.cacheRead,
+              outputTokens: all.output,
+              apiCostUsd,
               ...(model ? { responseModel: model } : {})
             }
           })
@@ -192,13 +237,37 @@ export function claudeParser(): Parser {
   }
 }
 
+// What a reply spent in tokens, from `modelUsage`: the session's so far, by model, its helpers' in it.
+// undefined when it says none, or when the session's earlier total isn't known (one kept by an older app).
+function tokensOf(usage: unknown, session?: SessionCost): SessionTokens | undefined {
+  if (!usage || typeof usage !== 'object') {
+    if (session) delete session.used // no total to go on from
+    return undefined
+  }
+  const total: SessionTokens = { input: 0, cacheRead: 0, output: 0 }
+  for (const m of Object.values(usage as Record<string, Record<string, unknown> | null>)) {
+    const read = num(m?.['cacheReadInputTokens'])
+    total.input += num(m?.['inputTokens']) + read + num(m?.['cacheCreationInputTokens'])
+    total.cacheRead += read
+    total.output += num(m?.['outputTokens'])
+  }
+  if (!session) return total
+  const before = session.used
+  session.used = total
+  if (!before) return undefined
+  if (total.input < before.input || total.output < before.output) return total // it started counting again
+  return { input: total.input - before.input, cacheRead: Math.max(0, total.cacheRead - before.cacheRead), output: total.output - before.output }
+}
+
 // Without CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC the CLI makes one more model call after the
 // reply (its post-turn summary) and only then sends `result`: about 2.5 s on every reply, at
 // times over 10 s. Nobody reads that summary here.
+// Its helpers run in the foreground: left in the background, as Claude Code does by default, the turn ends
+// before they do, and what they found would come after the reply, with no one reading.
 // The gateway's address goes in the environment, not the arguments (see claudeArgs).
 export function claudeEnv(p: Provider, account?: string, mcpUrl?: string): NodeJS.ProcessEnv {
   const base = p.apiKeyOnly ? pick(process.env, API_KEY_TURN_ENV) : process.env
-  return { ...base, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...p.env, ...(account ? { CLAUDE_CONFIG_DIR: account } : {}), ...(mcpUrl ? { [GATEWAY_ENV]: mcpUrl } : {}), MCP_TOOL_TIMEOUT: '900000' }
+  return { ...base, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...p.env, ...(account ? { CLAUDE_CONFIG_DIR: account } : {}), ...(mcpUrl ? { [GATEWAY_ENV]: mcpUrl, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' } : {}), MCP_TOOL_TIMEOUT: '900000' }
 }
 
 // What an API key turn gets of this process's environment: what Claude Code needs to run at all. Nothing else,
@@ -225,11 +294,14 @@ const configDirOf = (account?: string): string => account || process.env['CLAUDE
 // one more message to the same process, answered with a compact_boundary and an empty result. Only
 // what it says of the sizes comes out (its result reports no usage); a compaction that fails leaves
 // the session as it was, and the turn goes on with it.
-async function* compacted(cli: LiveCli, session: NonNullable<Turn['session']>, signal: AbortSignal): AsyncIterable<EngineEvent> {
-  for await (const ev of cli.turn(claudeInput({ prompt: '/compact', session }), claudeParser(), signal)) {
+async function* compacted(cli: LiveCli, session: NonNullable<Turn['session']>, signal: AbortSignal): AsyncGenerator<EngineEvent, boolean> {
+  let clean = false // it ended, or stopped when asked: the session can be trusted
+  for await (const ev of cli.turn(claudeInput({ prompt: '/compact', session }), claudeParser(), signal, { interrupt: true })) {
     if (ev.type === 'compacted') yield ev
+    else if (ev.type === 'done' || ev.type === 'stopped') clean = true
     else if (ev.type === 'error') console.error('[claude] compact', ev.message)
   }
+  return clean
 }
 
 // A process kept open after a reply waits this long for the next one, and only this many wait at
@@ -261,6 +333,7 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
   const kept = new Map<string, Kept>() // by session id
   const files = new Map<string, string>() // session id → its file
   const shapes = new Map<string, TurnShape>() // session id → the settings of its last turn, to start it again
+  const costs = new Map<string, SessionCost>() // session id → what it has reported so far
   const spares = new Map<string, { cli: LiveCli; timer: NodeJS.Timeout; at: number }>() // by flags and provider
 
   const removing = new Set<Promise<void>>() // session files waiting for their process to exit
@@ -319,12 +392,14 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
     // Its file: the next start resumes it from there, while the file is still there.
     saved(id) {
       const file = files.get(id)
-      return file ? { file } : undefined
+      const used = costs.get(id)?.used
+      return file ? { file, ...(used ? { used } : {}) } : undefined
     },
     restore(id, state) {
-      const file = (state as { file?: unknown } | undefined)?.file
+      const { file, used } = (state ?? {}) as { file?: unknown; used?: SessionTokens }
       if (typeof file !== 'string' || !SESSION_ID.test(id) || !existsSync(file)) return false
       files.set(id, file)
+      if (typeof used?.input === 'number') costs.set(id, { used })
       return true
     },
     // Its file goes to the other login's folder, with the folder Claude Code may keep beside it (tool results).
@@ -393,8 +468,11 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
         return
       }
 
+      if (turn.signal.aborted) return yield { type: 'stopped', unread: true }
       const { prompt: _p, blocks: _b, images: _i, signal: _s, session: _n, ...shape } = turn
       shapes.set(session.id, shape)
+      const cost: SessionCost = (session.resume && costs.get(session.id)) || (session.resume ? {} : { used: { input: 0, cacheRead: 0, output: 0 } })
+      costs.set(session.id, cost)
       files.set(session.id, join(claudeProjectDir(configDirOf(turn.account), turn.cwd), `${session.id}.jsonl`))
       const key = keptKey(path, turn, session.id, p)
       let k = kept.get(session.id)
@@ -416,12 +494,17 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
       }
       const current = k
       let ended = false // a whole turn, with its result
+      let stopped = false // or one it stopped when asked, which its session holds
       try {
         if (session.resume && session.compact) {
-          yield* compacted(current.cli, session, turn.signal)
-          if (turn.signal.aborted) return
+          const clean = yield* compacted(current.cli, session, turn.signal)
+          if (turn.signal.aborted) {
+            stopped = clean
+            if (stopped) yield { type: 'stopped', unread: true }
+            return
+          }
         }
-        for await (const ev of current.cli.turn(claudeInput(turn), claudeParser(), turn.signal)) {
+        for await (const ev of current.cli.turn(claudeInput(turn), claudeParser(cost), turn.signal, { interrupt: true })) {
           if (ev.type === 'done') {
             ended = true
             const total = ev.usage.apiCostUsd
@@ -433,13 +516,14 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
               yield { ...ev, usage: { ...ev.usage, apiCostUsd: own } }
               continue
             }
-          }
+          } else if (typeof cost.total === 'number') current.total = cost.total // stopped or failed: what it cost is not the next reply's
+          if (ev.type === 'stopped') stopped = true
           yield ev
         }
       } finally {
-        // Kept for the next reply only after a clean one; anything else and it goes.
+        // Kept for the next reply only after a clean one, or a clean stop; anything else and it goes.
         if (kept.get(session.id) === current) {
-          if (ended && session.keep && current.cli.alive && !turn.signal.aborted) park(session.id, current)
+          if (((ended && !turn.signal.aborted) || stopped) && session.keep && current.cli.alive) park(session.id, current)
           else close(session.id)
         }
       }

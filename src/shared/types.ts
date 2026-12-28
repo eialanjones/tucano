@@ -16,6 +16,8 @@ import type { InboxDoc, InboxDocDate } from './docs'
 import type { PageSigns } from './wall'
 import type { AttentionItem, Origin } from './attention'
 import type { Skin } from './skins'
+import type { Workplace } from './workplace'
+import type { ChangeSet } from './patch'
 import { L, lang, locale, type Lang } from './lang'
 
 export type AgentColor = 'sky' | 'indigo' | 'violet' | 'rose' | 'amber' | 'green' | 'teal' | 'graphite'
@@ -116,6 +118,7 @@ export interface Agent {
   memory: MemoryMode
   computer: boolean // has a computer (spec §13): see computerKind for which
   computerKind?: ComputerKind // 'linux' (default): an isolated container; 'mac': this Mac, as the user (spec §23)
+  workplace?: Workplace // on a server, whether it works on the computer its person lent or on the server (src/shared/workplace.ts); unset: it picks
   web?: boolean // searches the web and reads pages with the CLI's own tools (spec §16); on unless false
   browser?: boolean // drives a browser of its own: opens, clicks, types (spec §24); off unless true
   compactOutput?: boolean // its computer's commands answer in summary (RTK) to spend fewer tokens; it asks for the whole output with `rtk bypass`; off unless true
@@ -262,7 +265,9 @@ export interface Step {
   tool?: string // the tool that ran, by its own name (no connector): set on tool calls since Execuções
   account?: string // the person whose own account the call ran on (a connector each person connects), or whose own profile of the agent's browser, for its label; unset: the team's
   status: StepStatus
+  at?: number // when it started
   ms?: number
+  stage?: string // the stage of the work it was in, in the agent's words (src/core/step-stage.ts)
   what?: string // what a command does, in the agent's words ("Listar os PRs abertos"): the row's name when it has one
   unasked?: 'always' | 'autonomy' // a change that ran without asking, and the rule that let it (always allowed, the agent's autonomy)
   parent?: string // the script row this call belongs to (a call made inside a script; src/core/script)
@@ -336,6 +341,16 @@ export interface AlsoFor {
   wokenAt?: number
 }
 
+// A command an agent left running (Run.background), as a screen shows it.
+export interface BackgroundRef {
+  id: string
+  what: string // what it is, in the agent's words: "os testes"
+  state: 'running' | 'done' | 'failed' | 'stopped' | 'lost'
+  startedAt: number
+  endedAt?: number
+  step?: string // the step of the reply that started it: how it ended goes there too
+}
+
 export interface Run {
   cutReason?: 'loop' | 'errors' | 'stall' | 'sleeping'
   status: RunStatus
@@ -379,6 +394,8 @@ export interface Run {
   skillChanges?: SkillChange[] // skills it made or changed on its own in this reply (Agent.skillsAuto)
   wikiChanges?: string[] // what the wiki's curator kept from this exchange (change packages)
   artifactIds?: string[] // files and screenshots shown in this reply
+  copies?: string[] // on a card that asks which separate copies of a project can be thrown away: the one of each option (src/core/work-copies.ts)
+  background?: BackgroundRef[] // commands it left running when it ended (src/core/background.ts): it is called back when each ends
   services?: string[] // services started in this reply, by name, on the author's computer
   routineIds?: string[] // routines scheduled or changed with `schedule_routine` in this reply
   browser?: boolean // used its browser in this reply (the message links to the live view)
@@ -390,6 +407,7 @@ export interface Run {
   retries?: number // how many times it already tried again by itself
   task?: string // what this reply was asked beyond the conversation; kept only while it can be tried again or go on
   work?: string // the piece of work it counts toward, e.g. the issue "OAB-65" (spec §20)
+  changes?: ChangeSet[] // the files it changed, without what changed in them: that is kept apart (src/core/changes.ts)
   result?: ResultCard // what this reply settled, as a card (deliver_result): a title, a few lines, what could come next
   appId?: string // the mini-app this reply made or changed (create_app, update_app): shown running under it
   agentDraft?: AgentDraft // an agent the Tuca proposed with propose_agent, shown as a card
@@ -402,6 +420,7 @@ export interface Run {
   delegations?: DelegationRef[] // the work this reply handed to the agents below its author
   routineAsk?: string // a routine's run: the message the routine posted, which this reply answers
   blocked?: string // on handed work: why it couldn't do what was asked, in its own words (cant_do). The request goes back as not done
+  lane?: string // work that started beside another reply of the same agent's there: what goes on from it keeps to itself, with its own session (src/core/followups.ts)
   continues?: string // the reply this one goes on from: woken by an approval it asked for, or by work it handed on coming back. The conversation shows them as one
   reach?: Reach // a message the agent wrote first, without being asked (src/core/reach.ts): what it goes on, shown under it
   noNews?: true // a routine's run that found nothing new (it answered only noNewsPhrase): the conversation folds these into one line
@@ -436,6 +455,8 @@ export interface DelegationRef {
   threadId?: string // the thread it is worked in, when it was asked inside another's (rootId is then the asking message)
   back?: 'result' // on the message that brought the answer back to where it was asked: shown folded there
   private?: true // the agent going on by itself in its DM with `person` (continue_in_dm): whoever can't open that DM sees only that
+  subject?: string // as on the Delegation: kept here too, since that one leaves the window a day after it ends
+  piece?: string
   person?: string
 }
 
@@ -576,6 +597,8 @@ export interface Delegation {
   requestedBy: string // the person that reply was for ('' when it was for several people)
   askers?: string[] // a reply for several people: who they were, so what's handed on stays within what they all see
   text: string // what to do
+  subject?: string // of several things asked at once, the one it is part of ("Bitter coffee"), the same on every part of it
+  piece?: string // what it delivers, in a word or two ("Script")
   done?: string // what counts as finished
   dueAt?: number
   state: 'open' | 'done' | 'failed' | 'cancelled'
@@ -591,6 +614,7 @@ export interface Delegation {
   // account: nothing it writes there goes back to where it was asked, only a fixed line that it ended.
   private?: true
   blocked?: string // why the one asked couldn't do it (cant_do): it ended without what was asked
+  missed?: string // what the person wrote meanwhile to whoever asked, when this ended before reading it
   createdAt: number
   endedAt?: number
 }
@@ -954,7 +978,7 @@ export interface EndpointSettings {
 }
 
 export interface Settings {
-  node?: { apps?: AgentApp[]; folders?: string[]; device?: string } // this computer lent to servers' Tucanos (core/node-server.ts): the apps and folders it lends, and its id there
+  node?: { apps?: AgentApp[]; folders?: string[]; device?: string } // this computer lent to servers' Tucanos (core/node-server.ts): the apps and folders it lends (its id there is core/node-device.ts's; `device`: where versions before kept it)
   workspaceName: string // the person's name: what the agents call them
   workspaceLabel?: string // the workspace's own name, in the switcher; unset: workspaceName
   workspacePicture?: string // on a server, the workspace's own picture at the top of the sidebar (a desktop's is in workspaces.json); unset: its initial
@@ -1412,6 +1436,7 @@ export interface Connector {
   scope?: ConnectorScope // unset: the team's
   // Custom per-call timeout in seconds (custom connectors only); unset uses CONNECTOR_TIMEOUT_DEFAULT_S (120 s).
   timeoutSeconds?: number
+  seenAt?: number // a computer lent to this server: when it was last connected (unset: not since this was kept)
   // On a connector that is each person's, `status` and `error` say nothing (there is no team account):
   // `mine` is the reader's own account, when they connected one, and `people` who connected theirs (admins only).
   mine?: { status: ConnectorStatus; error?: string }
@@ -1485,9 +1510,24 @@ export const CONTINUE_IN_DM = 'continue_in_dm'
 // sends it as their message, in the same conversation.
 export interface ResultCard {
   title: string // "Consulta marcada"
+  state?: 'done' | 'stopped' // finished, or stopped halfway. Unset on a card from before proofs
   badge?: string // where it stands, short: "já está na sua agenda"
+  proof?: ResultProof // what shows it works
+  unchecked?: string // the agent didn't check it, and why: the card says so
   rows: { label: string; value: string }[] // "Quando" · "quinta, 3/12, às 14h"
+  needs?: string // what is left for the person to do
+  link?: { url: string; label?: string } // a page to open (http or https), apart from the actions
   actions?: string[] // "Avisar minha mãe no WhatsApp": the first is the one it would do
+}
+
+// What shows a result is real. The pictures and the step are things the app saw happen in the work the
+// card ends (src/core/result-card.ts seenIn); before and now are the agent's words for what came out of them.
+export interface ResultProof {
+  image?: string // an artifact: how it is now
+  imageBefore?: string // an artifact: how it was
+  before?: string // "lembrou em 0 de 3 testes"
+  now?: string // "lembrou em 3 de 3"
+  step?: { messageId: string; id: string; what: string; failed?: true } // the step that checked it, and the reply it's in; failed: it ended in an error
 }
 
 // A mini-app an agent made in a conversation (create_app, src/core/mini-apps.ts): a page of its own
@@ -1649,6 +1689,7 @@ export interface ImageUpload {
   name: string
   mime: string // image/png, image/jpeg, image/gif or image/webp
   data: string // base64
+  marks?: string // it is a picture an agent showed (an artifact), with the person's marks on it
 }
 export const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024 // what the models take per image
@@ -2077,6 +2118,7 @@ export const OK_STATUSES: ReadonlySet<RunStatus> = new Set<RunStatus>(['done', '
 export type ExecutionFilter = 'ok' | 'failed' | 'stopped'
 export interface ExecutionQuery {
   days: number // how far back
+  rows?: number // this many rows (600 at most) and nothing worked out over the rest, for a screen that counts them itself; unset, a page of 50
   agentId?: string
   status?: ExecutionFilter
   beforeAt?: number // with beforeId: the page after this row
@@ -2087,7 +2129,7 @@ export type ExecutionCursor = Pick<ExecutionRow, 'at' | 'id'>
 export interface ExecutionPage {
   rows: ExecutionRow[]
   next?: ExecutionCursor // there's more after this page
-  count: number // all that the filters select, past this page
+  count?: number // all that the filters select, past this page; unset when only rows were asked for
   p50?: number // ms; unset with nothing selected
   p95?: number
   errorRate?: number // 0 to 1

@@ -152,7 +152,7 @@ function viewsOf(steps: Step[]): StepView[] {
       const asked = [...out].reverse().find((v): v is StepRowView => v.kind === 'step' && v.decision?.state === 'pending' && (!s.approvalId || !v.decision.approvalId || v.decision.approvalId === s.approvalId))
       if (asked) {
         asked.decision = { ...asked.decision!, state: decided, ...(s.detail ? { outcome: s.detail } : {}) }
-        if (s.status === 'error' && decided === 'approved') asked.status = 'error'
+        if (s.status !== 'done' && decided === 'approved') asked.status = s.status // running: the app is making the call
         continue
       }
     }
@@ -250,7 +250,9 @@ export function doingNow(steps: Step[]): StepRowView | undefined {
     const inner = L('shared.stepView.lookingUp', { what: s.detail || s.label })
     return { ...rowOf(s), label: inner, tag: undefined }
   }
-  return rowOf(s)
+  // An approved call says what it was asked for as.
+  const what = s.what ?? (s.approvalId ? steps.find((x) => x.approvalId === s.approvalId && x.what)?.what : undefined)
+  return rowOf(what ? { ...s, what } : s)
 }
 
 // The same, as words ("Listar os PRs abertos", "Rodou gh pr list"): for a line elsewhere (a request's chip, the board).

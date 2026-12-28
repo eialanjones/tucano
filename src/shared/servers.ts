@@ -122,6 +122,7 @@ export interface ServerNote {
   body: string
   conversationId?: string
   threadId?: string
+  messageId?: string
   page?: 'skills' | 'connectors'
   kind?: 'approval' | 'question' | 'done'
   sound?: boolean
@@ -137,6 +138,7 @@ export function serverNote(raw: unknown): ServerNote | null {
   const id = (v: unknown): string | undefined => (typeof v === 'string' && NOTE_ID.test(v) ? v : undefined)
   const conversationId = id(n.conversationId)
   const threadId = conversationId ? id(n.threadId) : undefined
+  const messageId = conversationId ? id(n.messageId) : undefined
   const kind = n.kind === 'approval' || n.kind === 'question' || n.kind === 'done' ? n.kind : undefined
   const noticeType = typeof n.noticeType === 'string' && NOTE_ID.test(n.noticeType) ? n.noticeType : undefined
   const noticeId = id(n.noticeId)
@@ -145,6 +147,7 @@ export function serverNote(raw: unknown): ServerNote | null {
     body: typeof n.body === 'string' ? n.body.slice(0, 500) : '',
     ...(conversationId ? { conversationId } : {}),
     ...(threadId ? { threadId } : {}),
+    ...(messageId ? { messageId } : {}),
     ...(n.page === 'skills' || n.page === 'connectors' ? { page: n.page } : {}),
     ...(kind ? { kind } : {}),
     ...(typeof n.sound === 'boolean' ? { sound: n.sound } : {}),

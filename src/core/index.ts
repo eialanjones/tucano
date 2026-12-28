@@ -21,11 +21,11 @@ import { errorFor, errorKind, signedOut, UserError } from '../shared/errors'
 import type { Api, CoreEvent, Method, Params, Request, Wire } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
 import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, type Step, type EpicChange, type GoalChange, type Quota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, type Account, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, routineCap, type Settings, type Task, type TracesView, isTeam, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource, wikiAccess } from '../shared/types'
-import { agentOwner, channelEditError, shareComputer as shareComputerFor, cleanName, dmOwner, hashSecret, Hub, MAX_NAME, mayEditChannel, nameLongError, nameTakenError, People, routineDetail, stripInvisible, type Purged, personHandles } from './people'
-import { restricted, seesAgent } from '../shared/access'
+import { agentOwner, channelEditError, shareComputer as shareComputerFor, cleanName, dmOwner, hashSecret, Hub, MAX_NAME, mayEditChannel, nameLongError, nameTakenError, People, routineDetail, stripInvisible, type Purged, personHandles, type ServerView } from './people'
+import { restricted } from '../shared/access'
 import { mayDeleteMessage, mayEditMessage } from '../shared/message-rights'
 import { answersInThread, editable, onlyMine, tailOf, underWay } from '../shared/message-versions'
-import { assertAgentVisible, assertChannelVisible, assertReplyVisible, grantOwnChannel, membersFor, restrictedIds, agentsFor } from './access-policy'
+import { assertAgentVisible, assertChannelVisible, assertReplyVisible, grantOwnChannel, membersFor, restrictedIds, agentsFor, seesAgent } from './access-policy'
 import { adminError, admit, admitComputer, can, isAdmin, must, ownerError } from './policy-people'
 import { cleanRules, freesGuard, isAutonomy } from '../shared/actions'
 import { possibleBosses } from '../shared/org'
@@ -71,6 +71,9 @@ import { watchUsage } from './watch-usage'
 import { Feedback, feedbackUrl } from './feedback'
 import { fakeEngine } from './engines/fake'
 import { relocating } from './engines/relocate'
+import { WORK_COPY } from './work-copies'
+import { madeIn, timeOf, workView, worthFollowing } from '../shared/work-view'
+import { subjectsOf } from '../shared/work-subjects'
 import { appTools, DesktopApps, macApps, SELF } from './apps'
 import { linuxApps, windowsApps, type SystemApp } from './apps-os'
 import type { Engine } from './engines/types'
@@ -136,8 +139,11 @@ import { Titles } from './titles'
 import { shortTitle } from '../shared/titles'
 import { loginEnv, MacComputer } from './mac'
 import { NodeLog, NodeServer } from './node-server'
+import type { Shrinker } from './lent-files'
 import { NodeLinks, NodeUplink, type LinkPort } from './node-link'
+import { nodeDevice } from './node-device'
 import { nodeOf } from '../shared/node-link'
+import { isWorkplace } from '../shared/workplace'
 import { findLocalSkills, unpackSkill } from './local-skills'
 import { Routines } from './routines'
 import { cleanSchedule, cleanTaskText, cleanTaskTitle, taskBody, taskState, topPosition } from './task-tools'
@@ -916,6 +922,7 @@ const ownerCtx = (): Ctx => ({ person: db.owner() })
 let summaryTimer: NodeJS.Timeout | undefined
 let lastSummary = ''
 function workspaceSummary(): void {
+  if (serverMode) return // a server has no switcher to tell, and counting reads every conversation
   summaryTimer ??= setTimeout(() => {
     summaryTimer = undefined
     const current = db.getSettings(DEFAULTS)
@@ -1131,12 +1138,13 @@ type ToMain =
   | { type: 'save_artifact'; path: string } // a copy of an artifact's file, where the person picks
   | { type: 'wiki_dir'; path: string } // the wiki's folder, which the app may open
   | { type: 'restart' } // a server: start again, to restore a backup (src/server)
-  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; to?: string[]; level?: Level; noticeType?: NoticeType; noticeId?: string } // to: the people it's for (a server delivers it only to them); unset: everyone. level: only 'call' reaches the desktop (attention.ts)
+  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; messageId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; to?: string[]; level?: Level; noticeType?: NoticeType; noticeId?: string } // messageId: a click goes to it; to: the people it's for (a server delivers it only to them); unset: everyone. level: only 'call' reaches the desktop (attention.ts)
   | { type: 'watch-warm'; text: string; voiceId?: string; tag: string } // a server: start making this clip of speech, the watch asks for it next
   | { type: 'auth-result'; id: string; person?: Person; removed?: true } // removed: a key of someone removed since
   | { type: 'join-result'; id: string; data: { key?: string; person?: Person; error?: string } }
   | { type: 'device-key-result'; id: string; data: { key?: string; person?: Person } }
   | { type: 'mcp-result'; id: string; data: McpHttpOut }
+  | { type: 'server-view-result'; data: ServerView }
   | { type: 'hook-result'; id: string; data: { status: number; text: string } }
   | { type: 'whatsapp-webhook-result'; id: string; data: { status: number; body: string } }
   | { type: 'person-removed'; id: string }
@@ -1249,6 +1257,46 @@ function usageConnector<T>(type: string | undefined, ctx: { person: Person }, ad
     }
   )
 }
+// A longer piece of work at rest: only the kind that gets a card of its own (worthFollowing), so what is opened of it
+// can be read against how many there were. In counts: never what it was about, or which files.
+function usageWork(job: { id: string; createdAt: number }): void {
+  try {
+    if (!usageData.on) return
+    const replies = db.repliesOfJob(job.id, job.createdAt)
+    const delegations = replies.flatMap((m) => m.run?.delegations ?? []).flatMap((d) => db.delegation(d.id) ?? [])
+    const view = workView({
+      job: job.id,
+      replies,
+      delegations,
+      artifacts: replies.flatMap((m) => db.artifactsOf(m.id)),
+      titleOf: () => '',
+      waitsOnPerson: () => false
+    })
+    if (!view || view.state === 'working' || !worthFollowing(view, Date.now())) return
+    const made = madeIn(view)
+    const time = timeOf(view, view.endedAt ?? Date.now())
+    const asked = db.message(job.id)
+    usageData.track(
+      'work_done',
+      {
+        status: view.state === 'failed' ? 'error' : view.state === 'stopped' ? 'stopped' : 'done',
+        duration_ms: time.worked,
+        waited_ms: time.waited,
+        agents: view.crew.length,
+        subjects: subjectsOf({ replies, delegations, live: false, waitsOnPerson: () => false }).length,
+        stages: view.stages.length,
+        files: made.files,
+        lines: made.adds + made.dels,
+        pictures: view.stages.reduce((n, s) => n + s.images.length, 0),
+        left_running: replies.reduce((n, m) => n + (m.run?.background?.length ?? 0), 0),
+        copies: replies.reduce((n, m) => n + (m.run?.steps ?? []).filter((s) => s.tool === WORK_COPY.name && s.status === 'done').length, 0)
+      },
+      asked?.author.kind === 'person' ? asked.author.id : undefined
+    )
+  } catch (e) {
+    console.error('[usage] work', e instanceof Error ? e.message : e)
+  }
+}
 // Once a day: how big this Tucano is, in counts.
 function usageInventory(): void {
   try {
@@ -1269,7 +1317,7 @@ function usageInventory(): void {
   }
 }
 setInterval(usageInventory, 60 * 60_000).unref()
-const placeOf = (conversationId: string, threadId?: string): 'dm' | 'channel' | 'thread' => (threadId ? 'thread' : db.conversation(conversationId)?.kind === 'channel' ? 'channel' : 'dm')
+const placeOf = (conversationId: string, threadId?: string): 'dm' | 'channel' | 'thread' => (threadId ? 'thread' : db.conversationOwner(conversationId)?.kind === 'channel' ? 'channel' : 'dm')
 const usagePlaceOfMessage = (messageId: string): 'dm' | 'channel' | 'thread' | 'other' => {
   const m = db.message(messageId)
   return m ? placeOf(m.conversationId, m.threadId) : 'other'
@@ -1399,6 +1447,9 @@ process.parentPort.on('message', (e) => {
       .then((data) => toMain({ type: 'whatsapp-webhook-result', id: r.id, data }))
     return
   }
+  // A server at its start: what it keeps of the workspace for itself, before the changes it follows. Answered at
+  // once, with nothing awaited, so no change falls between this and the first event on the server's own port.
+  if (r?.type === 'server-view') return toMain({ type: 'server-view-result', data: people.serverView(db.getSettings(DEFAULTS), db.agents().map((a) => computers.info(a))) })
   // A server's sign-in: the person a key opens (src/server keeps the answer a few seconds).
   if (r?.type === 'person-by-email') {
     const data = typeof r.email === 'string' ? db.personByEmail(r.email) : undefined
@@ -1584,6 +1635,13 @@ if (!serverMode && !fake && (!shelf || Date.now() - shelf.at > 24 * 3600_000)) v
 
 // On a server there's no Electron: the agents' Chrome takes the picture instead.
 const shoot: Shooter = (opts) => (serverMode && chrome ? chrome.shot(opts) : electronShoot(opts))
+// An image made to fit, for a server this computer is lent to (main/shrink.ts); undefined: it couldn't be.
+const shrink: Shrinker = (data, max) =>
+  new Promise((resolve, reject) => {
+    const id = randomUUID()
+    shots.set(id, { resolve: (d) => resolve(d.length ? d : undefined), reject })
+    process.parentPort.postMessage({ type: 'shrink', id, data: data.toString('base64'), ...max })
+  })
 const electronShoot: Shooter = (opts) =>
   new Promise((resolve, reject) => {
     const id = randomUUID()
@@ -1783,17 +1841,22 @@ const nodeServer = new NodeServer(new MacComputer({ db, dataDir, emit, shoot }),
   apps: { tools: appTools, call: (agent, name, args) => desktopApps.call(agent, name, args), approved: (agent, args) => desktopApps.approved(agent, args), lent: () => settings().node?.apps ?? [] },
   folders: () => settings().node?.folders ?? [],
   dataDir,
-  log: nodeLog
+  log: nodeLog,
+  shoot,
+  shrink
 })
 const uplinks = new Map<string, { origin: string; token: string; link: NodeUplink }>()
-// This computer's id on the servers it's lent to: made once, kept in its settings.
-function nodeDevice(): string {
-  const had = settings().node?.device
-  if (had) return had
-  const device = randomBytes(12).toString('base64url')
-  db.setSettings({ node: { ...(settings().node ?? {}), device } })
-  return device
+// This computer's id on the servers it's lent to (core/node-device.ts), read once. Versions before kept it in the
+// settings: it moves out of them at the first start, so no backup made from here on carries it.
+let deviceId = ''
+function thisNode(): string {
+  if (deviceId) return deviceId
+  const { device: before, ...node } = settings().node ?? {}
+  const r = nodeDevice({ dir: installDir, before })
+  if (before && r.kept) db.setSettings({ node })
+  return (deviceId = r.device)
 }
+if (!serverMode && defaultWorkspace && settings().node?.device) thisNode()
 function nodeInfo(): NodeInfo {
   const n = settings().node ?? {}
   return { apps: n.apps ?? [], folders: n.folders ?? [], links: [...uplinks.values()].map((u) => u.link.state) }
@@ -1814,14 +1877,14 @@ function setUplinks(name: string, links: { serverId: string; origin: string; tok
   }
   for (const l of links) {
     if (uplinks.has(l.serverId)) continue
-    const link = new NodeUplink({ serverId: l.serverId, origin: l.origin, token: l.token, device: nodeDevice(), name, server: () => nodeServer.mcp(), onStatus: () => emit({ type: 'node', info: nodeInfo() }) })
+    const link = new NodeUplink({ serverId: l.serverId, origin: l.origin, token: l.token, device: thisNode(), name, server: () => nodeServer.mcp(), onStatus: () => emit({ type: 'node', info: nodeInfo() }) })
     uplinks.set(l.serverId, { origin: l.origin, token: l.token, link })
     link.start()
   }
   emit({ type: 'node', info: nodeInfo() })
 }
 // A server's side: a computer that called in (src/server/node-link-http.ts) becomes its person's connector.
-const nodeLinks = new NodeLinks({ db, attach: (id, transport) => connectors.attachNode(id, transport), connected: (id) => connectors.get(id)?.status === 'connected', remove: (id) => connectors.remove(id) })
+const nodeLinks = new NodeLinks({ db, attach: (id, transport) => connectors.attachNode(id, transport), connected: (id) => connectors.get(id)?.status === 'connected', answers: (id) => connectors.nodeAnswers(id), remove: (id) => connectors.remove(id) })
 const backups = join(dataDir, 'backups')
 
 // Agents writing to a person first, about what is stopped on them (src/core/reach.ts).
@@ -2267,6 +2330,7 @@ appChannel =
       })
     : undefined
 const runner = new Runner({
+  mayAsk: (person) => reachOut.mayWrite(person, Date.now()),
   db,
   cardDrafts: () => cardDrafts, // declared further down: read only once replies run
   ...(appChannel ? { app: appChannel.hooks } : {}),
@@ -2295,6 +2359,8 @@ const runner = new Runner({
     const by = s.text && s.textBy ? db.person(s.textBy) : undefined // gone, or no longer an admin: it goes nowhere until another admin turns it on
     return !!by && isAdmin(by) && readsFor(by)(reply)
   },
+  // Once the reply it ended with is written down.
+  workEnded: (job) => void setImmediate(usageWork, job),
   turnEnded: (t) => {
     const status = t.status === 'stopped' ? 'stopped' : t.status === 'failed' || t.status === 'limit_reached' || t.status === 'interrupted' ? 'error' : 'done'
     usageData.track(
@@ -2313,7 +2379,8 @@ const runner = new Runner({
         output_tokens: t.outputTokens,
         cache_read_tokens: t.cacheReadTokens,
         tool_calls: t.toolCalls,
-        compacted: t.compacted
+        compacted: t.compacted,
+        helpers: t.helpers
       },
       t.person
     )
@@ -2535,6 +2602,8 @@ void ready.then(async () => {
     step('card-drafts', () => cardDrafts.settleLost())
     workspaceSummary()
   }, 60_000).unref()
+  setInterval(() => runner.sweepBackground(), 60_000).unref()
+  setInterval(() => void runner.putCopiesAway(), 3_600_000).unref()
   if (!fake) {
     // A port taken (another Tucano open, say) is logged and the rest goes on: a call there reaches
     // a server that doesn't know its token, never this workspace's data.
@@ -2544,14 +2613,11 @@ void ready.then(async () => {
   }
   // The addresses from outside its people turned on: each one's line to the relay (none: nothing to do).
   void outsideHooks.sync()
-  // A copy of the database once a day, the last 7 kept.
-  const daily = (): void => {
-    try {
-      backupIfDue(db, backups, workspaceLabel(db.getSettings(DEFAULTS)))
-    } catch (e) {
-      console.error('[backup]', e)
-    }
-    // People removed over 30 days ago: their DMs and memories go (checked hourly, due once a day at most).
+  // A copy of the database once a day, the last 7 kept. The core goes on answering while it is written.
+  const daily = async (): Promise<void> => {
+    await backupIfDue(db, backups, workspaceLabel(db.getSettings(DEFAULTS))).catch((e: unknown) => console.error('[backup]', e))
+    // People removed over 30 days ago: their DMs and memories go (checked hourly, due once a day at most),
+    // after the copy, which still has them.
     try {
       purged(people.sweep())
     } catch (e) {
@@ -2570,8 +2636,8 @@ void ready.then(async () => {
       console.error('[attention]', e)
     }
   }
-  daily()
-  setInterval(daily, 3_600_000).unref()
+  void daily()
+  setInterval(() => void daily(), 3_600_000).unref()
   // Connectors and computers start programs: they're found on the login shell's PATH.
   await pathReady
   connectors.connectAll()
@@ -2584,6 +2650,7 @@ void ready.then(async () => {
   void runner.resumeRequests().catch((e: unknown) => console.error('[runner] resumeRequests', e))
   // A prompt of mine that was still queued when the app closed goes now (runs.ts, resumeQueued).
   void runner.resumeQueued()
+  runner.resumeBackground()
   // What the wiki's curator was about to read when the app closed.
   curator.resume()
   // A study the app closed on goes on from the topic it was on; the ones kept weekly look for what changed.
@@ -2792,8 +2859,9 @@ function tucaConversations(tucaId: string, person: string): Conversation[] {
 // the person named the conversation themselves meanwhile.
 function nameTucaConversation(m: Message): void {
   if (m.author.kind !== 'person' || m.threadId) return
-  const c = db.conversation(m.conversationId)
-  if (!c || c.kind !== 'dm' || db.agent(c.name)?.kind !== 'tuca') return
+  const where = db.conversationOwner(m.conversationId)
+  if (where?.kind !== 'dm' || db.agent(where.name)?.kind !== 'tuca') return
+  const c = db.conversation(m.conversationId)!
   const first = db.firstRequest(c.id)
   if (first?.id !== m.id) return
   const own = shortTitle(m.text)
@@ -3800,23 +3868,24 @@ const api: Handlers = {
   // from the whole messages first, and runSteps brings the details when someone opens them.
   // `light`: a page on a slow line. Only the latest of each conversation, and what grows with time
   // (memories, files, ended delegations, routine history) left for openingRest and routineRuns.
-  snapshot: (p, ctx) => {
+  snapshot: (p, ctx) => db.reading(() => {
     const light = !!p?.light
+    const agents = db.agents()
     const conversations = people.conversationsFor(ctx.person)
     const snap = people.snapshotFor(ctx.person, {
       storeCatalog: onlineStore.items,
       webhookPort: runtimePorts.webhook,
       defaultWorkspace,
       settings: settings(),
-      agents: db.agents(),
+      agents,
       // Each conversation's latest: the rest come as the scroll gets there.
-      ...(light ? db.lightOpening(conversations.map((c) => c.id), LIGHT_PAGE, LIGHT_THREAD_REPLIES) : db.openingMessages(PAGE)),
+      ...(light ? db.lightOpening(conversations.map((c) => c.id), LIGHT_PAGE, LIGHT_THREAD_REPLIES) : db.openingMessages(PAGE, conversations.map((c) => c.id))),
       connectors: connectors.list(),
       approvals: db.approvals(),
       memories: light ? [] : db.memories(),
       artifacts: light ? [] : db.artifacts(),
       miniApps: db.miniApps(),
-      computers: db.agents().map((a) => computers.info(a)),
+      computers: agents.map((a) => computers.info(a)),
       browsers: browser.list(),
       routines: db.routines(),
       skills: db.skills(),
@@ -3830,7 +3899,7 @@ const api: Handlers = {
     }, { server: serverMode, light, conversations })
     if (!light) return { ...snap, messages: snap.messages.map(briefSteps), ...(serverMode ? { zone: snap.settings.timeZone ?? '' } : {}) }
     return { ...snap, messages: snap.messages.map(lightSteps), delegations: snap.delegations?.filter((d) => d.state === 'open'), partial: true as const }
-  },
+  }),
   // Synchronous, as routineRuns: the answer is posted in the same tick it is read, on the one ordered
   // stream the live events use, so the page can put it in place of what it has.
   openingRest: ({ part }, ctx) => {
@@ -3915,6 +3984,10 @@ const api: Handlers = {
   },
 
   stopRun: ({ messageId }, ctx) => (reachMessage(ctx, messageId), runner.stop(messageId)),
+  stopBackground: async ({ messageId, id }, ctx) => {
+    reachMessage(ctx, messageId)
+    if (db.background(id)?.messageId === messageId) await runner.stopBackground(id)
+  },
 
   // Edited, it is as if sent again: whoever its new words call answers them, and what followed the old ones goes
   // with them to the version they are now (src/shared/message-versions.ts). Unanswered, it is only corrected.
@@ -4039,6 +4112,9 @@ const api: Handlers = {
     if (clean.oneAtATime !== true) delete clean.oneAtATime // as many at once unless turned on
     if (clean.createsTasks !== true) delete clean.createsTasks // it only suggests tasks unless turned on
     if (clean.pullsTasks !== true) delete clean.pullsTasks // its person starts its tasks unless turned on
+    // An app from before the choice existed doesn't send it: the stored one stays.
+    clean.workplace ??= before?.workplace
+    if (!isWorkplace(clean.workplace)) delete clean.workplace
     if (clean.skillsAuto !== true) delete clean.skillsAuto // its skills wait for a yes unless turned on
     // Whom it answers to (src/shared/org.ts): another agent that isn't itself, below it, archived or the Tuca. Anything else: no one.
     // One that already answered to the same agent keeps doing so: only a change is checked.
@@ -4085,7 +4161,7 @@ const api: Handlers = {
     const to = db.person(owner)
     if (!agent || agent.kind === 'tuca') throw new Error(L('core.index.thatAgentNoLongerExists'))
     if (!to) throw new Error(L('core.index.thatPersonIsntHereAnyMore'))
-    if (!seesAgent(to, db.agents(), id)) throw new Error(L('core.index.nameDoesntSeeThatAgentChange', { name: to.name }))
+    if (!seesAgent(db, to, id)) throw new Error(L('core.index.nameDoesntSeeThatAgentChange', { name: to.name }))
     if (agent.owner === to.id) return
     db.setAgentOwner(id, to.id)
     record(ctx, 'agent.owner', id, { name: agent.name, to: to.name })
@@ -6606,10 +6682,10 @@ process.parentPort.on('message', (e) => {
   const port = e.ports[0]
   if (!port) return
   // A computer lent to this server, calling in (src/server/node-link-http.ts): a connector of its person's.
-  const link = e.data as { type?: unknown; person?: unknown; device?: unknown; name?: unknown } | null
+  const link = e.data as { type?: unknown; person?: unknown; key?: unknown; device?: unknown; name?: unknown } | null
   if (link?.type === 'node-link') {
     if (!serverMode) return port.close()
-    nodeLinks.attach(port as unknown as LinkPort, { person: typeof link.person === 'string' ? link.person : undefined, device: link.device, name: link.name })
+    nodeLinks.attach(port as unknown as LinkPort, { person: typeof link.person === 'string' ? link.person : undefined, key: link.key, device: link.device, name: link.name }).catch((e: unknown) => (console.error('[node-link]', e), port.close()))
     return
   }
   const person = hub.add(port, e.data)

@@ -12,6 +12,7 @@ import { Later } from './Later'
 import { bytes, FileViewer, parseCsv } from './FileViewer'
 import { SaveToDocs } from './docs/SaveToDocs'
 import { VideoCard } from './VideoCard'
+import { PicturePanel, WorkPanel } from './WorkPanel'
 import { VideoAttachmentCard } from './VideoPreview'
 import { pathText, useDocs, useSavedArtifacts } from './docs/useDocs'
 
@@ -29,7 +30,7 @@ const KIND_LABEL = (): Record<Artifact['kind'], string> => ({
 export { bytes, parseCsv }
 
 // The window's size, with the conversation's other images a key away.
-function showImages(a: Artifact): void {
+export function showImages(a: Artifact): void {
   const images = getState().artifacts.filter((x) => x.kind === 'image' && x.conversationId === a.conversationId)
   openLightbox(images.map((x) => ({ url: artifactUrl(x), title: x.title, artifact: { id: x.id, name: x.name } })), Math.max(0, images.findIndex((x) => x.id === a.id)))
 }
@@ -669,6 +670,8 @@ export function SidePanel(): ReactNode {
   const filesComing = useStore((s) => s.later.artifacts)
   useEffect(() => setRawMd(false), [artifact?.id])
   if (!panel || panel.kind === 'thread') return null // a thread is drawn by its conversation
+  if (panel.kind === 'work') return <WorkPanel key={`${panel.job} ${panel.token ?? ''}`} job={panel.job} {...(panel.at ? { at: panel.at } : {})} />
+  if (panel.kind === 'picture') return <PicturePanel id={panel.id} />
 
   const title = artifact?.title ?? service?.name ?? (panel.kind === 'browser' ? L('ui.panel.agentsBrowser', { browserName, hasBrowserName: browserName != null }) : '')
   return (

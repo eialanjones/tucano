@@ -17,6 +17,7 @@ import { forGoodLabel } from '../../../../shared/always'
 import { useForGood, useFreed, useHold } from '../hold'
 import { ROTINA_WEBHOOK } from '../../../../shared/vault'
 import { WebhookBody, WebhookRoutineLink } from '../WebhookApproval'
+import { ownValue } from '../../../../shared/own-value'
 import { toolWords } from '../Conversation'
 import { BrowserCard } from '../Panel'
 import { message as errorText } from '../Invite'
@@ -59,7 +60,7 @@ export function argLines(args: Record<string, unknown>, max = 5): { key: string;
     if (typeof v !== 'string' && typeof v !== 'number') continue
     const value = String(v).trim()
     if (!value || /^[0-9a-f-]{20,}$/i.test(value)) continue
-    out.push({ key: KEYS()[k.toLowerCase()] ?? toolWords(k), value: value.length > 160 ? `${value.slice(0, 159)}…` : value })
+    out.push({ key: ownValue(KEYS(), k.toLowerCase()) ?? toolWords(k), value: value.length > 160 ? `${value.slice(0, 159)}…` : value })
   }
   return out
 }
