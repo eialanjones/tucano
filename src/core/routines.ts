@@ -9,6 +9,7 @@ import type { CoreEvent } from '../shared/rpc'
 import { cleanTimes, dateAt, describeSchedule, isoDay, MAX_AGENT_ROUTINES, MAX_TIMES, nextRun, QUIET_DAY_MAX, QUIET_IDLE_STOP, QUIET_MAX, QUIET_MIN, routineCap, validDate, validTime, type Schedule, type Agent, type Connector, type Conversation, type Message, type Routine, type RoutineInput, type RunStatus, type Trigger } from '../shared/types'
 import type { Db } from './db'
 import { routineCut } from './access-policy'
+import { overMonthlyLimit } from '../shared/limits'
 import { nodeOf } from '../shared/node-link'
 import type { NoticeInput } from '../shared/attention'
 import { errorReason } from './connectors'
@@ -394,6 +395,9 @@ export class Routines {
     if (!next) return
     const r = this.deps.db.routine(id)
     if (!r?.enabled || r.trigger?.kind !== 'webhook' || r.trigger.outside?.pausedAt) return
+    // Out of tokens for the month: the first try told the person, and the call waits for the limit to go up or the month to turn.
+    const agent = this.deps.db.agent(r.agentId)
+    if (agent && overMonthlyLimit(agent.used, agent.limit) && r.lastMessageId && this.deps.db.message(r.lastMessageId)?.run?.status === 'limit_reached') return
     this.fire(id, { ...next, late: this.now() - next.scheduledAt > LATE_AFTER_MS })
   }
 
