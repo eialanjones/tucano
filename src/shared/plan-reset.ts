@@ -1,14 +1,21 @@
 // When a login that ran out of its plan can work again, from the windows the harnesses report (Claude
 // Code with each reply, Codex and OpenCode when asked): the usage page shows the same ones.
 import type { CodexQuota, EngineId, Settings } from './types'
+import { quotaWindows } from './accounts' // accounts.ts imports only types: no cycle
 import { claudeWindows } from './types'
 
 // A window this full is the one that ran out: the CLIs refuse a little before 100%.
 export const FULL = 0.98
 
-// A login's windows: an added one's are kept by its id; the usual login's by harness.
-export function planWindowsOf(settings: Pick<Settings, 'quota' | 'codexQuota' | 'opencodeQuota' | 'accountQuotas'>, engine: EngineId, accountId: string): CodexQuota | undefined {
-  if (accountId) return settings.accountQuotas?.[accountId]
+// A login's windows: an added one's are kept by its id; the usual login's by harness. An added login's come from
+// accountQuota (its replies and checks), or from accountQuotas when only that one, or a newer reading, is there.
+export function planWindowsOf(settings: Pick<Settings, 'quota' | 'codexQuota' | 'opencodeQuota' | 'accountQuota' | 'accountQuotas'>, engine: EngineId, accountId: string): CodexQuota | undefined {
+  if (accountId) {
+    const q = settings.accountQuota?.[accountId]
+    const windows = quotaWindows(q)
+    const other = settings.accountQuotas?.[accountId]
+    return q && windows && (!other || q.at >= other.at) ? { windows, at: q.at } : other
+  }
   if (engine === 'claude') return settings.quota ? claudeWindows(settings.quota) : undefined
   if (engine === 'codex') return settings.codexQuota
   if (engine === 'opencode') return settings.opencodeQuota
