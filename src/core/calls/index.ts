@@ -51,7 +51,7 @@ export interface CallsPort {
 export interface CallsDeps {
   dir: string // the data folder
   port: CallsPort
-  agent(id: string): { id: string; name: string; role: string; instructions: string; archived?: boolean } | undefined
+  agent(id: string): { id: string; name: string; role: string; instructions: string; archived?: boolean; web?: boolean } | undefined
   voice(agentId: string): string | undefined // a voice id
   wiki(agentId: string, query: string): string // the agent's own wiki search, as text; '' when it has none
   help(ask: HelpAsk): Promise<string | undefined> // the agent itself, asked during a call
@@ -104,6 +104,10 @@ export class Calls {
     this.desk = new CallDesk({
       lookups: deps.lookups,
       wiki: (a, q) => deps.wiki(a, q),
+      web: (a) => {
+        const agent = deps.agent(a)
+        return !!agent && agent.web !== false
+      },
       help: (ask) => deps.help(ask),
       language: () => deps.language(),
       settings: (id) => {
@@ -470,6 +474,7 @@ export class Calls {
     let asked = false // the answer went to the program: it may have taken the call
     try {
       const person = this.records.person(numberId, e.chat, e.phone)
+      const current = this.voice.current // an older attendant may answer this call, without the newest tools
       const [url, client] = await Promise.all([this.voice.signedUrl(), this.desk.asksAsClient(settings, e.chat) ? clientOf(this.deps.lookups, person.phone, e.chat) : undefined])
       const signed = Date.now()
       const language = this.deps.language() === 'pt' ? ('pt' as const) : ('en' as const)
@@ -479,7 +484,7 @@ export class Calls {
       call.lookups = this.desk.mayAsk(settings, call)
       const may = this.desk.lists(settings, call)
       const words = inLang(language, () => ({
-        prompt: buildPrompt({ agent, team: this.deps.workspace(), person, numberName: n.name, recent, minutesPerCall: settings.minutesPerCall, extra: settings.instructions, ...(client && may.lookups ? { client: client.name } : {}), ...may, zone: settings.hours.tz }),
+        prompt: buildPrompt({ agent, team: this.deps.workspace(), person, numberName: n.name, recent, minutesPerCall: settings.minutesPerCall, extra: settings.instructions, ...(client && may.lookups ? { client: client.name } : {}), ...may, web: may.web && current, zone: settings.hours.tz }),
         firstMessage: settings.greeting ? braceSafe(settings.greeting) : defaultGreeting(agent.name)
       }))
       if (this.live.get(e.call) !== call) return // it stopped ringing meanwhile

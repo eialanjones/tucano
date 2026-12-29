@@ -8,6 +8,7 @@ import { clientChanges, clientLookups, heavy } from './client-account'
 import { fieldsMissing, lookupList, lookupsFor, runLookup, stillAllowed, type Lookup, type LookupDeps } from './lookups'
 import type { CallEvent } from './policy'
 import { log, type Live } from './record'
+import { searchForCall, SEARCHES_PER_CALL } from './web'
 
 const LIST_MAX = 20 // of what was agreed, and of what was done, in one call
 const TEXT_MAX = 500
@@ -26,6 +27,7 @@ export interface HelpAsk {
 export interface ServeDeps {
   lookups: LookupDeps
   wiki(agentId: string, query: string): string
+  web(agentId: string): boolean // "Web" is on in the agent's profile
   help(ask: HelpAsk): Promise<string | undefined> // the agent's own answer; undefined when it can't run now
   language(): string
   settings(numberId: string): CallSettings | undefined
@@ -147,6 +149,15 @@ export class CallDesk {
       }
       case 'consultar_dados':
         return runLookup(this.deps.lookups, stillAllowed(call.lookups ?? [], s ? this.mayAsk(s, call) : []), arg('consulta'), arg('dados'))
+      case 'pesquisar_internet': {
+        const q = arg('pergunta')
+        if (!this.deps.web(row.agentId)) return { text: L('core.calls.tool.cant'), isError: true }
+        if (!q) return { text: L('core.calls.tool.sayWhat') }
+        if ((call.searches ?? 0) >= SEARCHES_PER_CALL) return { text: L('core.calls.tool.tooManySearches') }
+        call.searches = (call.searches ?? 0) + 1
+        call.pending = undefined // text from outside comes in: a change waiting for a yes is prepared and read out again
+        return searchForCall(q)
+      }
       case 'preparar_mudanca':
         return this.prepare(call, s ? this.mayChange(s, call) : [], arg('mudanca'), arg('dados'), arg('resumo').replace(/\s+/g, ' ').slice(0, TEXT_MAX))
       case 'confirmar_mudanca':
@@ -255,7 +266,7 @@ export class CallDesk {
     return { text: L('core.calls.tool.helpLater') }
   }
 
-  lists(s: CallSettings, call: Live): { lookups: string; changes: string; help: boolean } {
-    return { lookups: lookupList(call.lookups ?? []), changes: lookupList(this.mayChange(s, call)), help: this.mayHelp(s, call) }
+  lists(s: CallSettings, call: Live): { lookups: string; changes: string; help: boolean; web: boolean } {
+    return { lookups: lookupList(call.lookups ?? []), changes: lookupList(this.mayChange(s, call)), help: this.mayHelp(s, call), web: this.deps.web(call.row.agentId) }
   }
 }

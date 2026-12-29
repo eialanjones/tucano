@@ -15,6 +15,7 @@ export interface PromptInput {
   client?: string // recognised as a client: their name in our records
   changes?: string // what they may have changed in their account; empty: nothing
   help?: boolean // the agent itself may be asked for help during the call
+  web?: boolean // may search the web during the call
   lookups?: string // what this caller may ask to be looked up (lookupList); empty: nothing
 }
 
@@ -56,6 +57,7 @@ export function buildPrompt(p: PromptInput): string {
     L('core.calls.prompt.ruleOnlyHere'),
     ...(p.changes ? [L('core.calls.prompt.ruleChanges')] : [L('core.calls.prompt.ruleNothingSent')]),
     ...(p.help ? [L('core.calls.prompt.ruleHelp')] : []),
+    ...(p.web ? [L('core.calls.prompt.ruleWeb')] : []),
     L('core.calls.prompt.ruleRole'),
     L('core.calls.prompt.ruleLength', { n: p.minutesPerCall }),
     L('core.calls.prompt.ruleEnd'),

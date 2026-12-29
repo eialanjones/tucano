@@ -45,6 +45,7 @@ export interface Live {
   running?: string // the change being made right now, in words
   helping?: string // what the agent itself was asked and hasn't answered yet
   helped?: number
+  searches?: number // on the web, so far
   late?: boolean // the help asked for was already written down to be answered by message
   timer?: NodeJS.Timeout
 }

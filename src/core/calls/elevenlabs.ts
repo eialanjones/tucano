@@ -9,7 +9,7 @@ import { UserError } from '../../shared/errors'
 
 const API = 'https://api.elevenlabs.io/v1/convai'
 const NAME = 'Tucano · atendente'
-const VERSION = 6 // bumped when the attendant's configuration below changes: it is then made again
+const VERSION = 7 // bumped when the attendant's configuration below changes: it is then made again
 const TIMEOUT_MS = 20_000
 const SIGNED_URL_TIMEOUT_MS = 4_000
 export const RETENTION_DAYS = 30
@@ -51,6 +51,7 @@ const tools = (): Record<string, unknown>[] => {
       consulta: text('The name of the lookup, exactly as in the list.'),
       dados: text('Its fields as a JSON object, like {"action":"listar","mes":12}. Fields marked * are required. {} for none.')
     }),
+    client('pesquisar_internet', 'Searches the internet for something public or current: a rate, opening hours, the weather, news. Only when your instructions say you may. Never for products, prices, rules or accounts of the team itself. Say the answer in your own words, in one or two sentences.', true, { pergunta: text('What to search for, in a few words. Never a name, phone, e-mail, document or anything else about the person or a client.') }),
     client('preparar_mudanca', 'Prepares ONE change in the account of the person who is calling, only with a name from the list of changes in your instructions; with no list there, never call it. Nothing is changed yet: afterwards say out loud exactly what will change and ask if you may go ahead.', true, {
       mudanca: text('The name of the change, exactly as in the list.'),
       dados: text('Its fields as a JSON object. Fields marked * are required. Ids come from a lookup, never from memory.'),
