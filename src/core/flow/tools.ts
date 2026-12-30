@@ -3,6 +3,7 @@
 import { UserError } from '../../shared/errors'
 import { canEdit, leadOf, sessionOf, stageIndex, stageOf, stepsNow, stepWaits, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowStage, FlowStep, FlowWait } from '../../shared/flow/types'
+import { prLabel } from '../../shared/board-work'
 import { L } from '../../shared/lang'
 import type { TrainPr } from '../../shared/types'
 import type { ToolDef } from '../gateway'
@@ -127,8 +128,8 @@ function waitInput(ctx: ToolCtx, found: Found, v: unknown, steps: FlowStep[], le
   return { stepIds: held.map((s) => s.id), kind, about, until: textArg(o, 'ate'), text: said }
 }
 
-// The last word on where it stands: on the agent's session, and in the card's history. The changes it gave go on its
-// session too, or on the card's latest.
+// The last word on where it stands: on the agent's session, and in the card's history. The changes made
+// here go on its session too, or on the card's latest.
 function progress(ctx: ToolCtx, deps: ToolCtx['deps'], cardId: string, said: string, prs: TrainPr[]) {
   return runOp(deps, ctx.actor, { cardId }, ctx.now, (op) => {
     for (const work of deps.db.flow.works(cardId)) if (work.agentId === ctx.actor.id && work.state !== 'ended') deps.db.flow.saveWork({ ...work, said: { text: said, at: ctx.now } })
@@ -175,7 +176,9 @@ function report(ctx: ToolCtx, args: Args): ToolReply {
     if (reopen.length) did(undoneSteps(deps, ctx.actor, { stepIds: ids(reopen) }, ctx.now))
     if (resume.length) did(unwaitSteps(deps, ctx.actor, { stepIds: ids(resume) }, ctx.now))
     if (wait) did(waitSteps(deps, ctx.actor, { ...wait, prs }, ctx.now))
-    did(progress(ctx, deps, cardId, said, prs))
+    // With any other wait they are what it waits for, and may be someone else's: only the wait has them.
+    const own = !wait || wait.kind === 'train'
+    did(progress(ctx, deps, cardId, said, own ? prs : []))
     // A result with no step to carry it stays as a comment, or the next one on the card wouldn't see it.
     if (result && !done.length) did(addComment(deps, ctx.actor, { cardId, text: result }, ctx.now))
 
@@ -191,9 +194,11 @@ function report(ctx: ToolCtx, args: Args): ToolReply {
     if (wait) out.push(L('core.flow.tools.stepsWaiting', { steps: codes(now.filter((s) => wait.stepIds.includes(s.id))) }))
     if (again.length) out.push(L('core.flow.tools.stepsOpen', { steps: codes(again) }))
     if (prs.length) {
-      const kept = now.some((s) => !s.doneAt && s.wait?.prs?.length) || db.flow.works(cardId).length > 0
+      const works = db.flow.works(cardId)
+      const others = own ? [] : prs.filter((p) => !works.some((x) => x.prs?.some((q) => q.repo === p.repo && q.n === p.n)))
       const lines = see ? changeLines(db, found.board, card, ctx.now) : []
-      out.push(kept ? [L('core.flow.tools.prsKept'), ...lines].join('\n') : L('core.flow.tools.prsNotKept'))
+      if (own && !wait && !works.length) out.push(L('core.flow.tools.prsNotKept'))
+      else out.push([others.length ? L('core.flow.tools.prsOnlyWait', { prs: others.map((p) => one(prLabel(p), 80)).join(', ') }) : L('core.flow.tools.prsKept'), ...lines].join('\n'))
     }
     out.push(...whatNext(ctx, world, card))
     return withRules(rulesAgain(ctx, { ...found, world, card }), out.join('\n'))

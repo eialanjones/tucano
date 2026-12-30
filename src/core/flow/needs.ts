@@ -20,9 +20,9 @@ export const cut = (s: string, max = 80): string => {
   const t = s.replace(/\s+/g, ' ').trim()
   return t.length > max ? `${t.slice(0, max - 1)}…` : t
 }
-const nameOf = (db: Db, id: string | undefined): string => (id ? (db.agent(id)?.name ?? db.person(id)?.name ?? db.formerPeople().find((p) => p.id === id)?.name) : undefined) ?? L('core.flow.words.someone')
+const nameOf = (db: Db, id: string | undefined): string => (id ? (db.agent(id)?.name ?? db.person(id)?.name ?? db.formerPeople().find((p) => p.id === id)?.name) : undefined) || L('core.flow.words.someone')
 // A sentence that begins with a name, or with "someone".
-const starts = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+export const starts = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
 // ---------- one read for everyone ----------
 
@@ -31,6 +31,7 @@ interface Read {
   deps: ItemsDeps
   rows: Map<string, Keyed[]> // by person, in the order one of them is shown for each card
   asked: Map<string, FlowWork> // the sessions with a question or an approval open, by their start message
+  bad: Set<string> | 'board' // the cards that couldn't be read, or a whole board: what they say of anyone isn't known
 }
 let kept: Read | undefined
 let last: ItemsDeps | undefined // who read last, to look again once what was kept is gone
@@ -58,6 +59,7 @@ interface Row {
   card: FlowNeed
   newest?: number
   fell?: { who?: string }
+  from?: string
   silent?: true
   shown?: false
 }
@@ -68,11 +70,23 @@ function leftBy(db: Db, w: FlowWorld, id: string | undefined): { who?: string } 
   return id && !here ? { who: nameOf(db, id) } : {}
 }
 
+const said = new Set<string>() // what is in the console already: it is read every few seconds
 function readAll(deps: ItemsDeps, now: number): Read {
   const { db } = deps
-  const read: Read = { at: now, deps, rows: new Map(), asked: new Map() }
+  const read: Read = { at: now, deps, rows: new Map(), asked: new Map(), bad: new Set() }
   const migrated = db.flow.migratedAt()
-  for (const board of db.flow.boards()) {
+  // One that can't be read stops only itself: the others still reach everybody.
+  const reading = (id: string, fn: () => void, failed: () => void): void => {
+    try {
+      fn()
+      said.delete(id)
+    } catch (e) {
+      failed()
+      if (!said.has(id)) console.error('[flow] needs', id, e)
+      said.add(id)
+    }
+  }
+  for (const board of db.flow.boards()) reading(board.id, () => {
     const w = loadWorld(db, board, deps.settings(), now)
     for (const x of w.works) if (x.asked) read.asked.set(x.messageId, x)
     // Whoever lost the board hears nothing of it: its admins do, once for all the cards.
@@ -96,15 +110,17 @@ function readAll(deps: ItemsDeps, now: number): Read {
     const out = new Map<string, number>()
     for (const c of w.cards) {
       if (isSettled(board, c)) continue
-      cardRows(db, w, c, admins, works.get(c.id) ?? [], migrated).forEach(add)
-      if (c.askerOut && !seesBoard(w, c.askedBy)) out.set(c.askedBy, (out.get(c.askedBy) ?? 0) + 1)
+      reading(c.id, () => {
+        cardRows(db, w, c, admins, works.get(c.id) ?? [], migrated).forEach(add)
+        if (c.askerOut && !seesBoard(w, c.askedBy)) out.set(c.askedBy, (out.get(c.askedBy) ?? 0) + 1)
+      }, () => void (read.bad !== 'board' && read.bad.add(c.id)))
     }
     for (const [who, n] of out)
       add({
         to: admins, key: `flow:${board.id}:${who}:out`, type: 'task_waiting', at: 0, card: { mine: 'asker_out', boardId: board.id },
         title: L('core.flow.engine.askerOutTitle', { name: nameOf(db, who) }), body: L('core.flow.engine.askerOutBody', { n })
       })
-  }
+  }, () => void (read.bad = 'board'))
   return read
 }
 
@@ -143,7 +159,7 @@ function cardRows(db: Db, w: FlowWorld, c: FlowCard, admins: string[], stuck: Fl
   rows.push(...toDo(db, w, c, open, migrated).map(({ who, by, at, from, newest, n, step }): Row => {
     const fell = by === 'app' ? leftBy(db, w, from) : undefined
     return {
-      ...(fell ? { fell } : {}), newest, to: [who], key: `flow:${c.id}:do`, type: 'task_for_me', at, card: about('steps', step),
+      ...(fell ? { fell } : { from: nameOf(db, by) }), newest, to: [who], key: `flow:${c.id}:do`, type: 'task_for_me', at, card: about('steps', step),
       title: L('core.flow.needs.doTitle', { what: step ? cut(step.title) : title }),
       body: n > 1 ? L('core.flow.needs.doMany', { n }) : !fell ? starts(L('core.flow.needs.doBody', { who: nameOf(db, by) })) : fell.who ? L('core.flow.needs.fellFrom', { who: fell.who }) : L('core.flow.needs.fell')
     }
@@ -152,7 +168,7 @@ function cardRows(db: Db, w: FlowWorld, c: FlowCard, admins: string[], stuck: Fl
     // `told` is who the engine left it to; an agent there is the area's head, who has it. A person's stop tells no one.
     if (x.stuck!.why === 'stopped' || !x.stuck!.told || w.anAgent(x.stuck!.told) || isHalted(c, x.agentId)) continue
     rows.push({
-      to: seesBoard(w, c.askedBy) ? [c.askedBy] : admins, key: `flow:${c.id}:${x.agentId}:stuck`, type: 'task_waiting', at: x.stuck!.at, agentId: x.agentId, card: about('stuck'),
+      to: seesBoard(w, c.askedBy) ? [c.askedBy] : admins, key: `flow:${c.id}:${x.agentId}:stuck:${x.stuck!.at}`, type: 'task_waiting', at: x.stuck!.at, agentId: x.agentId, card: about('stuck'),
       title: L('core.flow.engine.stuckTitle', { card: title }), body: starts(stuckReason(db, x))
     })
   }
@@ -183,7 +199,7 @@ function toDo(db: Db, w: FlowWorld, c: FlowCard, open: FlowStep[], migrated: num
     const theirs = open.filter((s) => doerOf(w, c, s) === who && !stepWaits(w, s))
     const whole = lead === who && (!open.length || theirs.length) ? givenTo(db, c, undefined, who, migrated) : undefined
     const given = theirs.flatMap((step) => {
-      const g = step.who === who ? givenTo(db, c, step, who, migrated) : fellTo(step, who)
+      const g = step.who === who ? givenTo(db, c, step, who, migrated) : step.given?.to === who ? step.given : fellTo(step, who)
       return g ? [{ step, ...g }] : []
     })
     const newest = Math.max(0, whole?.at ?? 0, ...given.map((g) => g.at))
@@ -212,6 +228,12 @@ function givenTo(db: Db, c: FlowCard, step: FlowStep | undefined, who: string, m
 }
 
 // ---------- for one person ----------
+
+// Whether a row is about something that couldn't be read last time: it may be live still, so it isn't let go of.
+export const flowUnread = (key: string): boolean => {
+  const bad = kept?.bad
+  return !!bad && key.startsWith('flow:') && (bad === 'board' || bad.has(key.split(':')[1]!))
+}
 
 // Every item that is live, with `shown: false` on the ones that stay behind another: one row for each card, and none while
 // a question or an approval of the card waits on this person, for the inbox has it. The sweep keeps a hidden one's row

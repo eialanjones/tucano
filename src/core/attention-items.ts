@@ -17,7 +17,7 @@ import { humanize } from './watch-skill'
 import { assignedWhen, assignmentWords } from './human-tasks'
 import { stuckWords } from './board-wait'
 import { isBlocked } from './goals'
-import { boardMode, flowDigest, noteSwitch, noticeOf, quietRow, tellFallen, tellFlowFinished } from './flow/finished'
+import { MANY, boardMode, flowDigest, keepsRow, noteSwitch, noticeOf, quietRow, tellFlowFinished, tellMany, toldAnew } from './flow/finished'
 import { flowNeeds } from './flow/needs'
 
 export interface RoutineProblem {
@@ -101,6 +101,7 @@ export interface Keyed {
   silent?: true // they know of it already: listed, logged as told
   again?: true // after their OK something else came under the same key: listed and told anew
   fell?: { who?: string } // it came by itself; `who`: who had it and left. Many at once are one notice
+  from?: string // who gave it to them, by name: many of these are one notice too
 }
 
 function deliveries(db: Db, tasks: Task[]): Keyed[] {
@@ -382,7 +383,7 @@ export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
     byPerson.set(p.id, keyed)
   }
   // The other board was turned on: what it already waited for is on the list and calls no one.
-  if (!noteSwitch(deps, byPerson, now)) return changed
+  noteSwitch(deps, byPerson, now)
   const current = new Set<string>()
   for (const p of persons) {
     const keyed = byPerson.get(p.id)
@@ -393,7 +394,7 @@ export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
     }
     baseline(deps, p.id, keyed, now)
     const open = db.openNeeds(p.id)
-    const fell: Keyed[] = []
+    const many: Keyed[] = []
     const openKeys = new Set(open.map((r) => r.key))
     for (const [key, k] of keyed) {
       const mark = `${p.id}|${key}`
@@ -401,6 +402,7 @@ export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
       // Still open in the log: told already (kept, so an acted row later is not told again while the item is live).
       if (openKeys.has(key)) {
         told.add(mark)
+        if (toldAnew(db, k, open, now)) many.push(k)
         continue
       }
       if ((told.has(mark) && !k.again) || k.shown === false) continue
@@ -411,10 +413,11 @@ export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
       db.forgetActed(p.id, key)
       changed = true
       if (k.silent) db.logNotice(quietRow(p.id, k, k.at || now, now))
-      else if (k.fell) fell.push(k)
+      else if (k.fell || k.from !== undefined) many.push(k)
       else deps.notice(noticeOf(k, p.id))
     }
-    tellFallen(deps, p.id, fell, now)
+    if (many.length) changed = true
+    for (const key of tellMany(deps, p.id, many, now)) told.delete(`${p.id}|${key}`)
     // An approval decided or a question answered leaves the inbox: its rows (and nudges) are done.
     let waiting: Set<string> | undefined
     if (open.some((r) => DECIDED.test(r.key!))) {
@@ -435,7 +438,7 @@ export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
       const cover = key.endsWith(':cover')
       const base = key.replace(SUFFIX, '')
       // A cover's row lives while the covered person's item does.
-      if (cover ? all.has(base) : keyed.has(base)) continue
+      if ((cover ? all.has(base) : keyed.has(base)) || keepsRow(deps, r, now)) continue
       db.closeNotice(r.id, now)
       changed = true
     }
@@ -443,7 +446,7 @@ export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
       const key = r.key!
       if (!managed(deps, key)) continue
       const base = key.replace(SUFFIX, '')
-      if (key.endsWith(':cover') ? all.has(base) : keyed.has(base)) continue
+      if ((key.endsWith(':cover') ? all.has(base) : keyed.has(base)) || keepsRow(deps, r, now)) continue
       db.closeNotice(r.id, now)
     }
   }
@@ -460,8 +463,8 @@ export function escalateNeeds(deps: ItemsDeps, now: number): void {
   const { db } = deps
   for (const r of db.unescalated(now - 2 * HOUR)) {
     if (!r.key) continue
-    // A nudge is not nudged again, nor a raised hand they already opened (it stays on the list, they know).
-    if (SUFFIX.test(r.key) || (r.type === 'raised_hand' && r.readAt)) {
+    // A nudge is not nudged again, nor the notice for many, nor a raised hand they already opened (it stays on the list, they know).
+    if (SUFFIX.test(r.key) || r.key.startsWith(MANY) || (r.type === 'raised_hand' && r.readAt)) {
       db.markEscalated(r.id)
       continue
     }

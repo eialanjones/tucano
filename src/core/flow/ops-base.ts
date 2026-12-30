@@ -70,10 +70,22 @@ export function denied(role: FlowRole, actor: Actor): UserError {
 // Who gave a card or a step to the person who has it now: worked out here because one gets it by many roads (given,
 // written, a stage it arrives at). From someone else, they are told (needs.ts); what they take themselves tells nothing.
 // `was`: the row as saved. The one being written may be a copy from before, so its own mark says nothing.
-function handed(op: Op, holder: string | undefined, was: { holder: string | undefined; given?: FlowGiven | undefined }): { given?: FlowGiven } {
-  if (holder === was.holder) return was.given ? { given: was.given } : {}
+// `back`: it was finished and is open again, which gives it once more to the same person.
+function handed(op: Op, holder: string | undefined, was: { holder: string | undefined; given?: FlowGiven | undefined }, back: boolean): { given?: FlowGiven } {
+  const same = holder === was.holder
   const { id, app } = op.actor
-  return holder && (app || holder !== id) && op.deps.db.person(holder) ? { given: { by: app ? 'app' : id, at: op.now } } : {}
+  if ((!same || back) && holder && (app || holder !== id) && op.deps.db.person(holder)) return { given: { by: app ? 'app' : id, at: op.now } }
+  return same && was.given ? { given: was.given } : {}
+}
+// A step with no name is the lead's to do: written, reopened or left without its name by someone else, it was given to them.
+function handedStep(op: Op, s: FlowStep, was: FlowStep | undefined): { given?: FlowGiven } {
+  const back = !op.asWas && !!was?.doneAt && !s.doneAt
+  if (s.who) return handed(op, s.who, { holder: was?.who, given: was?.given }, back)
+  const kept = was && !was.who && was.given ? { given: was.given } : {}
+  if (s.doneAt || (was && !was.who && !back)) return kept
+  const lead = op.deps.db.flow.card(s.cardId)?.lead
+  const { given } = handed(op, lead, { holder: undefined }, back)
+  return given && lead ? { given: { ...given, to: lead } } : kept
 }
 
 // A card a person took while it had nobody stays on their list (needs.ts), whichever road it came by. Gone with its lead.
@@ -117,7 +129,7 @@ export function runOp(deps: FlowDeps, actor: Actor, at: Who, now: number, fn: (o
     saveCard: (card) => {
       const { given, took, ...rest } = card
       const was = db.flow.card(card.id)
-      const c: FlowCard = { ...rest, ...(op.asWas ? { ...(given ? { given } : {}), ...(took ? { took } : {}) } : { ...handed(op, card.lead, { holder: was?.lead, given: was?.given }), ...taken(op, card.lead, was) }) }
+      const c: FlowCard = { ...rest, ...(op.asWas ? { ...(given ? { given } : {}), ...(took ? { took } : {}) } : { ...handed(op, card.lead, { holder: was?.lead, given: was?.given }, !!was?.doneAt && !card.doneAt), ...taken(op, card.lead, was) }) }
       db.flow.saveCard(c)
       const saved = db.flow.card(c.id)!
       const had = world?.cards.some((x) => x.id === c.id)
@@ -126,7 +138,7 @@ export function runOp(deps: FlowDeps, actor: Actor, at: Who, now: number, fn: (o
     },
     saveStep: ({ given: _g, fell, ...s }) => {
       const was = db.flow.step(s.id)
-      const step: FlowStep = { ...s, ...(fell && was?.who === s.who ? { fell } : {}), ...handed(op, s.who, { holder: was?.who, given: was?.given }) }
+      const step: FlowStep = { ...s, ...(fell && was?.who === s.who ? { fell } : {}), ...handedStep(op, s, was) }
       db.flow.saveStep(step)
       const had = world?.steps.some((x) => x.id === s.id)
       world = world && world.cards.some((x) => x.id === s.cardId) ? { ...world, steps: had ? world.steps.map((x) => (x.id === s.id ? step : x)) : [...world.steps, step] } : undefined

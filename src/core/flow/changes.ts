@@ -14,6 +14,7 @@ import type { Db } from '../db'
 import { githubReader, type PrReading, type PrState, type ReadPr } from '../pr-read'
 import { livePrs, loadSeen, RELEASE_CHECK_MS, RELEASE_RECHECK_MS, saveSeen } from '../prs-live'
 import { citedPrs, DIRECT_DEPLOY, WATCHED_REPOS } from '../train-prs'
+import { UNDO_MS } from './ops-move'
 import { one } from './words-sight'
 import { loadWorld, type FlowDeps } from './world'
 
@@ -34,7 +35,7 @@ const readsOf = (db: Db): Reads => memory.get(db) ?? memory.set(db, { cache: new
 // ---------- which changes ----------
 
 export const unique = (prs: TrainPr[]): TrainPr[] => [...new Map(prs.map((p) => [prLabel(p), p])).values()]
-// The ones its agents gave, on any session: whoever checks or publishes has another than who made them.
+// The card's own work: the ones its agents gave as made here, on any session: whoever checks or publishes has another than who made them.
 const givenTo = (db: Db, cardId: string): TrainPr[] => unique(db.flow.works(cardId).flatMap((x) => x.prs ?? []))
 
 type Cited = { prs: TrainPr[]; unresolved: boolean }
@@ -57,12 +58,12 @@ function aboutOf(db: Db, b: FlowBoard, s: FlowStep, given: TrainPr[]): Cited {
   return wait.kind === 'train' && given.length ? { prs: given, unresolved: false } : citedIn(db, b, wait)
 }
 
-// Said again as an event: the same wait for the release when it names a change of it.
+// Said again as an event: the same wait for the release when it names changes of it and no other.
 // Those changes, or undefined when it is another wait.
 export function stillForRelease(db: Db, b: FlowBoard, s: FlowStep, named: TrainPr[]): TrainPr[] | undefined {
   if (s.wait?.kind !== 'train') return undefined
   const { prs } = aboutOf(db, b, s, givenTo(db, s.cardId))
-  return named.some((p) => prs.some((q) => prLabel(p) === prLabel(q))) ? prs : undefined
+  return named.length && named.every((p) => prs.some((q) => prLabel(p) === prLabel(q))) ? prs : undefined
 }
 
 const allOf = (db: Db, b: FlowBoard, cardId: string, steps: FlowStep[]): TrainPr[] => {
@@ -70,23 +71,45 @@ const allOf = (db: Db, b: FlowBoard, cardId: string, steps: FlowStep[]): TrainPr
   return unique([...given, ...steps.flatMap((s) => aboutOf(db, b, s, given).prs)])
 }
 
-// The ones that are out once this card is finished: read before its waits go.
-export const releasedWith = (db: Db, b: FlowBoard, cardId: string): TrainPr[] =>
-  allOf(db, b, cardId, db.flow.steps(cardId)).filter((p) => {
-    const pr = readsOf(db).cache.get(prLabel(p))?.pr
-    return !DIRECT_DEPLOY.has(p.repo) && !(pr?.state === 'closed' && !pr.merged)
-  })
+// The card's own: what it sent up and what it waits to see released. What any other wait is about may be someone else's.
+function ownOf(db: Db, b: FlowBoard, cardId: string, steps: FlowStep[]): TrainPr[] {
+  const given = givenTo(db, cardId)
+  return unique([...given, ...steps.filter((s) => s.wait?.kind === 'train').flatMap((s) => aboutOf(db, b, s, given).prs)])
+}
+
+// The ones that are out once this card is finished, read before its waits go: a false "live" would hide the true one from
+// every card that waits for it, so what was read and isn't merged is left out.
+export function releasedWith(db: Db, b: FlowBoard, cardId: string, now: number): TrainPr[] {
+  const steps = db.flow.steps(cardId)
+  const own = ownOf(db, b, cardId, steps).filter((p) => !DIRECT_DEPLOY.has(p.repo))
+  if (!own.length) return own
+  const live = livePrs(db, now)
+  const told = toldOf(loadSeen(db), cardId, steps)
+  return own.filter((p) => ['merged', 'live', 'unread', 'unwatched'].includes(stateOf(db, knownOf(db, p, live, now), told)))
+}
 
 // Waits only for the release: finishing the card closes it. Not one a person still has to approve.
 export const endsWithRelease = (s: FlowStep): boolean => !s.doneAt && s.wait?.kind === 'train' && !s.ok
 
 // ---------- reading ----------
 
+// One board or card that can't be read doesn't stop the others.
+function alone<T>(id: string, otherwise: T, fn: () => T): T {
+  try {
+    return fn()
+  } catch (e) {
+    console.error('[flow] changes', id, e)
+    return otherwise
+  }
+}
+
 const openCards = (deps: FlowDeps, now: number): { w: FlowWorld; c: FlowCard }[] =>
-  deps.db.flow.boards().flatMap((b) => {
-    const w = loadWorld(deps.db, b, deps.settings(), now)
-    return w.cards.filter((c) => !isSettled(b, c)).map((c) => ({ w, c }))
-  })
+  deps.db.flow.boards().flatMap((b) =>
+    alone(b.id, [], () => {
+      const w = loadWorld(deps.db, b, deps.settings(), now)
+      return w.cards.filter((c) => !isSettled(b, c)).map((c) => ({ w, c }))
+    })
+  )
 
 // Reads what is due, least recently read first.
 async function readDue(deps: FlowDeps, read: ReadPr, now: number): Promise<void> {
@@ -95,7 +118,7 @@ async function readDue(deps: FlowDeps, read: ReadPr, now: number): Promise<void>
   const { cache } = reads
   const due = new Map<string, TrainPr>()
   for (const { w, c } of openCards(deps, now))
-    for (const pr of allOf(deps.db, w.board, c.id, stepsOf(w, c.id))) {
+    for (const pr of alone(c.id, [], () => allOf(deps.db, w.board, c.id, stepsOf(w, c.id)))) {
       const e = cache.get(prLabel(pr))
       // Merged is for good.
       if (WATCHED_REPOS[pr.repo] && !e?.pr?.merged && (!e || (now - e.readAt >= READ_EVERY && now >= (e.parkedUntil ?? 0)))) due.set(prLabel(pr), pr)
@@ -157,19 +180,28 @@ const NEWS: Record<Kind, string> = {
 }
 const isIn = (k: Known): boolean => k.kind === 'merged' || k.kind === 'live'
 
-// The last state of each, for the card's agents only. After a restart, what the history has says it.
+const toldOf = (seen: Record<string, string[]>, cardId: string, steps: FlowStep[]): string[] => [cardId, ...steps.map((s) => s.id)].flatMap((id) => seen[id] ?? [])
+// Its last state. After a restart, what was told of it says it.
+function stateOf(db: Db, k: Known, told: string[]): string {
+  if (k.kind) return k.kind
+  if (readsOf(db).cache.get(k.label)?.pr) return 'open'
+  const had = told.filter((f) => f.startsWith(`${k.label}:`)).map((f) => f.slice(k.label.length + 1).split(':')[0]!)
+  if (had.includes('live')) return 'live'
+  if (had.includes('merged')) return 'merged'
+  const last = had.filter((x) => x !== 'read').at(-1)
+  return last === 'out' ? 'failed' : (last ?? (WATCHED_REPOS[k.pr.repo] ? 'unread' : 'unwatched'))
+}
+
+// Where each one stands, for the card's agents only.
 export function changeLines(db: Db, b: FlowBoard, c: FlowCard, now: number): string[] {
   const steps = db.flow.steps(c.id)
   const prs = allOf(db, b, c.id, steps)
   if (!prs.length) return []
   const live = livePrs(db, now)
-  const seen = loadSeen(db)
-  const told = [c.id, ...steps.map((s) => s.id)].flatMap((id) => seen[id] ?? [])
+  const told = toldOf(loadSeen(db), c.id, steps)
   const lines = prs.slice(-MAX_LINES).map((pr) => {
     const k = knownOf(db, pr, live, now)
-    const had = told.filter((f) => f.startsWith(`${k.label}:`)).map((f) => f.slice(k.label.length + 1).split(':')[0]!)
-    const before = had.includes('live') ? 'live' : had.includes('merged') ? 'merged' : had.filter((x) => x !== 'read').at(-1)
-    const state = k.kind ?? (k.readAt !== undefined && readsOf(db).cache.get(k.label)?.pr ? 'open' : before === 'out' ? 'failed' : (before ?? (WATCHED_REPOS[pr.repo] ? 'unread' : 'unwatched')))
+    const state = stateOf(db, k, told)
     return `- ${one(k.label, 80)}: ${state === 'failed' ? L('core.flow.changes.state.failed', { hasCheck: !!k.check, check: one(k.check ?? '', 60) }) : L(STATE[state as keyof typeof STATE])}`
   })
   return prs.length > lines.length ? [L('core.flow.words.leftOut', { n: prs.length - lines.length }), ...lines] : lines
@@ -198,7 +230,12 @@ function judge(w: FlowWorld, c: FlowCard, s: FlowStep, about: Cited, known: Map<
     e.step.wait = { ...e.step.wait!, text: e.kinds.map((k) => L(NEWS[k])).join(' '), rounds: 0 }
     return e
   }
-  if (bad.length) return over(bad.map((k) => k.kind!), bad.flatMap((k) => k.facts))
+  if (bad.length) {
+    const e = over(bad.map((k) => k.kind!), bad.flatMap((k) => k.facts))
+    // There is work to do again: finishing the card no longer closes this step.
+    if (wait.kind === 'train') e.step.wait = { ...e.step.wait!, kind: 'event' }
+    return e
+  }
   // One it knows was dropped holds nothing.
   const left = all.filter((k) => !(k.kind === 'closed' && heard.has(k.facts[0]!)))
   if (about.unresolved || !left.length || !left.every(isIn)) return undefined
@@ -217,7 +254,7 @@ function judge(w: FlowWorld, c: FlowCard, s: FlowStep, about: Cited, known: Map<
 const WHAT: Record<Kind, string> = { merged: 'change_merged', live: 'change_live', closed: 'change_closed', conflict: 'change_conflict', failed: 'change_failed' }
 
 // One card: its history, its waits and what was told, all saved together. True when something shows.
-function tellCard(deps: FlowDeps, w: FlowWorld, c: FlowCard, live: Record<string, number>): boolean {
+function tellCard(deps: FlowDeps, w: FlowWorld, c: FlowCard, live: Record<string, number>, owners: Map<string, Set<string>>): boolean {
   const { db } = deps
   const now = w.at
   const steps = stepsOf(w, c.id)
@@ -225,10 +262,20 @@ function tellCard(deps: FlowDeps, w: FlowWorld, c: FlowCard, live: Record<string
   const given = givenTo(db, c.id)
   const labels = new Set(given.map(prLabel))
   const waits = steps.filter((s) => s.wait && !s.doneAt && stepWaits(w, s)).map((s) => ({ s, about: aboutOf(db, w.board, s, given) })).filter((x) => x.about.prs.length)
-  const known = new Map(allOf(db, w.board, c.id, steps).map((p) => [prLabel(p), knownOf(db, p, live, now)]))
+  // Given to the card or to the very wait, not only named in its words.
+  const said = new Set([...labels, ...waits.flatMap((x) => (x.s.wait!.prs ?? []).map(prLabel))])
+  const mine = new Set(ownOf(db, w.board, c.id, steps).map(prLabel))
+  // One another open card is at work on: its failures are that card's to mend, and are told there alone.
+  const theirs = (label: string): boolean => !mine.has(label) && !!owners.get(label)?.size
+  const known = new Map(
+    allOf(db, w.board, c.id, steps).map((p) => {
+      const k = knownOf(db, p, live, now)
+      return [k.label, (k.kind === 'failed' || k.kind === 'conflict') && theirs(k.label) ? { ...k, kind: undefined, facts: [] } : k] as const
+    })
+  )
   if (!known.size) return false
   const seen = loadSeen(db)
-  const told = new Set([c.id, ...steps.map((s) => s.id)].flatMap((id) => seen[id] ?? []))
+  const told = new Set(toldOf(seen, c.id, steps))
   const about = new Set(waits.flatMap((x) => x.about.prs.map(prLabel)))
   const migrated = db.flow.migratedAt()
 
@@ -244,11 +291,11 @@ function tellCard(deps: FlowDeps, w: FlowWorld, c: FlowCard, live: Record<string
     const facts = k.facts.filter((f) => !told.has(f))
     if (!facts.length) continue
     marks.push(...facts)
-    const old = !labels.has(k.label) && isIn(k) && waits.filter((x) => x.about.prs.some((p) => prLabel(p) === k.label)).every(({ s }) => (k.liveAt ?? k.mergedAt ?? Infinity) < s.wait!.since)
+    const old = !said.has(k.label) && isIn(k) && waits.filter((x) => x.about.prs.some((p) => prLabel(p) === k.label)).every(({ s }) => (k.liveAt ?? k.mergedAt ?? Infinity) < s.wait!.since)
     if (!old && (!first || about.has(k.label))) events.set(k.kind!, [...(events.get(k.kind!) ?? []), k.label])
   }
   const ended = waits.flatMap((x) => {
-    const e = judge(w, c, x.s, x.about, known, labels, new Set(seen[x.s.id] ?? []))
+    const e = judge(w, c, x.s, x.about, known, said, new Set(seen[x.s.id] ?? []))
     return e && !busyOn(w, c, x.s) ? [e] : []
   })
   if (!marks.length && !ended.length) return false
@@ -263,14 +310,14 @@ function tellCard(deps: FlowDeps, w: FlowWorld, c: FlowCard, live: Record<string
   return events.size > 0 || ended.length > 0
 }
 
-// What was told of a finished card goes, its steps' too. A key that is of nothing here is the old board's.
-function forget(db: Db): void {
+// What was told of a finished card goes, its steps' too, once the move there can't be undone any more. A key that is of nothing here is the old board's.
+function forget(db: Db, now: number): void {
   const seen = loadSeen(db)
-  const gone = Object.keys(seen).filter((id) => {
+  const gone = Object.keys(seen).filter((id) => alone(id, false, () => {
     const card = db.flow.card(id) ?? db.flow.card(db.flow.step(id)?.cardId ?? '')
     const board = card && db.flow.board(card.boardId)
-    return !!card && !!board && (!!card.archivedAt || !!stageOf(board, card.stageId)?.done)
-  })
+    return !!card && !!board && (!!card.archivedAt || !!stageOf(board, card.stageId)?.done) && now - Math.max(card.doneAt ?? 0, card.archivedAt ?? 0) > UNDO_MS
+  }))
   if (!gone.length) return
   for (const id of gone) delete seen[id]
   saveSeen(db, seen)
@@ -306,19 +353,16 @@ export async function sweepChanges(deps: FlowDeps, read: ReadPr | undefined, set
     const now = clock()
     const boards = new Set<string>()
     const each = (fn: (w: FlowWorld, c: FlowCard) => boolean): void => {
-      for (const { w, c } of openCards(deps, now)) {
-        try {
-          if (fn(w, c)) boards.add(c.boardId)
-        } catch (e) {
-          console.error('[flow] changes', c.id, e)
-        }
-      }
+      for (const { w, c } of openCards(deps, now)) if (alone(c.id, false, () => fn(w, c))) boards.add(c.boardId)
     }
     each((w, c) => giveClock(deps, w, c))
     if (read) {
-      forget(db)
+      forget(db, now)
       const live = livePrs(db, now)
-      each((w, c) => tellCard(deps, w, c, live))
+      const owners = new Map<string, Set<string>>()
+      for (const { w, c } of openCards(deps, now))
+        for (const p of alone(c.id, [], () => ownOf(db, w.board, c.id, stepsOf(w, c.id)))) owners.set(prLabel(p), (owners.get(prLabel(p)) ?? new Set()).add(c.id))
+      each((w, c) => tellCard(deps, w, c, live, owners))
     }
     for (const boardId of boards) deps.emit({ type: 'flow', boardId })
   } finally {

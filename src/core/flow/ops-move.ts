@@ -11,7 +11,7 @@ import { setLead } from './ops-card'
 import { closeReleased, dropLateWaits } from './ops-step'
 import { personRole, type Actor, type FlowDeps } from './world'
 
-const UNDO_MS = 10 * 60_000 // how long a move can be undone; the notice that offers it is gone long before
+export const UNDO_MS = 10 * 60_000 // how long a move can be undone; the notice that offers it is gone long before
 
 export interface Place { above?: string; below?: string } // the neighbours it is dropped between
 
@@ -135,7 +135,7 @@ export function seatOwed(deps: FlowDeps, cardId: string, now = Date.now()): OpRe
 function release(op: Op, card: FlowCard, by: string): void {
   const { stages } = op.board
   const check = stages.findLastIndex((s) => s.other)
-  if (check >= 0 && stageIndex(op.board, card.stageId) > check) rememberLive(op.deps.db, releasedWith(op.deps.db, op.board, card.id), op.now)
+  if (check >= 0 && stageIndex(op.board, card.stageId) > check) rememberLive(op.deps.db, releasedWith(op.deps.db, op.board, card.id, op.now), op.now)
   closeReleased(op, card, by)
 }
 // The board as it would be then: whether the card may go is asked before anything is closed.

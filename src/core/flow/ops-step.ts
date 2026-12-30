@@ -322,12 +322,14 @@ export function waitSteps(deps: FlowDeps, actor: Actor, input: WaitInput, now = 
     for (const s of steps) {
       const prev = s.wait
       const words = said || (kind === 'task' ? L('core.flow.ops.waitsCard') : kind === 'teammate' ? (deps.db.agent(about)?.name ?? deps.db.person(about)?.name ?? about) : about)
-      // Which changes it is about: the ones given, or the ones its words name on top of those of the same wait before.
+      // Which changes it is about: the ones given, or those of the same wait before and what its words add. Only named in its
+      // words, they are read from there each time (changes.ts): a mention isn't as sure.
       const cited = citedIn(deps.db, op.board, { kind, about, text: words })
       const named = input.prs?.length ? input.prs : cited.unresolved ? [] : cited.prs
       const release = kind === 'event' ? stillForRelease(deps.db, op.board, s, named) : undefined
       const same = !!release || (prev?.kind === kind && (kind === 'train' || normAbout(prev.about) === normAbout(about)))
-      const prs = kind === 'task' ? [] : input.prs?.length ? input.prs : unique([...(release ?? (same ? (prev!.prs ?? []) : [])), ...named])
+      const had = release ?? (same ? prev!.prs : undefined) ?? []
+      const prs = kind === 'task' ? [] : input.prs?.length ? input.prs : had.length ? unique([...had, ...named]) : []
       // A round is one time it came back and went on waiting; changing the time before it comes is not one.
       const came = same && prev!.until !== undefined && prev!.until <= op.now
       const rounds = same ? (prev!.rounds ?? 0) + (came ? 1 : 0) : 0

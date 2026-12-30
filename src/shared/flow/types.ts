@@ -108,7 +108,8 @@ export interface FlowCard {
 }
 // Someone else put it with a person: only then are they told. Unset: they took it themselves, or an agent has it.
 // `by` 'app': it came to them by itself (who had it left the team, a stage changed hands); `from`: who had it, when they left.
-export interface FlowGiven { by: string; at: number; from?: string }
+// `to`: on a step with no name, who led the card then: it is given to them only.
+export interface FlowGiven { by: string; at: number; from?: string; to?: string }
 // What is with someone although no one put their name on it: who had it left, or can't work here any more.
 export interface FlowFell { to: string; at: number; from: string }
 export interface FlowWait {
