@@ -40,10 +40,13 @@ export function CardYou({ x, asking, onClose }: { x: Loaded; asking?: boolean; o
   }
   for (const s of card.steps.filter((y) => y.mine === 'answer' && !y.doneAt)) {
     const by = s.doneBy ?? s.who ?? t.lead
-    const title = L('ui.flow.step.okAsk', { who: by ? who(by).name : L('ui.flow.common.someone'), title: s.title })
+    // One brought from the old board may be work that stopped halfway: nobody finished it, and the wait says what is asked.
+    const halfway = !s.doneBy && !s.result
+    const title = halfway ? s.title : L('ui.flow.step.okAsk', { who: by ? who(by).name : L('ui.flow.common.someone'), title: s.title })
+    const said = s.result ?? (halfway ? s.wait?.text : undefined)
     mine.push({
       key: s.id, line: title,
-      body: <><h4>{title}</h4>{s.result && <Said text={s.result} />}<Files files={s.files} /><YesNo at={`ok:${s.id}`} yes={() => step.answer(t, s, true)} no={(why) => step.answer(t, s, false, why)} /></>
+      body: <><h4>{title}</h4>{said && <Said text={said} />}<Files files={s.files} /><YesNo at={`ok:${s.id}`} yes={() => step.answer(t, s, true)} no={(why) => step.answer(t, s, false, why)} /></>
     })
   }
   for (const a of card.asks.filter((y) => y.mine && !sent.includes(y.questionId ?? ''))) {
@@ -136,8 +139,9 @@ function Mine({ s, x }: { s: FlowStepView; x: Loaded }): ReactNode {
       <button type="button" className="fl-cx-tick" role="checkbox" aria-checked={false} aria-label={L('ui.flow.step.tick', { title: s.title })} disabled={!x.edits || isNew(s.id)} onClick={() => void step.tick(x.t, s, true)}><i><FlIcon name="check" size={12} /></i></button>
       <div>
         <b>{s.title}</b>
-        {s.notes && <Clamp max={96}><p className="fl-text-ro"><Linked text={s.notes} /></p></Clamp>}
+        {s.notes && !s.guide && <Clamp max={96}><p className="fl-text-ro"><Linked text={s.notes} /></p></Clamp>}
         {s.guide && <HowTo guide={s.guide} />}
+        {s.notes && s.guide && <details><summary>{L('ui.conversation.seeDetails')}</summary><p className="fl-text-ro"><Linked text={s.notes} /></p></details>}
       </div>
     </li>
   )

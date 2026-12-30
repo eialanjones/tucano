@@ -329,10 +329,15 @@ function assertGives(op: Op, c: FlowCard, to: string): void {
   const has = openWorksOf(op, c.id).find((x) => x.state === 'going' && x.agentId !== to && !openHere(w, c).some((s) => s.who === x.agentId))
   if (has) throw new UserError(L('core.flow.ops.blockLead', { name: nameOf(op, has.agentId) }))
   if (!w.isAgent(to)) throw new UserError(L('core.flow.ops.freeToAgents'))
-  const stage = workStage(op.board, c)
-  if (!worksIn(stage, to) || (stage?.other && workedOn(w, c).has(to))) throw new UserError(L('core.flow.ops.freeNotThere', { name: nameOf(op, to) }))
+  assertFits(op, c, to)
   // It would lead a card it is never told about.
   if (w.reaches && !w.reaches(c.askedBy, to)) throw new UserError(L('core.flow.engine.blockNoReach'))
+}
+
+// An agent that can't work where the card is would leave it standing, with nobody told.
+function assertFits(op: Op, c: FlowCard, to: string): void {
+  const stage = workStage(op.board, c)
+  if (!worksIn(stage, to) || (stage?.other && workedOn(op.world(), c).has(to))) throw new UserError(L('core.flow.ops.freeNotThere', { name: nameOf(op, to) }))
 }
 
 // Its lead lets go of it, or a person, or an agent that runs the board, takes it off whoever has it.
@@ -357,6 +362,7 @@ export function giveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     const c = op.card(input.cardId)
     const to = assertWorker(op, input.to)
     if (actor.kind === 'agent') assertGives(op, c, to)
+    else if (isAgentId(op, to) && to !== c.lead && !isSettled(op.board, c)) assertFits(op, c, to)
     op.out.card = c
     // Given to who has it already, it stays as chosen as it was.
     setLead(op, c, to, actor.kind === 'person' || !!actor.asked || (!!c.pinned && c.lead === to))

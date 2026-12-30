@@ -109,7 +109,7 @@ export function MySteps({ steps, now, why, onDone }: { steps: FlowStepView[]; no
           <li key={s.id} className="is-on">
             <b>{s.title}</b>
             {s.dueAt && <small>{L('ui.flow.card.dueSet', { day: dueWords(s.dueAt, now) })}</small>}
-            {(s.notes || s.guide) && <div className="fl lv-fl">{s.notes && <Words text={s.notes} />}{s.guide && <HowTo guide={s.guide} />}</div>}
+            {(s.notes || s.guide) && <div className="fl lv-fl">{s.notes && !s.guide && <Words text={s.notes} />}{s.guide && <HowTo guide={s.guide} />}{s.notes && s.guide && <details><summary>{L('ui.conversation.seeDetails')}</summary><Words text={s.notes} /></details>}</div>}
             <div className="lv-need__actions"><Go run={() => ((next.current = true), onDone(s))}>{L('ui.flow.common.done')}</Go></div>
             <No why={why} />
           </li>

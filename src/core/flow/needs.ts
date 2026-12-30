@@ -224,7 +224,7 @@ function givenTo(db: Db, c: FlowCard, step: FlowStep | undefined, who: string, m
   if (migrated === undefined || it.createdAt >= migrated || (c.askedBy === who && !step?.guide)) return undefined
   // Taken since then, by themselves: anyone else would have left a name.
   const self = db.flow.events({ cardId: c.id }).some((e) => e.at >= migrated && (step ? e.by === who && e.what === 'steps_given' && !!(e.data?.['steps'] as string[] | undefined)?.includes(step.id) : took(e, who)))
-  return self ? undefined : { by: c.askedBy === who ? (c.createdBy ?? '') : c.askedBy, at: it.createdAt }
+  return self ? undefined : { by: c.askedBy === who ? (c.createdBy && c.createdBy !== who ? c.createdBy : '') : c.askedBy, at: it.createdAt }
 }
 
 // ---------- for one person ----------
