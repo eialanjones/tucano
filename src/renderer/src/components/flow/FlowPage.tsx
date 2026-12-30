@@ -126,7 +126,7 @@ export function FlowPage(): ReactNode {
       <BoardView
         view={view} filters={filters} hits={hits} onFilters={setFilters} filtersOpen={filtersOpen || (filtersOn(filters) > 0 && size !== 'phone')} onFiltersOpen={setFiltersOpen}
         onOpen={openCard} onNew={(id) => setOver({ kind: 'card', stageId: id })} onArchive={(q) => setOver({ kind: 'archive', q })} onProject={(epic) => go({ board: boardId, epic })}
-        editing={editing} stageId={stageId} onStage={setStageId}
+        editing={editing} stageId={stageId} onStage={(id) => (setStageId(id), setEditing(true))}
       />
     )
   }
@@ -148,10 +148,10 @@ export function FlowPage(): ReactNode {
         {editing && view && <RulesPanel view={view} stageId={stageId} onStage={setStageId} onClose={() => (setEditing(false), setStageId(undefined))} />}
       </div>
       {size === 'phone' && edits && !editing && <button type="button" className="fl-fab" aria-label={road && !project ? L('ui.flow.board.newProject') : L('ui.flow.board.newCard')} onClick={make}><FlIcon name="plus" size={24} /></button>}
+      {view && over?.kind === 'archive' && <Archive boardId={view.board.id} view={view} q={over.q} onOpen={openCard} onClose={shut} />}
       {card && <CardWindow key={card} cardId={card} view={view} stepId={at.step} onClose={close} onOpen={openCard} />}
       {view && over?.kind === 'card' && <NewCard view={view} from={over.projectId ? NO_FILTERS : filters} stageId={over.stageId} projectId={over.projectId} onClose={shut} onDone={(id, open) => (shut(), open && openCard(id))} />}
       {view && over?.kind === 'project' && <NewProject view={view} dates={over.dates} onClose={shut} onDone={(epic) => (shut(), go({ board: boardId, epic }))} />}
-      {view && over?.kind === 'archive' && <Archive boardId={view.board.id} view={view} q={over.q} onOpen={openCard} onClose={shut} />}
       {view && over?.kind === 'pace' && <PaceDialog view={view} onClose={shut} />}
       {over?.kind === 'board' && <BoardDialog {...(over.edit && view ? { board: view } : {})} onClose={shut} onDone={(id) => (shut(), id !== boardId && go({ board: id }))} />}
       <MenuHost />
