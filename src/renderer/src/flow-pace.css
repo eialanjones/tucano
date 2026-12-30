@@ -32,9 +32,9 @@
 .fl-pq.is-wide { width: auto; padding: 14px; gap: 12px; border-radius: 14px; background: var(--fl-soft); }
 .is-wide .fl-pq-now { padding: 0; }
 .is-wide .fl-pq-pick { grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.is-wide .fl-pq-pick button { padding: 6px 12px; gap: 9px; border: 1px solid var(--fl-line2); background: var(--panel); }
+.is-wide .fl-pq-pick button { padding: 9px 12px; align-items: flex-start; gap: 9px; border: 1px solid var(--fl-line2); background: var(--panel); }
 .is-wide .fl-pq-pick button[aria-checked='true'] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); background: var(--panel); }
-.is-wide .fl-pq-pick small, .is-wide .fl-pq-pick .fl-i:last-child:not(.fl-ps) { display: none; }
+.is-wide .fl-pq-pick .fl-i:last-child:not(.fl-ps) { display: none; }
 .is-wide .fl-pq-for { padding: 0; }
 .fl-pq.is-wide > .fl-btn { justify-self: start; }
 

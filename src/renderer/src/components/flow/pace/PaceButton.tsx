@@ -17,13 +17,14 @@ export function PaceButton({ view }: PaceButtonProps): ReactNode {
   const width = useWidth(page)
   const { doing } = view.now
   const until = untilWords(view, now)
+  const said = width >= 1360 && !!until
   return (
     <>
       <button ref={(el) => void (page.current = el?.closest<HTMLElement>('.fl-page') ?? el)} type="button" className={`fl-btn is-quiet fl-pace is-${doing}`} aria-haspopup="dialog" aria-expanded={!!from} title={`${paceName(doing)}. ${nowWords(view, now)}`} aria-label={`${L('ui.flow.board.pace')}: ${paceName(doing)}${until ? `, ${until}` : ''}`} onClick={(e) => setFrom(e.currentTarget)}>
         <PaceSign of={doing} />
-        {width >= 1180 && <span><b>{paceName(doing)}</b>{width >= 1360 && until && <small>{until}</small>}</span>}
+        {width >= 1180 && <span><b>{paceName(doing)}</b>{said && <small>{until}</small>}</span>}
       </button>
-      {from && <Pop from={from} label={L('ui.flow.board.pace')} onClose={() => setFrom(null)}><PaceQuick view={view} onSet={() => (setFrom(null), setSetting(true))} /></Pop>}
+      {from && <Pop from={from} label={L('ui.flow.board.pace')} onClose={() => setFrom(null)}><PaceQuick view={view} said={said} onSet={() => (setFrom(null), setSetting(true))} /></Pop>}
       {setting && <PaceDialog view={view} onClose={() => setSetting(false)} />}
     </>
   )

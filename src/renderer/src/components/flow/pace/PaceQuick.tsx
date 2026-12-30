@@ -7,7 +7,7 @@ import { flowNow, useNow } from '../../../store/flow'
 import { FlIcon } from '../symbols'
 import { Btn, Chip } from '../ui'
 import { clockWords } from '../when'
-import { backToPlan, holdFor, nowWords, offPlan, paceName, planned, setPace, type PaceChange, type Sign } from './words'
+import { backToPlan, holdFor, nowWords, offPlan, paceName, planned, setPace, untilWords, type PaceChange, type Sign } from './words'
 
 const HOUR = 3_600_000
 const SIGNS: Record<Sign, string> = {
@@ -22,7 +22,8 @@ export const PaceSign = ({ of, size = 18 }: { of: Sign; size?: number }): ReactN
 )
 
 type Lasts = '1' | '3' | 'next' | 'open'
-export function PaceQuick({ view, wide, onSet }: { view: FlowBoardView; wide?: boolean; onSet?: () => void }): ReactNode {
+// `said`: its button already tells until when.
+export function PaceQuick({ view, wide, said, onSet }: { view: FlowBoardView; wide?: boolean; said?: boolean; onSet?: () => void }): ReactNode {
   const now = useNow()
   const { doing, hold, nextAt } = view.now
   const { rhythm, plan } = view.board.pace
@@ -63,12 +64,18 @@ export function PaceQuick({ view, wide, onSet }: { view: FlowBoardView; wide?: b
   ]
   const paces: [Rhythm, string][] = [['fast', L('ui.flow.pace.fastNote')], ['normal', L('ui.flow.pace.normalNote')], ['stop', L('ui.flow.pace.stopNote')]]
   const changed = hold || (base !== null && base !== wanted && wanted !== undefined)
+  // The one on says until when, unless that is on screen already, or why it isn't quite so. What is on gets a line of
+  // its own only when none of them is.
+  const until = said || changed ? '' : untilWords(view, now)
+  const noteOf = (p: Rhythm, note: string): string => (p !== wanted ? note : p !== 'stop' && (view.now.braked || view.quiet) ? nowWords(view, now) : until ? `${note}, ${until}` : note)
   return (
     <div className={`fl-pq ${wide ? 'is-wide' : ''}`} aria-busy={!!busy}>
-      <div className={`fl-pq-now is-${doing}`} role="status">
-        <i><PaceSign of={doing} size={20} /></i>
-        <p><b>{paceName(doing)}</b><span>{nowWords(view, now)}</span></p>
-      </div>
+      {(!admin || off || !wanted) && (
+        <div className={`fl-pq-now is-${doing}`} role="status">
+          <i><PaceSign of={doing} size={20} /></i>
+          <p><b>{paceName(doing)}</b><span>{nowWords(view, now)}</span></p>
+        </div>
+      )}
       {admin && !off && (
         <div className="fl-pq-pick" role="radiogroup" aria-label={L('ui.flow.pace.now')}>
           {paces.map(([p, note]) => (
@@ -78,7 +85,7 @@ export function PaceQuick({ view, wide, onSet }: { view: FlowBoardView; wide?: b
               if (all) (e.preventDefault(), all[(all.indexOf(e.currentTarget) + by! + all.length) % all.length]!.focus())
             }}>
               {busy === p ? <i className="fl-spin" /> : <PaceSign of={p} />}
-              <span><b>{p === 'stop' ? L('ui.flow.pace.pauseBoard') : paceName(p)}</b><small>{note}</small></span>
+              <span><b>{p === 'stop' ? L('ui.flow.pace.pauseBoard') : paceName(p)}</b><small>{noteOf(p, note)}</small></span>
               {wanted === p && busy !== p && <FlIcon name="check" size={16} />}
             </button>
           ))}
