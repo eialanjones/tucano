@@ -25,7 +25,8 @@ function changed(s: FlowStep, was: FlowStep, card: FlowCard, cardWas: FlowCard, 
   const done = !!s.doneAt && !was.doneAt
   if (!s.doneAt) {
     const to = assignee(b, card)
-    if (s.who !== was.who || (!s.who && !s.stageId && to !== undefined && to !== assignee(b, cardWas))) {
+    // Before the check, a lead taken off leaves the task with nobody; from there on it stays its maker's.
+    if (s.who !== was.who || (!s.who && !s.stageId && (to !== undefined || placeOf(b, card) === 'before') && to !== assignee(b, cardWas))) {
       const next = holder(s.who ?? to, b)
       if (next['agent_id'] !== (row['agent_id'] ?? null) || next['person_id'] !== (row['person_id'] ?? null)) Object.assign(c, IDLE, next)
     }
@@ -109,6 +110,12 @@ export function tasksBack(b: Back): void {
     b.w.insert('tasks', made, 'Tarefas novas')
   }
   reopen(b)
+  for (const card of b.cards.values()) {
+    const was = b.cardsBefore.get(card.id)
+    if (placeOf(b, card) !== 'done' || (was && placeOf(b, was) === 'done')) continue
+    const open = b.steps.filter((s) => s.cardId === card.id && !s.doneAt)
+    if (open.length) b.w.left('Subtarefas abertas que voltaram como feitas, porque o cartão foi para o fim', `${card.title} (${open.map((s) => s.title).join('; ')})`)
+  }
   const there = new Set(b.steps.map((s) => s.id))
   for (const [id, s] of b.stepsBefore) if (!there.has(id) && b.w.row('tasks', id)) b.w.left('Passo apagado no quadro novo (a tarefa antiga ficou)', s.title)
 }

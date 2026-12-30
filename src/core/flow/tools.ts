@@ -1,11 +1,11 @@
 // The agents' tools for cards. A reply says what happened and what to do next; every name and title in it goes through
 // words-sight.ts, as far as the readers of the conversation may see.
 import { UserError } from '../../shared/errors'
-import { canEdit, leadOf, sessionOf, stageIndex, stageOf, stepsFor, stepWaits, type FlowWorld } from '../../shared/flow/rules'
+import { canEdit, leadOf, sessionOf, stageIndex, stageOf, stepsNow, stepWaits, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowStage, FlowStep, FlowWait } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { ToolDef } from '../gateway'
-import { runOp } from './ops-base'
+import { MAX_REASON, runOp, text } from './ops-base'
 import { takeCard } from './ops-card'
 import { moveCard } from './ops-move'
 import { doneSteps, undoneSteps, unwaitSteps, waitSteps, type WaitInput } from './ops-step'
@@ -148,14 +148,14 @@ function report(ctx: ToolCtx, args: Args): ToolReply {
     const { db } = deps
     const found = cardFor(ctx, args['cartao'])
     const cardId = found.card.id
-    const said = needText(args, 'texto').slice(0, 2000)
+    const said = text(needText(args, 'texto'), MAX_REASON)
     const result = textArg(args, 'resultado')?.trim()
     const steps = db.flow.steps(cardId)
     const done = stepsNamed(steps, textList(args, 'feitos'))
     const again = stepsNamed(steps, textList(args, 'volta'))
     const open = again.find((s) => !s.doneAt && !s.wait)
     if (open) fail(L('core.flow.tools.alreadyOpen', { step: stepRef(open) }))
-    const mine = stepsFor(found.world, found.card, ctx.actor.id).filter((s) => !done.some((d) => d.id === s.id) && !stepWaits(found.world, s))
+    const mine = stepsNow(found.world, found.card, ctx.actor.id).filter((s) => !done.some((d) => d.id === s.id) && !stepWaits(found.world, s))
     const wait = args['espera'] === undefined || args['espera'] === null ? undefined : waitInput(ctx, found, args['espera'], steps, mine, said)
     if (wait?.stepIds.some((id) => done.some((d) => d.id === id))) fail(L('core.flow.tools.doneAndWaiting'))
 
@@ -214,11 +214,13 @@ function moveOne(ctx: ToolCtx, ref: string, to: string, reason: string | undefin
     const sight = sightOf(db, ctx.actor, found.world)
     const label = cardLabel(db, ctx.actor, found.world, found.card)
     const stageName = sight.rules ? `"${one(target.name, 60)}"` : L('core.flow.words.thatStage')
-    if (target.id === found.card.stageId) return L('core.flow.tools.alreadyThere', { card: label, stage: stageName })
+    // To the stage it is in, while it waits for an ok: taken back.
+    if (target.id === found.card.stageId && found.card.you?.for !== 'ok') return L('core.flow.tools.alreadyThere', { card: label, stage: stageName })
     const r = did(moveCard(deps, ctx.actor, { cardId: found.card.id, to: target.id, reason }, ctx.now))
     const world = worldOf(ctx, found.board)
     const card = db.flow.card(found.card.id)!
     const see = sightOf(db, ctx.actor, world).card(card)
+    if (r.okWithdrawn) return L('core.flow.tools.okWithdrawn', { card: label })
     if (r.waitingOk) return L('core.flow.tools.waitsOk', { card: label, who: see ? nameOf(db, ctx.actor, card.askedBy) : L('core.flow.words.someone') })
     const stage = stageOf(found.board, card.stageId)!
     const lead = leadOf(world, card)
@@ -226,6 +228,7 @@ function moveOne(ctx: ToolCtx, ref: string, to: string, reason: string | undefin
     if (stage.done) out[0] += ` ${L('core.flow.tools.finished')}`
     else if (lead === ctx.actor.id) out.push(L('core.flow.tools.stillLead'), ...[stageRules(db, ctx.actor, world, stage)].filter(Boolean))
     else if (see) out[0] += ` ${lead ? L('core.flow.tools.nowWith', { who: nameOf(db, ctx.actor, lead) }) : L('core.flow.tools.nowFree')}`
+    if (r.unlinked) out.push(L('core.flow.tools.unlinked', { cards: r.unlinked.map((id) => cardLabel(db, ctx.actor, world, db.flow.card(id)!)).join('; ') }))
     return withRules(rulesAgain(ctx, { ...found, world, card }), out.join('\n'))
   })
 }

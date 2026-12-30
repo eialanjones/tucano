@@ -6,10 +6,10 @@ import type { FlowCard, FlowDocRow, FlowPlace } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
 import { trashedError } from '../docs-core'
-import { gone, markShared, need, oneLine, runOp, text, type Op, type OpResult } from './ops-base'
+import { assertNotAsked, fits, gone, markShared, need, oneLine, runOp, text, type Op, type OpResult } from './ops-base'
 import { readersOf, type Actor, type FlowDeps } from './world'
 
-const MAX_LINK = 2_000
+export const MAX_LINK = 2_000
 const MAX_LINK_NAME = 200
 
 // `stepId` must be a step of that card.
@@ -86,8 +86,9 @@ export function hang(op: Op, card: FlowCard, input: DocInput & { stepId?: string
     try {
       link = new URL(String(input.url).trim())
     } catch {}
-    if (!link || (link.protocol !== 'http:' && link.protocol !== 'https:') || link.href.length > MAX_LINK) throw new UserError(L('core.flow.ops.badLink'))
-    what = { url: link.href, name: oneLine(input.name, MAX_LINK_NAME) || oneLine(`${link.hostname}${link.pathname === '/' ? '' : link.pathname}`, MAX_LINK_NAME) }
+    if (!link || (link.protocol !== 'http:' && link.protocol !== 'https:')) throw new UserError(L('core.flow.ops.badLink'))
+    fits(link.href, MAX_LINK)
+    what = { url: link.href, name: oneLine(input.name, MAX_LINK_NAME) || `${link.hostname}${link.pathname === '/' ? '' : link.pathname}`.slice(0, MAX_LINK_NAME) }
   }
   const had = op.deps.db.flow.docs({ cardId: card.id }).find((r) => r.stepId === input.stepId && ('docId' in what ? r.docId === what.docId : r.url === what.url))
   const row: FlowDocRow = had ?? { ...place, ...what, id: randomUUID(), by: op.actor.id, at: op.now }
@@ -102,6 +103,7 @@ export function hang(op: Op, card: FlowCard, input: DocInput & { stepId?: string
 
 export function hangDoc(deps: FlowDeps, actor: Actor, input: DocInput & { cardId: string; stepId?: string }, docs?: Docs, now = Date.now()): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
+    assertNotAsked(op, op.card(input.cardId))
     hang(op, op.card(input.cardId), input, docs)
     op.out.card = op.card(input.cardId)
     op.event = { what: 'doc_added', cardId: input.cardId }
@@ -111,8 +113,9 @@ export function unhangDoc(deps: FlowDeps, actor: Actor, input: { rowId: string }
   const row = deps.db.flow.doc(input.rowId)
   if (!row || !('cardId' in row)) throw gone()
   return runOp(deps, actor, { cardId: row.cardId }, now, (op) => {
-    deps.db.flow.dropDoc(row.id)
     const c = op.card(row.cardId)
+    assertNotAsked(op, c)
+    deps.db.flow.dropDoc(row.id)
     markShared(op, c)
     op.saveCard(c)
     op.out.card = c

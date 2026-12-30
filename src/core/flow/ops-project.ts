@@ -12,6 +12,7 @@ import type { Actor, FlowDeps } from './world'
 export interface ProjectResult extends OpResult {
   project?: FlowProject
   pushed?: FlowProject[] // the others whose dates moved with it
+  moved?: true // its own dates aren't the ones asked: it starts after what comes before it
 }
 
 export interface ProjectFields {
@@ -94,9 +95,10 @@ function apply(op: Op, p: FlowProject, input: ProjectFields): void {
 
 // Open milestones go along when the project only changes place, not length.
 function dates(p: FlowProject, input: ProjectDates): boolean {
-  let start = input.start === undefined ? p.start : dayOf(input.start)
-  let end = input.end === undefined ? p.end : dayOf(input.end)
-  if (start && end && end < start) [start, end] = [end, start]
+  const start = input.start === undefined ? p.start : dayOf(input.start)
+  const end = input.end === undefined ? p.end : dayOf(input.end)
+  // Which of the two is wrong is not ours to guess.
+  if (start && end && end < start) throw new UserError(L('core.flow.project.endBeforeStart', { start, end }))
   if (start === p.start && end === p.end) return false
   if (start && end && p.start && p.end && daysTo(p.start, p.end) === daysTo(start, end)) p.milestones = moveMilestones(p, daysTo(p.start, start))
   p.start = start
@@ -114,21 +116,24 @@ function comeAfter(all: FlowProject[], p: FlowProject, beforeId: string): void {
 export function createProject(deps: FlowDeps, actor: Actor, input: { boardId: string; name: string; after?: string[]; milestones?: { name: string; date: string }[] } & ProjectFields & ProjectDates, now = Date.now()): ProjectResult {
   let made: FlowProject | undefined
   let moved: FlowProject[] = []
+  let late = false
   const out = runOp(deps, actor, { boardId: input.boardId }, now, (op) => {
     const all = deps.db.flow.projects(op.board.id)
     const p: FlowProject = { id: randomUUID(), boardId: op.board.id, name: '', milestones: [], after: [], position: Math.max(0, ...all.map((x) => x.position)) + 1, createdAt: now }
     apply(op, p, { ...input, name: input.name ?? '' })
     dates(p, { start: input.start, end: input.end })
+    const asked = p.start
     p.milestones = (input.milestones ?? []).map((m) => milestone(m)).sort(byDate)
     all.push(p)
     for (const id of input.after ?? []) comeAfter(all, p, id)
     for (const id of p.after) moved.push(...push(all, id))
     for (const x of new Set([p, ...moved])) deps.db.flow.saveProject(x)
     made = p
+    late = p.start !== asked
     moved = [...new Set(moved)].filter((x) => x.id !== p.id)
     op.event = { what: 'project_created', projectId: p.id }
   })
-  return { ...out, project: made, ...(moved.length ? { pushed: moved } : {}) }
+  return { ...out, project: made, ...(moved.length ? { pushed: moved } : {}), ...(late ? { moved: true } : {}) }
 }
 
 export function editProject(deps: FlowDeps, actor: Actor, input: { projectId: string } & ProjectFields & ProjectDates, now = Date.now()): ProjectResult {
@@ -140,14 +145,18 @@ export function editProject(deps: FlowDeps, actor: Actor, input: { projectId: st
 export const setProjectDates = (deps: FlowDeps, actor: Actor, input: { projectId: string } & ProjectDates, now = Date.now()): ProjectResult => editProject(deps, actor, input, now)
 
 export function setProjectAfter(deps: FlowDeps, actor: Actor, input: { projectId: string; afterId: string; linked: boolean }, now = Date.now()): ProjectResult {
-  return onProject(deps, actor, input.projectId, now, input.linked ? 'project_linked' : 'project_unlinked', (_op, c) => {
+  let late = false
+  const out = onProject(deps, actor, input.projectId, now, input.linked ? 'project_linked' : 'project_unlinked', (_op, c) => {
     if (!input.linked) {
       c.project.after = c.project.after.filter((id) => id !== input.afterId)
       return
     }
     comeAfter(c.all, c.project, input.afterId)
+    const was = c.project.start
     c.pushed = push(c.all, input.afterId).filter((p) => p.id !== c.project.id)
+    late = c.project.start !== was
   })
+  return late ? { ...out, moved: true } : out
 }
 
 // ---------- milestones ----------
@@ -188,7 +197,7 @@ export function finishProject(deps: FlowDeps, actor: Actor, input: { projectId: 
   })
 }
 
-// A person's alone, like deleting a card. Its cards go on without a project.
+// Only who runs the board, and a person, like deleting a card. Its cards go on without a project.
 export function deleteProject(deps: FlowDeps, actor: Actor, input: { projectId: string }, now = Date.now()): ProjectResult {
   const p = deps.db.flow.project(input.projectId)
   if (!p) throw projectGone()
@@ -200,7 +209,7 @@ export function deleteProject(deps: FlowDeps, actor: Actor, input: { projectId: 
     op.touch()
     // No projectId: its history went with it.
     op.event = { what: 'project_deleted', data: { name: p.name, ref: p.id } }
-  })
+  }, { role: 'admin' })
 }
 
 // ---------- notes: news and what was learned ----------

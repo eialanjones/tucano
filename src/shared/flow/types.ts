@@ -9,11 +9,12 @@ import type { Rhythm, TrainPr, WaitKind } from '../types'
 // ---------- the board and its rules ----------
 
 export type FlowRole = 'admin' | 'edit' | 'view' | 'none'
-// `base`: people not listed. `agents`: 'all' lets every team agent take part; else only the ones listed.
+// `base` and `agentBase`: the people and the team's agents not listed.
 export interface FlowAccess {
   base: Exclude<FlowRole, 'admin'>
   people: Record<string, FlowRole>
-  agents: 'all' | Record<string, FlowRole>
+  agentBase: Exclude<FlowRole, 'admin'>
+  agents: Record<string, FlowRole>
 }
 export type FlowIcon = { k: 'sym'; v: string; c: string } | { k: 'emoji'; v: string } | { k: 'img'; v: string } // img: a small data URL
 export interface FlowStage {

@@ -1,7 +1,7 @@
 // The board as the rules read it (src/shared/flow/rules.ts), who is asking, and how far they go.
 import { boardNow, type NowSettings } from '../../shared/board-now'
 import { canEdit, roleOn, type FlowWorld } from '../../shared/flow/rules'
-import type { FlowBoard, FlowRole } from '../../shared/flow/types'
+import type { FlowBoard, FlowCard, FlowRole } from '../../shared/flow/types'
 import { isTeam, type Person, type Settings } from '../../shared/types'
 import type { CoreEvent } from '../../shared/rpc'
 import { agentsFor } from '../access-policy'
@@ -74,6 +74,9 @@ export function loadWorld(db: Db, board: FlowBoard, settings: Settings, now = Da
     reaches
   }
 }
+
+// A card the board no longer shows (archived, or finished long ago), read with its steps like the others.
+export const withCard = (db: Db, w: FlowWorld, c: FlowCard): FlowWorld => (w.cards.some((x) => x.id === c.id) ? w : { ...w, cards: [...w.cards, c], steps: [...w.steps, ...db.flow.steps(c.id)] })
 
 // The part of a world that changes with every message sent: the open sessions and who is resting.
 function sessions(db: Db, here: Set<string>, now: number): Pick<FlowWorld, 'works' | 'rests'> {
