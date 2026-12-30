@@ -82,6 +82,7 @@ import type { Job } from './jobs'
 import { inboxRows, inboxSummary, keepReply, markAllRepliesRead, markReplyRead, readConversationReplies, unreadRepliesIn, type InboxRow } from './db-inbox'
 import * as att from './db-attention'
 import { CARD_DRAFTS_TABLE, cardDraftStore } from './db-card-drafts'
+import { FLOW_TABLES, flowStore } from './db-flow'
 import { BOARD_TASKS_SQL, cardStore, DONE_KEEP_MS } from './db-cards'
 import type { Priority } from '../shared/cards'
 import type { AttentionPrefs, Channel, DeviceAttention, Level, NoticeRow, NoticeType } from '../shared/attention'
@@ -1332,6 +1333,7 @@ export function freshSchema(): Shape {
     `)
     // Additive tables: no numbered migration, whose place in the list may differ between builds.
     mem.exec(CARD_DRAFTS_TABLE)
+    mem.exec(FLOW_TABLES)
     for (const [table, column, type] of COLUMNS)
       if (!(mem.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column)) mem.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
     for (const sql of INDEXES_AFTER_COLUMNS) mem.exec(sql)
@@ -4873,6 +4875,9 @@ export class Db {
   // ---------- the board's to-dos ----------
 
   // The board's cards, their documents, notes and targets (db-cards.ts).
+  get flow(): ReturnType<typeof flowStore> {
+    return flowStore(this.db)
+  }
   get board(): ReturnType<typeof cardStore> {
     return cardStore(this.db)
   }

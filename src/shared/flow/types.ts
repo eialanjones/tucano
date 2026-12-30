@@ -1,0 +1,175 @@
+// The board ("Quadro") and its roadmap. The card is the unit: its stage, who leads it and what holds it are written on
+// it, never worked out from its steps. Steps are the card's checklist, handed to its lead all together.
+// `who` is always an id: a person's or an agent's (both are uuids; the reader looks it up).
+import type { BoardHold } from '../board-now'
+import type { BoardPlan } from '../board-hours'
+import type { GuideSource, PersonGuide } from '../person-guide'
+import type { Rhythm, TrainPr, WaitKind } from '../types'
+
+// ---------- the board and its rules ----------
+
+export type FlowRole = 'admin' | 'edit' | 'view' | 'none'
+// `base`: people not listed. `agents`: 'all' lets every team agent take part; else only the ones listed.
+export interface FlowAccess {
+  base: Exclude<FlowRole, 'admin'>
+  people: Record<string, FlowRole>
+  agents: 'all' | Record<string, FlowRole>
+}
+export type FlowIcon = { k: 'sym'; v: string; c: string } | { k: 'emoji'; v: string } | { k: 'img'; v: string } // img: a small data URL
+export interface FlowStage {
+  id: string
+  name: string
+  color: string
+  start?: true // new work comes in here; a board has at least one
+  done?: true // where work ends; exactly one, always last
+  people: string[] // who works here; empty: anyone on the board
+  guide: string // what to do here
+  exit: string // it only leaves when…
+  need: string[] // field ids to fill before it leaves
+  ok?: true // waits for the ok of the person who asked for the card
+  assign?: true // on arrival the card goes to who works here
+  other?: true // whoever did the card can't be the one to work on it here
+  limit: number // cards that fit; 0: no limit
+  hold: boolean // full: agents wait for room (false: only a warning)
+  each: number // cards one agent works on here at a time; 0: no limit
+  paused?: { at: number; until: number | null } // nobody starts here; what is running ends, and cards may still arrive
+}
+export interface FlowType { id: string; name: string; icon: FlowIcon; hint: string }
+export interface FlowCategory { id: string; name: string; color: string }
+export const FIELD_KINDS = ['text', 'choice', 'yesno', 'number', 'money', 'date', 'link', 'person'] as const
+export type FieldKind = (typeof FIELD_KINDS)[number]
+export interface FlowField { id: string; name: string; kind: FieldKind; options: string[]; hint: string; show: boolean }
+export type FieldValue = string | number | boolean
+// The hours and the pace, the same model the settings had (board-hours.ts, board-now.ts), now one per board.
+export interface FlowPace { rhythm: Rhythm; plan: BoardPlan; hold: BoardHold | null }
+
+export interface FlowBoard {
+  id: string
+  name: string
+  icon?: FlowIcon
+  guide: string // the rules for the whole board, read by agents when they use it
+  stages: FlowStage[]
+  types: FlowType[]
+  categories: FlowCategory[]
+  fields: FlowField[]
+  multi?: true // steps may be split among agents; unset: the lead does them all, unless someone gives one away by hand
+  access: FlowAccess
+  pace: FlowPace
+  position: number
+  createdAt: number
+  createdBy: string
+  archivedAt?: number
+  version: number // goes up on every change of the rules: an agent is told them again when they changed
+}
+
+// ---------- the work ----------
+
+export interface FlowCard {
+  id: string
+  boardId: string
+  stageId: string
+  askedBy: string // the person whose request it is: agents work on it in their name
+  title: string
+  description?: string
+  draft?: true // the description was written by an agent and no person has touched it
+  typeId?: string
+  categoryId?: string
+  projectId?: string
+  lead?: string // who took it: the one responsible
+  pinned?: true // the lead was chosen by hand: no colleague takes it from the queue
+  people: string[] // who else takes part, the lead left out
+  urgent?: true
+  dueAt?: number
+  vals: Record<string, FieldValue> // by field id
+  you?: { who: string; what: string; at: number } // the whole card waits on a person: an ok, or all that is left is theirs
+  suggestedBy?: string // an agent's suggestion: nothing starts until a person says yes
+  did: string[] // agents that worked on it in earlier stages (FlowStage.other)
+  shared?: true // someone other than askedBy changed what is asked: the agent works with the team's access only
+  after: string[] // cards of the same board that come first
+  position: number
+  createdAt: number
+  createdBy?: string // the agent that made it
+  stageAt: number // since when it is in this stage
+  doneAt?: number
+  archivedAt?: number
+}
+export interface FlowWait {
+  kind: WaitKind | 'person' // person: an answer or an ok from `about`; only this step stops for it
+  text: string
+  until?: number // comes back by itself then
+  about?: string // who or what: a card, a step, an agent or a person
+  since: number
+  rounds?: number // times it came back and went on waiting
+}
+export interface FlowStep {
+  id: string
+  cardId: string
+  title: string
+  notes?: string
+  who?: string // unset: the card's lead
+  stageId?: string // done when the card gets to this stage, by who works there; unset: before the first check
+  dueAt?: number
+  wait?: FlowWait
+  doneAt?: number
+  doneBy?: string
+  result?: string
+  artifactIds?: string[] // what was handed in with it
+  position: number
+  createdAt: number
+  guide?: PersonGuide // how a person does it
+  guideFrom?: GuideSource
+}
+// One agent's session on a card: one start message, every step that is theirs, one thread.
+export interface FlowWork {
+  id: string
+  cardId: string
+  agentId: string
+  stageId: string // the stage it was started in
+  messageId: string // the start message: the replies hang on it
+  state: 'going' | 'waiting' | 'back' | 'ended' // back: its turn ended with the card where it was; its agent goes on later
+  startedAt: number
+  endedAt?: number
+  said?: { text: string; at: number } // the last word on where it stands
+  backs: number // turns in a row that ended with nothing done
+  prs?: TrainPr[]
+  version?: number // the board's version it was told
+}
+
+// ---------- the roadmap ----------
+
+export interface FlowMilestone { id: string; name: string; date: string; done?: true }
+export interface FlowProject {
+  id: string
+  boardId: string
+  name: string
+  categoryId?: string
+  lead?: string
+  start?: string // yyyy-mm-dd
+  end?: string
+  why?: string
+  doneWhen?: string
+  outOfScope?: string
+  milestones: FlowMilestone[]
+  after: string[] // projects that end first
+  position: number
+  createdAt: number
+  doneAt?: number
+}
+
+// ---------- what hangs on them ----------
+
+// Unset stepId: about the whole card. A project's notes are its news and what was learned.
+export type FlowPlace = { cardId: string; stepId?: string } | { projectId: string }
+export type FlowNote = FlowPlace & { id: string; at: number; by: string; text: string }
+export type FlowDocRow = FlowPlace & { id: string; docId?: string; url?: string; name?: string; by: string; at: number }
+// What happened, for the card's history and the roadmap's news. `what` is a key the screen puts in words.
+export interface FlowEvent {
+  id: string
+  boardId: string
+  cardId?: string
+  projectId?: string
+  at: number
+  by: string
+  what: string
+  data?: Record<string, unknown>
+}
