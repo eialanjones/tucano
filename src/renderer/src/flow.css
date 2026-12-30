@@ -252,7 +252,7 @@
 
 /* ---------- documents ---------- */
 .fl-docs { display: grid; justify-items: start; gap: 8px; }
-.fl-docs ul { width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 8px; }
+.fl-docs > ul { width: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 8px; }
 .fl-doc { width: 100%; min-height: max(48px, var(--fl-tap)); padding: 8px 10px; display: flex; align-items: center; gap: 10px; text-align: left; border-radius: 11px; border: 1px solid var(--fl-line); background: var(--fl-soft); transition: var(--transition-ui); }
 .fl-doc:hover { background: color-mix(in srgb, var(--text) 6%, var(--panel)); }
 .fl-doc-i { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; color: var(--text-2); background: color-mix(in srgb, var(--text) 6%, var(--panel)); }
@@ -263,7 +263,7 @@
 .fl-doc.is-shut { border-style: dashed; border-color: var(--fl-line2); background: none; }
 .fl-doc.is-shut b { color: var(--text-2); }
 .fl-docs.is-compact { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.fl-docs.is-compact ul { width: auto; display: contents; }
+.fl-docs.is-compact > ul { width: auto; display: contents; }
 .fl-docs.is-compact .fl-doc { width: auto; max-width: 220px; min-height: var(--fl-tap); padding: 2px 10px 2px 6px; gap: 5px; border-radius: 9px; }
 .fl-docs.is-compact .fl-doc-i { width: 20px; height: 20px; background: none; }
 .fl-adddoc { display: grid; gap: 12px; border-radius: 14px; outline: 2px dashed transparent; outline-offset: 6px; transition: outline-color var(--dur-fast) var(--ease-out); }

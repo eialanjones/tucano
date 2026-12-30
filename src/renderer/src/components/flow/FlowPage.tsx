@@ -61,6 +61,7 @@ export function FlowPage(): ReactNode {
   const hits = useHits(boardId, at.tab === 'board' ? filters.q : '')
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [editing, setEditing] = useState(false)
+  const [asking, setAsking] = useState<string>() // the card opened to say what it still lacks
   const [stageId, setStageId] = useState<string>()
   const [over, setOver] = useState<Over | null>(null)
   const page = useRef<HTMLDivElement>(null)
@@ -100,7 +101,7 @@ export function FlowPage(): ReactNode {
 
   const road = at.tab === 'road'
   const make = (): void => setOver(road && !project ? { kind: 'project' } : { kind: 'card', ...(project ? { projectId: project } : {}) })
-  const openCard = (id: string): void => go({ board: boardId, ...(road ? { tab: 'epics', epic: project } : {}), card: id })
+  const openCard = (id: string, ask = false): void => (setAsking(ask ? id : undefined), go({ board: boardId, ...(road ? { tab: 'epics', epic: project } : {}), card: id }))
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !view) return
@@ -149,7 +150,7 @@ export function FlowPage(): ReactNode {
       </div>
       {size === 'phone' && edits && !editing && <button type="button" className="fl-fab" aria-label={road && !project ? L('ui.flow.board.newProject') : L('ui.flow.board.newCard')} onClick={make}><FlIcon name="plus" size={24} /></button>}
       {view && over?.kind === 'archive' && <Archive boardId={view.board.id} view={view} q={over.q} onOpen={openCard} onClose={shut} />}
-      {card && <CardWindow key={card} cardId={card} view={view} stepId={at.step} onClose={close} onOpen={openCard} />}
+      {card && <CardWindow key={card} cardId={card} view={view} stepId={at.step} asking={asking === card} onClose={close} onOpen={(id) => openCard(id)} />}
       {view && over?.kind === 'card' && <NewCard view={view} from={over.projectId ? NO_FILTERS : filters} stageId={over.stageId} projectId={over.projectId} onClose={shut} onDone={(id, open) => (shut(), open && openCard(id))} />}
       {view && over?.kind === 'project' && <NewProject view={view} dates={over.dates} onClose={shut} onDone={(epic) => (shut(), go({ board: boardId, epic }))} />}
       {view && over?.kind === 'pace' && <PaceDialog view={view} onClose={shut} />}

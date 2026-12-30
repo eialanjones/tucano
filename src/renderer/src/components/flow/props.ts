@@ -10,7 +10,7 @@ export interface BoardViewProps {
   onFilters: (f: Filters) => void
   filtersOpen: boolean // the filter row (a sheet on a phone), opened from the bar
   onFiltersOpen: (open: boolean) => void
-  onOpen: (cardId: string) => void
+  onOpen: (cardId: string, asking?: boolean) => void // asking: straight at what is missing, to send it back
   onNew: (stageId?: string) => void
   onArchive: (q?: string) => void // the archived cards, looking for these words
   onProject: (projectId: string) => void // its page
@@ -18,7 +18,7 @@ export interface BoardViewProps {
   stageId?: string // the stage picked there
   onStage: (stageId: string) => void
 }
-export interface CardWindowProps { cardId: string; view: FlowBoardView | null; stepId?: string; onClose: () => void; onOpen: (cardId: string) => void }
+export interface CardWindowProps { cardId: string; view: FlowBoardView | null; stepId?: string; asking?: boolean; onClose: () => void; onOpen: (cardId: string) => void }
 export interface NewCardProps { view: FlowBoardView; from: Filters; stageId?: string; projectId?: string; onClose: () => void; onDone: (cardId: string, open: boolean) => void }
 export interface ArchiveProps { boardId: string; view: FlowBoardView; q?: string; onOpen: (cardId: string) => void; onClose: () => void }
 export interface RulesPanelProps { view: FlowBoardView; stageId?: string; onStage: (stageId?: string) => void; onClose: () => void }

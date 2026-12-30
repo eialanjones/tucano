@@ -142,7 +142,7 @@ function Quadro({ view, filters, hits, onFilters, filtersOpen, onFiltersOpen, on
     if (!b || !t) return
     if (b.dataset.act === 'menu') return menuOf(t.id, menuFrom(b, t.title, []))
     setActive(t.id)
-    if (b.dataset.act === 'open' || b.dataset.act === 'notyet') return onOpen(t.id)
+    if (b.dataset.act === 'open' || b.dataset.act === 'notyet') return onOpen(t.id, b.dataset.act === 'notyet')
     // The one pressed waits for the answer, and isn't pressed twice.
     if (b.getAttribute('aria-busy')) return
     b.setAttribute('aria-busy', 'true')
