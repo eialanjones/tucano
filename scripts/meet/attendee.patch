@@ -12,7 +12,7 @@ index 0d0d4f0..fbf5e6d 100644
  
      def cleanup(self):
 diff --git a/bots/bot_controller/closed_caption_manager.py b/bots/bot_controller/closed_caption_manager.py
-index e165faa..267c980 100644
+index e165faa..c0ea20c 100644
 --- a/bots/bot_controller/closed_caption_manager.py
 +++ b/bots/bot_controller/closed_caption_manager.py
 @@ -4,6 +4,8 @@ from typing import Dict, Optional
@@ -24,23 +24,24 @@ index e165faa..267c980 100644
  
  class CaptionEntry:
      def __init__(self, caption_data: dict):
-@@ -11,7 +13,8 @@ class CaptionEntry:
+@@ -11,7 +13,9 @@ class CaptionEntry:
          self.created_at = datetime.utcnow()
          self.modified_at = self.created_at
          self.last_upsert_to_db_at: Optional[datetime] = None
 -        self.only_save_final_captions = True
 +        self.settled_for: Optional[datetime] = None
++        self.last_text: Optional[str] = None
 +        self.only_save_final_captions = False  # Tucano: an agent called by name can't wait for the final text
  
      def update(self, caption_data: dict):
          self.caption_data = caption_data
-@@ -27,15 +30,19 @@ class CaptionEntry:
+@@ -27,15 +31,21 @@ class CaptionEntry:
                  return True
              return False
  
 -        # If never upserted to db, and it's been at least a second since creation
 +        # Tucano: the final text goes at once; text still growing goes after a second; and when the person has been
-+        # quiet for a moment it goes once more, changed or not, which is how Tucano knows the sentence is whole.
++        # quiet for a moment it goes until the same text went twice, which is how Tucano knows the sentence is whole.
 +        now = datetime.utcnow()
 +        if self.settled_for != self.modified_at and now - self.modified_at > QUIET:
 +            return True
@@ -54,8 +55,10 @@ index e165faa..267c980 100644
  
      def mark_upserted_to_db(self):
          self.last_upsert_to_db_at = datetime.utcnow()
-+        if self.last_upsert_to_db_at - self.modified_at > QUIET:
++        text = self.caption_data.get("text", "")
++        if self.last_upsert_to_db_at - self.modified_at > QUIET and text == self.last_text:
 +            self.settled_for = self.modified_at
++        self.last_text = text
  
  
  class ClosedCaptionManager:

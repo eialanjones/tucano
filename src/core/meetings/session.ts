@@ -29,7 +29,7 @@ const NO_SOUND_MS = 15_000 // joined and no sound: it introduces itself in the c
 const STALE_MS = 90_000 // a caption that came this late calls nobody
 const CHAT_MAX = 450
 const SAY_AGAIN_MS = 2 * 60_000
-const SETTLE_MS = 6_000 // a call whose sentence doesn't come again is taken as whole
+const SETTLE_MS = 3_000 // a safety net: Attendee repeats a caption when the person pauses
 const ENDS = /[.?!…]\s*$/
 const WRITTEN_MAX = 20
 
@@ -37,10 +37,10 @@ const WRITTEN_MAX = 20
 interface Ask {
   by: string // the caller
   key: string // of the caption that called
-  parts: Map<string, string> // by caption
+  parts: Map<string, { by: string; who: string; text: string }> // by caption, a second caller's included
+  growing: Set<string> // captions still being said
   since: number // when the calling caption was said
   until: number // taken as whole then
-  ready: boolean
   busy: boolean // the voice was answering something else
   named: boolean // called by name, so that a longer version may show it wasn't
 }
@@ -73,11 +73,12 @@ interface Voice {
   spoke: boolean
   quietAt: number
   spokeAt: number
+  greeting: boolean // the introduction's turn is still to come
   tools: number
   held: string[] // said while it was opening
 }
 
-const noVoice = (seq = 0): Voice => ({ state: 'off', seq, sent: false, purpose: 'talk', since: 0, readyAt: 0, access: 'guests', speaking: false, spoke: false, quietAt: 0, spokeAt: 0, tools: 0, held: [] })
+const noVoice = (seq = 0): Voice => ({ state: 'off', seq, sent: false, purpose: 'talk', since: 0, readyAt: 0, access: 'guests', speaking: false, spoke: false, quietAt: 0, spokeAt: 0, greeting: false, tools: 0, held: [] })
 
 export class Session {
   over = false
@@ -90,10 +91,13 @@ export class Session {
   private use: ToolUse = newToolUse()
   sound = false
   waitingSaid = false
+  inLobby = false // waiting to be accepted
+  outsideSince = Date.now() // joining, and not in the waiting room
   private outOfVoiceSaid = false
   private voiceFailedAt = 0
   private answering = false
   private ask?: Ask
+  private speakers = new Map<string, string>() // uuid -> the name its captions carry
   private writtenOverSaid = false
   roomUnknown = false // picked up after a restart: joins aren't sent again
   private turns = 0
@@ -133,7 +137,9 @@ export class Session {
         if (e.fix && this.lastTurn) this.io.store.dropLine(this.row.id, this.lastTurn)
         if (!/[\p{L}\p{N}]/u.test(text)) return
         v.spoke = true
-        v.spokeAt = Date.now()
+        // The introduction answers nobody.
+        if (v.greeting) v.greeting = false
+        else v.spokeAt = Date.now()
         this.lastTurn = this.agentLine(text)
         this.apply(step(this.floor, { type: 'exchange', now: Date.now() }))
         return
@@ -221,12 +227,19 @@ export class Session {
     this.captions.set(key, { text, ms, at })
     this.sees(uuid, speaker)
     const who = speaker.replace(/\s+/g, ' ').slice(0, 80) || L('core.meetings.someone')
+    this.speakers.set(uuid, who)
     this.io.store.line(this.row.id, { key, who, agent: false, text, at })
     const delta = had && text.startsWith(had.text) ? text.slice(had.text.length).trim() : text
     if (said && now - (stamp + ms) > STALE_MS) return
     // More of the question being waited for.
+    const ask = this.ask
     // An earlier sentence of theirs may still be coming, late: it is no part of it.
-    if (this.ask?.by === uuid && at >= this.ask.since) return this.more(key, text)
+    if (ask && (ask.parts.has(key) || (ask.by === uuid && at >= ask.since))) return this.more(key, uuid, who, text)
+    // Somebody else calls while that question is still being said: it goes with it.
+    if (ask && !this.floor.used.includes(key) && at >= ask.since - 5_000 && addressed(text, this.name()).how === 'called') {
+      this.floor = { ...this.floor, used: [...this.floor.used, key] }
+      return this.more(key, uuid, who, text)
+    }
     const v = this.voice
     if (delta && v.state === 'opening') v.held.push(`${who}: ${delta}`)
     else if (delta && v.state === 'on') this.io.link.send({ type: 'voice_context', room: this.row.room, text: braceSafe(`${who}: ${delta}`) })
@@ -235,7 +248,7 @@ export class Session {
     this.apply(step(this.floor, { type: 'line', key, by: uuid, text, agentName: this.name(), alone, at, now }))
   }
 
-  private more(key: string, text: string): void {
+  private more(key: string, by: string, who: string, text: string): void {
     const ask = this.ask!
     const calling = key === ask.key ? addressed(text, this.name()) : undefined
     // Longer, it turns out to be a mention ("Clara como eu disse, ela...").
@@ -245,15 +258,20 @@ export class Session {
       this.floor = step(this.floor, { type: 'gone', now: Date.now() }).floor
       return
     }
-    ask.parts.set(key, calling?.question || text)
+    const grown = ask.parts.has(key)
+    // A new caption of theirs: the ones before it are over.
+    if (!grown) for (const [k, part] of ask.parts) if (part.by === by) ask.growing.delete(k)
+    ask.parts.set(key, { by, who, text: calling?.question || text })
+    // The calling caption again, longer, comes when the person paused.
+    if (ENDS.test(text) || (grown && calling)) ask.growing.delete(key)
+    else ask.growing.add(key)
     ask.until = Date.now() + SETTLE_MS
-    ask.ready = !!calling || ENDS.test(text) // the same caption again comes when the person paused
     this.flush()
   }
 
   // The same caption again, unchanged: the person paused.
   private settled(key: string): void {
-    if (this.ask?.key === key) this.ask.ready = true
+    this.ask?.growing.delete(key)
     this.apply(step(this.floor, { type: 'settled', key, now: Date.now() }))
     this.flush()
   }
@@ -261,8 +279,10 @@ export class Session {
   // A call whose sentence is whole goes on: to the voice, or to the chat when it can't speak.
   private flush(): void {
     const ask = this.ask
-    if (!ask || (!ask.ready && Date.now() < ask.until)) return
-    const question = [...ask.parts.values()].join(' ')
+    if (!ask || (ask.growing.size > 0 && Date.now() < ask.until)) return
+    // With two callers, each sentence says whose it is.
+    const several = [...ask.parts.values()].some((p) => p.by !== ask.by)
+    const question = [...ask.parts.values()].map((p) => (several ? `${p.who}: ${p.text}` : p.text)).join(' ')
     const v = this.voice
     if (!this.canSpeak() || !this.sound) {
       this.ask = undefined
@@ -273,7 +293,7 @@ export class Session {
       this.ask = undefined
       v.purpose = 'talk'
       // It answered from what it heard meanwhile: told, not asked again.
-      const answered = !ask.busy && v.spokeAt > ask.since
+      const answered = !ask.busy && v.readyAt <= ask.since && v.spokeAt > ask.since
       this.io.link.send({ type: answered ? 'voice_context' : 'voice_ask', room: this.row.room, text: answered ? braceSafe(question) : question })
       this.floor = step(this.floor, { type: 'ready', now: Date.now() }).floor
     }
@@ -285,7 +305,7 @@ export class Session {
       this.ask = undefined
       this.closeVoice()
     }
-    if (next.open) this.called(next.open)
+    if (next.open) this.called({ ...next.open, who: this.speakers.get(next.open.by) ?? '' })
   }
 
   private recent(): string {
@@ -293,11 +313,12 @@ export class Session {
   }
 
   // Called: the voice opens at once, the question goes when its sentence is whole.
-  private called(call: NonNullable<Step['open']>): void {
+  private called(call: NonNullable<Step['open']> & { who: string }): void {
     if (this.io.deps.paused()) return
     const v = this.voice
     const now = Date.now()
-    this.ask = { by: call.by, key: call.key, parts: new Map([[call.key, call.question]]), since: this.captions.get(call.key)?.at ?? now, until: now + SETTLE_MS, ready: ENDS.test(call.question), busy: v.speaking, named: call.named }
+    const parts = new Map([[call.key, { by: call.by, who: call.who, text: call.question }]])
+    this.ask = { by: call.by, key: call.key, parts, growing: new Set(ENDS.test(call.question) ? [] : [call.key]), since: this.captions.get(call.key)?.at ?? now, until: now + SETTLE_MS, busy: v.speaking, named: call.named }
     if (v.state === 'opening' || v.state === 'on') v.purpose = 'talk'
     if (v.state === 'off' && this.canSpeak() && this.sound) void this.openVoice('talk').catch(failed('the voice'))
     this.flush()
@@ -319,7 +340,7 @@ export class Session {
     if (!agent) return
     const seq = this.voice.seq + 1
     const access = this.access()
-    this.voice = { ...noVoice(seq), state: 'opening', purpose, since: Date.now(), access }
+    this.voice = { ...noVoice(seq), state: 'opening', purpose, since: Date.now(), access, greeting: purpose === 'intro' }
     const current = (): boolean => !this.over && this.voice.seq === seq && this.voice.state === 'opening'
     try {
       const url = await this.io.speaker.signedUrl()

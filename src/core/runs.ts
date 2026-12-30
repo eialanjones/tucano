@@ -2230,7 +2230,7 @@ export class Runner {
       .join('\n\n')
     // Beside whatever replies there, like a retry: it answers what the person just did, and a reply that
     // arrives only after the one already on screen reads as an answer to that one.
-    void this.startReply(agent, conv, { depth: msg.run!.depth ?? 1, task, work: msg.run!.work, threadId: msg.threadId, ...(msg.run?.handed ? { handed: msg.run.handed } : {}), ...(autoContinued ? { autoContinued } : {}), ...(msg.run?.job ? { job: msg.run.job } : {}), ...(auto === 'empty' ? { emptyRetried: true } : {}), ...(msg.run?.lane ? { lane: msg.run.lane } : {}), ...(msg.run?.own ? { own: true } : {}) }, { urgent: true, parallel: true })
+    void this.startReply(agent, conv, { depth: msg.run!.depth ?? 1, task, work: msg.run!.work, threadId: msg.threadId, ...(msg.run?.handed ? { handed: msg.run.handed } : {}), ...(autoContinued ? { autoContinued } : {}), ...(msg.run?.job ? { job: msg.run.job } : {}), ...(auto === 'empty' ? { emptyRetried: true } : {}), ...(msg.run?.lane ? { lane: msg.run.lane } : {}), ...(msg.run?.own ? { own: true } : {}), ...(msg.run?.suggest ? { suggest: true } : {}) }, { urgent: true, parallel: true })
   }
 
   // Whether a reply that paused at its cap goes on by itself: the person didn't turn that off, it hasn't
@@ -3134,7 +3134,9 @@ export class Runner {
     // Nobody asked for this work (Bring), or it goes on from work nobody asked for: a yes was to one thing only.
     const own = !!opts.own || !!opts.existing?.run?.own || (!!continuesId && !!db.message(continuesId)?.run?.own)
     const reached = opts.bring?.reach ?? (own ? opts.existing?.run?.reach : undefined)
-    if (own) Object.assign(again, { own: true }, reached ? { reach: reached } : {})
+    // A card proposal stays allowed when such a reply is tried again.
+    const suggest = own && (!!opts.suggest || !!opts.existing?.run?.suggest)
+    if (own) Object.assign(again, { own: true }, suggest ? { suggest: true } : {}, reached ? { reach: reached } : {})
     if (opts.bring) this.hushed.add((opts.bring.id = msg.id))
     // Tried again, it stays linked to who asked, however it was asked.
     const linkedTo = tracing() ? (this.askingSpan(opts.askedIn ?? (handedId ? db.delegation(handedId)?.originMessageId : undefined)) ?? opts.existing?.run?.trace?.linkedTo) : undefined
@@ -4005,7 +4007,7 @@ ${note}`,
       ...(ownRead ? [withStage(READ_WEB_PAGE)] : []),
       // Offered while meetings are on, whoever asked: a list that changed would end the kept session. Refused when served.
       ...(this.meetings?.offered() ? MEET_TOOLS : [])
-    ].filter((t) => !own || OWN_TOOLS.has(t.name) || (opts.suggest && t.name === SUGERIR_TAREFA.name)) // suggest: a proposal the person accepts
+    ].filter((t) => !own || OWN_TOOLS.has(t.name) || (suggest && t.name === SUGERIR_TAREFA.name)) // suggest: a proposal the person accepts
     // The connector tools it called lately, by the steps of its replies ("Linear · list_issues").
     const byStep = new Map([...exposed].map(([name, { connector, tool }]) => [`${connector.name} · ${tool.name}`, name]))
     const preload = new Set(
@@ -4125,7 +4127,7 @@ ${note}`,
     }
 
     const runTool = async (name: string, args: Record<string, unknown>, via?: ScriptVia): Promise<CallToolResult> => {
-        if (own && !OWN_TOOLS.has(name) && !exposed.has(name) && !(opts.suggest && name === SUGERIR_TAREFA.name)) return textResult(L('core.runs.notInWorkNobodyAskedFor', { me: settings.workspaceName }), true)
+        if (own && !OWN_TOOLS.has(name) && !exposed.has(name) && !(suggest && name === SUGERIR_TAREFA.name)) return textResult(L('core.runs.notInWorkNobodyAskedFor', { me: settings.workspaceName }), true)
         // The row of an own read (scriptOwnReads). From a script: under the script's row, saved at most every
         // SAVE_EVERY_MS like its other calls.
         const looked = (step: Step): void => {
@@ -6692,7 +6694,7 @@ ${note}`,
     // Handed work, as it stands now (cancelled meanwhile, it's no one's any more).
     const handedNow = handed ? this.handedIn(msg) : undefined
     let emptyRetry = false // ended without a word after working: it goes on once by itself (below)
-    const base = { endedAt, ...attempt, ...(followedOn ? { followed: true as const } : {}), depth: opts.depth, ...(msg.run?.background ? { background: msg.run.background } : {}), ...(namedId ? { by: namedId } : {}), work, receipt, question, questions, ...(delegated.length ? { delegations: delegated } : {}), ...(question && (askedTo.id !== requester.id || db.people().length > 1) ? { askedTo: askedTo.id } : {}), ...(question && askContext ? { askContext } : {}), approvalId: approval?.id, memoryIds: memoryIds.length ? memoryIds : undefined, artifactIds: artifactIds.length ? artifactIds : undefined, services: services.length ? services : undefined, routineIds: routineIds.length ? routineIds : undefined, ...(msg.run?.skillChanges ? { skillChanges: msg.run.skillChanges } : {}), browser: msg.run?.browser, agentDraft: msg.run?.agentDraft, ...(msg.run?.result ? { result: msg.run.result } : {}), ...(msg.run?.appId ? { appId: msg.run.appId } : {}), feedbackDraft: msg.run?.feedbackDraft, ...(msg.run?.leave ? { leave: msg.run.leave } : {}), proposal: msg.run?.proposal, proposals: msg.run?.proposals, ...(outside ? { outside: true, ...(!outsideElse && chatsRead.size ? { outsideChats: [...chatsRead] } : {}) } : {}), ...(webRead && msg.run?.webRead ? { webRead: true as const } : {}), ...(readPrivate && agent.kind === 'tuca' ? { readService: true as const } : {}), ...(replyTo ? { replyTo } : {}), ...(handedId ? { handed: handedId } : {}), ...(routineAskId ? { routineAsk: routineAskId } : {}), ...(continuesId ? { continues: continuesId } : {}), ...(lane ? { lane } : {}), ...(blocked ? { blocked } : {}), ...(msg.run?.changes ? { changes: msg.run.changes } : {}), ...(own ? { own: true as const, ...(reached ? { reach: reached } : {}) } : {}), job: jobId, origin, ...(msg.run?.account !== undefined ? { account: msg.run.account } : {}), ...(msg.run?.raised ? { raised: msg.run.raised } : {}), ...spanOn, ...(opts.clarify ? { contextTurn: true as const } : {}) }
+    const base = { endedAt, ...attempt, ...(followedOn ? { followed: true as const } : {}), depth: opts.depth, ...(msg.run?.background ? { background: msg.run.background } : {}), ...(namedId ? { by: namedId } : {}), work, receipt, question, questions, ...(delegated.length ? { delegations: delegated } : {}), ...(question && (askedTo.id !== requester.id || db.people().length > 1) ? { askedTo: askedTo.id } : {}), ...(question && askContext ? { askContext } : {}), approvalId: approval?.id, memoryIds: memoryIds.length ? memoryIds : undefined, artifactIds: artifactIds.length ? artifactIds : undefined, services: services.length ? services : undefined, routineIds: routineIds.length ? routineIds : undefined, ...(msg.run?.skillChanges ? { skillChanges: msg.run.skillChanges } : {}), browser: msg.run?.browser, agentDraft: msg.run?.agentDraft, ...(msg.run?.result ? { result: msg.run.result } : {}), ...(msg.run?.appId ? { appId: msg.run.appId } : {}), feedbackDraft: msg.run?.feedbackDraft, ...(msg.run?.leave ? { leave: msg.run.leave } : {}), proposal: msg.run?.proposal, proposals: msg.run?.proposals, ...(outside ? { outside: true, ...(!outsideElse && chatsRead.size ? { outsideChats: [...chatsRead] } : {}) } : {}), ...(webRead && msg.run?.webRead ? { webRead: true as const } : {}), ...(readPrivate && agent.kind === 'tuca' ? { readService: true as const } : {}), ...(replyTo ? { replyTo } : {}), ...(handedId ? { handed: handedId } : {}), ...(routineAskId ? { routineAsk: routineAskId } : {}), ...(continuesId ? { continues: continuesId } : {}), ...(lane ? { lane } : {}), ...(blocked ? { blocked } : {}), ...(msg.run?.changes ? { changes: msg.run.changes } : {}), ...(own ? { own: true as const, ...(suggest ? { suggest: true as const } : {}), ...(reached ? { reach: reached } : {}) } : {}), job: jobId, origin, ...(msg.run?.account !== undefined ? { account: msg.run.account } : {}), ...(msg.run?.raised ? { raised: msg.run.raised } : {}), ...spanOn, ...(opts.clarify ? { contextTurn: true as const } : {}) }
     // Once it is kept as ended, right below: asking a computer what changed there takes a moment, and holds nothing up.
     void Promise.resolve().then(() => this.noteChanges(msg, edits))
     if (control.reason === 'stopped') {

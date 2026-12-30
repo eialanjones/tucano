@@ -26,6 +26,7 @@ const TICK_MS = 1_000
 const SLOW_MS = 60_000
 const POLL_MS = 30_000
 const LEAVE_MS = 45_000 // the robot said it would leave and never said it left
+const JOIN_MS = 3 * 60_000 // still joining, and not in the waiting room: it won't get there
 
 export interface ToolContext {
   agentId: string
@@ -208,6 +209,10 @@ export class Meetings {
     if (this.live || this.entering) return no(L(this.live?.row.link === link && this.live.row.agentId === ctx.agentId ? 'core.meetings.tool.already' : 'core.meetings.tool.busy'))
     const agent = this.deps.agent(ctx.agentId)
     if (!agent || agent.archived) return no(L('core.meetings.tool.off'))
+    // One robot at a time: not while an earlier one may still be in its room.
+    if (this.leaver.pending) await this.leaver.sweep()
+    if (this.leaver.pending) return no(L('core.meetings.tool.stillLeaving'))
+    if (this.live || this.entering) return no(L('core.meetings.tool.busy'))
     this.entering = true
     try {
       if (!(await this.link.whenReady(5_000))) return no(L('core.meetings.problem.sound'))
@@ -369,6 +374,11 @@ export class Meetings {
   }
 
   private botState(live: Session, state: string): void {
+    if (state === 'waiting_room') live.inLobby = true
+    else if (live.inLobby && state === 'joining') {
+      live.inLobby = false
+      live.outsideSince = Date.now()
+    }
     if (state === 'waiting_room' && !live.waitingSaid && live.row.state === 'joining') {
       live.waitingSaid = true
       this.deps.say(live.row.conversationId, live.row.threadId, L('core.meetings.waiting', { name: live.name() }))
@@ -409,6 +419,7 @@ export class Meetings {
     if (!live) return
     const now = Date.now()
     live.tick(now)
+    if (live.row.state === 'joining' && !live.inLobby && now - live.outsideSince > JOIN_MS) return this.finish(live.why)
     if (live.leavingAt && now - live.leavingAt > LEAVE_MS) return this.finish(live.why)
     // The robot has the same limit; this is for when it doesn't keep it.
     if (!live.leavingAt && now - live.row.startedAt > this.settings.hoursPerMeeting * 3_600_000 + 60_000) {

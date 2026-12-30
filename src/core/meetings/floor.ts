@@ -26,7 +26,7 @@ export const firstName = (name: string): string => name.trim().split(/\s+/)[0] ?
 
 const words = (s: string): Set<string> => new Set(s.split(' '))
 // With their accents: "é" and "tá" are "is", "e" and "ta" are not.
-const BEFORE_A_MENTION = words('a o à ao as os da do de das dos com pra para pro na no pela pelo sobre sem que se é está tá estava estou ficou fica ficar foi era bem muito mais tão super minha meu nossa sua conhece the with from to of about is was very')
+const BEFORE_A_MENTION = words('a o à ao as os da do de das dos com pra para pro na no pela pelo sobre sem que se é está tá estava estou ficou fica ficar foi era bem muito mais tão super minha meu nossa sua conhece forma maneira the with from to of about is was very')
 const GREETING = words('oi olá ola ei ô ok okay então entao bom dia boa tarde noite hey hi hello so e aí ai agora também tambem por favor tá ta bem certo beleza mas olha ó and')
 const THANKS = words('obrigado obrigada brigado brigada valeu tchau até ate mais logo muito pela ajuda thanks thank you so much bye goodbye')
 const OPENERS = words('aqui aí então agora ó olha') // before the name in the middle of a long caption
@@ -46,7 +46,14 @@ const IF_ASKED = re(`^(?:acha|viu|ouviu|quer|sabe|tem)${END}`)
 const YOU = /(?<![\p{L}])(você|voce|vc|te|acha|pode|consegue|sabe|you|your)(?![\p{L}])/u
 // What comes before the name asks for something: an order, or "me ...".
 const ASKS = re(`^(?:${ORDERS}|me (?:${ORDERS}))${END}`)
+// A request so plainly to someone that the name needs no comma nor opening: "... Clara o que você acha".
+const STRONG = re(`^(?:o que (?:você|voce|vc)|me (?:${ORDERS})|(?:${ORDERS}) (?:isso|pra gente|aí))${END}`)
 const FRAME = /(perguntar|saber|pedir|pergunta)( uma coisa)?$/u
+
+const strong = (rest: string): boolean => {
+  const said = rest.replace(FILLERS, '')
+  return STRONG.test(said) && !STORY.test(said) && !HABIT.test(said)
+}
 
 const requests = (rest: string, question: boolean): boolean => {
   const said = rest.replace(FILLERS, '')
@@ -82,7 +89,7 @@ function inSentence(sentence: string, name: string): Address {
       // After a thank-you the comma alone is no call: "Obrigado Clara, a reunião foi ótima".
       const thanked = before.some((w) => THANKS.has(w) && !GREETING.has(w))
       if ((commaAfter && !thanked) || requests(rest, question) || (question && YOU.test(rest))) return 'called'
-    } else if ((commaBefore && commaAfter && YOU.test(lower)) || (requests(rest, question) && (commaBefore || OPENERS.has(prev!.word) || FRAME.test(before.join(' ')))) || /^(você|voce|vc)$/.test(next.word)) return 'called'
+    } else if ((commaBefore && commaAfter && YOU.test(lower)) || (requests(rest, question) && (commaBefore || OPENERS.has(prev!.word) || FRAME.test(before.join(' ')))) || /^(você|voce|vc)$/.test(next.word) || strong(rest)) return 'called'
   }
   return bare ? 'bare' : 'none'
 }
