@@ -15940,7 +15940,7 @@
   "core.flow.ops.waitUntilWhen": "Say when to check again (ate), with date, time and zone.",
   "core.flow.ops.waitWhichCard": "Say which open card or step it waits for.",
   "core.flow.ops.waitedTooLong": "You already waited {rounds} times for this and nothing moved. Ask the person with ask_user, or hand the card over.",
-  "core.flow.ops.waitsCard": "Waits for another card",
+  "core.flow.ops.waitsCard": "another card",
   "core.flow.ops.waitsForPerson": "That step is waiting for a person’s answer. Leave it until they answer.",
   "core.flow.ops.waitsOk": "Waits for your ok",
   "core.flow.ops.wantsChoice": "choose one of: {options}.",

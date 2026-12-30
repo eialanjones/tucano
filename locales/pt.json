@@ -15940,7 +15940,7 @@
   "core.flow.ops.waitUntilWhen": "Diga quando voltar a ver (ate), com data, hora e fuso.",
   "core.flow.ops.waitWhichCard": "Diga qual cartão ou subtarefa em aberto ela espera.",
   "core.flow.ops.waitedTooLong": "Você já esperou {rounds} vezes por isso e nada andou. Pergunte à pessoa por ask_user ou passe o cartão adiante.",
-  "core.flow.ops.waitsCard": "Esperando outro cartão",
+  "core.flow.ops.waitsCard": "outro cartão",
   "core.flow.ops.waitsForPerson": "Essa subtarefa está esperando a resposta de uma pessoa. Deixe até ela responder.",
   "core.flow.ops.waitsOk": "Esperando o seu ok",
   "core.flow.ops.wantsChoice": "escolha uma destas: {options}.",

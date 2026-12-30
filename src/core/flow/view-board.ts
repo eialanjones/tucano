@@ -141,7 +141,9 @@ function still(s: Seen, c: FlowCard): { run: FlowRun } | { why: FlowWhy; whyAgen
 function waitsOf(w: FlowWorld, c: FlowCard): FlowTile['waits'] {
   if (!cardWaits(w, c)) return undefined
   const first = openHere(w, c).flatMap((s) => s.wait ?? []).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity))[0]
-  return first && { text: first.text, ...(first.until !== undefined ? { until: first.until } : {}) }
+  // What it waits for by its name, when that is on this board: "another card" alone says nothing.
+  const named = first?.kind === 'task' && first.about ? (w.cards.find((x) => x.id === first.about) ?? w.steps.find((x) => x.id === first.about)) : undefined
+  return first && { text: named ? `“${named.title}”` : first.text, ...(first.until !== undefined ? { until: first.until } : {}) }
 }
 
 // Only what there is: a board has hundreds of these. One the board no longer shows says nothing of what goes on.
