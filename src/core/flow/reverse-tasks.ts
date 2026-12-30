@@ -79,6 +79,21 @@ function reopen(b: Back): void {
   }
 }
 
+// The old board starts the open tasks of an archived card like any other: these wait for a person to say so, or a card
+// put away as a repeated one would begin again. One handed in and waiting for a person's ok starts nothing: it stays so.
+function putAway(b: Back): void {
+  for (const card of b.cards.values()) {
+    if (card.archivedAt === undefined || b.cardsBefore.get(card.id)?.archivedAt !== undefined || placeOf(b, card) === 'done') continue
+    const open = [...b.steps.filter((s) => s.cardId === card.id && !s.doneAt).map((s) => s.id), `s-${card.id}`]
+      .filter((id) => {
+        const row = b.w.row('tasks', id)
+        return !!row && !(row['state'] === 'review' && row['review_stage'] === 'person')
+      })
+    for (const id of open) b.w.update('tasks', id, { ...IDLE, auto_start: 0 }, 'Tarefas atualizadas')
+    if (open.length) b.w.left('Cartão arquivado com subtarefas abertas (no antigo elas só começam se alguém mandar)', card.title)
+  }
+}
+
 export function tasksBack(b: Back): void {
   // The new board numbers a card's steps afresh, so one moved means all of that card's positions are written.
   const reordered = new Set(b.steps.filter((s) => (b.stepsBefore.get(s.id)?.position ?? s.position) !== s.position).map((s) => s.cardId))
@@ -116,6 +131,7 @@ export function tasksBack(b: Back): void {
     const open = b.steps.filter((s) => s.cardId === card.id && !s.doneAt)
     if (open.length) b.w.left('Subtarefas abertas que voltaram como feitas, porque o cartão foi para o fim', `${card.title} (${open.map((s) => s.title).join('; ')})`)
   }
+  putAway(b)
   const there = new Set(b.steps.map((s) => s.id))
   for (const [id, s] of b.stepsBefore) if (!there.has(id) && b.w.row('tasks', id)) b.w.left('Passo apagado no quadro novo (a tarefa antiga ficou)', s.title)
 }

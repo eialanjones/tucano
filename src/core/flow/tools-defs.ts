@@ -21,6 +21,14 @@ function tool(name: string, description: () => string, properties: () => Props, 
   }
 }
 
+// `archives`: for who may also put a repeated card away.
+const move = (archives: boolean): ToolDef =>
+  tool('mover_cartao', () => L(archives ? 'core.flow.tools.moverOuArquivar' : 'core.flow.tools.moverCartao'), () => ({
+    cartoes: list(L('core.flow.tools.argCards')),
+    para: str(L(archives ? 'core.flow.tools.argToOrArchive' : 'core.flow.tools.argTo')),
+    motivo: str(L(archives ? 'core.flow.tools.argReasonArchive' : 'core.flow.tools.argReason'))
+  }), ['cartoes', 'para'])
+
 const card = (): Props => str(L('core.flow.tools.argCard'))
 // What creating and editing a card share.
 const fields = (): Props => ({
@@ -73,10 +81,9 @@ export const FLOW_CARD_TOOLS: ToolDef[] = [
     volta: list(L('core.flow.tools.argReopen')),
     prs: list(L('core.flow.tools.argPrs'))
   }), ['cartao', 'texto']),
-  tool('mover_cartao', () => L('core.flow.tools.moverCartao'), () => ({
-    cartoes: list(L('core.flow.tools.argCards')),
-    para: str(L('core.flow.tools.argTo')),
-    motivo: str(L('core.flow.tools.argReason'))
-  }), ['cartoes', 'para']),
+  move(false),
   tool('comentar_cartao', () => L('core.flow.tools.comentarCartao'), () => ({ cartao: card(), texto: str(L('core.flow.tools.argComment')) }), ['cartao', 'texto'])
 ]
+
+const MOVES_OR_ARCHIVES = move(true)
+export const withArchive = (all: ToolDef[]): ToolDef[] => all.map((t) => (t.name === MOVES_OR_ARCHIVES.name ? MOVES_OR_ARCHIVES : t))

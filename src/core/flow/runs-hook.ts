@@ -133,6 +133,7 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
       const label = name === 'projeto' && look ? L('core.flow.run.readProject') : (LABELS[name]?.() ?? name)
       if (!names.has(name) || (own && !looks(name, args))) return { reply: L('core.runs.notInWorkNobodyAskedFor', { me: deps.settings().workspaceName }), error: true, step: { label, detail: '', status: 'error' } }
       const out = name === 'projeto' || name === 'configurar_quadro' ? runBoardTool(ctx, name, args) : runCardTool(ctx, name, args)
+      const away = out.effects.some((r) => r.event?.what === 'archived')
       // Before the engine hears of it: it would otherwise start the card somewhere else.
       for (const r of out.effects) {
         const started = r.started && db.flow.card(r.started.cardId)
@@ -146,7 +147,7 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
       return {
         reply: out.reply,
         ...(out.error ? { error: true as const } : {}),
-        step: { label, detail, status: out.error ? 'error' : 'done', ...(out.error ? { error: out.reply } : {}), ...(look ? { work: 'look' as const } : {}) }
+        step: { label: away ? L('core.flow.run.archivedCard') : label, detail, status: out.error ? 'error' : 'done', ...(out.error ? { error: out.reply } : {}), ...(look ? { work: 'look' as const } : {}) }
       }
     }
   }

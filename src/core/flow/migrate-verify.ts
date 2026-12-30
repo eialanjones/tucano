@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { rowsOf, type OldBoard } from './migrate-read'
 import type { Report } from './migrate-types'
 
-export function verify(db: DatabaseSync, old: OldBoard, made: { reviewNotes: number; folded: number; stopped: number; updates: number; summaries: number; works: number; events: number }, report: Report): void {
+export function verify(db: DatabaseSync, old: OldBoard, made: { reviewNotes: number; folded: number; stopped: number; updates: number; summaries: number; works: number; events: number; out: string[] }, report: Report): void {
   const ids = (table: string): Set<string> => new Set(rowsOf(db, table).map((r) => String(r['id'])))
   const count = (label: string, expected: string[], found: Set<string>): void => {
     const there = expected.filter((id) => found.has(id)).length
@@ -42,6 +42,11 @@ export function verify(db: DatabaseSync, old: OldBoard, made: { reviewNotes: num
           + (SELECT count(*) FROM flow_docs WHERE (card_id IS NOT NULL AND card_id NOT IN (SELECT id FROM flow_cards)) OR (project_id IS NOT NULL AND project_id NOT IN (SELECT id FROM flow_projects))) AS n`
   ).get() as { n: number }
   if (Number(lost.n)) report.problems.push(`${lost.n} anotações ou documentos ficaram sem cartão ou projeto.`)
+  // Who has no access is left with nothing open.
+  const out = new Set(made.out)
+  const has = (table: string, open: string, key: string): number => rowsOf(db, table).filter((r) => r[open] == null && r['archived_at'] == null && out.has(String((JSON.parse(String(r['data'])) as Record<string, unknown>)[key]))).length
+  const kept = out.size ? has('flow_cards', 'done_at', 'lead') + has('flow_steps', 'done_at', 'who') + rowsOf(db, 'flow_works').filter((r) => (JSON.parse(String(r['data'])) as { state: string }).state !== 'ended' && out.has(String(r['agent_id']))).length : 0
+  if (kept) report.problems.push(`${kept} trabalhos abertos ficaram com quem não tem acesso.`)
   report.extra = [
     { label: 'Observações de quem conferiu, que viraram comentários (cartões abertos)', n: made.reviewNotes },
     { label: 'Observações de quem conferiu, guardadas no resultado do passo (cartões terminados)', n: made.folded },

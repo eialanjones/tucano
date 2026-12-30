@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { MAX_CARD_TEXT, MAX_CARD_TITLE, similarOpenCard, type Card } from '../../shared/cards'
 import { UserError } from '../../shared/errors'
-import { canEdit, isSettled, leadOf, leadsTo, offered, stageOf, openHere, startStage, stageIndex, upForGrabs, whyNot, workStage, worksIn } from '../../shared/flow/rules'
+import { canEdit, isSettled, leadOf, leadsTo, offered, stageOf, openHere, startStage, stageIndex, upForGrabs, whyNot, workedOn, workStage, worksIn } from '../../shared/flow/rules'
 import type { FieldValue, FlowCard, FlowField, FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
@@ -171,8 +171,8 @@ export function createCard(deps: FlowDeps, actor: Actor, input: NewCard, docs?: 
     if (lead) {
       card.lead = lead
       card.people = card.people.filter((id) => id !== lead)
-      // Chosen by hand: no colleague takes it from the queue.
-      if (given && (!agent || lead !== actor.id || actor.asked)) card.pinned = true
+      // A person's choice, by their hand or by an agent they asked: no colleague takes it from the queue.
+      if (given && (!agent || actor.asked)) card.pinned = true
     }
     op.saveCard(card)
     if (input.steps?.length) addStepsInner(op, card.id, trusted ? input.steps : input.steps.map((s) => ({ title: s.title, notes: s.notes })))
@@ -312,12 +312,38 @@ export function startCard(deps: FlowDeps, agentId: string, cardId: string, opts:
   })
 }
 
-// Its lead lets go of it, or a person takes it off whoever has it.
+// Work someone else is doing isn't taken from them by an agent's hand.
+function assertStill(op: Op, c: FlowCard): void {
+  if (c.lead !== op.actor.id && openWorksOf(op, c.id).some((x) => x.state === 'going' && x.agentId === c.lead)) throw new UserError(L('core.flow.ops.blockLead', { name: nameOf(op, c.lead!) }))
+}
+// Its lead and who runs the board give a card to anyone. One that nobody leads would stand for ever: any agent that can
+// change the board gives it to an agent that can work where it is.
+function assertGives(op: Op, c: FlowCard, to: string): void {
+  const { actor, deps } = op
+  assertStill(op, c)
+  if (c.lead === actor.id || roleOf(deps.db, op.board, actor, c.id) === 'admin') return
+  const w = op.world()
+  if (leadOf(w, c)) throw new UserError(L('core.flow.ops.notYourLead'))
+  if (isSettled(op.board, c)) throw new UserError(L('core.flow.ops.blockDone'))
+  // Someone at work on the whole of it already has it; one who only does a step of theirs doesn't.
+  const has = openWorksOf(op, c.id).find((x) => x.state === 'going' && x.agentId !== to && !openHere(w, c).some((s) => s.who === x.agentId))
+  if (has) throw new UserError(L('core.flow.ops.blockLead', { name: nameOf(op, has.agentId) }))
+  if (!w.isAgent(to)) throw new UserError(L('core.flow.ops.freeToAgents'))
+  const stage = workStage(op.board, c)
+  if (!worksIn(stage, to) || (stage?.other && workedOn(w, c).has(to))) throw new UserError(L('core.flow.ops.freeNotThere', { name: nameOf(op, to) }))
+  // It would lead a card it is never told about.
+  if (w.reaches && !w.reaches(c.askedBy, to)) throw new UserError(L('core.flow.engine.blockNoReach'))
+}
+
+// Its lead lets go of it, or a person, or an agent that runs the board, takes it off whoever has it.
 export function dropLead(deps: FlowDeps, actor: Actor, input: { cardId: string }, now = Date.now()): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
     const c = op.card(input.cardId)
     if (!c.lead) throw new UserError(L('core.flow.ops.noLeadThere'))
-    if (actor.kind === 'agent' && c.lead !== actor.id) throw new UserError(L('core.flow.ops.notYourLead'))
+    if (actor.kind === 'agent') {
+      if (c.lead !== actor.id && roleOf(deps.db, op.board, actor, c.id) !== 'admin') throw new UserError(L('core.flow.ops.notYourLead'))
+      assertStill(op, c)
+    }
     // Taken while it had nobody: it has nobody again, unless it moved on to where someone would take it by itself.
     if (c.took && actor.kind === 'person' && c.lead === actor.id && (c.stageAt <= c.took.at || !offered(op.world(), c))) c.noLead = c.took.noLead === 'new' ? 'new' : 'back'
     setLead(op, c, undefined, false)
@@ -330,12 +356,10 @@ export function giveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
     const c = op.card(input.cardId)
     const to = assertWorker(op, input.to)
-    if (actor.kind === 'agent') {
-      if (c.lead !== actor.id && roleOf(deps.db, op.board, actor, c.id) !== 'admin') throw new UserError(L('core.flow.ops.notYourLead'))
-      if (openWorksOf(op, c.id).some((x) => x.state === 'going' && x.agentId !== actor.id && x.agentId === c.lead)) throw new UserError(L('core.flow.ops.blockLead', { name: nameOf(op, c.lead!) }))
-    }
+    if (actor.kind === 'agent') assertGives(op, c, to)
     op.out.card = c
-    setLead(op, c, to, true)
+    // Given to who has it already, it stays as chosen as it was.
+    setLead(op, c, to, actor.kind === 'person' || !!actor.asked || (!!c.pinned && c.lead === to))
     // Given to a person, no agent was told anything: it stays still for them.
     if ((actor.kind === 'person' || actor.asked) && isAgentId(op, to) && sendOn(deps.db, c.id, to)) op.touch()
     op.event = { what: 'given', cardId: c.id, data: { to } }
@@ -343,6 +367,7 @@ export function giveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
 }
 
 // ---------- putting away ----------
+// An agent's way of doing it is ops-archive.ts.
 
 export function archiveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; archived: boolean }, now = Date.now()): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {

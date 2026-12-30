@@ -218,11 +218,11 @@ export const goingWork = (w: FlowWorld, cardId: string, agentId?: string): FlowW
 export const sessionOf = (w: FlowWorld, cardId: string, agentId: string): FlowWork | undefined =>
   worksOn(w, cardId).filter((x) => x.agentId === agentId).sort((a, b) => b.startedAt - a.startedAt)[0]
 
-// A colleague of the same job may take the card: its lead is an agent that never began, nobody chose them by hand, and
-// the card never went on or came back (that leaves a maker).
+// A colleague of the same job may take the card: its lead is an agent that never began, no person chose them, and the
+// card never went on or came back (that leaves a maker). Whoever worked on it and passed it on doesn't get it back.
 export function upForGrabs(w: FlowWorld, c: FlowCard, agentId: string): boolean {
   const lead = leadOf(w, c)
-  if (!lead || lead === agentId || !w.isAgent(lead) || c.pinned || c.maker) return false
+  if (!lead || lead === agentId || !w.isAgent(lead) || c.pinned || c.maker || c.did.includes(agentId)) return false
   return !!w.jobOf(lead) && w.jobOf(lead) === w.jobOf(agentId) && !worksOn(w, c.id).length && !stepsOf(w, c.id).some((s) => s.doneAt)
 }
 

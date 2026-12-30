@@ -147,7 +147,8 @@ export function runOp(deps: FlowDeps, actor: Actor, at: Who, now: number, fn: (o
   }
   db.tx(() => {
     // An archived card, or one finished too long ago to be on the board, is restored before anything else.
-    if (card && !opts.archived && !op.world().cards.some((c) => c.id === card.id)) throw new UserError(card.archivedAt || !card.doneAt ? L('core.flow.ops.cardArchived') : L('core.flow.ops.cardLongDone', { date: new Date(card.doneAt).toISOString().slice(0, 10) }))
+    // Only a person restores it: an agent isn't told to.
+    if (card && !opts.archived && !op.world().cards.some((c) => c.id === card.id)) throw new UserError(actor.kind === 'agent' ? L('core.flow.ops.cardAway') : card.archivedAt || !card.doneAt ? L('core.flow.ops.cardArchived') : L('core.flow.ops.cardLongDone', { date: new Date(card.doneAt).toISOString().slice(0, 10) }))
     const before = held(op.world())
     fn(op)
     if (!op.event) return
