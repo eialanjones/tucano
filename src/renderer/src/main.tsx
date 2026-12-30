@@ -32,6 +32,7 @@ import './cards-pace.css'
 import './cards-stats.css'
 import './completo.css'
 import './work.css'
+import './panels.css'
 
 paintOmarchyEarly()
 void start()
