@@ -37,7 +37,7 @@ export function CardWindow({ cardId, view, stepId, asking, onClose, onOpen }: Ca
   useKeptFocus(body)
 
   const t = card?.tile ?? view?.tiles.find((y) => y.id === cardId)
-  const x: Cx | undefined = view && t && { view, card, t, who, now, onOpen, edits: canEdit(view.role) && !card?.away && !t.archivedAt, settled: !!card?.away || isSettled(view.board as FlowBoard, t) }
+  const x: Cx | undefined = !view || !t ? undefined : { view, card, t, who, now, onOpen, edits: canEdit(view.role) && !card?.away && !t.archivedAt, settled: !!card?.away || isSettled(view.board as FlowBoard, t) }
   return (
     <Modal usage="flow_card" title={t?.title ?? L('ui.flow.common.loading')} onClose={onClose} className="fl fl-card" actions={x && <HeadBar x={x} />}>
       <div className="fl-cx" ref={body} tabIndex={-1}>

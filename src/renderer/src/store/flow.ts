@@ -197,7 +197,7 @@ function see(s: Slot, next: Partial<Seen<unknown>>, more: Partial<FlowUi> = {}):
 function show(s: Slot): void {
   if (s.base === null) return
   const was = (ui.seen[keyOf(s.kind, s.id)] ?? NOTHING).value as { at?: number } | null
-  let next = pending.reduce((v, p) => patched(p, s, v), s.base) as { at?: number }
+  let next = pending.reduce<unknown>((v, p) => patched(p, s, v), s.base) as { at?: number }
   if (was && 'at' in was) next = { ...next, at: was.at }
   let value = share(was, next)
   if (value !== was && s.kind !== 'boards') value = { ...value, at: (s.base as { at: number }).at }

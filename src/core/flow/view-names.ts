@@ -22,7 +22,7 @@ export class Names {
     const { db } = this
     return (this.found ??= {
       agents: new Map(db.agents().map((a) => [a.id, { name: a.name, gone: !!a.archived || !isTeam(a) }])),
-      people: new Map([...db.formerPeople().map((p) => [p.id, { name: p.name, gone: true }] as const), ...db.people().map((p) => [p.id, { name: p.name, gone: false }] as const)])
+      people: new Map<string, { name: string; gone: boolean }>([...db.formerPeople().map((p) => [p.id, { name: p.name, gone: true }] as const), ...db.people().map((p) => [p.id, { name: p.name, gone: false }] as const)])
     })
   }
 
