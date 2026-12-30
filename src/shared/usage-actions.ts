@@ -83,6 +83,9 @@ export const COUNTED: Record<Method, boolean> = {
   sendFeedback: true,
   survey: false,
   answerSurvey: true,
+  answerPanel: true,
+  panel: false,
+  panelWent: false,
   trackUsage: false,
   updateSettings: false,
   vaultKeys: false,
@@ -272,6 +275,7 @@ export const COUNTED: Record<Method, boolean> = {
   cancelEngineSetup: true,
   engineModels: false,
   testEngine: true,
+  setBrowserProxy: true,
   setJevKey: true,
   probeEndpoint: false,
   setEndpoint: true,
@@ -554,6 +558,7 @@ export const DOORS = ['sidebar', 'account_menu', 'notices', 'search', 'tabs', 'l
 export type Door = (typeof DOORS)[number]
 
 export const WINDOWS = [
+  'panel',
   'looks',
   'news',
   'workspace',

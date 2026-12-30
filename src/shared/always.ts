@@ -65,9 +65,15 @@ const placeLabel = (p: Placed): string => L(PLACE_LABEL[p])
 export function kindOfRule(tool: string): string | undefined {
   const place = PLACED.find((p) => tool === `delete:${p}`)
   if (place) return placeLabel(place)
+  if (tool.startsWith(CAPTCHA_RULE)) return L('shared.always.captchaOf', { site: tool.slice(CAPTCHA_RULE.length) })
   return (ACTION_KINDS as readonly string[]).includes(tool) ? kindLabel(tool as ActionKind) : undefined
 }
-export const computerOfRule = (connectorId: string): string | undefined => (connectorId === COMPUTADOR ? L('shared.always.computer') : undefined)
+// The captchas of a site in the agent's browser, allowed for good: "navegador:captcha/example.com".
+const CAPTCHA_RULE = 'captcha/'
+export const captchaRule = (site: string): string => `navegador:${CAPTCHA_RULE}${site}`
+export const captchaAsked = (a: Pick<Approval, 'connectorId' | 'args'>): string | undefined => (a.connectorId === 'navegador' && typeof a.args['captcha'] === 'string' && a.args['captcha'] ? a.args['captcha'] : undefined)
+
+export const computerOfRule = (connectorId: string): string | undefined => (connectorId === COMPUTADOR ? L('shared.always.computer') : connectorId === 'navegador' ? L('shared.always.browser') : undefined)
 
 // What a card's "hold to always allow" would save, in one line. Listed, not made into a sentence, so no name
 // ever needs another case.
@@ -88,6 +94,8 @@ const EACH_TIME = new Set([ACCESS_REQUEST, CONNECT_ACCOUNT, REQUEST_WEBHOOK, 'op
 // The rules "always allow" saves on the agent; none when this can't be allowed for good. A high-risk one can
 // only when it is a command whose deletions all fall in places that may be allowed. `agent`: who asked.
 export function alwaysRules(a: Asked, runner = isRunner(a.tool), { agent }: { agent?: Where } = {}): string[] {
+  const captcha = captchaAsked(a)
+  if (captcha && !a.account && !a.highRisk) return [captchaRule(captcha)]
   if (a.account || EACH_TIME_IN.has(a.connectorId) || EACH_TIME.has(a.tool)) return []
   if (isCommand(a)) {
     const command = String(a.args['command'] ?? '')

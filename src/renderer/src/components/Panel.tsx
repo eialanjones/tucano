@@ -1,7 +1,7 @@
 // What agents make on their computers, in the chat: artifact cards and
 // service cards inside messages, and the side panel that opens them.
 import { L, locale } from '../../../shared/lang'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { agentById, amAdmin, amOwner, canSaveArtifact, getState, isLeve, navigate, openLightbox, artifactUrl, saveArtifact, saveLabel, browserAction, browserInput, browserOf, browserProfile, browserWhose, conversationOnScreen, reachable, windowless, computerOf, openExternal, openPanel, closePanel, widenPanel, revealArtifact, stopService, toast, useFrame, useStore, workingAgents, type Artifact } from '../store'
 import { galleryLayout } from '../gallery'
 import { openImageMenu } from '../image-menu'
@@ -369,6 +369,12 @@ function BrowserScreen({ agentId, conversationId, onOpen }: Where & { onOpen?: (
           </span>
         </span>
       )}
+      {view.exit && !view.doing && !view.shown && (
+        <span className="screen__status">
+          <Icon name="globe" size={13} />
+          {L(view.exit.way === 'home' ? 'ui.panel.throughName' : 'ui.panel.throughProxy', { name: view.exit.name })}
+        </span>
+      )}
       {view.shown && (
         <span className="screen__status screen__status--you">
           <Icon name="hand" size={13} />
@@ -380,6 +386,8 @@ function BrowserScreen({ agentId, conversationId, onOpen }: Where & { onOpen?: (
 }
 
 const PAGE_KEYS = new Set(['Enter', 'Escape', 'Tab', 'Backspace', 'Delete', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'PageDown', 'PageUp', 'Home', 'End'])
+
+const DRAG_SEND_MS = 30 // the moves of a drag go at most this often, the latest one each time
 
 // `bare`: inside a guide's stage (cards/GuideStage.tsx), where the steps already say what to do: no notice over the
 // page, and Esc leaves the page (`onEscape`) instead of closing the card around it. `wide`: enlarged, a finger moves
@@ -397,6 +405,28 @@ export function DrivenScreen({ agentId, whose, frame, title, bare, wide, onEscap
     if (dx || dy) browserInput(agentId, { kind: 'scroll', dx, dy }, whose)
   }
   useEffect(() => () => cancelAnimationFrame(pendingScroll.current.frame), [])
+  // The button as it is held: it goes down, moves and comes up on the page as it does here, so a slider or a map can be dragged.
+  const held = useRef<{ pointer: number; sent: number; next?: { x: number; y: number; at: number }; timer?: ReturnType<typeof setTimeout> } | null>(null)
+  const spot = (e: ReactPointerEvent<HTMLDivElement>): { x: number; y: number; at: number } => {
+    const r = (e.currentTarget.querySelector('img') ?? e.currentTarget).getBoundingClientRect()
+    const part = (v: number): number => Math.min(1, Math.max(0, v))
+    return { x: part((e.clientX - r.left) / r.width), y: part((e.clientY - r.top) / r.height), at: Math.round(e.timeStamp) }
+  }
+  const flush = (): void => {
+    const h = held.current
+    if (!h) return
+    clearTimeout(h.timer)
+    h.timer = undefined
+    if (h.next) browserInput(agentId, { kind: 'move', ...h.next }, whose)
+    h.next = undefined
+    h.sent = Date.now()
+  }
+  const letGo = (e: ReactPointerEvent<HTMLDivElement>): void => {
+    if (held.current?.pointer !== e.pointerId) return
+    flush()
+    held.current = null
+    browserInput(agentId, { kind: 'up', ...spot(e) }, whose)
+  }
   return (
     <div
       className="screen screen--driven"
@@ -405,26 +435,44 @@ export function DrivenScreen({ agentId, whose, frame, title, bare, wide, onEscap
       style={bare && !wide ? { touchAction: 'none' } : undefined}
       onPointerDown={(e) => {
         drag.current = bare && !wide && e.pointerType === 'touch' ? { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, moved: false } : null
-        if (drag.current) e.currentTarget.setPointerCapture(e.pointerId)
+        if (drag.current) return e.currentTarget.setPointerCapture(e.pointerId)
+        if (e.button !== 0 || held.current) return
+        e.currentTarget.focus()
+        e.currentTarget.setPointerCapture(e.pointerId) // a drag that leaves the picture stays at its edge, and still lets go
+        held.current = { pointer: e.pointerId, sent: Date.now() }
+        browserInput(agentId, { kind: 'down', ...spot(e) }, whose)
       }}
       onPointerMove={(e) => {
         const d = drag.current
-        if (!d) return
-        if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) <= 8) return
-        // A finger going up takes the page down, as a wheel turned down does.
-        const p = pendingScroll.current
-        p.dx += d.x - e.clientX
-        p.dy += d.y - e.clientY
-        d.moved = true
-        d.x = e.clientX
-        d.y = e.clientY
-        if (!p.frame) p.frame = requestAnimationFrame(sendScroll)
+        if (d) {
+          if (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) <= 8) return
+          // A finger going up takes the page down, as a wheel turned down does.
+          const p = pendingScroll.current
+          p.dx += d.x - e.clientX
+          p.dy += d.y - e.clientY
+          d.moved = true
+          d.x = e.clientX
+          d.y = e.clientY
+          if (!p.frame) p.frame = requestAnimationFrame(sendScroll)
+          return
+        }
+        const h = held.current
+        if (h?.pointer !== e.pointerId) return
+        h.next = spot(e)
+        h.timer ??= setTimeout(flush, Math.max(0, DRAG_SEND_MS - (Date.now() - h.sent)))
       }}
-      onClick={(e) => {
-        if (drag.current?.moved) return // the end of a scroll, not a click
-        const r = (e.currentTarget.querySelector('img') ?? e.currentTarget).getBoundingClientRect()
+      onPointerUp={(e) => {
+        const d = drag.current
+        drag.current = null
+        if (!d) return letGo(e)
+        if (d.moved) return // the end of a scroll, not a click
         e.currentTarget.focus()
-        browserInput(agentId, { kind: 'click', x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }, whose)
+        browserInput(agentId, { kind: 'down', ...spot(e) }, whose)
+        browserInput(agentId, { kind: 'up', ...spot(e) }, whose)
+      }}
+      onPointerCancel={(e) => {
+        if (drag.current) drag.current = null
+        else letGo(e)
       }}
       onKeyDown={(e) => {
         if (e.metaKey || e.ctrlKey) return // paste and the app's own shortcuts
