@@ -24,11 +24,11 @@ export function flowState(db: Db, settings: Settings, boardId: string, now = Dat
     for (const agentId of agents) {
       const work = works.filter((x) => x.agentId === agentId).at(-1)
       const row = (state: FlowCardState['state'], more: Partial<FlowCardState> = {}): void => void cards.push({ cardId: c.id, agentId, state, ...more })
-      const rest = w.rests?.get(agentId)
+      const rest = Math.max(w.rests?.get(agentId) ?? 0, work?.restUntil ?? 0)
       if (work?.stuck) row('stuck')
       else if (work?.asked) row('asked')
       else if (work?.state === 'going') row('working')
-      else if (rest !== undefined && rest > now) row('resting', { at: rest })
+      else if (rest > now) row('resting', { at: rest })
       else {
         const block = whyNot(w, c, agentId)
         if (block) row(work ? 'waiting' : 'held', { why: block.why })

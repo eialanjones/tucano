@@ -2,8 +2,8 @@
 // before it goes, so a restart in between loses nothing and sends nothing twice.
 import { randomUUID } from 'node:crypto'
 import type { NoticeInput } from '../../shared/attention'
-import { isFull, leadOf, nextStage, openHere, stepsFor, stepWaits, whyNotMove, workStage, type FlowWorld } from '../../shared/flow/rules'
-import type { FlowCard, FlowMark, FlowSeen, FlowSent, FlowWork } from '../../shared/flow/types'
+import { isFull, leadOf, nextStage, openHere, stageOf, stepsFor, stepWaits, whyNotMove, workStage, type FlowWorld } from '../../shared/flow/rules'
+import type { FlowCard, FlowEvent, FlowMark, FlowSeen, FlowSent, FlowWork } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { CoreEvent } from '../../shared/rpc'
 import type { Db } from '../db'
@@ -13,11 +13,12 @@ import { dmOf, dmWith } from '../goals'
 import { startCard } from './ops-card'
 import { liveRepliesOf } from './engine-live'
 import { rulesUpdate } from './words-board'
-import { moveLines, startText } from './words-card'
-import { cardLabel, fence, one } from './words-sight'
-import { loadWorld, withSessions, type Actor, type FlowDeps } from './world'
+import { moveLines, readySteps, startText } from './words-card'
+import { cardLabel, fence, one, stepRef } from './words-sight'
+import { BROKEN_REST, loadWorld, withSessions, type Actor, type FlowDeps } from './world'
 
-export const BROKEN_REST = 30 * 60_000 // after a reply that broke, or a message that never showed up
+export const BROKEN_RESTS = [BROKEN_REST, 2 * 60 * 60_000, 6 * 60 * 60_000] // one break after another: the last one repeats
+export const MAX_BROKE = 5 // breaks in a row, on one card
 export const MAX_BACKS = 3 // turns in a row that ended with nothing done
 export const MAX_ASKS = 4 // asks in a row with no progress, however they ended
 
@@ -84,18 +85,53 @@ export function holds(w: FlowWorld, c: FlowCard, agentId: string): boolean {
 
 // ---------- the message ----------
 
-function words(deps: EngineDeps, w: FlowWorld, c: FlowCard, agentId: string, kind: FlowSent['kind'], again: boolean): string {
+// What others answered or finished on the card since this agent was last written to, oldest first.
+const ANSWERS = ['ok_given', 'ok_refused', 'step_ok_given', 'step_ok_refused', 'steps_done', 'sent_back']
+export const answersSince = (db: Db, cardId: string, agentId: string, since: number): FlowEvent[] => db.flow.events({ cardId }).filter((e) => e.at > since && e.by !== agentId && ANSWERS.includes(e.what))
+
+// Each answer in one line: what was said, about what, and why.
+function answerLines(db: Db, w: FlowWorld, c: FlowCard, answers: FlowEvent[]): string[] {
+  const notes = db.flow.notes({ cardId: c.id })
+  return answers.map((e) => {
+    // The reason was kept as a comment of that same moment.
+    const why = notes.find((n) => n.at === e.at && n.by === e.by)?.text
+    const reason = why ? one(why, 600) : ''
+    const steps = ((e.data?.['steps'] as string[] | undefined) ?? []).flatMap((id) => db.flow.step(id) ?? []).map((s) => `[${stepRef(s)}] ${one(s.title, 100)}`).join('; ')
+    const stage = one(stageOf(w.board, String(e.data?.['to'] ?? ''))?.name ?? '', 60)
+    switch (e.what) {
+      case 'ok_given':
+        return `- ${L('core.flow.engine.okGiven', { stage })}`
+      case 'ok_refused':
+        return `- ${L('core.flow.engine.okRefused', { reason })}`
+      case 'step_ok_given':
+        return `- ${L('core.flow.engine.stepOkGiven', { steps })}`
+      case 'step_ok_refused':
+        return `- ${L('core.flow.engine.stepOkRefused', { steps, reason })}`
+      case 'sent_back':
+        return `- ${L('core.flow.engine.sentBack', { stage, hasReason: !!reason, reason })}`
+      default:
+        return `- ${L('core.flow.engine.stepsDone', { steps })}`
+    }
+  })
+}
+
+function words(deps: EngineDeps, w: FlowWorld, c: FlowCard, agentId: string, kind: FlowSent['kind'], again: boolean, answers: FlowEvent[]): string {
   const { db, docs } = deps
   const who = actorFor(c, agentId)
-  if (kind === 'nudge' && again)
-    return [L('core.flow.engine.nudge', { card: cardLabel(db, who, w, c) }), moveLines(db, who, w, c).join('\n'), rulesUpdate(db, who, w, c)].filter(Boolean).join('\n\n')
+  const said = answers.length ? `${L('core.flow.engine.answered')}\n${fence(answerLines(db, w, c, answers))}` : ''
+  if (kind === 'nudge' && again) {
+    const left = readySteps(db, who, w, c)
+    return [
+      said,
+      L('core.flow.engine.nudge', { card: cardLabel(db, who, w, c) }),
+      left.length ? `${L('core.flow.engine.stepsLeft')}\n${fence(left.map((s) => `- [${stepRef(s)}] ${one(s.title, 100)}`))}` : '',
+      moveLines(db, who, w, c).join('\n'),
+      rulesUpdate(db, who, w, c)
+    ].filter(Boolean).join('\n\n')
+  }
   const due = kind === 'wait' ? stepsFor(w, c, agentId).filter((s) => s.wait && !stepWaits(w, s)) : []
-  const lead = due.length
-    ? `${L('core.flow.engine.waitOver')}\n${fence(due.map((s) => `- ${one(s.title, 100)}: ${one(s.wait!.text, 200)}`))}`
-    : kind === 'answer'
-      ? L('core.flow.engine.answered')
-      : ''
-  return [lead, startText(db, who, w, c, { again, docs })].filter(Boolean).join('\n\n')
+  const waited = due.length ? `${L('core.flow.engine.waitOver')}\n${fence(due.map((s) => `- [${stepRef(s)}] ${one(s.title, 100)}: ${one(s.wait!.text, 200)}`))}` : ''
+  return [waited, said, startText(db, who, w, c, { again, docs })].filter(Boolean).join('\n\n')
 }
 
 const latest = (db: Db, cardId: string, agentId: string): FlowWork | undefined => db.flow.works(cardId).filter((x) => x.agentId === agentId).at(-1)
@@ -122,6 +158,9 @@ export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind
   let thread: string | undefined
   let text = ''
   let work: FlowWork | undefined
+  // A reply cut by a restart, or waiting to try again, would do the same work beside this message: it doesn't come back.
+  const last = latest(db, cardId, agentId)
+  if (last) stopWorks(deps, [last])
   db.tx(() => {
     const prev = latest(db, cardId, agentId)
     const reuse = !!prev && db.messageConversation(prev.messageId) === conversationId
@@ -135,7 +174,7 @@ export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind
     const w = read.world ?? loadWorld(db, board, deps.settings(), now)
     read.world = undefined // until all of it is saved
     // Built before the new version is saved: the text says the rules again when they changed.
-    text = words(deps, w, started, agentId, kind, reuse && open)
+    text = words(deps, w, started, agentId, kind, reuse && open, prev?.sent ? answersSince(db, cardId, agentId, prev.sent.at) : [])
     // A wait on a card or step that is done ends here, once it was said.
     for (const s of stepsFor(w, started, agentId)) {
       if (s.wait?.kind !== 'task' || stepWaits(w, s)) continue
@@ -151,6 +190,7 @@ export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind
       state: 'going',
       backs: moved ? 0 : (prev?.backs ?? 0),
       asks: moved ? 1 : (prev?.asks ?? 0) + 1,
+      ...(prev?.broke ? { broke: prev.broke } : {}),
       sent: { id, at: now, kind, mark, was, left: { stageId: started.stageId, lead: started.lead } },
       version: board.version
     }
@@ -181,7 +221,7 @@ export function lost(deps: EngineDeps, work: FlowWork, now: number): void {
     const { was, left, ...sent } = work.sent!
     if (card && was && left && card.stageId === left.stageId && card.lead === left.lead) db.flow.saveCard({ ...card, ...was } as FlowCard)
     // Putting the card back is not progress.
-    db.flow.saveWork({ ...work, state: 'ended', endedAt: now, restUntil: now + BROKEN_REST, sent: card ? { ...sent, mark: markOf(db, db.flow.card(card.id)!) } : sent })
+    db.flow.saveWork({ ...work, state: 'ended', endedAt: now, broke: (work.broke ?? 0) + 1, restUntil: now + BROKEN_REST, sent: card ? { ...sent, mark: markOf(db, db.flow.card(card.id)!) } : sent })
   })
   if (card) deps.emit({ type: 'flow', boardId: card.boardId })
 }

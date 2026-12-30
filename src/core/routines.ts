@@ -136,6 +136,7 @@ export interface RoutineDeps {
   connectorsReady?: () => Promise<void> | undefined // settles when the connectors connecting have finished (or failed); undefined when none is
   connectorsWaitMs?: number // how long a run waits for that (tests shorten it)
   blocked?: () => boolean // paused, or quiet hours: nothing is due until it ends (then it runs late)
+  held?: (r: Routine) => boolean // its work is off for now: it stays as it is, due or not
   paused?: () => boolean // paused: a call from outside says so instead of starting a run
   emit: (e: CoreEvent) => void
   notice?: (n: NoticeInput) => void // a routine's result (or failure), for the people it's for
@@ -196,6 +197,7 @@ export class Routines {
     if (!this.awake || this.deps.blocked?.()) return
     const now = this.now()
     for (const r of this.deps.db.routines()) {
+      if (r.enabled && this.deps.held?.(r)) continue
       if (r.enabled && r.trigger?.kind === 'webhook') this.drain(r.id)
       if (r.enabled && r.trigger?.kind === 'poll' && now - (r.trigger.checkedAt ?? 0) >= r.trigger.everyMinutes * 60_000) void this.check(r)
       if (r.enabled && r.trigger?.kind === 'quiet') void this.quiet(r, now)

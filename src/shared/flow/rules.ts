@@ -74,6 +74,7 @@ export function roleOn(b: FlowBoard, who: { id: string; agent: boolean; isOwner?
 }
 export const canSee = (r: FlowRole): boolean => r !== 'none'
 export const canEdit = (r: FlowRole): boolean => r === 'edit' || r === 'admin'
+export const seesBoard = (w: FlowWorld, personId: string): boolean => canSee(roleOn(w.board, { id: personId, agent: false, isOwner: personId === w.ownerId }))
 const agentRole = (w: FlowWorld, id: string): FlowRole => (w.isAgent(id) ? roleOn(w.board, { id, agent: true }) : 'none')
 
 export const isPaused = (s: FlowStage, at: number): boolean => !!s.paused && (s.paused.until === null || s.paused.until > at)
@@ -185,6 +186,7 @@ export type Block =
   | { why: 'asked' } // it asked a person and waits for the answer
   | { why: 'resting'; until: number } // its last try broke
   | { why: 'stuck' } // the app stopped asking: someone has to change the card
+  | { why: 'asker_out' } // who asked for the card can't see this board any more
   | { why: 'no_reach' } // who asked for the card can't call this agent
 
 // Its session at work on the card right now. One that only waits doesn't count: the agent may go on with what is ready.
@@ -223,12 +225,14 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   if (c.you) return { why: 'person', who: c.you.who }
   const role = agentRole(w, agentId)
   if (!canEdit(role)) return { why: 'role', role }
+  // Its messages go in the conversation with who asked: the whole card would be said to them there.
+  if (!seesBoard(w, c.askedBy)) return { why: 'asker_out' }
   if (w.reaches && !w.reaches(c.askedBy, agentId)) return { why: 'no_reach' }
   const mine = sessionOf(w, c.id, agentId)
   if (mine?.stuck) return { why: 'stuck' }
   if (mine?.asked) return { why: 'asked' }
-  const rest = w.rests?.get(agentId) ?? mine?.restUntil
-  if (rest !== undefined && rest > at) return { why: 'resting', until: rest }
+  const rest = Math.max(w.rests?.get(agentId) ?? 0, mine?.restUntil ?? 0)
+  if (rest > at) return { why: 'resting', until: rest }
   const busyHere = goingWork(w, c.id, agentId)
   if (busyHere) return { why: busyHere.sent && !busyHere.sent.heard ? 'awaiting_answer' : 'running' }
   // A step with this agent's name on it is theirs whoever leads the card.

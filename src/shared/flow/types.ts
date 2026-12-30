@@ -94,6 +94,7 @@ export interface FlowCard {
   createdBy?: string // the agent that made it
   stageAt: number // since when it is in this stage
   reseat?: true // its stage changed hands while the lead was at work: seated again when that session ends
+  askerOut?: true // who asked for it can't see the board any more, and the board's admins heard
   noLead?: 'new' | 'told' // came back or arrived with nobody to have it, and whether the board's admins heard
   doneAt?: number
   archivedAt?: number
@@ -148,8 +149,9 @@ export interface FlowWork {
   turnAt?: number // when its last turn ended
   seen?: FlowSeen // the card as that turn left it: what has to change for it to be told again
   asked?: true // a question or an approval of its is open with a person
-  restUntil?: number // its last reply broke, or the message was lost: nothing is sent before this
-  stuck?: { at: number; told: string; why: 'backs' | 'asks' | 'rounds' | 'stopped' } // nothing more until the card changes
+  restUntil?: number // its last reply broke, the message was lost, or it is out of its plan: nothing is sent before this
+  broke?: number // turns in a row that broke
+  stuck?: { at: number; told: string; why: 'backs' | 'asks' | 'rounds' | 'broke' | 'stopped' } // nothing more until the card changes
   cut?: number // someone else ended it then: a reply of before that must not run again
 }
 

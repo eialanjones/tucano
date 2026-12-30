@@ -177,9 +177,9 @@ export function assertWorker(op: Op, id: unknown): string {
 export const behind = (op: Op): string => (op.actor.kind === 'person' ? op.actor.id : (op.actor.for ?? op.deps.db.ownerId()))
 // Asked by one and changed by another: the agent then works with the team's access only. Nothing takes the mark off.
 export function markShared(op: Op, c: FlowCard): void {
-  // What is written from the session of a shared card carries the mark with it.
+  // What is written from the session of a shared card, or from work that one handed on, carries the mark with it.
   const from = op.actor.session ? op.deps.db.flow.card(op.actor.session) : undefined
-  if (op.actor.outside || behind(op) !== c.askedBy || op.actor.also?.some((id) => id !== c.askedBy) || from?.shared) c.shared = true
+  if (op.actor.outside || op.actor.shared || behind(op) !== c.askedBy || op.actor.also?.some((id) => id !== c.askedBy) || from?.shared) c.shared = true
 }
 
 // ---------- the agents' sessions ----------

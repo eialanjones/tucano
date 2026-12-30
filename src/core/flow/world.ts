@@ -7,6 +7,8 @@ import type { CoreEvent } from '../../shared/rpc'
 import { agentsFor } from '../access-policy'
 import type { Db } from '../db'
 
+export const BROKEN_REST = 30 * 60_000 // after a reply that broke, or a message that never showed up
+
 export interface FlowDeps {
   db: Db
   emit: (e: CoreEvent) => void
@@ -77,8 +79,9 @@ export function loadWorld(db: Db, board: FlowBoard, settings: Settings, now = Da
 function sessions(db: Db, here: Set<string>, now: number): Pick<FlowWorld, 'works' | 'rests'> {
   return {
     works: db.flow.openWorks().filter((x) => here.has(x.cardId)),
-    // The longest one wins (the map keeps the last).
-    rests: new Map(db.flow.resting(now).sort((a, b) => a.restUntil! - b.restUntil!).map((x) => [x.agentId, x.restUntil!]))
+    // The longest one wins (the map keeps the last). What keeps breaking on one card holds back the agent's others only
+    // for the first rest: the longer ones are that card's.
+    rests: new Map(db.flow.resting(now).map((x) => [x.agentId, x.broke && x.state === 'back' ? Math.min(x.restUntil!, (x.turnAt ?? 0) + BROKEN_REST) : x.restUntil!] as const).filter(([, at]) => at > now).sort((a, b) => a[1] - b[1]))
   }
 }
 // A new object, so the rules index it anew.

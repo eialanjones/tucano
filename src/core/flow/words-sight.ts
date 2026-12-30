@@ -161,6 +161,8 @@ export function blockWords(db: Db, who: Actor, w: FlowWorld, b: Block, c: FlowCa
       return L('core.flow.engine.blockResting', { until: clockWords(b.until) })
     case 'stuck':
       return L('core.flow.engine.blockStuck')
+    case 'asker_out':
+      return L('core.flow.engine.blockAskerOut')
     case 'no_reach':
       return L('core.flow.engine.blockNoReach')
   }

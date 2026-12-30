@@ -15,10 +15,12 @@ import { cardToolsFor, runCardTool } from './tools'
 import { FLOW_CARD_TOOLS } from './tools-defs'
 import { FLOW_BOARD_TOOLS, runBoardTool } from './tools-board'
 import { cardBrief } from './words-card'
+import { sharedCard } from './shared-card'
 import { cardLabel } from './words-sight'
 import { loadWorld, roleOf, type Actor } from './world'
 
 export { noteTurnEnd, noteTurnStart, flowTick, type EngineDeps } from './engine'
+export { sharedCard } from './shared-card'
 
 // Their names are taken while the board is on: no connector's tool answers to one.
 export const FLOW_TOOL_NAMES = [...FLOW_CARD_TOOLS, ...FLOW_BOARD_TOOLS].map((t) => t.name)
@@ -52,7 +54,6 @@ export interface FlowFacts {
 }
 
 export interface FlowReply {
-  shared: boolean // the card was changed by someone else than who asked: nothing personal of theirs is used
   tools: ToolDef[]
   reads: (name: string) => boolean // may be called in work nobody asked for
   has: (name: string) => boolean
@@ -68,7 +69,6 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
   // Read once: a session the reply itself ends is still its session to the end.
   const work = workOfMessage(db, msg)
   const card = work && db.flow.card(work.cardId)
-  const shared = !!card?.shared
   // The agent's own say on the card: only in a turn the board sent.
   const session = card && work.state !== 'ended' && origin === 'board' && !outside ? card.id : undefined
   const heard = new Set<string>()
@@ -85,7 +85,7 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
       ...(others.length ? { also: others } : {}),
       ...(session && !heard.size ? { session } : {}),
       ...(outside ? { outside: true } : {}),
-      ...(shared ? { shared: true } : {}),
+      ...(sharedCard(db, msg.id) ? { shared: true } : {}),
       ...(origin === 'person' && !facts.routine ? { asked: true } : {})
     }
   }
@@ -120,7 +120,6 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
   }
 
   return {
-    shared,
     tools,
     brief,
     reads: (name) => names.has(name) && READS.has(name),
@@ -149,13 +148,6 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
       }
     }
   }
-}
-
-// Whether what runs for this reply outside its turn (an approved command) is for a shared card too.
-export function sharedCard(db: EngineDeps['db'], messageId: string): boolean {
-  const msg = db.message(messageId)
-  const work = msg && workOfMessage(db, msg)
-  return !!work && !!db.flow.card(work.cardId)?.shared
 }
 
 // ---------- the old board, frozen while the new one is on ----------
