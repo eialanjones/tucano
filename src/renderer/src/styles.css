@@ -25058,3 +25058,8 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
+
+/* Settings › Google Meet: a choice sits at the right of its line, and goes under it when there's no room. */
+.meet-row { flex-wrap: wrap; }
+.meet-row > .grow { flex: 1 1 240px; }
+.settings-group__box > .meet-problem { display: flex; align-items: center; gap: 12px; }

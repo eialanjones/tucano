@@ -590,6 +590,8 @@ export const NEEDS: Record<Method, Need> = {
   whatsappTemplates: 'admin',
   whatsappSubscribe: 'admin',
   whatsappReplaceKeys: 'admin',
+  meetingsState: 'admin',
+  meetingsUpdate: 'admin',
   callsState: 'admin',
   callsUpdate: 'admin',
   callHangup: 'admin',

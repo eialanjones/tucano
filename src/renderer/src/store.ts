@@ -182,6 +182,7 @@ export interface State {
   selectedSkills: ReadonlySet<string>
   skillArchive: { ids: ReadonlySet<string>; phase: 'confirming' | 'archiving' } | null
   wikiRev: number // goes up when a wiki page changes: the wiki screens read again
+  meetingsRev: number // goes up when the meetings change: their settings read again
   whatsappRev: number // goes up when a WhatsApp number changes: its screen reads again
   attentionRev: number // goes up when the notice log or the person's attention settings change: the Avisos screens read again
   docsRev: number // goes up when a folder or a document changes: Documentos reads again
@@ -248,6 +249,7 @@ let state: State = {
   later: {},
   threadSeen: loadSeen(),
   wikiRev: 0,
+  meetingsRev: 0,
   whatsappRev: 0,
   attentionRev: 0,
   docsRev: 0,
@@ -987,6 +989,8 @@ function apply(e: CoreEvent): void {
         return { ...s, skills: s.skills.filter((k) => k.id !== e.id), selectedSkills: deselectSkill(s, e.id) }
       case 'wiki':
         return { ...s, wikiRev: s.wikiRev + 1 }
+      case 'meetings':
+        return { ...s, meetingsRev: s.meetingsRev + 1 }
       case 'whatsapp':
         return { ...s, whatsappRev: s.whatsappRev + 1 }
       case 'attention':

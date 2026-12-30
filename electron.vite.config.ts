@@ -24,7 +24,7 @@ export default defineConfig({
     define: { __TUCANO_TELEMETRY_SECRET__: JSON.stringify(process.env['TUCANO_TELEMETRY_SECRET'] ?? '') },
     build: {
       rolldownOptions: {
-        input: { index: 'src/main/index.ts', core: 'src/core/index.ts', server: 'src/server/index.ts' }
+        input: { index: 'src/main/index.ts', core: 'src/core/index.ts', server: 'src/server/index.ts', 'meet-bridge': 'src/meet-bridge/index.ts' }
       }
     }
   },

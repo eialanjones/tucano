@@ -428,6 +428,7 @@ export interface Run {
   continues?: string // the reply this one goes on from: woken by an approval it asked for, or by work it handed on coming back. The conversation shows them as one
   reach?: Reach // a message the agent wrote first, without being asked (src/core/reach.ts): what it goes on, shown under it
   own?: true // work nobody asked for: the agent came with it (src/core/stale.ts). It may look at things; whatever changes anything waits for a yes, at every level
+  suggest?: true // such work may still propose a card on the board (a meeting's summary, src/core/meetings)
   noNews?: true // a routine's run that found nothing new (it answered only noNewsPhrase): the conversation folds these into one line
 }
 

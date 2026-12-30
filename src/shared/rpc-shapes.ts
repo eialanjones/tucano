@@ -258,6 +258,8 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   whatsappTemplates: { id: 's', fresh: 'b?' },
   whatsappSubscribe: { id: 's' },
   whatsappReplaceKeys: { id: 's', token: 's?', appSecret: 's?' },
+  meetingsState: {},
+  meetingsUpdate: { settings: 'o' },
   callsState: { id: 's' },
   callsUpdate: { id: 's', settings: 'o' },
   callHangup: { id: 's' },

@@ -1,4 +1,5 @@
 // The contract between the renderer and the core, carried over a MessagePort.
+import type { MeetingSettings, MeetingsState } from './meetings'
 import type { Card, CardDraft, CardDoc, CardDraftState, DraftUnread, CardNote, CardsState, Metric, Priority, StatRow } from './cards'
 import type { Answer } from './questions'
 import type { MiniApp } from './types'
@@ -351,6 +352,9 @@ export interface Api {
   whatsappIgnoredDeliver(p: { id: string; chat: string; ids: string[] }): Promise<void> // wakes the agent that answers there with these ignored messages, now
   whatsappReplaceKeys(p: { id: string; token?: string; appSecret?: string }): Promise<WhatsAppNumber> // a cloud number's new access token and/or app secret, checked with Meta first
   // Voice calls on a QR number (src/shared/calls.ts): admins only. The screen reads again at each `whatsapp` event.
+  // Agents in Google Meet (admins): turning on answers once what it needs answered, or with `problem` and off.
+  meetingsState(): Promise<MeetingsState>
+  meetingsUpdate(p: { settings: Partial<MeetingSettings> }): Promise<MeetingsState>
   callsState(p: { id: string }): Promise<CallsState>
   callsUpdate(p: { id: string; settings: Partial<CallSettings> }): Promise<CallsState> // `enabled: true` answers once calls are on, or failed (`problem`)
   callHangup(p: { id: string }): Promise<void> // the call's id (CallCard.id)
@@ -682,12 +686,13 @@ export type CoreEvent =
   | { type: 'attention' } // the notice log or the person's attention settings changed: read them again
   | { type: 'inbox'; inbox?: Inbox } // what waits on this person changed (each gets their own)
   | { type: 'delegations'; delegations?: Delegation[] } // work handed down the tree changed (each gets what they may see)
+  | { type: 'meetings' } // the meetings' state changed (admins read it again: meetingsState)
   | { type: 'whatsapp' } // a number's state changed (admins read it again: whatsappState)
   | { type: 'leaves'; leaves?: TucaLeave[] } // what a person let the Tuca do himself changed (each gets their own)
   | { type: 'invites' } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'flow', 'card-draft', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves', 'whatsapp', 'invites', 'store_catalog'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'flow', 'card-draft', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves', 'whatsapp', 'meetings', 'invites', 'store_catalog'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

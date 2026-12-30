@@ -463,6 +463,8 @@ export const COUNTED: Record<Method, boolean> = {
   whatsappIgnoreRemove: true,
   whatsappIgnored: false,
   whatsappIgnoredDeliver: true,
+  meetingsState: false,
+  meetingsUpdate: true,
   callsState: false,
   callsUpdate: true,
   callHangup: true,

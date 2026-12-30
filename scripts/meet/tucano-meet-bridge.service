@@ -1,0 +1,41 @@
+# The meeting bridge (src/meet-bridge). /etc/tucano/meet-bridge.env (root, 600) holds
+# MEET_BRIDGE_SECRET and MEET_HOOK_SECRET, 32 characters or more each.
+[Unit]
+Description=Tucano meeting bridge (Google Meet sound)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tucano
+WorkingDirectory=/home/tucano/tucano-mentorfy
+ExecStart=/home/tucano/.nvm/versions/node/v24.22.2/bin/node out/main/meet-bridge.js
+EnvironmentFile=/etc/tucano/meet-bridge.env
+Restart=always
+RestartSec=2
+MemoryMax=512M
+CPUWeight=500
+Nice=-5
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+# node and the code live under /home/tucano: readable, never writable.
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=true
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
