@@ -81,7 +81,8 @@ export interface FlowCard {
   urgent?: true
   dueAt?: number
   vals: Record<string, FieldValue> // by field id
-  you?: { who: string; what: string; at: number } // the whole card waits on a person: an ok, or all that is left is theirs
+  // `for`: 'ok' the stage waits for it; 'steps' worked out from the steps, and gone with them; unset: someone asked them.
+  you?: { who: string; what: string; at: number; for?: 'ok' | 'steps' } // the whole card waits on a person: an ok, or all that is left is theirs
   suggestedBy?: string // an agent's suggestion: nothing starts until a person says yes
   did: string[] // agents that worked on it in earlier stages (FlowStage.other)
   maker?: string // who led it when it left the work for a check: it goes back to them
