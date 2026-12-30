@@ -197,6 +197,7 @@
 /* The app's own window (Modal), roomier. */
 .modal__card.fl-dlg { width: min(520px, calc(100vw - 32px)); padding: 0; border-radius: 18px; overflow: hidden; }
 .modal__card.fl-dlg.is-wide { width: min(980px, calc(100vw - 48px)); }
+:root[data-skin] .modal__card:is(.fl-card, .fl-dlg) { padding: 0; } /* the skins give every window a margin of their own */
 .fl-dlg > .modal__head { margin: 0; padding: 16px 16px 10px 22px; gap: 12px; }
 .fl-dlg > .modal__head strong { font-size: 17px; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
 .fl-dlg-in { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 22px 22px; display: flex; flex-direction: column; gap: 14px; }
