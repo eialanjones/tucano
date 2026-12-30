@@ -893,7 +893,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   let toPage = () => {}
   let toCard = () => {}
   const desktop = window.tucanoDesktop
-  if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId, n.messageId) : n.cardId ? toCard(n.cardId) : (n.page === 'skills' || n.page === 'connectors') && toPage(n.page)))
+  if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId, n.messageId) : n.cardId ? toCard(n.cardId) : (n.page === 'skills' || n.page === 'connectors' || n.page === 'needs') && toPage(n.page)))
   const notifyState = () =>
     desktop ? 'on' : !('Notification' in window) ? 'unsupported' : !window.isSecureContext ? 'insecure' : Notification.permission === 'granted' ? 'on' : Notification.permission === 'denied' ? 'blocked' : 'ask'
   // The app icon's badge (installed web apps) counts what waits on this person; nothing waiting clears it.
@@ -915,7 +915,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       window.focus()
       if (n.conversationId) toConversation(n.conversationId, n.threadId, n.messageId)
       else if (n.cardId) toCard(n.cardId)
-      else if (n.page === 'skills') toPage('skills')
+      else if (n.page === 'skills' || n.page === 'needs') toPage(n.page)
       shown.close()
     }
   }

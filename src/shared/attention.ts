@@ -451,7 +451,7 @@ export interface NoticeInput {
   fullText?: string
   conversationId?: string
   threadId?: string
-  page?: 'skills'
+  page?: 'skills' | 'needs' // where a click goes when it has no conversation or card; needs: all that waits on the person
   to?: string[]
   meta?: NotifyMeta
   agentId?: string

@@ -33,6 +33,19 @@ export function YesNo({ item, at, disabled, yes, no }: { item: AttentionItem; at
   const box = useRef<HTMLDivElement>(null)
   const pressed = useRef(false)
   const words = !!why.trim()
+  // The box and its button come in where the two buttons were, maybe at the very end of the screen; on a phone the
+  // keyboard then takes half of it.
+  const form = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!asking || !pressed.current) return
+    const show = (): void => form.current?.scrollIntoView({ block: 'nearest' })
+    const wait = requestAnimationFrame(show) // the field grows to its words first
+    window.visualViewport?.addEventListener('resize', show)
+    return () => {
+      cancelAnimationFrame(wait)
+      window.visualViewport?.removeEventListener('resize', show)
+    }
+  }, [asking])
   // Answered somewhere else while they write, the card stays until they are done with the words.
   useEffect(() => (asking && words ? keep(item) : letGo(item.id)), [asking, words, item.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const back = (): void => {
@@ -50,7 +63,7 @@ export function YesNo({ item, at, disabled, yes, no }: { item: AttentionItem; at
       </div>
     )
   return (
-    <div className="lv-cn__no" onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), back())}>
+    <div ref={form} className="lv-cn__no" onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), back())}>
       <div className="fl lv-fl"><Area focus={pressed.current} value={why} label={L('ui.leve.card.whatChanges')} placeholder={L('ui.leve.card.whatChanges')} onChange={setWhy} onSend={() => void send()} /></div>
       <div className="lv-need__actions">
         <Go disabled={disabled || !words} run={() => void send()}>{L('ui.flow.common.send')}</Go>

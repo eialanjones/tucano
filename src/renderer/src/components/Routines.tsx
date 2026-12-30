@@ -53,7 +53,7 @@ import { AgentAvatar, Icon, ownColor, shiftWeek, startOfWeek, weekRange } from '
 import { Modal } from './Modal'
 import { AgentFaces, FACES } from './AgentFaces'
 import { Select } from './Select'
-import { calledWords, canTurnOn, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
+import { asTheyRun, ofOldBoard, calledWords, canTurnOn, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
 import { RoutinePrompt } from './RoutinePrompt'
 import { useRoutineRuns } from '../opening-rest'
 import { Waiting } from './Later'
@@ -152,14 +152,10 @@ type View = 'week' | 'list'
 // The way of seeing them picked last, kept while the app is open: the week, the first time.
 let lastView: View = 'week'
 
-// Made for a task of the old board: with the new one on it never runs (Settings.flow), so it is shown as off, with why,
-// and all there is to do is delete it.
-const ofOldBoard = (r: Routine | undefined, flow: boolean): boolean => flow && !!r?.taskId
-
 export function RoutinesPage(): ReactNode {
   const all = useStore((s) => s.routines)
   const flow = useStore((s) => flowOn(s.settings))
-  const routines = useMemo(() => (flow ? all.map((r) => (r.taskId ? { ...r, enabled: false } : r)) : all), [all, flow])
+  const routines = asTheyRun(all, flow)
   const agents = useStore((s) => s.agents.filter(isTeam))
   const runs = useStore(allRuns)
   const [view, setView] = useState<View>(lastView)

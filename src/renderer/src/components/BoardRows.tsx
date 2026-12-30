@@ -4,9 +4,9 @@ import remarkGfm from 'remark-gfm'
 import { L } from '../../../shared/lang'
 import { onHold, onTrain } from '../../../shared/board-work'
 import { flowOn, saidAt, type BoardNote, type Message, type Task } from '../../../shared/types'
-import { agentById, attachedTo, getState, isLeve, isMine, loadTasks, messagesIn, navigate, openCard, openThread, personName, useStore, type State } from '../store'
+import { agentById, attachedTo, getState, isLeve, isMine, loadCards, loadTasks, messagesIn, navigate, openCard, openThread, personName, useStore, type State } from '../store'
 import { safeUrl } from '../links'
-import { isAsked, isQuadro, saidText } from '../../../shared/said'
+import { cardOnly, isAsked, isQuadro, readableBody } from '../../../shared/said'
 import { Face, freshReplies, threadLabel } from './RequestRows'
 import { ArtifactCard } from './Panel'
 import { MeAvatar, Icon, ago, time } from './ui'
@@ -41,23 +41,6 @@ function ensureTasks(): void {
   if (getState().tasks !== null || now - tasksAskedAt < 60_000) return
   tasksAskedAt = now
   void loadTasks()
-}
-
-// What a person reads of a message sent before notes carried it: the agent-only instructions come off.
-// A card of the new board says only which card it is: the rest of its text is for the agent.
-const cardOnly = (note: BoardNote | undefined): boolean => !!note?.cardId && note.kind !== 'question' && !note.body?.trim()
-const FENCE = /<<<TAREFA\n([\s\S]*?)\nTAREFA>>>/
-const TASK_HEAD = /^## (A tarefa|The task)\s*$/m
-export function readableBody(message: Message): string {
-  if (isAsked(message)) return saidText(message)
-  const note = message.board?.body?.trim()
-  if (note) return note
-  if (!message.board) return message.text
-  if (cardOnly(message.board) && message.board.title) return message.board.title
-  const fenced = FENCE.exec(message.text)?.[1]
-  if (fenced) return fenced.trim()
-  const at = TASK_HEAD.exec(message.text)
-  return at ? message.text.slice(at.index).trim() : message.text
 }
 
 const flat = (s: string): string => s.replace(/^\s*[-*•]\s+/gm, '').replace(/[*_`#>]/g, '').replace(/\s+/g, ' ').trim()
@@ -170,6 +153,12 @@ export const BoardRow = memo(function BoardRow({ message, replies = NO_REPLIES, 
   useEffect(() => {
     if (note?.taskId) ensureTasks()
   }, [note?.taskId])
+  // One asked on a card that isn't on the old board (it was on the new one) has nowhere to open while that one is off.
+  const askedOn = note?.kind === 'question' && !flow ? note.cardId : undefined
+  const onOldBoard = useStore((s) => !!askedOn && !!s.cards?.cards.some((c) => c.id === askedOn))
+  useEffect(() => {
+    if (open && askedOn && !leve && !getState().cards) void loadCards()
+  }, [open, askedOn, leve])
 
   // What the chips read: the thread's replies, and the agent's top-level answers to this message (older ones answered loose).
   const answers = useMemo(
@@ -283,7 +272,7 @@ export const BoardRow = memo(function BoardRow({ message, replies = NO_REPLIES, 
               </button>
             )}
             {/* Leve has no board to open it on. */}
-            {note?.kind === 'question' && note.cardId && mine && !leve && !flow && (
+            {note?.kind === 'question' && note.cardId && mine && !leve && !flow && onOldBoard && (
               <button className="btn btn--sm" onClick={() => navigate({ kind: 'board', card: note.cardId! })}>
                 {L('ui.cards.openTheCard')}
               </button>

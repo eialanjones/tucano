@@ -6,13 +6,14 @@
 import { RoutinePrompt } from '../RoutinePrompt'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
-import { nextRun, type Agent, type Routine } from '../../../../shared/types'
+import { flowOn, nextRun, type Agent, type Routine } from '../../../../shared/types'
 import { navigate, runRoutine, saveRoutine, toast, useStore } from '../../store'
 import { AgentAvatar, agentHex, Icon } from '../ui'
 import { useRoutineRuns } from '../../opening-rest'
 import { Waiting } from '../Later'
 import { useNow } from './hooks'
 import { clock, dayStart } from './leve-data'
+import { asTheyRun, ofOldBoard } from '../routines-view'
 import { RoutineToday } from './RoutineToday'
 import { addDays, cadence, cellFace, dayIndex, familyName, mondayOf, pastRuns, tally, type Family, type Run } from './routine-tracks'
 
@@ -65,13 +66,15 @@ function cellLabel(who: string, day: number, runs: Run[]): string {
 }
 
 // The routine a family's "do it now" and "see more" act on: the one that runs next, else the first.
-const leadOf = (f: Family, now: number): Routine => f.routines.filter((r) => r.enabled && r.nextAt && r.nextAt > now).sort((a, b) => (a.nextAt ?? 0) - (b.nextAt ?? 0))[0] ?? f.routines[0]!
+const leadOf = (f: Family, now: number, flow = false): Routine => f.routines.filter((r) => r.enabled && r.nextAt && r.nextAt > now).sort((a, b) => (a.nextAt ?? 0) - (b.nextAt ?? 0))[0] ?? f.routines.find((r) => !ofOldBoard(r, flow)) ?? f.routines[0]!
 
 function FamilyActions({ family, now }: { family: Family; now: number }): ReactNode {
-  const lead = leadOf(family, now)
+  const flow = useStore((s) => flowOn(s.settings))
+  const lead = leadOf(family, now, flow)
+  const old = ofOldBoard(lead, flow) // all of them are, then: there is nothing to run or to turn back on
   const many = family.routines.length > 1
   const anyOn = family.routines.some((r) => r.enabled)
-  const affected = family.routines.filter((r) => r.enabled === anyOn)
+  const affected = family.routines.filter((r) => r.enabled === anyOn && !ofOldBoard(r, flow))
   const turn = (): void => {
     void Promise.allSettled(affected.map((r) => saveRoutine({ ...r, enabled: !anyOn }))).then((res) => {
       const ok = res.filter((x) => x.status === 'fulfilled').length
@@ -86,7 +89,7 @@ function FamilyActions({ family, now }: { family: Family; now: number }): ReactN
   const turnTitle = !many ? undefined : anyOn ? L('ui.leve.routineTracks.pausesTheAffectedcountRoutines', { affectedCount: affected.length }) : L('ui.leve.routineTracks.resumesTheAffectedcountRoutines', { affectedCount: affected.length })
   return (
     <span className="lv-trk__acts">
-      <button
+      {!old && <button
         className="lv-btn lv-btn--go lv-btn--small"
         title={leadTitle}
         onClick={() => {
@@ -95,10 +98,10 @@ function FamilyActions({ family, now }: { family: Family; now: number }): ReactN
         }}
       >
         {many ? L('ui.leve.routineTracks.doTheNextOneNow') : L('ui.leve.routineTracks.doItNow')}
-      </button>
-      <button className="lv-btn lv-btn--small" title={turnTitle} onClick={turn}>
+      </button>}
+      {!old && <button className="lv-btn lv-btn--small" title={turnTitle} onClick={turn}>
         {anyOn ? (many ? L('ui.leve.routineTracks.pauseAll') : L('ui.leve.routineTracks.pause')) : many ? L('ui.leve.routineTracks.resumeAll') : L('ui.leve.routineTracks.resume')}
-      </button>
+      </button>}
       <button className="lv-link" title={leadTitle} onClick={() => navigate({ kind: 'rotina', id: lead.id })}>
         {L('ui.leve.routineTracks.seeMore')}
       </button>
@@ -160,7 +163,7 @@ function DayPanel({ row, pick, day, now, close }: { row: Row; pick: Pick; day: n
 }
 
 export function RoutineTracks(): ReactNode {
-  const routines = useStore((s) => s.routines)
+  const routines = useStore((s) => asTheyRun(s.routines, flowOn(s.settings)))
   const agents = useStore((s) => s.agents)
   const messages = useStore((s) => s.messages)
   const now = useNow()

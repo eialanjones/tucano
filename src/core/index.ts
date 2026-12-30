@@ -1151,7 +1151,7 @@ type ToMain =
   | { type: 'save_artifact'; path: string } // a copy of an artifact's file, where the person picks
   | { type: 'wiki_dir'; path: string } // the wiki's folder, which the app may open
   | { type: 'restart' } // a server: start again, to restore a backup (src/server)
-  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; messageId?: string; cardId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; to?: string[]; level?: Level; noticeType?: NoticeType; noticeId?: string } // messageId, cardId: a click goes to it; to: the people it's for (a server delivers it only to them); unset: everyone. level: only 'call' reaches the desktop (attention.ts)
+  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; messageId?: string; cardId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills' | 'needs'; sound?: boolean; to?: string[]; level?: Level; noticeType?: NoticeType; noticeId?: string } // messageId, cardId: a click goes to it; to: the people it's for (a server delivers it only to them); unset: everyone. level: only 'call' reaches the desktop (attention.ts)
   | { type: 'watch-warm'; text: string; voiceId?: string; tag: string } // a server: start making this clip of speech, the watch asks for it next
   | { type: 'auth-result'; id: string; person?: Person; removed?: true } // removed: a key of someone removed since
   | { type: 'join-result'; id: string; data: { key?: string; person?: Person; error?: string } }

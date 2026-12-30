@@ -124,7 +124,7 @@ export interface ServerNote {
   threadId?: string
   messageId?: string
   cardId?: string // a card of the board: it has no conversation
-  page?: 'skills' | 'connectors'
+  page?: 'skills' | 'connectors' | 'needs'
   kind?: 'approval' | 'question' | 'done'
   sound?: boolean
   level?: 'call' | 'quiet' | 'off'
@@ -151,7 +151,7 @@ export function serverNote(raw: unknown): ServerNote | null {
     ...(threadId ? { threadId } : {}),
     ...(messageId ? { messageId } : {}),
     ...(cardId ? { cardId } : {}),
-    ...(n.page === 'skills' || n.page === 'connectors' ? { page: n.page } : {}),
+    ...(n.page === 'skills' || n.page === 'connectors' || n.page === 'needs' ? { page: n.page } : {}),
     ...(kind ? { kind } : {}),
     ...(typeof n.sound === 'boolean' ? { sound: n.sound } : {}),
     ...(n.level === 'call' || n.level === 'quiet' || n.level === 'off' ? { level: n.level } : {}),

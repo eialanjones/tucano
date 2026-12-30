@@ -11,6 +11,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, renameSync, rmSync } fr
 import { ALL_PARTS, GENERAL_SETTINGS, WORKSPACE_PARTS, type WorkspaceParts } from '../shared/workspaces'
 import { dirname, join } from 'node:path'
 import { foldText } from '../shared/fold-text'
+import { findableText } from '../shared/said'
 import { backfillBoardNotes, parseBoardNote } from './board-message'
 import { parseWaNote } from '../shared/whatsapp-ignore'
 import { GUIDE_PLACES, type GuideSource, type PersonGuide } from '../shared/person-guide'
@@ -1543,6 +1544,8 @@ export class Db {
     this.db.exec('PRAGMA cache_size = -131072')
     // The message search compares without accents or case (SQLite's LIKE ignores case in ASCII only).
     this.db.function('tucano_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? foldText(t) : t) as string | null)
+    // And reads one the board sent as people do, without what is there for the agent.
+    this.db.function('tucano_read', { deterministic: true }, (text: unknown, board: unknown) => findableText({ text: String(text ?? ''), board: parseBoardNote(board) }))
     unsynced(this.db)
     if (copy) {
       // The one thing the migrations make at random: the owner's id. Two databases never share it.
@@ -2993,7 +2996,7 @@ export class Db {
         `SELECT m.* FROM (
            SELECT rowid AS r, at FROM messages WHERE conversation_id IN (SELECT value FROM json_each(?)) AND at > ? ORDER BY at DESC LIMIT ?
          ) AS recent CROSS JOIN messages m ON m.rowid = recent.r
-         WHERE tucano_fold(m.text) LIKE ? ESCAPE '\\' ORDER BY recent.at DESC LIMIT ?`
+         WHERE tucano_fold(CASE WHEN m.board_note IS NULL THEN m.text ELSE tucano_read(m.text, m.board_note) END) LIKE ? ESCAPE '\\' ORDER BY recent.at DESC LIMIT ?`
       )
       .all(JSON.stringify(conversationIds), since, scan, like, limit) as Row[]
     return rows.map((r) => this.toMessage(r))

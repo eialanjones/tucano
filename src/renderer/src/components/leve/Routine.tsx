@@ -6,7 +6,8 @@ import { L, locale } from '../../../../shared/lang'
 import { amAdmin, loadOlder, messagesIn, navigate, removeRoutine, runRoutine, saveRoutine, toast, useStore } from '../../store'
 import { RoutineOutside } from '../RoutineOutside'
 import { RoutinePrompt } from '../RoutinePrompt'
-import { scheduleWords } from '../routines-view'
+import { asTheyRun, ofOldBoard, scheduleWords } from '../routines-view'
+import { flowOn } from '../../../../shared/types'
 import { AgentAvatar, Icon } from '../ui'
 import { useRoutineRuns } from '../../opening-rest'
 import { Waiting } from '../Later'
@@ -18,7 +19,8 @@ const when = (t: number, now: number): string =>
   dayStart(t) === dayStart(now) ? L('ui.leve.routine.todayClock', { clock: clock(t) }) : dayStart(t) === dayStart(now) + DAY ? L('ui.leve.routine.tomorrowClock', { clock: clock(t) }) : dayStart(t) === dayStart(now) - DAY ? L('ui.leve.routine.yesterdayClock', { clock: clock(t) }) : `${new Date(t).toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '')}, ${clock(t)}`
 
 export function RoutinePage({ id }: { id: string }): ReactNode {
-  const r = useStore((s) => s.routines.find((x) => x.id === id))
+  const r = useStore((s) => asTheyRun(s.routines, flowOn(s.settings)).find((x) => x.id === id))
+  const old = useStore((s) => ofOldBoard(r, flowOn(s.settings))) // it can only be deleted
   const agent = useStore((s) => s.agents.find((a) => a.id === r?.agentId))
   const messages = useStore((s) => (r ? messagesIn(s, r.conversationId) : []))
   const now = useNow()
@@ -80,7 +82,7 @@ export function RoutinePage({ id }: { id: string }): ReactNode {
           </div>
           <div>
             <dt>{L('ui.leve.routine.nextTime')}</dt>
-            <dd>{off ? L('ui.leve.routine.pausedItWontRunUntilYouResume') : r.nextAt ? when(r.nextAt, now) : '—'}</dd>
+            <dd>{old ? L('ui.flow.app.oldRoutine') : off ? L('ui.leve.routine.pausedItWontRunUntilYouResume') : r.nextAt ? when(r.nextAt, now) : '—'}</dd>
           </div>
         </dl>
         <div className="lv-draft__foot">
@@ -106,12 +108,12 @@ export function RoutinePage({ id }: { id: string }): ReactNode {
               <button className="lv-link lv-routine__delete" onClick={() => setSure(true)}>
                 {L('ui.leve.routine.delete')}
               </button>
-              <button className="lv-btn" onClick={turn}>
+              {!old && <button className="lv-btn" onClick={turn}>
                 {off ? L('ui.leve.routine.resume') : L('ui.leve.routine.pause')}
-              </button>
-              <button className="lv-btn lv-btn--go" onClick={() => runRoutine(r.id)}>
+              </button>}
+              {!old && <button className="lv-btn lv-btn--go" onClick={() => runRoutine(r.id)}>
                 {L('ui.leve.routine.doItNow')}
-              </button>
+              </button>}
             </>
           )}
         </div>
@@ -141,9 +143,9 @@ export function RoutinePage({ id }: { id: string }): ReactNode {
           </div>
         )}
       </section>
-      <p className="lv-routine__tip">
+      {!old && <p className="lv-routine__tip">
         <Icon name="bubble" size={13} /> {L('ui.leve.routine.toChangeWhatItDoesOrWhen', { name: r.name })}
-      </p>
+      </p>}
     </div>
   )
 }

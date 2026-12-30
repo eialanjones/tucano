@@ -28,7 +28,7 @@ const said = (e: unknown): string => (e instanceof Error && e.message) || L('ui.
 // Off the list with the answer still on its way; back, with the reason, when the core says no.
 async function answer<R extends FlowDone>(item: AttentionItem, job: () => Promise<R>, o: Act<R> = {}): Promise<R | undefined> {
   leave(item.id)
-  const out = await act(job, { board: item.card!.boardId, quiet: true, onFail: (why) => refused(item.id, why), ...o })
+  const out = await act(job, { board: item.card!.boardId, quiet: true, onFail: (why) => refused(item, why), ...o })
   if (out) (letGo(item.id), wentThrough(item.id))
   return out
 }
@@ -42,7 +42,7 @@ async function dismiss(item: AttentionItem, words: string): Promise<void> {
     const undo = (): void => void call('restoreDismissed', { keys: [item.id] }).then(() => release(item.id), (e: unknown) => toast(said(e)))
     if (took) toast(words, { label: L('ui.flow.common.undo'), run: undo }, true)
   } catch (e) {
-    refused(item.id, said(e))
+    refused(item, said(e))
   }
 }
 
@@ -84,7 +84,7 @@ function Waiting({ item, need, now, asked }: { item: AttentionItem; need: CardOf
   const suggested = need.mine === 'suggested'
   // One brought from the old board may be work that stopped halfway: nobody finished it, and the wait says what is asked.
   const halfway = need.mine === 'step_ok' && !!step && !step.doneBy && !step.result
-  const kicker = free ? L('ui.leve.card.noLead') : took ? L('ui.leve.card.withYou') : halfway ? L('ui.leve.card.waitsOk') : asksOk ? L('ui.leve.card.finished', { agent: name }) : suggested ? L('ui.leve.card.suggests', { agent: name }) : need.mine === 'stuck' ? (text ? name : L('ui.leve.card.stopped')) : (item.why ?? '')
+  const kicker = over && !text ? L('ui.leve.card.onBoard') : free ? L('ui.leve.card.noLead') : took ? L('ui.leve.card.withYou') : halfway ? L('ui.leve.card.waitsOk') : asksOk ? L('ui.leve.card.finished', { agent: name }) : suggested ? L('ui.leve.card.suggests', { agent: name }) : need.mine === 'stuck' ? (text ? name : L('ui.leve.card.stopped')) : (item.why ?? '')
   const title = need.mine === 'step_ok' ? (need.stepTitle ?? step?.title ?? item.title) : need.title
 
   // ---------- the answers ----------
@@ -135,7 +135,7 @@ function Waiting({ item, need, now, asked }: { item: AttentionItem; need: CardOf
     }
     const job = (): Promise<FlowDone> => call('flowStepDone', { stepIds: [s.id], done: true })
     if (last) void answer(item, job, o)
-    else void act(job, { board: need.boardId, quiet: true, onFail: (no) => refused(item.id, no), ...o })
+    else void act(job, { board: need.boardId, quiet: true, onFail: (no) => refused(item, no), ...o })
   }
   const passOn = async (): Promise<void> => {
     setBusy(true)
@@ -149,7 +149,7 @@ function Waiting({ item, need, now, asked }: { item: AttentionItem; need: CardOf
         undo: (r) => (r.eventId ? () => call('flowUndoMove', { cardId: need.id, eventId: r.eventId! }).then((x) => (release(item.id), x)) : undefined)
       })
     } catch (e) {
-      refused(item.id, said(e))
+      refused(item, said(e))
     } finally {
       setBusy(false)
     }
@@ -161,7 +161,7 @@ function Waiting({ item, need, now, asked }: { item: AttentionItem; need: CardOf
     forgetWhy(item.id)
     holdPlace(item)
     const out = await act(() => call('flowTakeCard', { cardId: need.id }), {
-      board: need.boardId, quiet: true, onFail: (no) => refused(item.id, no), say: L('ui.flow.card.taken'),
+      board: need.boardId, quiet: true, onFail: (no) => refused(item, no), say: L('ui.flow.card.taken'),
       undo: () => () => (setTaking(undefined), call('flowDropLead', { cardId: need.id }))
     })
     if (!out) setTaking(undefined)
@@ -174,7 +174,7 @@ function Waiting({ item, need, now, asked }: { item: AttentionItem; need: CardOf
   const again = async (): Promise<void> => {
     setBusy(true)
     forgetWhy(item.id)
-    const out = await act(() => call('flowStart', { cardId: need.id }), { board: need.boardId, quiet: true, onFail: (no) => refused(item.id, no) })
+    const out = await act(() => call('flowStart', { cardId: need.id }), { board: need.boardId, quiet: true, onFail: (no) => refused(item, no) })
     if (out?.block) {
       // Told to go on, it is no longer stopped and leaves the list: the reason it still waits stays until it is read.
       keep(item, L('ui.leve.card.notYet'))

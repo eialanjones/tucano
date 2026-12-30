@@ -4,7 +4,7 @@
 // on someone else, who called me in a group, who asked today, and who I answer for.
 import { lazy, Suspense, useMemo, useRef, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
-import { isTeam, type Agent, type Approval } from '../../../../shared/types'
+import { flowOn, isTeam, type Agent, type Approval } from '../../../../shared/types'
 import { parseActor } from '../../../../shared/docs'
 import { agentNow, type AgentNow } from '../../agent-card'
 import { amAdmin, authorizeConnector, canDecide, canInvite, channelTitle, chatWith, decideApproval, decideMemory, decideSkill, deciderOf, ensureTuca, navigate, personById, personName, sendMessage, teamMode, toast, useStore } from '../../store'
@@ -16,7 +16,8 @@ import { AgentAvatar, Icon, TucaMark } from '../ui'
 import { useDone, useNeeds, useNow, useWaiting } from './hooks'
 import { useAskedCard } from './card-answers'
 import { GuideBox } from '../cards/PersonGuide'
-import { ago, clock, dayStart, firstLine, greeting, longDate, onIt, stoppedWords, type Need } from './leve-data'
+import { waitingCount, ago, clock, dayStart, firstLine, greeting, longDate, onIt, stoppedWords, type Need } from './leve-data'
+import { asTheyRun } from '../routines-view'
 import { Numbers } from './Numbers'
 import { moneyOf, talkTo } from './Decide'
 import { PersonFace, firstName } from './team/bits'
@@ -139,7 +140,7 @@ export function Home(): ReactNode {
                 <button type="button" className="lv-acc__head" aria-expanded={needsOpen} aria-controls="lv-needs-body" onClick={() => setFolded({ empty: needs.length === 0, open: !needsOpen })}>
                   <Icon name="chevron" size={13} />
                   <span>{L('ui.leve.home.needsYou')}</span>
-                  <span className="lv-count">{needs.length}</span>
+                  <span className="lv-count">{waitingCount(needs)}</span>
                   {needs.length === 0 && !needsOpen && <span className="lv-acc__calm">{L('ui.leve.home.nothingWaitingOnYou')}</span>}
                 </button>
               </h2>
@@ -582,7 +583,7 @@ function TeamNow(): ReactNode {
   const busy = useStore((s) => onIt(s.messages))
   // What each of those was asked: the last thing a person said there before it began.
   const asks = useStore((s) => onIt(s.messages).map((r) => (s.messages[r.conversationId] ?? []).findLast((m) => m.author.kind === 'person' && m.at <= r.at)))
-  const routines = useStore((s) => s.routines)
+  const routines = useStore((s) => asTheyRun(s.routines, flowOn(s.settings)))
   const approvals = useStore((s) => s.approvals)
   const team = useStore(teamMode)
   const names = useStore((s) => ({ you: s.you, people: s.people, me: s.me, former: s.former }))

@@ -19,7 +19,7 @@ export interface ToMainNotice {
   conversationId?: string
   threadId?: string
   kind?: 'approval' | 'question' | 'done'
-  page?: 'skills'
+  page?: 'skills' | 'needs'
   cardId?: string // the new board's card it is about: a click opens it
   to?: string[]
   sound: boolean

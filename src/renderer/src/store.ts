@@ -1027,15 +1027,17 @@ export async function start(): Promise<void> {
     navigate({ kind: 'conversation', id, ...(message && at ? { message: at } : {}) })
     if (thread) openThread(thread, message)
   })
+  // The window may have been opened by the click: until the first state is here, neither the board nor the view is known.
+  const whenReady = (go: () => void): void => {
+    if (state.ready) return go()
+    const off = subscribe(() => state.ready && (off(), queueMicrotask(go))) // after the first screen, which Back returns to
+  }
   window.tucano.onNavigatePage?.((page) => {
+    if (page === 'needs') return whenReady(() => navigate({ kind: isLeve(state) ? 'home' : 'approvals' }))
     if (page === 'servers') setTab('settings', 'servidores')
     navigate({ kind: page === 'servers' ? 'settings' : page })
   })
-  // The window may have been opened by the click: until the first state is here, neither the board nor the view is known.
-  window.tucano.onNavigateCard?.((id) => {
-    if (state.ready) return openCard(id)
-    const off = subscribe(() => state.ready && (off(), queueMicrotask(() => openCard(id)))) // after the first screen, which Back returns to
-  })
+  window.tucano.onNavigateCard?.((id) => whenReady(() => openCard(id)))
   window.tucano.onCoreDown?.(() => {
     disconnect()
     set((s) => ({ ...s, coreDown: true }))
@@ -1394,16 +1396,18 @@ export function openCard(id: string, board?: string): void {
 
 // The ← button: back to the last screen, this one going onto the forward stack. Not a
 // navigation, so nothing is registered (no loop, and no history lost).
-export const goBack = (): void =>
+export const goBack = (): void => stepBack(0)
+// `over`: how many of the last screens to leave out on the way.
+export const stepBack = (over: number): void =>
   set((s) => {
     // On the Tuca's screen, back closes it: to where it was opened from, which was never a step.
     if (s.view?.kind === 'tuca' && s.view.from) return { ...s, view: s.view.from, navOpen: false, panel: null, panelWide: false }
-    const prev = s.navBack.at(-1)
+    const prev = s.navBack.at(-1 - over)
     if (!prev || !s.view) return s
     return {
       ...s,
       view: prev,
-      navBack: s.navBack.slice(0, -1),
+      navBack: s.navBack.slice(0, -1 - over),
       navForward: [...s.navForward, cleanView(s.view)].slice(-NAV_STEPS),
       navOpen: false,
       panel: null,

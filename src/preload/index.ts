@@ -49,9 +49,9 @@ contextBridge.exposeInMainWorld('tucano', {
     const text = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
     ipcRenderer.on('navigate', (_e, id: unknown, thread: unknown, message: unknown) => typeof id === 'string' && cb(id, text(thread), text(message)))
   },
-  // …or a screen (a skill proposal opens Skills).
-  onNavigatePage: (cb: (page: 'skills' | 'servers') => void): void => {
-    ipcRenderer.on('navigate-page', (_e, page: unknown) => (page === 'skills' || page === 'servers') && cb(page))
+  // …or a screen (a skill proposal opens Skills; one notice for many, all that waits on the person).
+  onNavigatePage: (cb: (page: 'skills' | 'servers' | 'needs') => void): void => {
+    ipcRenderer.on('navigate-page', (_e, page: unknown) => (page === 'skills' || page === 'servers' || page === 'needs') && cb(page))
   },
   // …or a card of the board.
   onNavigateCard: (cb: (cardId: string) => void): void => {

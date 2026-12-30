@@ -131,7 +131,7 @@ export function tellMany(deps: ItemsDeps, personId: string, all: Keyed[], now: n
     // With their rows or not at all: the app closed in between would tell them again.
     tell(items, () => {
       deps.notice({
-        type: none ? 'task_waiting' : 'task_for_me', origin: 'board', to: [personId], key: `${MANY}${none ? 'nolead' : fell ? 'fell' : 'given'}:${now}`,
+        type: none ? 'task_waiting' : 'task_for_me', origin: 'board', page: 'needs', to: [personId], key: `${MANY}${none ? 'nolead' : fell ? 'fell' : 'given'}:${now}`,
         title: L(none ? 'core.flow.needs.manyNoLead' : fell ? 'core.flow.needs.manyFell' : 'core.flow.needs.manyGiven', { n: items.length }),
         body: one ? L(fell ? 'core.flow.needs.manyFrom' : 'core.flow.needs.manyBy', { who: starts(who), cards: list }) : list
       })
@@ -182,7 +182,7 @@ export function tellFlowFinished(deps: ItemsDeps, from: number, to: number): voi
     }
     db.tx(() => {
       deps.notice({
-        type: 'card_done', origin: 'board', to: [person.id], key: `card_done:many:${news.at(-1)!.c.doneAt}`,
+        type: 'card_done', origin: 'board', page: 'needs', to: [person.id], key: `card_done:many:${news.at(-1)!.c.doneAt}`,
         title: L('core.flow.needs.doneMany', { n: news.length }), body: names(news.map(({ c }) => c.title))
       })
       for (const { c, n } of news) db.logNotice(quietRow(person.id, n, c.doneAt!, now))

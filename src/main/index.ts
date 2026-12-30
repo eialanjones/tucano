@@ -205,7 +205,7 @@ type CoreRequest =
   | { type: 'save_artifact'; path: string }
   | { type: 'wiki_dir'; path: string }
   | { type: 'doc-file-result'; id: string; data: { path: string } | null }
-  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; messageId?: string; cardId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; level?: 'call' | 'quiet' | 'off'; to?: string[] }
+  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; messageId?: string; cardId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills' | 'needs'; sound?: boolean; level?: 'call' | 'quiet' | 'off'; to?: string[] }
   | { type: 'login_item'; open: boolean }
   | { type: 'dock'; hide: boolean }
   | { type: 'holiday'; on: boolean }
@@ -834,7 +834,7 @@ ipcMain.handle('workspaces:delete', async (event, id: unknown) => {
 // The app's own window; agents' browsers are windows too, hidden, and never count as it.
 let mainWindow: BrowserWindow | null = null
 
-function showWindow(conversationId?: string, page?: 'skills' | 'servers', threadId?: string, messageId?: string, cardId?: string): void {
+function showWindow(conversationId?: string, page?: 'skills' | 'servers' | 'needs', threadId?: string, messageId?: string, cardId?: string): void {
   if (launch.qa) return
   const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : createWindow()
   if (win.isMinimized()) win.restore()

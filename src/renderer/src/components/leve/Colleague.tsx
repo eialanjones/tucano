@@ -9,13 +9,13 @@
 import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { autonomyChosen, storedAutonomy } from '../../../../shared/onboarding'
-import { ENGINES, customModel, modelInfo, type EngineId } from '../../../../shared/types'
+import { flowOn, ENGINES, customModel, modelInfo, type EngineId } from '../../../../shared/types'
 import { amAdmin, browserProfiles, navigate, openDm, patchAgent, setAgentModels, teamMode, useStore, type View } from '../../store'
 import { AutonomyPick } from '../AutonomyPick'
 import { usableEngines, useEngineModels } from '../Harness'
 import { message as errorText } from '../Invite'
 import { toolWords } from '../Conversation'
-import { scheduleWords } from '../routines-view'
+import { asTheyRun, scheduleWords } from '../routines-view'
 import { AgentAvatar, Icon } from '../ui'
 import { Later, Waiting } from '../Later'
 import { useDone } from './hooks'
@@ -31,7 +31,7 @@ import { isStudying, SpecialtyCard, SpecializeSheet } from './Specialist'
 export function Colleague({ id, from }: { id: string; from?: string }): ReactNode {
   const agent = useStore((s) => s.agents.find((a) => a.id === id))
   const connectors = useStore((s) => s.connectors)
-  const routines = useStore((s) => s.routines.filter((r) => r.agentId === id))
+  const routines = useStore((s) => asTheyRun(s.routines, flowOn(s.settings)).filter((r) => r.agentId === id))
   // What this one knows: the skills made for it, and the team's own written for everyone. Not the ones linked
   // from a Claude Code or Codex folder for every agent (a developer's tooling, not what this colleague does).
   const skills = useStore((s) => s.skills.filter((k) => k.state === 'active' && (k.agents.includes(id) || (k.agents.length === 0 && !k.source))))

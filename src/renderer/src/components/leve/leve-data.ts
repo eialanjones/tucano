@@ -100,6 +100,7 @@ export interface Need {
   file?: InboxDoc
   task?: Task // a guided task given to me (components/cards/PersonGuide.tsx)
   card?: AttentionItem // a card of the new board that waits for me (CardNeed.tsx)
+  over?: true // still here for what they wrote on it, but it waits for nothing: not counted
   status?: RunStatus
   text: string // the question, the reason, what the agent noticed
   highRisk?: boolean
@@ -107,6 +108,8 @@ export interface Need {
 
 // A card they took while it had nobody. On screen it is the same one going on: one key for both.
 export const isTook = (i: AttentionItem): boolean => i.id.includes(':took:')
+
+export const waitingCount = (needs: Need[]): number => needs.filter((n) => !n.over).length
 
 // Replies that stopped and want the person: failed, cut at the limit, cut when the app closed.
 // The last day's only, and only while nothing newer from that agent in that conversation went well.
@@ -126,7 +129,7 @@ export function needsOf(input: {
   calls?: Call[] // with a team: who called me in a group
   files?: InboxDoc[] // with a team: files waiting for my yes
   tasks?: Task[] // what is given to me
-  cards?: AttentionItem[] // of the new board: my oks, my subtasks, what an agent suggests
+  cards?: (AttentionItem & { over?: true })[] // of the new board: my oks, my subtasks, what an agent suggests
 }): Need[] {
   const { approvals, messages, memories, you, team, inbox, now, skills = [], services = [], ai = [], calls = [], files = [], tasks = [], cards = [] } = input
   const out: Need[] = []
@@ -163,7 +166,7 @@ export function needsOf(input: {
   // Tasks an agent asked of me that say how to do them. Leve has no board, so this is where they are done.
   for (const t of tasks)
     if (isGuided(t, you)) out.push({ key: `t:${t.id}`, kind: 'task', ...(t.createdBy ? { agentId: t.createdBy } : {}), at: t.assignedAt ?? t.createdAt, task: t, text: '' })
-  for (const c of cards) out.push({ key: c.card?.id && (c.card.mine === 'no_lead' || isTook(c)) ? `flow:${c.card.id}:lead` : c.id, kind: 'card', ...(c.agentId ? { agentId: c.agentId } : {}), at: c.at, card: c, text: '' })
+  for (const c of cards) out.push({ key: c.card?.id && (c.card.mine === 'no_lead' || isTook(c)) ? `flow:${c.card.id}:lead` : c.id, kind: 'card', ...(c.agentId ? { agentId: c.agentId } : {}), at: c.at, card: c, ...(c.over ? { over: true as const } : {}), text: '' })
   // What stops the whole team goes first: a service to sign in to again, the AI at its limit.
   const top = [...services.map((c): Need => ({ key: `c:${c.id}:${c.status}`, kind: 'service', at: now, service: c, text: '' })), ...ai.filter((a) => a.resetsAt > now).map((a): Need => ({ key: `ai:${a.who}`, kind: 'ai', at: now, ai: a, text: '' }))]
   return [...top, ...out.sort((a, b) => b.at - a.at)]

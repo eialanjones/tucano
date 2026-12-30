@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { L } from '../../../../shared/lang'
 import { boardAt } from '../../address'
 import { call, RpcRejection } from '../../rpc'
-import { getState, goBack, navigate, replaceView, toast, useStore } from '../../store'
+import { getState, goBack, navigate, replaceView, stepBack, toast, useStore } from '../../store'
 import { useBoards, useFlow } from '../../store/flow'
 
 const LAST = 'flow.board' // the last one opened on this device
@@ -89,6 +89,9 @@ export function useRoute(): Route {
   const close = useCallback(() => {
     const { view, navBack } = getState()
     if (view?.kind !== 'board' || !view.card) return
+    // Opened from another screen (what needs me, a message, a notice), closing it returns there, past the cards in between.
+    const from = navBack.findLastIndex((v) => v.kind !== 'board' || (!v.card && !v.task))
+    if (from >= 0 && navBack[from]!.kind !== 'board') return stepBack(navBack.length - 1 - from)
     const under = boardAt({ board: view.board, tab: view.tab, epic: view.epic })
     // Opened from here, closing it is going back; from a link, there is nothing to go back to.
     if (JSON.stringify(navBack.at(-1)) === JSON.stringify(under)) goBack()
