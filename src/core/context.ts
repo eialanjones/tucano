@@ -53,6 +53,7 @@ export type PromptOpts = {
   routines?: Routine[] // its own, when it can schedule
   suggests?: boolean // it has sugerir_tarefa: tasks it notices go to the person as suggestions
   creates?: boolean // it also has criar_tarefa: it may put a task straight on the person's list
+  flowBoard?: boolean // the new board is on and it can see one (src/core/flow/): its rules come with its tools
   boardTools?: { tidy: boolean; direct?: boolean; pulls: boolean; works: boolean } // direct: a sector head, arrumar_quadro changes the board at once; it reads the person's board (ver_quadro); tidy: arrumar_quadro; pulls: comecar_tarefa; works: entregar_tarefa and andamento_tarefa on what it started
   goalTools?: { direct: boolean; reads: boolean } // it works with the person's goals and epics: direct (gravar_objetivo, gravar_epico, editar_tarefa, apagar_do_quadro) or by cards (propor_objetivo, propor_epico); reads: it has ver_objetivos
   board?: string // how the person's board stands, in a line (src/core/board-sight.ts boardLine, live)
@@ -161,6 +162,7 @@ export function systemPrompt(opts: PromptOpts): string {
         L('core.context.workYouNoticeThatIsWorth', { me }),
       creates && !boardTools?.direct &&
         L('core.context.youCanAlsoPutATaskStraight', { me }),
+      opts.flowBoard && L('core.flow.run.board'),
       boardTools &&
         L('core.context.toKnowWhatIsOnMeSBoardWhat', { me, hasTidy: !!boardTools.tidy && !boardTools.direct, hasPulls: !!boardTools.pulls, hasWorks: !!boardTools.works }),
       boardTools?.direct &&

@@ -25,6 +25,7 @@ export interface DocsDeps {
   emit: () => void
   onSaved?: (doc: Doc, why: 'created' | 'version' | 'outside') => void // after every new document or new version (the cataloguer listens)
   onReview?: (doc: Doc, folder: DocFolder) => void // a document just began waiting for approval
+  onPurged?: (docId: string) => void // gone for good: what links to it lets go
 }
 
 export const sha = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
@@ -433,5 +434,6 @@ export class DocsCore {
       rmSync(safeJoin(this.root, '.trash', d.id), { recursive: true, force: true })
     } catch {}
     this.index.dropDoc(d.id)
+    this.deps.onPurged?.(d.id)
   }
 }

@@ -16,12 +16,17 @@ export interface ToolCtx {
   actor: Actor
   docs?: Docs
   now: number
+  here?: (card: FlowCard) => boolean // whether a card taken now is worked on in this very reply; unset: it is
+  reads?: true // work nobody asked for: nothing is written
 }
 export interface ToolReply {
   reply: string
   error?: true
   effects: OpResult[] // what was really done, for the engine
 }
+
+// Anywhere else, only its own session goes on with it: the app starts it where it belongs.
+export const startedHere = (ctx: ToolCtx, card: FlowCard): boolean => !ctx.here || ctx.actor.session === card.id || ctx.here(card)
 
 export const fail = (message: string): never => {
   throw new UserError(message)

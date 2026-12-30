@@ -58,7 +58,7 @@ export function removeComment(deps: FlowDeps, actor: Actor, input: { noteId: str
 export interface DocInput { docId?: string; url?: string; name?: string }
 
 // A document through the same checks as everywhere else: a person's own access; an agent's, for who it works for.
-function readable(op: Op, docs: Docs | undefined, docId: string): string {
+function readable(op: Op, docs: Docs | undefined, docId: string, shared?: boolean): string {
   const { db } = op.deps
   if (!docs) throw new UserError(L('core.flow.ops.docsClosed'))
   docs.need()
@@ -71,6 +71,8 @@ function readable(op: Op, docs: Docs | undefined, docId: string): string {
   const agent = db.agent(op.actor.id)!
   const d = docs.index.doc(docId)
   if (!d || d.trashedAt || !readers.length || !docs.foldersFor(agent, readers, 'read').some((f) => f.id === d.folderId)) throw new UserError(L('core.flow.ops.docNotFound'))
+  // Changed by someone else than who asked: only what the whole team may open.
+  if ((shared || op.actor.shared) && !docs.foldersFor(agent, null, 'read').some((f) => f.id === d.folderId)) throw new UserError(L('core.flow.ops.docNotFound'))
   return d.id
 }
 
@@ -78,7 +80,7 @@ export function hang(op: Op, card: FlowCard, input: DocInput & { stepId?: string
   const place = placeOn(op, card.id, input.stepId)
   if (!input.docId === !input.url) throw new UserError(L('core.flow.ops.oneDocOrLink'))
   let what: { docId: string } | { url: string; name: string }
-  if (input.docId) what = { docId: readable(op, docs, input.docId) }
+  if (input.docId) what = { docId: readable(op, docs, input.docId, card.shared) }
   else {
     let link: URL | undefined
     try {

@@ -20,7 +20,7 @@ import { validateWorkspacePicture } from '../shared/workspace-picture'
 import { errorFor, errorKind, signedOut, UserError } from '../shared/errors'
 import type { Api, CoreEvent, Method, Params, Request, Wire } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
-import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, type Step, type EpicChange, type GoalChange, type Quota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, type Account, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, routineCap, type Settings, type Task, type TracesView, isTeam, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource, wikiAccess } from '../shared/types'
+import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, type Step, type EpicChange, type GoalChange, type Quota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, type Account, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, routineCap, type Settings, type Task, type TracesView, isTeam, flowOn, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource, wikiAccess } from '../shared/types'
 import { agentOwner, channelEditError, shareComputer as shareComputerFor, cleanName, dmOwner, hashSecret, Hub, MAX_NAME, mayEditChannel, nameLongError, nameTakenError, People, routineDetail, stripInvisible, type Purged, personHandles, type ServerView } from './people'
 import { restricted } from '../shared/access'
 import { mayDeleteMessage, mayEditMessage } from '../shared/message-rights'
@@ -165,6 +165,7 @@ import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './disp
 import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { startWaiting, unblocked } from './board-order'
+import { flowTick, oldBoardCall, type EngineDeps } from './flow/runs-hook'
 import { extendWait, handOver } from './board-wait'
 import { CardDrafts } from './card-drafts'
 import { askCard } from './card-talk'
@@ -1603,7 +1604,7 @@ process.parentPort.on('message', (e) => {
     const q = r as { id?: string; goalId?: unknown; token?: unknown; body?: unknown }
     let out: ReturnType<typeof receiveFeed>
     try {
-      out = typeof q.goalId === 'string' && typeof q.token === 'string' ? receiveFeed(deliveryDeps, q.goalId, q.token, q.body) : { error: 'unknown' }
+      out = typeof q.goalId === 'string' && typeof q.token === 'string' && !flowOn(settings()) ? receiveFeed(deliveryDeps, q.goalId, q.token, q.body) : { error: 'unknown' }
     } catch (err) {
       console.error('[goal-feed]', err instanceof Error ? err.message : err)
       return process.parentPort.postMessage({ type: 'feed-result', id: r.id, data: { error: 'unavailable' } })
@@ -2128,6 +2129,7 @@ const docs = new Docs({
   agents: () => db.agents(),
   people: () => db.people(),
   artifact: (id) => db.artifact(id),
+  onPurged: (id) => db.flow.unlinkDocs([id]),
   canSeeArtifact: (person, a) => people.canSeeConversation(person, db.conversation(a.conversationId)) && people.artifactVisible(person, a),
   // What waits for approval, and the dates found, are in each person's inbox: it is told whenever documents change.
   emit: () => {
@@ -2488,6 +2490,7 @@ const runner = new Runner({
   ownDone: (waiting) => waiting.length === 1 && stale.told(waiting[0]!.id),
   db,
   cardDrafts: () => cardDrafts, // declared further down: read only once replies run
+  flow: () => flowDeps,
   ...(appChannel ? { app: appChannel.hooks } : {}),
   feedbackOn: () => feedback.on,
   engines: engineImpls,
@@ -2713,12 +2716,12 @@ void ready.then(async () => {
   // A task on the clock whose time came wakes its agent, in the task's thread. Not while paused: a wake then would
   // take the time off the card with no one to answer; due clocks stay and fire after resuming.
   const clocks = (): void => {
-    if (!settings().paused) sweepClocks(deliveryDeps)
+    if (!settings().paused && !flowOn(settings())) sweepClocks(deliveryDeps)
   }
   // Old waits are asked about again (src/core/board-recheck.ts). Not at boot: the engines may not be found yet.
   const rechecks = (): void => {
     try {
-      if (!settings().paused) sweepRechecks(deliveryDeps)
+      if (!settings().paused && !flowOn(settings())) sweepRechecks(deliveryDeps)
     } catch (e) {
       console.error('[board-recheck]', e)
     }
@@ -2729,17 +2732,30 @@ void ready.then(async () => {
     rechecks()
   }, 60_000).unref()
   // A card waiting for pull requests wakes its agent as they move, ahead of its clock. Not at boot.
-  setInterval(() => void watchPrs(deliveryDeps, (id, tool, args) => connectors.call(id, tool, args), settings).catch((e: unknown) => console.error('[pr-watch]', e)), 60_000).unref()
+  // All it does is wake and move tasks of the old board.
+  setInterval(() => void (!flowOn(settings()) && watchPrs(deliveryDeps, (id, tool, args) => connectors.call(id, tool, args), settings).catch((e: unknown) => console.error('[pr-watch]', e))), 60_000).unref()
   // A task given to a person: one reminder after a day, and the one who asked is told after three.
   setInterval(() => {
     try {
-      sweepHumanTasks(deliveryDeps)
+      if (!flowOn(settings())) sweepHumanTasks(deliveryDeps)
     } catch (e) {
       console.error('[human-tasks]', e)
     }
   }, 60_000).unref()
   // The Board's dispatcher: not at boot, and only once the engines are found (a start needs them to answer).
-  void enginesReady.then(() => setInterval(() => { startWaiting(deliveryDeps); dispatchTick(deliveryDeps, settings()) }, 60_000).unref())
+  void enginesReady.then(() => setInterval(() => {
+    if (flowOn(settings())) return
+    startWaiting(deliveryDeps)
+    dispatchTick(deliveryDeps, settings())
+  }, 60_000).unref())
+  // The new board's: it does nothing with the switch off or the app paused.
+  void enginesReady.then(() => setInterval(() => {
+    try {
+      flowTick(flowDeps)
+    } catch (e) {
+      console.error('[flow]', e)
+    }
+  }, 60_000).unref())
   // The notices: held and batched ones go out, then what waits on each person is told once, nudged, summed up.
   setInterval(() => {
     const now = Date.now()
@@ -3327,12 +3343,14 @@ function applyOne(ctx: Ctx, messageId: string, index: number, batch = false, aut
     record(ctx, 'routine.created', id, routineDetail(db, made))
     extra.undo = { until, stamps: { [id]: routineStamp(db.routine(id) ?? made) } }
   } else if (p.kind === 'goal' || p.kind === 'epic') {
+    assertOldBoard()
     // The agents it names, as the board's own forms check them.
     for (const a of p.kind === 'goal' ? [p.goal.measure?.agentId] : [p.epic.agentId, ...(p.tasks ?? []).map((t) => t.agentId)]) if (a) assertAgentVisible(db, ctx.person, a)
     const made = applyGoalProposal(deliveryDeps, p, ctx.person.id)
     id = made.id
     Object.assign(extra, made.patch, { undo: { until } })
   } else if (p.kind === 'board') {
+    assertOldBoard()
     // Only its person, by clicking; the items they unchecked stay as they are.
     const made = applyBoardProposal(deliveryDeps, p, ctx.person.id, skip)
     id = made.id
@@ -3585,7 +3603,7 @@ function checkUndo(ctx: Ctx, p: Proposal, rs: Rename[] = []): void {
     if (!c) return
     if (!mayEditChannel(ctx.person, c, db.ownerId())) throw new Error(channelEditError())
     if (db.hasMessages(c.id)) throw new Error(undoErrors.talked(c.name))
-  } else if (p.kind === 'goal' || p.kind === 'epic') checkGoalUndo(db, p, ctx.person.id)
+  } else if (p.kind === 'goal' || p.kind === 'epic') (assertOldBoard(), checkGoalUndo(db, p, ctx.person.id))
   else if (p.kind === 'board') checkBoardUndo(db, p, ctx.person.id)
 }
 // …and taking it back, once checked: what it made goes (gone already: nothing to do).
@@ -3749,7 +3767,24 @@ const deliveryDeps: DeliveryDeps = {
   dataDir,
   settings: () => settings(),
   notice: (n) => attention.notice(n),
-  send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }), 'delivery')
+  // With the new board on, nothing of the old one writes to an agent: a path missed by the gates fails here.
+  send: (conversationId, text, threadId, by, opts) => {
+    assertOldBoard()
+    bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }), 'delivery')
+  }
+}
+function assertOldBoard(): void {
+  if (flowOn(settings())) throw new UserError(L('core.flow.run.oldBoardOff'))
+}
+// The new board's engine (src/core/flow/): one object for the whole app, its debounce is kept on it.
+const flowDeps: EngineDeps = {
+  db,
+  emit,
+  docs,
+  settings: () => settings(),
+  notice: (n) => attention.notice(n),
+  send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }), 'flow'),
+  stop: (_work, replyIds) => runner.cutReplies(replyIds)
 }
 const cardDrafts: CardDrafts = new CardDrafts({ db, docs, dataDir, emit, delivery: deliveryDeps, settings: () => settings(), ready: backgroundReady, llm: (system, prompt, images) => backgroundLlm(system, prompt, 'card', 90_000, false, images),
   helper: {
@@ -5486,6 +5521,8 @@ const api: Handlers = {
       if (clean.length > MAX_NAME) throw new Error(nameLongError())
       if (clean && people.nameTaken(clean, ctx.person.id)) throw new Error(nameTakenError())
     }
+    // Which board the team runs on is the owner's to say.
+    if (all.flow !== undefined && ctx.person.role !== 'owner') throw new Error(ownerError())
     // Whether this Tucano sends usage data is the owner's to say.
     if ((all.telemetry !== undefined || all.telemetryInvited !== undefined) && ctx.person.role !== 'owner') throw new Error(ownerError())
     // The workspace's picture, as a desktop's: an inline image or a safe https address, never one into this network.
@@ -6775,6 +6812,7 @@ const mcpDoor = new McpDoor({
     const wrong = paramsError(method, params) ?? limitError(method, params)
     if (wrong) throw new Error(wrong)
     admit(ctx.person, method)
+    if (oldBoardCall(method as Method)) assertOldBoard()
     const fn = api[method] as unknown as (p: unknown, c: Ctx) => unknown
     return (await fn(params ?? {}, ctx)) as never
   },
@@ -6849,7 +6887,7 @@ function handle(port: MessagePortMain, req: Request): void {
   const wrong = paramsError(req.method as Method, req.params) ?? limitError(req.method as Method, req.params)
   if (wrong) return reply({ error: wrong })
   Promise.resolve()
-    .then(() => (admit(person, req.method as Method), fn(req.params ?? {}, { person, device: hub.deviceOf(port) })))
+    .then(() => (admit(person, req.method as Method), oldBoardCall(req.method as Method) && assertOldBoard(), fn(req.params ?? {}, { person, device: hub.deviceOf(port) })))
     .then(
       (result) => {
         reply({ result })

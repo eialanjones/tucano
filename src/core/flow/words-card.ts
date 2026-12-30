@@ -102,7 +102,7 @@ function documents(db: Db, who: Actor, c: FlowCard, docs: Docs | undefined): str
   // Only what the requester and every reader may open. A request someone else changed takes the team's access on top.
   const people = who.outside ? [] : [...new Set([c.askedBy, ...readersOf(db, who)])].map((id) => db.person(id)).filter((p): p is Person => !!p)
   const open = (requester: Requester): [string, string][] => (agent && docs?.ready ? docs.foldersFor(agent, requester, 'read').map((f) => [f.id, f.path]) : [])
-  const team = c.shared ? new Set(open(null).map(([id]) => id)) : undefined
+  const team = c.shared || who.shared ? new Set(open(null).map(([id]) => id)) : undefined
   // With no person known, `foldersFor` would answer with the team's access: nothing is named then.
   const paths = new Map(people.length ? open(people.length === 1 ? people[0] : people).filter(([id]) => !team || team.has(id)) : [])
   const out: string[] = []

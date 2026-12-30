@@ -10,7 +10,7 @@ import { assertWorker, behind, blockText, cardName, denied, endWork, isAgentId, 
 import { moveInner } from './ops-move'
 import { addStepsInner, type StepInput } from './ops-step'
 import { hang, type DocInput } from './ops-talk'
-import { agentRole, personRole, roleOf, type Actor, type FlowDeps } from './world'
+import { agentRole, personRole, roleOf, type Actor, type FlowDeps, forRole } from './world'
 
 export interface CardFields {
   title?: string
@@ -127,7 +127,7 @@ export function createCard(deps: FlowDeps, actor: Actor, input: NewCard, docs?: 
     if (agent) {
       // Its own role has to allow it. Who it works for may only suggest when they can't edit, and not even that unseen.
       if (!canEdit(agentRole(db, op.board, actor.id))) throw denied(agentRole(db, op.board, actor.id), actor)
-      if (!actor.outside && personRole(db, op.board, actor.for ?? db.ownerId()) === 'none') throw denied('none', actor)
+      if (!actor.outside && forRole(db, op.board, actor) === 'none') throw denied('none', actor)
       suggestion = !!actor.outside || !canEdit(roleOf(db, op.board, actor))
     } else if (!canEdit(roleOf(db, op.board, actor))) throw denied(roleOf(db, op.board, actor), actor)
     const stage = stageForNew(op, input.stageId, suggestion)

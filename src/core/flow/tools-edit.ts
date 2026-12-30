@@ -7,7 +7,7 @@ import type { Docs } from '../docs'
 import { createCard, dropLead, editCard, giveCard, linkCards, takeCard, unlinkCards, type CardFields } from './ops-card'
 import { addSteps, editStep, removeSteps, setStepWho, type StepInput } from './ops-step'
 import { hangDoc, unhangDoc, type DocInput } from './ops-talk'
-import { boardFor, boolArg, cardFor, fail, listArg, needText, objectArg, onlyArgs, runTool, same, textArg, textList, workerFor, worldOf, type Found, type ToolCtx, type ToolReply } from './tools-base'
+import { boardFor, boolArg, cardFor, fail, listArg, needText, objectArg, onlyArgs, runTool, same, startedHere, textArg, textList, workerFor, worldOf, type Found, type ToolCtx, type ToolReply } from './tools-base'
 import { startText } from './words-card'
 import { readersOf } from './world'
 import { blockWords, cardLabel, cardRef, fence, nameOf, one, sightOf, stepRef } from './words-sight'
@@ -174,7 +174,7 @@ export function createTool(ctx: ToolCtx, args: Args): ToolReply {
       did(takeCard(deps, ctx.actor, { cardId: card.id }, ctx.now))
       card = db.flow.card(card.id)!
       w = worldOf(ctx, board)
-      return `${out[0]}\n\n${startText(db, ctx.actor, w, card, { docs: ctx.docs })}`
+      return `${out[0]}\n\n${startedHere(ctx, card) ? startText(db, ctx.actor, w, card, { docs: ctx.docs }) : L('core.flow.run.takenElsewhere', { card: cardLabel(db, ctx.actor, w, card) })}`
     }
     const lead = leadOf(w, card)
     if (!lead) {

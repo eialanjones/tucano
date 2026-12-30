@@ -23,7 +23,9 @@ export interface Actor {
   session?: string // the card this conversation is the work of
   readers?: string[] // who reads this conversation; unset: only the person it works for
   outside?: boolean // woken by someone out of the team (a customer, a webhook)
+  also?: string[] // others it answers to in this turn: it goes only as far as whoever goes least far
   asked?: boolean // a person asked in this very conversation: not a routine, not a message the board sent
+  shared?: boolean // this turn works on a shared card: nothing personal of who asked is opened
 }
 
 // Made again after every write: the rules index a world once.
@@ -102,8 +104,11 @@ export function roleOf(db: Db, b: FlowBoard, who: Actor, cardId?: string): FlowR
   // The rules of the board are never an agent's to change in a card's session, nor for someone out of the team.
   if (cardId && who.session === cardId) return lower(own, 'edit')
   if (who.outside) return 'none'
-  return lower(own, personRole(db, b, who.for ?? db.ownerId()))
+  return lower(own, forRole(db, b, who))
 }
+
+// How far the people an agent answers to go: the one who goes least far.
+export const forRole = (db: Db, b: FlowBoard, who: Actor): FlowRole => (who.also ?? []).reduce<FlowRole>((r, id) => lower(r, personRole(db, b, id)), personRole(db, b, who.for ?? db.ownerId()))
 
 // Who reads what an agent writes in this conversation.
 export const readersOf = (db: Db, who: Actor): string[] => (who.readers?.length ? who.readers : [who.for ?? db.ownerId()])

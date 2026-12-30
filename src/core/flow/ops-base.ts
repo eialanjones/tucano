@@ -179,7 +179,7 @@ export const behind = (op: Op): string => (op.actor.kind === 'person' ? op.actor
 export function markShared(op: Op, c: FlowCard): void {
   // What is written from the session of a shared card carries the mark with it.
   const from = op.actor.session ? op.deps.db.flow.card(op.actor.session) : undefined
-  if (op.actor.outside || behind(op) !== c.askedBy || from?.shared) c.shared = true
+  if (op.actor.outside || behind(op) !== c.askedBy || op.actor.also?.some((id) => id !== c.askedBy) || from?.shared) c.shared = true
 }
 
 // ---------- the agents' sessions ----------

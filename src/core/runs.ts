@@ -22,7 +22,7 @@ import type { CoreEvent } from '../shared/rpc'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { GrantLevel, LeaveAsk, TucaLeave } from '../shared/types'
 import { isAsked, saidText } from '../shared/said'
-import { ACCESS_REQUEST, QUIET_IDLE_STOP, inQuietHours, reservesOf, CONNECT_ACCOUNT, REQUEST_ACCOUNT, CONTINUE_IN_DM, CACHE_READ_WEIGHT, inChannel, isTeam, describeSchedule, workIn, ENGINES, ERRORS_STOP, usable, modelInfo, PENDING_WAIT_MINUTES, REPEAT_STOP, REPEAT_WARN, SAME_TOOL_STOP, SAME_TOOL_WARN, SLEEPS_FREE, SLEEPS_STOP, RUN_BUDGET_PCT, AUTO_CONTINUES, RUN_STALL_MINUTES, IMAGE_MIMES, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, type FileUpload, type Account, type Agent, type Approval, type Artifact, type ImageUpload, type Connector, type ConnectorTool, type Conversation, type EngineId, type Message, type Quota, type Reach, type ReachWaiting, type Receipt, type Person, type Proposal, type Question, type Routine, type Run, type RunStatus, type Settings, type Step, wikiAccess, MAX_PROPOSALS, proposalKey, proposalsOf, isAccessChange, onlyAccessChanges, personScope, type Memory } from '../shared/types'
+import { ACCESS_REQUEST, QUIET_IDLE_STOP, inQuietHours, reservesOf, CONNECT_ACCOUNT, REQUEST_ACCOUNT, CONTINUE_IN_DM, CACHE_READ_WEIGHT, inChannel, isTeam, flowOn, describeSchedule, workIn, ENGINES, ERRORS_STOP, usable, modelInfo, PENDING_WAIT_MINUTES, REPEAT_STOP, REPEAT_WARN, SAME_TOOL_STOP, SAME_TOOL_WARN, SLEEPS_FREE, SLEEPS_STOP, RUN_BUDGET_PCT, AUTO_CONTINUES, RUN_STALL_MINUTES, IMAGE_MIMES, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, type FileUpload, type Account, type Agent, type Approval, type Artifact, type ImageUpload, type Connector, type ConnectorTool, type Conversation, type EngineId, type Message, type Quota, type Reach, type ReachWaiting, type Receipt, type Person, type Proposal, type Question, type Routine, type Run, type RunStatus, type Settings, type Step, wikiAccess, MAX_PROPOSALS, proposalKey, proposalsOf, isAccessChange, onlyAccessChanges, personScope, type Memory } from '../shared/types'
 import { SEARCH_THREADS, clock, HISTORY_LIMIT, READ_THREAD, liveContext, mentioned, NO_LIVE, snip, systemPrompt, transcript, transcriptBlocks, type GitHubAccess, type PromptOpts, type Waiting } from './context'
 import { SEARCH_MEMORIES, contextWindow, ESQUECER, REMEMBER, searchThreads, type Memories } from './memory'
 import { saysNothing, type Brought } from './reach'
@@ -69,6 +69,7 @@ import { TREM_SAIU, BOARD_TRAIN_TOOL_NAMES } from './board-train'
 import { inServedTeam, leadsServed, MUDAR_RITMO, paceName, rhythmFrom, type RhythmPatch } from './board-rhythm'
 import { trainLeftByAgent } from './train-prs'
 import { backToDoing } from './board-return'
+import { FLOW_TOOL_NAMES, flowReply, noteTurnEnd, noteTurnStart, sharedCard, type EngineDeps } from './flow/runs-hook'
 import { isPause } from '../shared/board-work'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startedBy, startNow, startWork } from './board-work'
 import { cardBriefing } from './board-batch'
@@ -502,6 +503,7 @@ export interface RunnerDeps {
   whatsapp?: Pick<WhatsApp, 'has' | 'tools' | 'call' | 'approved' | 'always' | 'what'> // without it, no agent has WhatsApp
   routines?: Pick<Routines, 'schedule' | 'cancel' | 'forAgent' | 'remove' | 'save' | 'mayChange'> // without it, agents can't schedule
   outsideHooks?: Pick<OutsideHooks, 'turn' | 'setSecret'> // without it, agents can't ask to be woken from outside (request_webhook)
+  flow?: () => EngineDeps // the new board (src/core/flow/): one object for the whole app
   keepReply?: (messageId: string, conversationId: string, personId: string) => void // a routine's finished reply, kept for the person who asked (no push)
   notice?: (n: NoticeInput) => void // everything told to a person goes through here, with its type and origin: the notifier decides who is called (src/core/attention.ts)
   // The classifier that picks who replies, when one is chosen in Settings › Classifiers. `key` and
@@ -718,6 +720,7 @@ type Parked = { agent: Agent; conv: Conversation; opts: ReplyOpts; urgent: boole
 const RETRY_NOTE = (): string =>
   L('core.runs.whenAskingYouToTryAgainThe')
 type Control = {
+  cancelled?: true // the new board ended its session (cutReplies)
   ctl: AbortController
   msg: Message
   reason?: 'stopped' | 'limit' | 'budget' | 'loop' | 'errors' | 'stall' | 'computer' | 'sleeping'
@@ -2104,6 +2107,28 @@ export class Runner {
     c.ctl.abort()
   }
 
+  // The new board ends these replies of a session (src/core/flow/): cancelled, not stopped by a person, and what
+  // they left open with someone closes.
+  cutReplies(ids: string[]): void {
+    const { db, emit } = this.deps
+    for (const id of ids) {
+      const m = db.message(id)
+      if (!m?.run) continue
+      this.closeDelegationApproval(db.approvalForMessage(id), L('core.flow.run.stopped'))
+      const question = db.question(id)
+      if (question?.state === 'open') {
+        db.saveQuestion({ ...question, state: 'closed' })
+        emit({ type: 'inbox' })
+      }
+      const running = this.controllers.get(id)
+      if (!running) this.update(m, { run: { ...m.run, status: 'stopped', cancelled: true, retryAt: undefined, endedAt: Date.now() } })
+      else {
+        running.cancelled = true
+        this.stop(id)
+      }
+    }
+  }
+
   // A person is deleting these messages: what was going on for them stops first, so nothing is left working on
   // words that are gone. Returns every message to delete: the ones given, and the replies to them that were still
   // being written (or waiting to try again), which would answer nothing.
@@ -2294,6 +2319,8 @@ export class Runner {
     const conv = db.conversation(r.conversationId)
     const agent = db.agent(r.agentId)
     if (!conv || !agent || agent.archived || studying(agent)) return undefined // its routines wait for the study to end
+    // With the new board on, a routine that works on a task or measures a goal of the old one has nothing to do.
+    if (((r.taskId && db.task(r.taskId)) || goalOfRoutine(db, r)) && flowOn(await this.deps.settings())) return undefined
     const me = (await this.deps.settings()).workspaceName
     if (this.paused || (when.current && !when.current())) return undefined
     const { event } = when
@@ -2981,6 +3008,8 @@ export class Runner {
       throw e
     } finally {
       traced.lease?.() // the reply no longer counts on its login, however it ended
+      const board = this.deps.flow?.()
+      if (board) noteTurnEnd(board)
       // However a question's quiet turn ended (even before it ran: the month's limit, no login), its card stops waiting on it.
       if (opts.clarify) clarifyEnded(this.askHost(), opts.clarify)
     }
@@ -3290,8 +3319,12 @@ export class Runner {
 
     save()
 
+    // The new board is on: it counts this reply when it is work on a card, and nothing of the old board is offered.
+    const flowing = flowOn(settings)
+    if (flowing && !own && !opts.clarify && this.deps.flow) noteTurnStart(this.deps.flow(), msg.id)
+
     // In the thread of a card being put together a reply only reads, and says how the card should be.
-    const putting = opts.clarify ? undefined : cardPutting(db, this.deps.cardDrafts?.(), { conv, threadId: msg.threadId, replyTo, agentId: agent.id })
+    const putting = opts.clarify || flowing ? undefined : cardPutting(db, this.deps.cardDrafts?.(), { conv, threadId: msg.threadId, replyTo, agentId: agent.id })
 
     const cwd = join(this.deps.workDir, agent.id)
     mkdirSync(cwd, { recursive: true })
@@ -3481,13 +3514,13 @@ export class Runner {
     const whatsapp = this.deps.gateway && !putting && (!!opts.whatsapp || isAdmin(db.person(requester.id) ?? requester)) ? this.deps.whatsapp : undefined
     const routines = this.deps.gateway ? this.deps.routines : undefined
     // Board tasks: a team agent leaves suggestions for the person; a routine that works on a task can end it.
-    const suggests = !!routines && isTeam(agent)
+    const suggests = !!routines && isTeam(agent) && !flowing
     const creates = suggests && agent.createsTasks === true
-    const workedTask = routineOf?.taskId ? db.task(routineOf.taskId) : undefined
+    const workedTask = routineOf?.taskId && !flowing ? db.task(routineOf.taskId) : undefined
     const concludes = !!routines && !!routineOf && workedTask?.routineId === routineOf.id
     // Goals and deliveries (src/core/goals.ts, src/core/delivery.ts): the readings in a goal's measuring routine, the
     // epic task this thread works on, and the delivery a reviewer was asked to look at.
-    const board = this.deliveryDeps()
+    const board = flowing ? undefined : this.deliveryDeps()
     const boardOn = !!board && isTeam(agent) && !putting
     const plans = helps && !!board && conv.kind === 'dm' // the Tuca reads and proposes goals and epics for the person he works for, where only they see it
     const measuredGoal = boardOn && routineOf ? goalOfRoutine(db, routineOf) : undefined
@@ -3516,9 +3549,22 @@ export class Runner {
     const wiki = this.deps.gateway && wikiShown && wikiAccess(agent) !== 'none' && wikiShown.count() > 0 ? wikiShown : undefined
     // Documentos: for an agent that reaches at least one folder, working for this person (a routine of the team's: for no one).
     // A DM is read by its person alone. Any other conversation is read by everyone who sees it, so its documents are only the folders all of them may see.
-    const docsAsker: Person | null = opts.routine ? (routinePerson(db, routineOf) ?? null) : requester.id ? requester : null
+    const asker: Person | null = opts.routine ? (routinePerson(db, routineOf) ?? null) : requester.id ? requester : null
     const readers = conv.kind === 'dm' ? [] : db.people().filter((p) => sees.canSeeConversation(p, conv))
-    const docsRequester: Requester = conv.kind === 'dm' ? docsAsker : readers.length ? readers : null
+    const flow = flowing && !app && !opts.clarify && this.deps.flow
+      ? flowReply(this.deps.flow(), {
+          msg, agentId: agent.id, conversationId: conv.id, readers: conv.kind === 'dm' ? [dmOwner(conv, db.ownerId()) ?? db.ownerId()] : readers.map((p) => p.id),
+          requester: requester.id, askers: sharedAskers, ...(opts.routine ? { routine: { for: asker?.id } } : {}),
+          origin, outside: !!(opts.outside || opts.webhook || opts.whatsapp || routineAsk?.routine?.event) || origin === 'outside', own, docs: this.deps.docs
+        })
+      : undefined
+    // A card someone else than who asked has changed: this turn opens nothing personal of who asked.
+    const shared = !!flow?.shared
+    const docsAsker = shared ? null : asker
+    // Shared: what the team and each of them may open. Named twice, one person counts as several, and no personal folder opens.
+    const mayRead = conv.kind === 'dm' ? (asker ? [asker] : []) : readers
+    const docsRequester: Requester = shared ? (mayRead.length ? [...mayRead, ...mayRead] : null) : conv.kind === 'dm' ? docsAsker : readers.length ? readers : null
+    const personal = shared ? '' : requester.id // whose own keys, logins and browser this reply may use
     // The board (src/core/board-sight.ts): that of the person the agent works for (a routine's: its person; a team
     // routine's: the Tucano's owner). Read anywhere the agent works: a DM, a thread, a channel, a routine, a request from
     // another agent. Channels the team works in are read by members with picked access too, and an agent blind to the
@@ -3555,10 +3601,11 @@ export class Runner {
     // Whose own logins of the Cofre the browser may type: with several people, only into that person's own
     // profile; alone, as always, those of whoever the work is for.
     // (Upstream calls this `loginsOf`; here that name is the accounts' function from shared/accounts.)
-    const vaultLoginsOf: string | undefined = db.teamMode() ? accountOf : requester.id || undefined
+    const vaultLoginsOf: string | undefined = db.teamMode() ? accountOf : personal || undefined
 
     // The same, while this one got ready: from here on it can be stopped.
-    if (db.messageDeleted(msg)) return void traced.reply?.end({ status: 'stopped' })
+    // Deleted, or ended by the new board meanwhile.
+    if (db.messageDeleted(msg) || (flowing && db.message(msg.id)?.run?.cancelled)) return void traced.reply?.end({ status: 'stopped' })
     const control: Control = { ctl: new AbortController(), msg }
     control.flush = () => flush() // a steer's row goes in after the words streamed so far
     this.controllers.set(msg.id, control)
@@ -3659,7 +3706,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, POST_IN_CHANNEL.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, MUDAR_RITMO.name, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_WEBHOOK, REQUEST_ACCOUNT, CONTINUE_IN_DM, CANT_DO.name, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES, SCRIPT_TOOL])
+    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, POST_IN_CHANNEL.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, MUDAR_RITMO.name, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_WEBHOOK, REQUEST_ACCOUNT, CONTINUE_IN_DM, CANT_DO.name, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES, SCRIPT_TOOL, ...(flow ? FLOW_TOOL_NAMES : [])])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     // Whether everyone this reply is for answers for the agent, as whoever gives its approvals does: if not, "no
@@ -3827,7 +3874,7 @@ export class Runner {
       : undefined
     // bash and start_service, told which keys of the Cofre this agent may use here (src/core/vault.ts):
     // their names, never their values. Without any, the tools stay as they were.
-    const usableKeys = computers && this.deps.vault ? this.deps.vault.usable(agent.id, requester.id) : []
+    const usableKeys = computers && this.deps.vault ? this.deps.vault.usable(agent.id, personal) : []
     if (usableKeys.length) await this.deps.vault!.warm(agent.id)
     // A command it doesn't wait for (background.ts): on its own terminal and on a lent computer's, whose tool comes
     // from there without it.
@@ -3980,6 +4027,7 @@ ${note}`,
       ...(pulls ? [COMECAR_TAREFA] : []),
       ...(callsTrain ? [TREM_SAIU] : []),
       ...(setsRhythm ? [MUDAR_RITMO] : []),
+      ...(flow?.tools ?? []),
       ...(measuredGoal ? [REGISTRAR_MEDIDA] : []),
       ...(epicTask?.epicId ? [ANOTAR_NO_EPICO] : []),
       ...(delivers || keepsWork ? [ENTREGAR_TAREFA] : []),
@@ -3990,7 +4038,7 @@ ${note}`,
       ...(docs ? DOCS_TOOLS : []),
       ...(ownSearch ? [withStage(SEARCH_WEB)] : []),
       ...(ownRead ? [withStage(READ_WEB_PAGE)] : [])
-    ].filter((t) => !own || OWN_TOOLS.has(t.name))
+    ].filter((t) => !own || OWN_TOOLS.has(t.name) || flow?.reads(t.name))
     // The connector tools it called lately, by the steps of its replies ("Linear · list_issues").
     const byStep = new Map([...exposed].map(([name, { connector, tool }]) => [`${connector.name} · ${tool.name}`, name]))
     const preload = new Set(
@@ -4110,6 +4158,11 @@ ${note}`,
     }
 
     const runTool = async (name: string, args: Record<string, unknown>, via?: ScriptVia): Promise<CallToolResult> => {
+        if (flow?.has(name)) {
+          const r = flow.call(name, args)
+          addSteps({ id: randomUUID(), ...r.step })
+          return textResult(r.reply, r.error)
+        }
         if (own && !OWN_TOOLS.has(name) && !exposed.has(name)) return textResult(L('core.runs.notInWorkNobodyAskedFor', { me: settings.workspaceName }), true)
         // The row of an own read (scriptOwnReads). From a script: under the script's row, saved at most every
         // SAVE_EVERY_MS like its other calls.
@@ -4341,7 +4394,7 @@ ${note}`,
             const here = !wanted && conv.members.includes(to.id) && sees.canSeeConversation(requester, conv) ? conv : undefined
             // About a board task a person started: it is handed in only from the thread of that start, so the request goes there.
             const typedTask = typeof args['tarefa'] === 'string' && !!args['tarefa'].trim()
-            const about = taskForRequest(db, { ownerId: requester.id, doerId: to.id, typed: args['tarefa'], text: ask.text })
+            const about: ReturnType<typeof taskForRequest> = flowing ? {} : taskForRequest(db, { ownerId: requester.id, doerId: to.id, typed: args['tarefa'], text: ask.text })
             if (about.error) return textResult(about.error, true)
             const spot = about.task ? taskPlace(db, about.task) : undefined
             // A channel's thread works for whoever wrote there last: if that is someone else, the task couldn't be handed in there.
@@ -5261,7 +5314,7 @@ ${note}`,
           // The keys of the Cofre this command asked for, checked before anything runs (src/core/vault.ts).
           const wanted = (name === 'bash' || name === 'start_service') && Array.isArray(args['keys']) ? args['keys'].filter((k): k is string => typeof k === 'string' && !!k.trim()) : []
           const vault = this.deps.vault
-          const picked = wanted.length ? (vault ? vault.pick(agent.id, wanted, requester.id) : { error: L('core.runs.vaultIsntAvailableHere') }) : { keys: [] }
+          const picked = wanted.length ? (vault ? vault.pick(agent.id, wanted, personal) : { error: L('core.runs.vaultIsntAvailableHere') }) : { keys: [] }
           if ('error' in picked) {
             addSteps({ id: randomUUID(), label: L('core.runs.didntRun'), detail: L('core.runs.vaultKeyWanted', { wanted: wanted.join(', ') }), status: 'error' })
             return textResult(picked.error, true)
@@ -5334,7 +5387,7 @@ ${note}`,
           let env: Record<string, string> | undefined
           if (picked.keys.length) {
             try {
-              env = await vault!.open(picked.keys, { agentId: agent.id, conversationId: conv.id, messageId: msg.id, personId: requester.id, via: name === 'start_service' ? 'service' : 'bash' })
+              env = await vault!.open(picked.keys, { agentId: agent.id, conversationId: conv.id, messageId: msg.id, personId: personal, via: name === 'start_service' ? 'service' : 'bash' })
             } catch (e) {
               const why = e instanceof Error ? e.message : String(e)
               addSteps({ id: randomUUID(), label: L('core.runs.didntRun'), detail: L('core.runs.vaultKeyWhy', { why }), status: 'error' })
@@ -5414,7 +5467,7 @@ ${note}`,
           flush()
           msg.run = { ...msg.run!, browser: true, steps: [...closeThinking('done', THOUGHT()), ...staged([step])] }
           save()
-          const calling = (): ReturnType<Browser['call']> => browser.call(current, name, args, { conversationId: conv.id, messageId: msg.id, personId: requester.id, ...(profileOf ? { profile: profileOf } : {}) })
+          const calling = (): ReturnType<Browser['call']> => browser.call(current, name, args, { conversationId: conv.id, messageId: msg.id, personId: personal, ...(profileOf ? { profile: profileOf } : {}) })
           let out = await calling()
           // A site's captchas: judged as a risky click is, with what was allowed for good counting. Let through,
           // it is the same call again, which now brings the puzzle.
@@ -5659,7 +5712,7 @@ ${note}`,
           if (bad) return textResult(bad, true)
           const origin = site ? loginOrigin(site) : undefined
           if (site && !origin) return textResult(L('core.runs.thatAddressWontDoForALogin'), true)
-          if (keyName && vault.usable(agent.id, requester.id).some((k) => k.name === keyName)) return textResult(L('core.runs.youAlreadyHaveNomeInTheCofre', { keyName }), true)
+          if (keyName && vault.usable(agent.id, personal).some((k) => k.name === keyName)) return textResult(L('core.runs.youAlreadyHaveNomeInTheCofre', { keyName }), true)
           // A key: a colleague may hold a similar one, or a site it signs in to may make one, before a person is asked.
           const tried = typeof args['tentei'] === 'string' ? args['tentei'].trim() : ''
           const reasonText = typeof args['reason'] === 'string' ? args['reason'].trim() : ''
@@ -5714,11 +5767,11 @@ ${note}`,
           let v = verdict({ cls: 'write', kinds: [], p, outside })
           // verdict() only holds outbound kinds after outside content; a login saved on a page's say-so is the risk here, so this holds it too.
           if (v.run && outside && (agent.outsideGuard ?? (await this.deps.settings()).outsideGuard) !== false) v = { run: false, why: 'guard', kinds: [] }
-          if (v.run && !drawerAsker(db, vaultLoginsOf, requester.id)) v = { run: false, why: 'rule', kinds: [] }
+          if (v.run && !drawerAsker(db, vaultLoginsOf, personal)) v = { run: false, why: 'rule', kinds: [] }
           if (v.off) return textResult(L('core.runs.iDidntRunItSavingToTheCofre'), true)
           if (v.run) {
             if (savedLogins >= MAX_SAVES_PER_REPLY) return textResult(L('core.runs.youAlreadySavedTooManyLogins'), true)
-            const saved = await saveForAgent({ db, vault }, agent.id, vaultLoginsOf, requester.id, { origin, username, password })
+            const saved = await saveForAgent({ db, vault }, agent.id, vaultLoginsOf, personal, { origin, username, password })
             if (!saved.ok) return textResult(L('core.runs.didntSaveReason', { reason: saved.reason }), true)
             savedLogins++
             addSteps({ id: randomUUID(), label: L('core.runs.savedALoginToTheVault'), detail: `${host} · ${username}`, status: 'done', unasked: 'autonomy' as const })
@@ -6152,7 +6205,7 @@ ${note}`,
             // Stopped, no one reads this result: what the person wrote waits for the next reply (steerLeftovers).
             const handed = control.ctl.signal.aborted ? [] : (control.steer?.splice(0) ?? [])
             if (!handed.length) return r
-            for (const n of handed) if (!n.agent) asking.add(n.by) // people only: an agent's direction changes no one's reach
+            for (const n of handed) if (!n.agent) { asking.add(n.by); flow?.heard(n.by) } // people only: an agent's direction changes no one's reach
             const said = handed.map(
               (n) =>
                 `[${noteMark}] ${
@@ -6249,7 +6302,8 @@ ${note}`,
       creates,
       ...(managesGoals ? { goalTools: { direct: creates, reads: seesBoard } } : {}),
       ...(seesBoard ? { boardTools: { tidy: proposes, direct: headEdits && proposes, pulls, works: keepsWork }, board: boardLine(db, boardOwner!.id, db.agent(agent.id) ?? agent, boardOwner!.name, Date.now(), inServedTeam(db.agents(), agent, settings.rhythmAgents ?? []) ? paceOf(settings, agent.id) : undefined) } : {}),
-      epicBrief,
+      epicBrief: flowing ? flow?.brief : epicBrief,
+      ...(flow?.tools.length ? { flowBoard: true } : {}),
       openEpics: suggests ? db.epics(requester.id).filter((e) => e.state === 'open').slice(0, 15).map((e) => e.title) : undefined,
       skills: skills && mySkills,
       wiki: wiki ? { pages: wiki.count(), kinds: wiki.kinds() } : undefined,
@@ -6270,7 +6324,7 @@ ${note}`,
       builder: proposes
         ? [builderSection(settings, { models: this.deps.models?.() ?? availableModels(settings), connectors: this.deps.connectors?.list() ?? [], team: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && a.kind !== 'tuca'), own: agent.modelId }), leaveAsks && leaveSection(leaves, { me: settings.workspaceName, conversationId: conv.id, connectors: this.deps.connectors?.list() ?? [] })].filter(Boolean).join('\n\n')
         : undefined,
-      builderGuide: proposes ? [builderGuide({ tuca: helps, me: settings.workspaceName, applyNow: helps && !!this.deps.applyNow && appliesNow(settings), admin: isAdmin(requester), goals: helps && !!this.deliveryDeps() && conv.kind === 'dm' }), helps && helperSection((requester.role === 'owner' ? settings.viewMode : db.prefs(requester.id).viewMode) === 'leve')].filter(Boolean).join('\n\n') : undefined
+      builderGuide: proposes ? [builderGuide({ tuca: helps, me: settings.workspaceName, applyNow: helps && !!this.deps.applyNow && appliesNow(settings), admin: isAdmin(requester), goals: helps && !flowing && !!this.deliveryDeps() && conv.kind === 'dm' }), helps && helperSection((requester.role === 'owner' ? settings.viewMode : db.prefs(requester.id).viewMode) === 'leve')].filter(Boolean).join('\n\n') : undefined
     })
     const promptOpts = putting ? puttingPrompt(offeredPrompt) : offeredPrompt
     const system = systemPrompt(promptOpts)
@@ -6671,7 +6725,7 @@ ${note}`,
     // Once it is kept as ended, right below: asking a computer what changed there takes a moment, and holds nothing up.
     void Promise.resolve().then(() => this.noteChanges(msg, edits))
     if (control.reason === 'stopped') {
-      save({ run: { ...base, ...again, status: 'stopped', steps: closeThinking('error', L('core.runs.stopped')) } })
+      save({ run: { ...base, ...again, status: 'stopped', ...(control.cancelled ? { cancelled: true as const } : {}), steps: closeThinking('error', L('core.runs.stopped')) } })
     } else if (control.reason === 'loop' || control.reason === 'errors' || control.reason === 'stall' || control.reason === 'sleeping') {
       const why = {
         loop: L('core.runs.iRepeatedTheSameThingWith', { repeatStop: REPEAT_STOP }),
@@ -6982,12 +7036,14 @@ ${note}`,
       // The Cofre's keys it asked for are checked again now: one taken back meanwhile doesn't go in.
       const wanted = Array.isArray(ap.args['keys']) ? ap.args['keys'].filter((k): k is string => typeof k === 'string') : []
       const vault = this.deps.vault
-      const picked = wanted.length && agent ? (vault ? vault.pick(agent.id, wanted, ap.requestedBy) : { error: L('core.runs.vaultIsntAvailableHere') }) : { keys: [] }
+      // A shared card opens no one's own keys, here as in the reply that asked.
+      const keysOf = sharedCard(db, ap.messageId) ? undefined : ap.requestedBy
+      const picked = wanted.length && agent ? (vault ? vault.pick(agent.id, wanted, keysOf) : { error: L('core.runs.vaultIsntAvailableHere') }) : { keys: [] }
       let env: Record<string, string> | undefined
       let keyError = 'error' in picked ? picked.error : undefined
       if (decision === 'approved' && agent?.computer && this.deps.computers && 'keys' in picked && picked.keys.length) {
         try {
-          env = await vault!.open(picked.keys, { agentId: agent.id, conversationId: ap.conversationId, messageId: ap.messageId, ...(ap.requestedBy ? { personId: ap.requestedBy } : {}), via: 'bash' })
+          env = await vault!.open(picked.keys, { agentId: agent.id, conversationId: ap.conversationId, messageId: ap.messageId, ...(keysOf ? { personId: keysOf } : {}), via: 'bash' })
         } catch (e) {
           keyError = e instanceof Error ? e.message : String(e)
         }

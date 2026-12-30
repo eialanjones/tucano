@@ -10,7 +10,7 @@ import { takeCard } from './ops-card'
 import { moveCard } from './ops-move'
 import { doneSteps, undoneSteps, unwaitSteps, waitSteps, type WaitInput } from './ops-step'
 import { addComment } from './ops-talk'
-import { boardFor, boardsFor, boolArg, cardFor, fail, needText, objectArg, onlyArgs, runTool, same, textArg, textList, worldOf, type Found, type ToolCtx, type ToolReply } from './tools-base'
+import { boardFor, boardsFor, boolArg, cardFor, fail, needText, objectArg, onlyArgs, runTool, same, startedHere, textArg, textList, worldOf, type Found, type ToolCtx, type ToolReply } from './tools-base'
 import { FLOW_CARD_TOOLS } from './tools-defs'
 import { createTool, editTool } from './tools-edit'
 import { boardList, rulesUpdate, stageRules } from './words-board'
@@ -42,7 +42,7 @@ export function cardToolsFor(ctx: ToolCtx): ToolDef[] {
 // The board's rules again, once, for a session told an older version of them.
 function rulesAgain(ctx: ToolCtx, found: Found): string {
   const { db } = ctx.deps
-  const work = ctx.actor.outside ? undefined : sessionOf(found.world, found.card.id, ctx.actor.id)
+  const work = ctx.actor.outside || ctx.reads ? undefined : sessionOf(found.world, found.card.id, ctx.actor.id)
   const news = work ? rulesUpdate(db, ctx.actor, found.world, found.card) : ''
   if (news) db.flow.saveWork({ ...work!, version: found.board.version })
   return news
@@ -90,7 +90,7 @@ function take(ctx: ToolCtx, args: Args): ToolReply {
     // Read again: taking it may have moved it on to where the work is done.
     const world = worldOf(ctx, found.board)
     const card = deps.db.flow.card(found.card.id)!
-    return startText(deps.db, ctx.actor, world, card, { docs: ctx.docs })
+    return startedHere(ctx, card) ? startText(deps.db, ctx.actor, world, card, { docs: ctx.docs }) : L('core.flow.run.takenElsewhere', { card: cardLabel(deps.db, ctx.actor, world, card) })
   })
 }
 
