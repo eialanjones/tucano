@@ -1117,6 +1117,7 @@ const itemsDeps: ItemsDeps = {
     attention.notice(n, n.key?.endsWith(':again') ? ['escalated'] : [])
   },
   prefsOf: (personId) => attention.prefsOf(personId),
+  settings: () => settings(),
   dispatchState: () => {
     const now = Date.now()
     if (!dispatchCache || now - dispatchCache.at > 5_000) dispatchCache = { at: now, state: dispatchState(db, settings(), db.ownerId(), now) }
@@ -6377,6 +6378,10 @@ const api: Handlers = {
     if (!a) return null
     const voiceId = agentVoices.voice(a.id)?.voiceId
     return { text: L('core.index.hiNameImName2ThisIsHowIRead', { name: ctx.person.name, name2: a.name }), ...(voiceId ? { voiceId } : {}) }
+  },
+  // Nothing calls it yet: watch-api.ts still goes to the old handlers.
+  watchBoard: () => {
+    throw flowOn(settings()) ? new UserError(L('core.flow.ops.cardGone')) : taskGone()
   },
   // This watch's APNs token (Apple's own, hex), kept on its device key. The token goes into a path: only hex gets in.
   // Its time zone and language (tz, locale) have no place on the key yet: they are taken and left aside.

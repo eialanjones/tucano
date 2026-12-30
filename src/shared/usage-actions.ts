@@ -486,6 +486,7 @@ export const COUNTED: Record<Method, boolean> = {
   watchReplyRead: false,
   watchRepliesReadAll: true,
   watchSpeechBrief: false,
+  watchBoard: true,
   watchPush: false,
   attentionPrefs: false,
   setAttentionPrefs: false,

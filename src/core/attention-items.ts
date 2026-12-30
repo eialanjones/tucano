@@ -7,7 +7,7 @@ import { localMinutes, type AttentionItem, type AttentionPrefs, type NoticeInput
 import { L } from '../shared/lang'
 import { cameBack } from '../shared/board-work'
 import { goalAlerts, tasksOfGoal, type GoalAlert } from '../shared/goals'
-import { delegating, type DispatchState, type Person, type Task } from '../shared/types'
+import { delegating, type DispatchState, type Person, type Settings, type Task } from '../shared/types'
 import type { NotifyMeta } from '../shared/watch'
 import type { Db } from './db'
 import type { People } from './people'
@@ -32,6 +32,7 @@ export interface ItemsDeps {
   people: People
   notice: (n: NoticeInput) => void
   prefsOf: (personId: string) => AttentionPrefs
+  settings: () => Settings // which board is on (flowOn)
   dispatchState: () => DispatchState | undefined
   routineProblems: () => RoutineProblem[]
   now?: () => number

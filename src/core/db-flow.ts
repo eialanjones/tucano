@@ -92,6 +92,9 @@ export function flowStore(db: DatabaseSync) {
   }
   const run = (sql: string, ...p: (string | number | null)[]): void => void db.prepare(sql).run(...p)
   return {
+    // When the old board was brought over (src/core/flow/migrate.ts); unset: it never was.
+    migratedAt: (): number | undefined => one("SELECT value FROM flow_meta WHERE key = 'migrated_at'", (r) => Number(r['value'])),
+
     // ---------- boards ----------
     boards: (): FlowBoard[] => all('SELECT data FROM flow_boards WHERE archived_at IS NULL ORDER BY position', toBoard),
     archivedBoards: (): FlowBoard[] => all('SELECT data FROM flow_boards WHERE archived_at IS NOT NULL ORDER BY archived_at DESC', toBoard),
@@ -132,6 +135,9 @@ export function flowStore(db: DatabaseSync) {
          UNION ALL SELECT c.id, coalesce(d.name, '') || char(10) || coalesce(d.url, ''), d.doc_id, NULL FROM flow_docs d JOIN flow_cards c ON c.id = d.card_id WHERE c.board_id = ?1`,
         (r) => ({ cardId: String(r['card_id']), ...(text(r['text']) ? { text: text(r['text'])! } : {}), ...(text(r['doc_id']) ? { docId: text(r['doc_id'])! } : {}), ...(r['vals'] ? { vals: JSON.parse(String(r['vals'])) as FlowCard['vals'] } : {}) }), boardId
       ),
+    // Of every board, what reached the end between these two moments, oldest first.
+    finishedBetween: (from: number, to: number): FlowCard[] =>
+      all('SELECT data FROM flow_cards WHERE archived_at IS NULL AND done_at BETWEEN ? AND ? ORDER BY done_at', whole<FlowCard>, from, to),
     card: (id: string): FlowCard | undefined => one('SELECT data FROM flow_cards WHERE id = ?', whole<FlowCard>, id),
     saveCard: (c: FlowCard): void =>
       run(
@@ -264,6 +270,9 @@ export function flowStore(db: DatabaseSync) {
         : 'cardId' in p
           ? all('SELECT * FROM flow_events WHERE card_id = ? ORDER BY at, rowid', toEvent, p.cardId)
           : all('SELECT * FROM flow_events WHERE project_id = ? ORDER BY at, rowid', toEvent, p.projectId),
+    // The cards something happened to from then on, on every board, each one once.
+    cardsWith: (what: FlowEvent['what'], since: number): FlowCard[] =>
+      all('SELECT data FROM flow_cards WHERE id IN (SELECT card_id FROM flow_events WHERE at >= ? AND what = ?)', whole<FlowCard>, since, what),
     saveEvent: (e: FlowEvent): void =>
       run('INSERT OR REPLACE INTO flow_events (id, board_id, card_id, project_id, at, by, what, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', e.id, e.boardId, e.cardId ?? null, e.projectId ?? null, e.at, e.by, e.what, e.data ? JSON.stringify(e.data) : null)
   }

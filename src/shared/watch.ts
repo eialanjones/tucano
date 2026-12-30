@@ -54,6 +54,8 @@ export interface NotifyMeta {
   why?: string
   noticeId?: string
   taskId?: string
+  cardId?: string // the new board's card the notice is about: a click opens it
+  stepId?: string // the subtask of it, when it is about one
   askId?: string // the watch ask this DONE (or stop) answers: the message id /say returned
   asked?: string // that ask, cut to 80 chars
 }

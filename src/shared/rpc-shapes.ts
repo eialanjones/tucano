@@ -397,6 +397,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   watchReplyRead: { id: 's' },
   watchRepliesReadAll: { upTo: 'n?' },
   watchSpeechBrief: { replyId: 's', own: 'b', ask: 'b?' },
+  watchBoard: { kind: '[task,delivery]', id: 's', ok: 'b', note: 's?' },
   watchPush: { token: 's', env: '[production,sandbox]' },
   removeDevice: { id: 's' },
   harnessKeys: {},
@@ -616,6 +617,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   watchSay: { text: 4_000 },
   watchRoute: { text: 4_000 },
   watchHear: { audio: 4_000_000 }, // a short clip's WAV as base64
+  watchBoard: { note: 4_000 }, // as watch-api.ts takes it
   watchPush: { token: 400 },
   accountCode: { email: 254 },
   accountEnter: { email: 254, code: 6, name: 60 },

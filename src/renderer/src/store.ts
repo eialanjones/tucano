@@ -120,7 +120,7 @@ export type View =
   | { kind: 'app'; id: string } // a mini-app on its own (components/MiniApp.tsx)
   | { kind: 'apps' } // every mini-app this person sees
   // Leve (settings.viewMode 'leve'), the simple face over the same data (components/leve):
-  | { kind: 'home' } // Início: what needs me, what was done, the team now
+  | { kind: 'home'; card?: string } // Início: what needs me, what was done, the team now. card: the new board's card to unfold there
   | { kind: 'pedidos' } // Pedidos ao Tuca: every request to the Tuca; one opens as a conversation
   | { kind: 'feito'; tab?: 'feito' | 'rotinas'; agent?: string } // O que foi feito: the history, and the routines' week
   | { kind: 'rotina'; id: string } // one routine, in Leve: what it does, when, its last runs
