@@ -336,6 +336,15 @@ export function decide(i: DecideInput): Decision {
 
 // ---------- the person's list ----------
 
+// What a card of the new board waits on the person for: `ok` the whole card, `step_ok` a subtask handed in, `steps` what
+// is theirs to do, `suggested` a yes or no; the last three only ask them to look into it.
+export type NeedKind = 'ok' | 'step_ok' | 'steps' | 'suggested' | 'stuck' | 'no_lead' | 'asker_out'
+// Screens read this, never the key. The titles are bare names (the item's own title is a sentence), only as far as this
+// person may read them. `asker_out` is about someone who lost the board: there is no card.
+export type FlowNeed =
+  | { mine: Exclude<NeedKind, 'asker_out'>; boardId: string; id: string; title: string; stepId?: string; stepTitle?: string }
+  | { mine: 'asker_out'; boardId: string; id?: undefined }
+
 // One thing that waits on the person (their "needs you" list: the app's inbox and the watch).
 export interface AttentionItem {
   id: string
@@ -350,6 +359,7 @@ export interface AttentionItem {
   detail?: string
   conversationId?: string
   noticeId?: string
+  card?: FlowNeed // a row of the new board
 }
 
 // A row of notice_log: one notice and how it was decided.
@@ -441,7 +451,7 @@ export interface NoticeInput {
   fullText?: string
   conversationId?: string
   threadId?: string
-  page?: 'skills'
+  page?: 'skills' | 'needs' // where a click goes when it has no conversation or card; needs: all that waits on the person
   to?: string[]
   meta?: NotifyMeta
   agentId?: string

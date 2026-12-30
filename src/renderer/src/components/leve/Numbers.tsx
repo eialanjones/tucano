@@ -3,14 +3,15 @@
 // where it was left, and the "…" says which ones show. Nothing turns on its own.
 import { useCallback, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
-import { isTeam, type Agent } from '../../../../shared/types'
+import { flowOn, isTeam, type Agent } from '../../../../shared/types'
 import { canDecide, navigate, teamMode, useStore, type State } from '../../store'
 import { windowNow } from '../../../../shared/quota-window'
 import { AgentAvatar, agentHex, Icon } from '../ui'
 import { useDismiss, useDone, useNeeds, useNow } from './hooks'
 import { useWholeDay } from '../../opening-rest'
 import { Waiting } from '../Later'
-import { clock, countByDay, DAY, dayStart, lastDays, laterToday, leaderOf, monthDays, mostActive, tallyOf, things, totalOf, type Done, questions, waitingReplies } from './leve-data'
+import { waitingCount, clock, countByDay, DAY, dayStart, lastDays, laterToday, leaderOf, monthDays, mostActive, tallyOf, things, totalOf, type Done, questions, waitingReplies } from './leve-data'
+import { asTheyRun } from '../routines-view'
 
 type Page = 'day' | 'week' | 'month'
 // In the order the switch shows them: today, the week, the month.
@@ -270,7 +271,7 @@ function Tally({ all, from, to, today }: { all: Done[]; from: number; to: number
   const you = useStore((s) => s.you)
   const approvals = useStore((s) => (teamMode(s) ? s.approvals.filter((a) => a.createdAt >= from && a.createdAt < to && canDecide(s, a)) : s.approvals))
   const asked = useStore((s) => questions(s.messages))
-  const waiting = useNeeds().length
+  const waiting = waitingCount(useNeeds())
   // With a team, "seus" is this person's: their requests, the oks theirs to give, the questions asked to them.
   const done = team ? all.filter((d) => d.routine || d.by === you) : all
   const mine = team ? asked.filter((m) => (m.run!.askedTo ?? you) === you) : asked
@@ -377,7 +378,7 @@ function Month({ agents, done, counts, now }: { agents: Agent[]; done: Done[]; c
 // wait on me, an empty face where a routine of theirs will run.
 function Day({ agents, done, now }: { agents: Agent[]; done: Done[]; now: number }): ReactNode {
   useWholeDay()
-  const routines = useStore((s) => s.routines)
+  const routines = useStore((s) => asTheyRun(s.routines, flowOn(s.settings)))
   const waiting = useStore((s) => waitingReplies(s.messages))
   const start = dayStart(now) + 7 * 3_600_000
   const span = 13 * 3_600_000

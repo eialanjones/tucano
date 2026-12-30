@@ -11,7 +11,7 @@ import { amAdmin, channelTitle, navigate, personName, teamMode, useStore } from 
 import { agentHex, Icon } from '../ui'
 import { useDone, useNeeds, useNow } from './hooks'
 import { DoneRow, Face, startWithTuca } from './Home'
-import { clock, DAY, dayStart, dayTitle, mostActive, routineRuns, type Done as DoneItem } from './leve-data'
+import { waitingCount, clock, DAY, dayStart, dayTitle, mostActive, routineRuns, type Done as DoneItem } from './leve-data'
 import { PageHead, Tabs } from './Leve'
 import { RoutineTracks } from './RoutineTracks'
 import { ActivityLog } from './team/ActivityLog'
@@ -81,7 +81,7 @@ function History({ agent }: { agent?: string }): ReactNode {
   const { done, loading, status, retry } = useDone(35)
   // The Tuca gets a chip once something here is his own work.
   const agents = tuca && done.some((d) => d.agentId === tuca.id) ? [...colleagues, tuca] : colleagues
-  const needs = useNeeds()
+  const needs = waitingCount(useNeeds())
   const now = useNow()
   const [who, setWho] = useState<string | null>(agent ?? null)
   // With a team: whose request it was and which area did it, instead of one chip per colleague.
@@ -141,7 +141,7 @@ function History({ agent }: { agent?: string }): ReactNode {
                 </>
               )}
             </p>
-            <p className="lv-muted">{needs.length ? L('ui.leve.done.needscountWaitingForYouOn', { needsCount: needs.length }) : L('ui.leve.done.weekIsStillGoing')}</p>
+            <p className="lv-muted">{needs ? L('ui.leve.done.needscountWaitingForYouOn', { needsCount: needs }) : L('ui.leve.done.weekIsStillGoing')}</p>
           </div>
           <div className="lv-weeks" role="img" aria-label={L('ui.leve.done.thingsDoneInTheLast5Weeks')}>
             {weeks.map((w, i) => {

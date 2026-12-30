@@ -10,6 +10,7 @@ import type { Db } from './db'
 import { MAX_OPEN_DELEGATIONS, P0_EXTRA_DELEGATIONS } from './delegations'
 import { agentOwner } from './people'
 import { askerMessages } from './request-followups'
+import { citesUrgent, flowIsOn, isUrgentCard } from './flow/urgent'
 import { CODE } from './task-thread'
 
 // Whose board a request's codes are read on: the person it is for, else (several asked) the asking agent's.
@@ -18,6 +19,7 @@ const boardOf = (db: Db, personId: string, fromId: string): string => personId |
 export function isP0Request(db: Db, ownerId: string, ...texts: (string | undefined)[]): boolean {
   const codes = texts.flatMap((t) => t?.match(CODE) ?? []).map((c) => c.toLowerCase().replace(/-/g, ''))
   if (!codes.length) return false // nothing cited: the board isn't read
+  if (flowIsOn(db)) return citesUrgent(db, ownerId, codes)
   return db.tasks(ownerId).some((t) => t.state !== 'done' && !t.doneAt && !t.suggestedBy && codes.some((c) => t.id.replace(/-/g, '').startsWith(c)) && urgent(db, t))
 }
 
@@ -38,6 +40,7 @@ export function isP0Delegation(db: Db, d: Delegation): boolean {
 export const fromBoard = (m: Message | undefined): boolean => m?.author.kind === 'person' && m.origin === 'board' && m.board?.by !== 'person'
 
 export function isP0BoardWork(db: Db, m: Message | undefined): boolean {
+  if (m?.board?.cardId && fromBoard(m) && flowIsOn(db)) return isUrgentCard(db, m.board.cardId)
   const t = fromBoard(m) && m?.board?.taskId ? db.task(m.board.taskId) : undefined
   return !!t && t.state !== 'done' && urgent(db, t)
 }
@@ -49,5 +52,5 @@ export function openLimitRefusal(db: Db, open: number, personId: string, fromId:
   const p0 = isP0Request(db, boardOf(db, personId, fromId), ...texts)
   const max = MAX_OPEN_DELEGATIONS + (p0 ? P0_EXTRA_DELEGATIONS : 0)
   if (open < max) return undefined
-  return L('core.runs.youAlreadyHaveMaxopendelegations', { maxOpenDelegations: open, canUseP0: open < MAX_OPEN_DELEGATIONS + P0_EXTRA_DELEGATIONS, p0Extra: MAX_OPEN_DELEGATIONS + P0_EXTRA_DELEGATIONS - open })
+  return L(flowIsOn(db) ? 'core.flow.urgent.openLimit' : 'core.runs.youAlreadyHaveMaxopendelegations', { maxOpenDelegations: open, canUseP0: open < MAX_OPEN_DELEGATIONS + P0_EXTRA_DELEGATIONS, p0Extra: MAX_OPEN_DELEGATIONS + P0_EXTRA_DELEGATIONS - open })
 }

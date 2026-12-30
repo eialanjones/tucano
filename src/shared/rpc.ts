@@ -13,7 +13,7 @@ import type { HermesPreview } from './hermes-import'
 import type { Lang } from './lang'
 import type { AttentionPrefs, Channel, DeviceAttention, NoticeRow, NoticeType } from './attention'
 import type { PanelView } from './panels'
-import type { HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, TracesTest, TracesView, MessageHit, Specialty } from './types'
+import type { HookCheck, HookService, RoutineCalls, ExecutionFilter, ExecutionPage, ExecutionStep, Rhythm, TracesTest, TracesView, MessageHit, Specialty } from './types'
 import type { GuideFinished, GuideOpened } from './person-guide'
 import type { ProxyWhen } from './exit'
 import type { BackupSummary, RestorePreview, WikiChange, WikiGitSetup, WikiGitStatus, WikiGitTest, WikiHit, WikiPage, WikiImport, WikiPageInfo, WikiReview, WikiSource, WikiVersion, NodeInfo, NodeLogEntry } from './types'
@@ -25,6 +25,10 @@ import type { CallSettings, CallsState } from './calls'
 import type { WhatsAppAccess, WhatsAppChat, WhatsAppNumber, WhatsAppNumberInput, WhatsAppSettings, WhatsAppState, WhatsAppTemplate } from './whatsapp'
 import type { Connectable, HarnessConnect, HarnessKey, HarnessLevel, McpInfo } from './harness-keys'
 import type { VideoUpload, VideoStatus } from './video'
+import type { BoardPlan } from './board-hours'
+import type { BoardHold } from './board-now'
+import type { FieldKind, FieldValue, FlowAccess, FlowIcon, FlowRole } from './flow/types'
+import type { FlowAccessInput, FlowAway, FlowBoards, FlowBoardView, FlowCardView, FlowDocInput, FlowDone, FlowFound, FlowHits, FlowMilestoneInput, FlowProjectView, FlowStepInput, FlowWaitInput } from './flow/view'
 import type { Epic, Goal, GoalsState, GoalState, Guard, Measure, Reading } from './goals'
 import type { DispatchState, TucaLeave, Schedule, Task, TaskInput, Os, Account, AccountEngine, AccountHold, ActivityEntry, Delegation, Device, Inbox, Agent, BrowserInput, BrowserSessions, Approval, Artifact, ImageUpload, FileUpload, BrowserView, ComputerInfo, Connector, ConnectorInput, ConnectorPatch, ConnectorScope, ConnectorTool, HarnessMcp, Conversation, EngineId, Invite, Memory, Person, PersonAccess, Role, MemoryScope, Message, Step, Routine, RoutineInput, Report, Settings, SetupState, LoginKey, LoginScreen, LocalSkill, Skill, SkillInput, SkillVersion, Trigger, UsageReport, LocalInfo, VoiceModelId, VoiceStatus, ProposalsResult, AgentApp } from './types'
 import type { WatchAnswerResult, WatchDecideResult, WatchReply, WatchSkillBody, WatchSkillDecideResult, WatchReplyPage, WatchSkillUndoResult, WatchSpeech, WatchState, WatchUsage } from './watch'
@@ -504,6 +508,7 @@ export interface Api {
   watchReplyRead(p: { id: string }): { ok: true } | { error: 'gone' } // one reply read (also clears the app's unread when it was the last of its conversation)
   watchRepliesReadAll(p: { upTo?: number }): { ok: true; count: number } // the unread replies, or only those up to `upTo` (ms)
   watchSpeechBrief(p: { replyId: string; own: boolean; ask?: boolean }): WatchSpeech | null // the agent's name and the opening of a reply, to speak
+  watchBoard(p: { kind: 'task' | 'delivery'; id: string; ok: boolean; note?: string }): Promise<{ ok: true }> // the answer to a suggestion (task) or to what was handed in (delivery), on whichever board is on; id: the item's `ref`; note: what to change
   watchPush(p: { token: string; env: 'production' | 'sandbox'; tz?: string; locale?: string }): { ok: true } // this watch's APNs token, on its device key (tz: its IANA time zone)
   // Attention (src/shared/attention.ts): when Tucano calls the person. Each person's own data only.
   attentionPrefs(): { prefs: AttentionPrefs; devices: { id: string; label?: string; override?: DeviceAttention }[]; available: Record<Channel, boolean> }
@@ -562,6 +567,64 @@ export interface Api {
   // What the window saw that only it sees (the introduction's screens), for the usage data: checked against
   // the events a window may send (shared/usage-telemetry.ts) and dropped unless it's on.
   trackUsage(p: { events: UsageEventInput[] }): void
+  // The new board (src/core/flow/rpc.ts). What this person may not see is not in the answer; refused while it is off.
+  flowBoards(): FlowBoards
+  flowBoard(p: { boardId: string }): FlowBoardView
+  flowCard(p: { cardId: string }): FlowCardView
+  flowProject(p: { projectId: string }): FlowProjectView
+  flowAway(p: { boardId: string; q?: string; before?: number }): FlowAway // the archive, 50 a page; before: the `more` of the page before
+  flowSearch(p: { boardId: string; q: string }): FlowHits
+  flowFind(p: { id: string }): FlowFound // where an id leads, one of the old board too; null: nowhere this person sees
+  flowCreateCard(p: { boardId: string; title: string; stageId?: string; description?: string; typeId?: string; categoryId?: string; projectId?: string; lead?: string; people?: string[]; urgent?: boolean; dueAt?: number; fields?: Record<string, FieldValue | null>; steps?: FlowStepInput[]; after?: string[]; docs?: FlowDocInput[] }): FlowDone
+  flowEditCard(p: { cardId: string; title?: string; description?: string; typeId?: string | null; categoryId?: string | null; projectId?: string | null; urgent?: boolean; dueAt?: number | null; fields?: Record<string, FieldValue | null>; people?: string[]; askedBy?: string; base?: string }): FlowDone // left out: as it is; null: cleared. base: the description when the edit began ('': none); refused, with nothing saved, when it is another by now
+  flowMoveCard(p: { cardId: string; to: string; reason?: string; above?: string; below?: string }): FlowDone
+  flowUndoMove(p: { cardId: string; eventId: string }): FlowDone
+  flowAnswerCard(p: { cardId: string; ok: boolean; reason?: string }): FlowDone
+  flowTakeCard(p: { cardId: string }): FlowDone
+  flowDropLead(p: { cardId: string }): FlowDone
+  flowGiveCard(p: { cardId: string; to: string }): FlowDone
+  flowLinkCards(p: { cardId: string; afterId: string; linked: boolean }): FlowDone
+  flowArchiveCard(p: { cardId: string; archived: boolean }): FlowDone
+  flowDeleteCard(p: { cardId: string }): FlowDone
+  flowAnswerSuggestion(p: { cardId: string; yes: boolean }): FlowDone
+  flowStart(p: { cardId: string; agentId?: string }): FlowDone // block: why it could not
+  flowStop(p: { cardId: string }): FlowDone
+  flowAddSteps(p: { cardId: string; steps: FlowStepInput[] }): FlowDone
+  flowEditStep(p: { stepId: string; title?: string; notes?: string; stageId?: string | null; dueAt?: number | null; ok?: boolean; base?: string }): FlowDone // base: as in flowEditCard, for the notes
+  flowOrderSteps(p: { cardId: string; stepIds: string[] }): FlowDone
+  flowRemoveSteps(p: { stepIds: string[] }): FlowDone
+  flowStepWho(p: { stepIds: string[]; who: string | null }): FlowDone
+  flowStepDone(p: { stepIds: string[]; done: boolean; result?: string }): FlowDone
+  flowStepWait(p: { stepIds: string[]; wait: FlowWaitInput | null }): FlowDone // null: it goes on
+  flowAnswerStep(p: { stepId: string; ok: boolean; reason?: string }): FlowDone
+  flowComment(p: { cardId?: string; projectId?: string; stepId?: string; text: string }): FlowDone
+  flowEditComment(p: { noteId: string; text: string }): FlowDone
+  flowRemoveComment(p: { noteId: string }): FlowDone
+  flowHangDoc(p: { cardId?: string; projectId?: string; stepId?: string; docId?: string; url?: string; name?: string }): FlowDone
+  flowUnhangDoc(p: { rowId: string }): FlowDone
+  flowCreateBoard(p: { name: string; icon?: FlowIcon; stages?: string[]; access?: FlowAccessInput }): FlowDone // stages: their names, the end left out
+  flowEditBoard(p: { boardId: string; version?: number; name?: string; icon?: FlowIcon | null; guide?: string; multi?: boolean }): FlowDone // version, here and below: the board's when the change was made ready; an older one is refused
+  flowArchiveBoard(p: { boardId: string; version?: number; archived: boolean }): FlowDone
+  flowAddStage(p: { boardId: string; version?: number; before?: string; name: string; color?: string; start?: boolean; people?: string[]; guide?: string; exit?: string; need?: string[]; ok?: boolean; assign?: boolean; other?: boolean; limit?: number; hold?: boolean; each?: number }): FlowDone
+  flowEditStage(p: { boardId: string; version?: number; stageId: string; name?: string; color?: string; start?: boolean; people?: string[]; guide?: string; exit?: string; need?: string[]; ok?: boolean; assign?: boolean; other?: boolean; limit?: number; hold?: boolean; each?: number }): FlowDone
+  flowRemoveStage(p: { boardId: string; version?: number; stageId: string; to: string }): FlowDone // to: where its cards go
+  flowOrderStages(p: { boardId: string; version?: number; stageIds: string[] }): FlowDone
+  flowPauseStage(p: { boardId: string; version?: number; stageId: string; paused: boolean; until?: number | null }): FlowDone
+  flowSaveType(p: { boardId: string; version?: number; typeId?: string; name?: string; hint?: string; icon?: FlowIcon }): FlowDone
+  flowRemoveType(p: { boardId: string; version?: number; typeId: string }): FlowDone
+  flowSaveCategory(p: { boardId: string; version?: number; categoryId?: string; name?: string; color?: string }): FlowDone
+  flowRemoveCategory(p: { boardId: string; version?: number; categoryId: string }): FlowDone
+  flowSaveField(p: { boardId: string; version?: number; fieldId?: string; name?: string; kind?: FieldKind; options?: string[]; renamed?: Record<string, string>; hint?: string; show?: boolean }): FlowDone // renamed: options by their new name
+  flowRemoveField(p: { boardId: string; version?: number; fieldId: string }): FlowDone
+  flowSetAccess(p: { boardId: string; version?: number; base?: FlowAccess['base']; people?: Record<string, FlowRole | null>; agentBase?: FlowAccess['agentBase']; agents?: Record<string, FlowRole | null> }): FlowDone // null: back to the base
+  flowSetPace(p: { boardId: string; version?: number; rhythm?: Rhythm; plan?: BoardPlan; hold?: BoardHold | null }): FlowDone
+  flowCreateProject(p: { boardId: string; name: string; categoryId?: string; lead?: string; why?: string; doneWhen?: string; outOfScope?: string; start?: string; end?: string; after?: string[]; milestones?: FlowMilestoneInput[] }): FlowDone
+  flowEditProject(p: { projectId: string; name?: string; categoryId?: string | null; lead?: string | null; why?: string | null; doneWhen?: string | null; outOfScope?: string | null; start?: string | null; end?: string | null; base?: { why?: string; doneWhen?: string; outOfScope?: string } }): FlowDone // base: as in flowEditCard, for each text sent
+  flowLinkProjects(p: { projectId: string; afterId: string; linked: boolean }): FlowDone
+  flowSaveMilestone(p: { projectId: string; milestoneId?: string; name?: string; date?: string; done?: boolean }): FlowDone
+  flowRemoveMilestone(p: { projectId: string; milestoneId: string }): FlowDone
+  flowFinishProject(p: { projectId: string; done: boolean }): FlowDone
+  flowDeleteProject(p: { projectId: string }): FlowDone
 }
 
 // An event as a window hands it to the core (trackUsage): checked there, never trusted as it comes.
@@ -587,6 +650,7 @@ export type CoreEvent =
   | { type: 'voice' } // dictation's model: downloading, done, removed
   | { type: 'tasks'; for: string } // someone's to-dos changed: they read them again
   | { type: 'card-draft'; for: string; draft: CardDraftState | null } // a card being put together changed; only to that person
+  | { type: 'flow'; boardId: string } // something on this board changed: who has it open reads it again
   | { type: 'goals'; for: string } // someone's goals, epics or readings changed: they read them again
   | { type: 'follow_offer'; for: string; conversationId: string; messageId: string; agentId: string } // a message of theirs may go on with an agent: only they hear it, and choose
   | { type: 'node'; info: NodeInfo } // this computer's lines to the servers it's lent to, as they change
@@ -628,7 +692,7 @@ export type CoreEvent =
   | { type: 'invites' } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'card-draft', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves', 'whatsapp', 'meetings', 'invites', 'store_catalog'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'flow', 'card-draft', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves', 'whatsapp', 'meetings', 'invites', 'store_catalog'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

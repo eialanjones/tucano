@@ -20,7 +20,7 @@ import { validateWorkspacePicture } from '../shared/workspace-picture'
 import { errorFor, errorKind, signedOut, UserError } from '../shared/errors'
 import type { Api, CoreEvent, Method, Params, Request, Wire } from '../shared/rpc'
 import { limitError, paramsError } from '../shared/rpc-shapes'
-import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, type Step, type EpicChange, type GoalChange, type Quota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, type Account, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, routineCap, type Settings, type Task, type TracesView, isTeam, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource, wikiAccess } from '../shared/types'
+import { ACCOUNT_ENGINES, ENGINE_IDS, CONNECT_ACCOUNT, accountsOn, claudeWindows, type CodexQuota, type Step, type EpicChange, type GoalChange, type Quota, EXECUTION_DAYS, EXECUTION_MAX_DAYS, applyOrder, proposalsOf, type AgentChanges, type AgentDraft, type LentFolder, type Conversation, inChannel, pairName, type Proposal, type ProposalsResult, type UndoInfo, channelName, ENGINES, inQuietHours, modelInfo, personScope, rememberModels, scopePerson, usable, type Account, type Agent, type BrowserReply, type BrowserSession, type BrowserSessions, type Message, type EngineId, type EngineStatus, type Person, type NodeInfo, type Routine, routineCap, type Settings, type Task, type TracesView, isTeam, flowOn, skillAgentsFor, lastFollower, lastFollowerError, MAX_TASK_TITLE, MAX_TASK_NOTES, type WikiChange, type WikiSource, wikiAccess } from '../shared/types'
 import { agentOwner, channelEditError, shareComputer as shareComputerFor, cleanName, dmOwner, hashSecret, Hub, MAX_NAME, mayEditChannel, nameLongError, nameTakenError, People, routineDetail, stripInvisible, type Purged, personHandles, type ServerView } from './people'
 import { restricted } from '../shared/access'
 import { mayDeleteMessage, mayEditMessage } from '../shared/message-rights'
@@ -157,7 +157,7 @@ import { findLocalSkills, unpackSkill } from './local-skills'
 import { Routines } from './routines'
 import { cleanSchedule, cleanTaskText, cleanTaskTitle, taskBody, taskState, topPosition } from './task-tools'
 import { receiveFeed } from './goal-feed'
-import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
+import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoal, goalOfRoutine, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
 import { returnWork, setTrainWait } from './board-work'
 import { carriedBack, returnedWork, isPause } from '../shared/board-work'
 import { trainLeftByPerson } from './board-train'
@@ -169,6 +169,11 @@ import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './disp
 import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { startWaiting, unblocked } from './board-order'
+import { flowApi } from './flow/rpc'
+import { watchBoard } from './flow/watch-door'
+import { changesReader, sweepChanges } from './flow/changes'
+import { flowNeedsCache, onFlowEvent } from './flow/needs'
+import { flowTick, noteGoOn, oldBoardCall, type EngineDeps } from './flow/runs-hook'
 import { extendWait, handOver } from './board-wait'
 import { CardDrafts } from './card-drafts'
 import { askCard } from './card-talk'
@@ -184,7 +189,7 @@ import { connectionUp, Runner } from './runs'
 import { AppChannel } from './app-channel/channel'
 import { agentFromDraft, availableModels, freeHandle, tucaAgent, tucaHello, tucaUpToDate, tucaWelcome } from './tuca'
 import { freeChannelName as freeName } from '../shared/free-names'
-import { guideIndex, readGuide } from './guide'
+import { guideIndex, guidePages, readGuide } from './guide'
 import { McpDoor, type McpCaller, type McpHttpOut, type RunLine } from './mcp'
 import { startMcpHttp } from './mcp-http'
 import { connectHarness as writeHarnessConfig } from './harness-connect'
@@ -1120,6 +1125,7 @@ const itemsDeps: ItemsDeps = {
     attention.notice(n, n.key?.endsWith(':again') ? ['escalated'] : [])
   },
   prefsOf: (personId) => attention.prefsOf(personId),
+  settings: () => settings(),
   dispatchState: () => {
     const now = Date.now()
     if (!dispatchCache || now - dispatchCache.at > 5_000) dispatchCache = { at: now, state: dispatchState(db, settings(), db.ownerId(), now) }
@@ -1150,7 +1156,7 @@ type ToMain =
   | { type: 'save_artifact'; path: string } // a copy of an artifact's file, where the person picks
   | { type: 'wiki_dir'; path: string } // the wiki's folder, which the app may open
   | { type: 'restart' } // a server: start again, to restore a backup (src/server)
-  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; messageId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; to?: string[]; level?: Level; noticeType?: NoticeType; noticeId?: string } // messageId: a click goes to it; to: the people it's for (a server delivers it only to them); unset: everyone. level: only 'call' reaches the desktop (attention.ts)
+  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; messageId?: string; cardId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills' | 'needs'; sound?: boolean; to?: string[]; level?: Level; noticeType?: NoticeType; noticeId?: string } // messageId, cardId: a click goes to it; to: the people it's for (a server delivers it only to them); unset: everyone. level: only 'call' reaches the desktop (attention.ts)
   | { type: 'watch-warm'; text: string; voiceId?: string; tag: string } // a server: start making this clip of speech, the watch asks for it next
   | { type: 'auth-result'; id: string; person?: Person; removed?: true } // removed: a key of someone removed since
   | { type: 'join-result'; id: string; data: { key?: string; person?: Person; error?: string } }
@@ -1609,7 +1615,7 @@ process.parentPort.on('message', (e) => {
     const q = r as { id?: string; goalId?: unknown; token?: unknown; body?: unknown }
     let out: ReturnType<typeof receiveFeed>
     try {
-      out = typeof q.goalId === 'string' && typeof q.token === 'string' ? receiveFeed(deliveryDeps, q.goalId, q.token, q.body) : { error: 'unknown' }
+      out = typeof q.goalId === 'string' && typeof q.token === 'string' && !flowOn(settings()) ? receiveFeed(deliveryDeps, q.goalId, q.token, q.body) : { error: 'unknown' }
     } catch (err) {
       console.error('[goal-feed]', err instanceof Error ? err.message : err)
       return process.parentPort.postMessage({ type: 'feed-result', id: r.id, data: { error: 'unavailable' } })
@@ -2079,6 +2085,8 @@ const routines = new Routines({
   connectorsReady: () => connectors.settled(),
   blocked: () => !!settings().paused || inQuietHours(settings().quietHours),
   paused: () => !!settings().paused,
+  // With the new board on, what works on a task or measures a goal of the old one waits for it to be off again.
+  held: (r) => flowOn(settings()) && ((!!r.taskId && !!db.task(r.taskId)) || !!goalOfRoutine(db, r)),
   // A routine changed or deleted: its address from outside follows (on the relay, off it).
   emit: (e) => {
     emit(e)
@@ -2134,6 +2142,7 @@ const docs = new Docs({
   agents: () => db.agents(),
   people: () => db.people(),
   artifact: (id) => db.artifact(id),
+  onPurged: (id) => db.flow.unlinkDocs([id]),
   canSeeArtifact: (person, a) => people.canSeeConversation(person, db.conversation(a.conversationId)) && people.artifactVisible(person, a),
   // What waits for approval, and the dates found, are in each person's inbox: it is told whenever documents change.
   emit: () => {
@@ -2528,6 +2537,7 @@ const runner = new Runner({
   ownDone: (waiting) => waiting.length === 1 && stale.told(waiting[0]!.id),
   db,
   cardDrafts: () => cardDrafts, // declared further down: read only once replies run
+  flow: () => flowDeps,
   ...(appChannel ? { app: appChannel.hooks } : {}),
   feedbackOn: () => feedback.on,
   engines: engineImpls,
@@ -2754,12 +2764,12 @@ void ready.then(async () => {
   // A task on the clock whose time came wakes its agent, in the task's thread. Not while paused: a wake then would
   // take the time off the card with no one to answer; due clocks stay and fire after resuming.
   const clocks = (): void => {
-    if (!settings().paused) sweepClocks(deliveryDeps)
+    if (!settings().paused && !flowOn(settings())) sweepClocks(deliveryDeps)
   }
   // Old waits are asked about again (src/core/board-recheck.ts). Not at boot: the engines may not be found yet.
   const rechecks = (): void => {
     try {
-      if (!settings().paused) sweepRechecks(deliveryDeps)
+      if (!settings().paused && !flowOn(settings())) sweepRechecks(deliveryDeps)
     } catch (e) {
       console.error('[board-recheck]', e)
     }
@@ -2770,17 +2780,32 @@ void ready.then(async () => {
     rechecks()
   }, 60_000).unref()
   // A card waiting for pull requests wakes its agent as they move, ahead of its clock. Not at boot.
-  setInterval(() => void watchPrs(deliveryDeps, (id, tool, args) => connectors.call(id, tool, args), settings).catch((e: unknown) => console.error('[pr-watch]', e)), 60_000).unref()
+  // All it does is wake and move tasks of the old board.
+  setInterval(() => void (!flowOn(settings()) && watchPrs(deliveryDeps, (id, tool, args) => connectors.call(id, tool, args), settings).catch((e: unknown) => console.error('[pr-watch]', e))), 60_000).unref()
+  // The new board's: news of a card's changes, in its history and to the agent waiting on them.
+  setInterval(() => void (flowOn(settings()) && sweepChanges(flowDeps, changesReader(db, (id, tool, args) => connectors.call(id, tool, args)), settings).catch((e: unknown) => console.error('[flow] changes', e))), 60_000).unref()
   // A task given to a person: one reminder after a day, and the one who asked is told after three.
   setInterval(() => {
     try {
-      sweepHumanTasks(deliveryDeps)
+      if (!flowOn(settings())) sweepHumanTasks(deliveryDeps)
     } catch (e) {
       console.error('[human-tasks]', e)
     }
   }, 60_000).unref()
   // The Board's dispatcher: not at boot, and only once the engines are found (a start needs them to answer).
-  void enginesReady.then(() => setInterval(() => { startWaiting(deliveryDeps); dispatchTick(deliveryDeps, settings()) }, 60_000).unref())
+  void enginesReady.then(() => setInterval(() => {
+    if (flowOn(settings())) return
+    startWaiting(deliveryDeps)
+    dispatchTick(deliveryDeps, settings())
+  }, 60_000).unref())
+  // The new board's: it does nothing with the switch off or the app paused.
+  void enginesReady.then(() => setInterval(() => {
+    try {
+      flowTick(flowDeps)
+    } catch (e) {
+      console.error('[flow]', e)
+    }
+  }, 60_000).unref())
   // The notices: held and batched ones go out, then what waits on each person is told once, nudged, summed up.
   setInterval(() => {
     const now = Date.now()
@@ -3369,12 +3394,14 @@ function applyOne(ctx: Ctx, messageId: string, index: number, batch = false, aut
     record(ctx, 'routine.created', id, routineDetail(db, made))
     extra.undo = { until, stamps: { [id]: routineStamp(db.routine(id) ?? made) } }
   } else if (p.kind === 'goal' || p.kind === 'epic') {
+    assertOldBoard()
     // The agents it names, as the board's own forms check them.
     for (const a of p.kind === 'goal' ? [p.goal.measure?.agentId] : [p.epic.agentId, ...(p.tasks ?? []).map((t) => t.agentId)]) if (a) assertAgentVisible(db, ctx.person, a)
     const made = applyGoalProposal(deliveryDeps, p, ctx.person.id)
     id = made.id
     Object.assign(extra, made.patch, { undo: { until } })
   } else if (p.kind === 'board') {
+    assertOldBoard()
     // Only its person, by clicking; the items they unchecked stay as they are.
     const made = applyBoardProposal(deliveryDeps, p, ctx.person.id, skip)
     id = made.id
@@ -3627,8 +3654,8 @@ function checkUndo(ctx: Ctx, p: Proposal, rs: Rename[] = []): void {
     if (!c) return
     if (!mayEditChannel(ctx.person, c, db.ownerId())) throw new Error(channelEditError())
     if (db.hasMessages(c.id)) throw new Error(undoErrors.talked(c.name))
-  } else if (p.kind === 'goal' || p.kind === 'epic') checkGoalUndo(db, p, ctx.person.id)
-  else if (p.kind === 'board') checkBoardUndo(db, p, ctx.person.id)
+  } else if (p.kind === 'goal' || p.kind === 'epic') (assertOldBoard(), checkGoalUndo(db, p, ctx.person.id))
+  else if (p.kind === 'board') (assertOldBoard(), checkBoardUndo(db, p, ctx.person.id))
 }
 // …and taking it back, once checked: what it made goes (gone already: nothing to do).
 function takeBack(ctx: Ctx, p: Proposal, rs: Rename[] = []): void {
@@ -3791,7 +3818,28 @@ const deliveryDeps: DeliveryDeps = {
   dataDir,
   settings: () => settings(),
   notice: (n) => attention.notice(n),
-  send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }), 'delivery')
+  // With the new board on, nothing of the old one writes to an agent: a path missed by the gates fails here.
+  send: (conversationId, text, threadId, by, opts) => {
+    assertOldBoard()
+    bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }), 'delivery')
+  }
+}
+function assertOldBoard(): void {
+  if (flowOn(settings())) throw new UserError(L('core.flow.run.oldBoardOff'))
+}
+// The new board's engine (src/core/flow/): one object for the whole app, its debounce is kept on it.
+const flowDeps: EngineDeps = {
+  db,
+  emit: onFlowEvent(emit), // what waits on each person is worked out from the boards: it changes with them
+  docs,
+  settings: () => settings(),
+  notice: (n) => attention.notice(n),
+  send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }), 'flow'),
+  stop: (_work, replyIds) => runner.cutReplies(replyIds)
+}
+// Someone left: their places on every board changed in the database, with no op to say so.
+function flowChanged(): void {
+  for (const b of db.flow.boards()) flowDeps.emit({ type: 'flow', boardId: b.id })
 }
 const cardDrafts: CardDrafts = new CardDrafts({ db, docs, dataDir, emit, delivery: deliveryDeps, settings: () => settings(), ready: backgroundReady, llm: (system, prompt, images) => backgroundLlm(system, prompt, 'card', 90_000, false, images),
   helper: {
@@ -4038,6 +4086,7 @@ const listedModels = async (engine: EngineId): Promise<{ models: string[]; label
 const searchGate = new SearchGate(250)
 
 const api: Handlers = {
+  ...flowApi({ deps: flowDeps, docs, people, halt: (ids) => runner.cutReplies(ids, true) }),
   markRead: ({ conversationId }, ctx) => {
     reach(ctx, conversationId)
     db.markRead(conversationId, ctx.person.id)
@@ -4262,9 +4311,9 @@ const api: Handlers = {
 
   followDecline: ({ messageId }, ctx) => (reachMessage(ctx, messageId), runner.followDecline(messageId, ctx.person.id)),
 
-  retryRun: ({ messageId, note }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), runner.retry(messageId, note ?? undefined)),
+  retryRun: ({ messageId, note }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), noteGoOn(flowDeps, messageId), runner.retry(messageId, note ?? undefined)),
 
-  continueRun: ({ messageId }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), bg(runner.continue(messageId), 'continueRun')),
+  continueRun: ({ messageId }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), noteGoOn(flowDeps, messageId), bg(runner.continue(messageId), 'continueRun')),
   // The note a job left where it stopped on its brakes: Continuar, by whoever can see it.
   continueJob: ({ messageId }, ctx) => {
     reachMessage(ctx, messageId)
@@ -4422,6 +4471,7 @@ const api: Handlers = {
     const channels = db.conversations().filter((c) => c.kind === 'channel' && c.members.includes(id)).map((c) => c.id)
     const reports = db.agents().filter((a) => a.reportsTo === id).map((a) => a.id)
     db.retireAgent(id)
+    if (flowOn(settings())) flowChanged()
     refreshRestricted()
     for (const a of [id, ...reports]) emit({ type: 'agent', agent: db.agent(a)! })
     emitConversations(channels)
@@ -4635,6 +4685,7 @@ const api: Handlers = {
     for (const index of applyOrder(list)) {
       if (proposalsOf(db.message(messageId)?.run)[index]?.state) continue
       if (list[index]?.kind === 'board') continue // its items are checked one by one, on its own card
+      if (flowOn(settings()) && ['goal', 'epic'].includes(list[index]?.kind ?? '')) continue // the old board's: they only stay to be read
       try {
         out.applied.push({ index, id: applyOne(ctx, messageId, index, true).id })
       } catch (e) {
@@ -4679,6 +4730,7 @@ const api: Handlers = {
     for (const index of applyOrder(list).reverse()) {
       const p = proposalsOf(db.message(messageId)?.run)[index]
       if (p?.state !== 'applied' || !p.undo) continue
+      if (flowOn(settings()) && ['goal', 'epic', 'board'].includes(p.kind)) continue
       try {
         undoOne(ctx, messageId, index)
         out.applied.push({ index, id: p.appliedId ?? '' })
@@ -5537,6 +5589,8 @@ const api: Handlers = {
       if (clean.length > MAX_NAME) throw new Error(nameLongError())
       if (clean && people.nameTaken(clean, ctx.person.id)) throw new Error(nameTakenError())
     }
+    // Which board the team runs on is the owner's to say.
+    if (all.flow !== undefined && ctx.person.role !== 'owner') throw new Error(ownerError())
     // Whether this Tucano sends usage data is the owner's to say.
     if ((all.telemetry !== undefined || all.telemetryInvited !== undefined) && ctx.person.role !== 'owner') throw new Error(ownerError())
     // The workspace's picture, as a desktop's: an inline image or a safe https address, never one into this network.
@@ -5580,6 +5634,11 @@ const api: Handlers = {
     if (patch.telemetry !== undefined || patch.onboarding !== undefined) usageData.settle()
     if (patch.telemetry) usageComputer()
     emit({ type: 'settings', settings: settings() })
+    // The other board's things wait on people now: the lists are read again.
+    if (patch.flow !== undefined) {
+      flowNeedsCache.drop()
+      emit({ type: 'inbox' })
+    }
     if (patch.accountUse === 'balance') checkLogins()
   },
 
@@ -6388,6 +6447,7 @@ const api: Handlers = {
     const voiceId = agentVoices.voice(a.id)?.voiceId
     return { text: L('core.index.hiNameImName2ThisIsHowIRead', { name: ctx.person.name, name2: a.name }), ...(voiceId ? { voiceId } : {}) }
   },
+  watchBoard: (p, ctx) => watchBoard({ db, settings, old: api, flow: api }, p, ctx),
   // This watch's APNs token (Apple's own, hex), kept on its device key. The token goes into a path: only hex gets in.
   // Its time zone and language (tz, locale) have no place on the key yet: they are taken and left aside.
   watchPush: ({ token, env }, ctx) => {
@@ -6499,8 +6559,11 @@ const api: Handlers = {
     const gone = db.formerPeople().find((p) => p.id === id)?.name ?? db.person(id)?.name ?? ''
     const held = db.assignedTo(id)
     const { agents, routines: given, channels, released } = people.remove(ctx.person, id)
-    closeLeaverNotices(db, id, held)
-    notifyReleased(deliveryDeps, released) // what others had given them goes back to its owner, told
+    if (flowOn(settings())) flowChanged()
+    else {
+      closeLeaverNotices(db, id, held)
+      notifyReleased(deliveryDeps, released) // what others had given them goes back to its owner, told
+    }
     // The accounts they connected went with their access (Db.removePerson); what was open of them closes now.
     bg(connectors.forgetPerson(id), 'forgetPerson')
     bg(browser.forgetPerson(id), 'forgetPerson') // and their own profile of every agent's browser, with what they signed in to
@@ -6552,8 +6615,11 @@ const api: Handlers = {
     const id = ctx.person.id
     const held = db.assignedTo(id)
     const { agents, routines: given, channels, purged: gone, released } = people.leave(ctx.person)
-    closeLeaverNotices(db, id, held)
-    notifyReleased(deliveryDeps, released)
+    if (flowOn(settings())) flowChanged()
+    else {
+      closeLeaverNotices(db, id, held)
+      notifyReleased(deliveryDeps, released)
+    }
     bg(connectors.forgetPerson(id), 'forgetPerson') // the accounts they connected, with their credentials
     bg(browser.forgetPerson(id), 'forgetPerson') // their own profile of every agent's browser
     purged([gone])
@@ -6826,6 +6892,7 @@ const mcpDoor = new McpDoor({
     const wrong = paramsError(method, params) ?? limitError(method, params)
     if (wrong) throw new Error(wrong)
     admit(ctx.person, method)
+    if (oldBoardCall(method as Method)) assertOldBoard()
     const fn = api[method] as unknown as (p: unknown, c: Ctx) => unknown
     return (await fn(params ?? {}, ctx)) as never
   },
@@ -6872,8 +6939,8 @@ const mcpDoor = new McpDoor({
   freeHandle,
   creation: (keyId, idem) => db.mcpCreation(keyId, idem),
   saveCreation: (keyId, idem, result) => db.saveMcpCreation(keyId, idem, result),
-  guideIndex: () => guideIndex(),
-  readGuide: (topic) => readGuide(topic),
+  guideIndex: () => guideIndex(guidePages(flowOn(settings()))),
+  readGuide: (topic) => readGuide(topic, guidePages(flowOn(settings()))),
   version: appVersion
 })
 
@@ -6900,7 +6967,7 @@ function handle(port: MessagePortMain, req: Request): void {
   const wrong = paramsError(req.method as Method, req.params) ?? limitError(req.method as Method, req.params)
   if (wrong) return reply({ error: wrong })
   Promise.resolve()
-    .then(() => (admit(person, req.method as Method), fn(req.params ?? {}, { person, device: hub.deviceOf(port) })))
+    .then(() => (admit(person, req.method as Method), oldBoardCall(req.method as Method) && assertOldBoard(), fn(req.params ?? {}, { person, device: hub.deviceOf(port) })))
     .then(
       (result) => {
         reply({ result })

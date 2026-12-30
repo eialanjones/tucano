@@ -34,7 +34,7 @@ O desenho é um mapa, não uma cerca: qualquer agente pode pedir a qualquer outr
 Pedindo várias coisas de uma vez a quem lidera ("4 vídeos: pesquisa, roteiro e capa de cada"), elas andam ao mesmo tempo, mesmo as do mesmo agente, e cada uma segue sem esperar as outras. O cartão mostra uma linha por coisa, com as partes prontas; clicar numa linha abre só o que foi feito pra ela.
 
 ## Limites
-Os de sempre (guia do Time): até 10 pedidos por resposta, 24 em aberto (mais 3 para pedido que cita o código de uma tarefa P0 do Quadro) e 5 seguidos num mesmo trabalho. Ninguém pede de volta a quem já está esperando por ele.
+Os de sempre (guia do Time): até 10 pedidos por resposta, 24 em aberto (mais 3 para pedido que cita o código de algo urgente (P0) do Quadro) e 5 seguidos num mesmo trabalho. Ninguém pede de volta a quem já está esperando por ele.
 
 ## Exportar time
 **Exportar time** leva o nome e o que cada setor resolve.

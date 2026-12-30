@@ -10,12 +10,15 @@ import { DECISION_TYPES, NEEDS_ANSWER, type AttentionItem } from '../shared/atte
 import { attentionItems, type ItemsDeps } from './attention-items'
 
 const STUCK_WAIT = /^wait:[^:]+:stuck:/
+// Of the new board's rows, only someone who lost it asks to be looked at: each of the others is a card with a next step.
+const CARD = /^flow:(?!.*:out$)/
 
 function dismiss(deps: ItemsDeps, personId: string, item: AttentionItem, now: number): void {
   const row = deps.db.noticeByKey(personId, item.id)
   if (row) {
-    if (!row.actedAt) deps.db.noticeActed(personId, item.id, now)
-    return
+    if (!row.actedAt) return deps.db.noticeActed(personId, item.id, now)
+    // Listed again after an earlier OK, and not told yet: this OK is about what came since.
+    deps.db.forgetActed(personId, item.id)
   }
   // A live item the log never recorded (rare: the sweep logs each one): a row that is already acted on keeps it out.
   deps.db.logNotice({ id: randomUUID(), personId, at: item.at, type: item.type, origin: 'board', ...(item.agentId ? { agentId: item.agentId } : {}), ...(item.conversationId ? { conversationId: item.conversationId } : {}), title: item.title, body: item.why ?? '', key: item.id, level: 'off', reasons: [], inputs: {}, channels: [], batch: false, sentAt: now, escalated: true, actedAt: now })
@@ -34,7 +37,7 @@ export function dismissNeed(deps: ItemsDeps, personId: string, key: string): boo
 export function dismissNonDecisions(deps: ItemsDeps, personId: string): string[] {
   const now = deps.now?.() ?? Date.now()
   const keys: string[] = []
-  const items = attentionItems(deps, personId).filter((i) => !DECISION_TYPES.includes(i.type) && i.type !== 'task_for_me' && !STUCK_WAIT.test(i.id))
+  const items = attentionItems(deps, personId).filter((i) => !DECISION_TYPES.includes(i.type) && i.type !== 'task_for_me' && !STUCK_WAIT.test(i.id) && !CARD.test(i.id))
   // All or nothing: a failure halfway would leave rows hidden with no keys for "Desfazer".
   deps.db.tx(() => {
     for (const item of items) {

@@ -75,6 +75,7 @@ export function notifyNote(msg: Record<string, unknown>): { notify: Record<strin
       conversationId: msg.conversationId,
       ...(msg.threadId ? { threadId: msg.threadId } : {}),
       ...(msg.messageId ? { messageId: msg.messageId } : {}),
+      ...(msg.cardId ? { cardId: msg.cardId } : {}),
       page: msg.page,
       ...(kind ? { kind } : {}),
       ...(typeof msg.sound === 'boolean' ? { sound: msg.sound } : {})

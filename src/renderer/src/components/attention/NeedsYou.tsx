@@ -3,10 +3,47 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { DECISION_TYPES, NEEDS_ANSWER, typeLabel, type AttentionItem, type NoticeType } from '../../../../shared/attention'
-import { call } from '../../rpc'
-import { agentById, getState, isLeve, navigate, toast, useStore } from '../../store'
+import { boardAt } from '../../address'
+import { call, RpcRejection } from '../../rpc'
+import { agentById, getState, isLeve, navigate, openCard, toast, useStore } from '../../store'
 import { AgentAvatar, ago, Icon } from '../ui'
 import { NoticeWhy } from './NoticeWhy'
+
+// A row of the new board says what it is by `mine`: the tag, then the bare name. The item's own title is a sentence for
+// a notification, which would say the tag again.
+type Need = NonNullable<AttentionItem['card']>
+const CARD_TAG = (mine: Need['mine']): { label: string; tone: string } => {
+  switch (mine) {
+    case 'ok':
+    case 'step_ok': return { label: L('ui.flow.app.needsYourOk'), tone: 'ok' }
+    case 'steps': return { label: L('ui.flow.app.withYou'), tone: 'ask' }
+    case 'suggested': return { label: L('ui.attention.needsYou.suggestion'), tone: 'ok' }
+    case 'stuck': return { label: L('ui.flow.app.stopped'), tone: 'warn' }
+    case 'no_lead': return { label: L('ui.flow.app.noOne'), tone: 'warn' }
+    case 'asker_out': return { label: L('ui.flow.app.access'), tone: 'warn' }
+  }
+}
+const CARD_BUTTON = (mine: Need['mine']): string => {
+  switch (mine) {
+    case 'ok':
+    case 'step_ok': return L('ui.attention.needsYou.check')
+    case 'suggested': return L('ui.attention.needsYou.accept')
+    case 'no_lead': return L('ui.flow.app.choose')
+    case 'asker_out': return L('ui.flow.app.seeTheBoard')
+    default: return L('ui.cards.openTheCard')
+  }
+}
+// Said here where the notice's own line would repeat the tag or the button.
+function cardLine(n: AttentionItem, card: Need, agent: string | undefined): string | undefined {
+  // Only one that was handed in says so in its title, by who did it: another stopped halfway, and its line says why.
+  if (card.mine === 'step_ok' && agent && n.title.toLowerCase().startsWith(agent.toLowerCase())) return L('ui.flow.app.stepFrom', { agent, card: card.title })
+  // Whoever did it may be someone this person can't see: the notice then has no face, and its line repeats the tag.
+  if (card.mine === 'step_ok' && !agent && !n.title.startsWith(L('ui.flow.app.needsYourOk'))) return L('ui.flow.app.onCard', { card: card.title })
+  if (card.mine === 'suggested' && agent) return L('ui.flow.app.suggestedBy', { agent })
+  if (card.mine === 'no_lead') return L('ui.flow.app.noOneWhy')
+  return n.why ?? n.detail
+}
+const openNeed = (card: Need): void => (card.mine === 'asker_out' ? navigate(boardAt({ board: card.boardId })) : openCard(card.id, card.boardId))
 
 const TAG = (t: NoticeType): { label: string; tone: string } => {
   switch (t) {
@@ -103,6 +140,9 @@ function open(item: AttentionItem): void {
   }
 }
 
+// What the core refused, in its own words; anything else (no connection) in ours.
+const refusal = (e: unknown, words: string): string => (e instanceof RpcRejection && e.message ? e.message : words)
+
 function Face({ agentId }: { agentId: string | undefined }): ReactNode {
   const agent = useStore((s) => (agentId ? agentById(s, agentId) : undefined))
   if (agent) return <AgentAvatar agent={agent} size={34} />
@@ -120,6 +160,7 @@ export const listedAsCards = (n: AttentionItem): boolean => /^(approval|question
 // `title`: the heading; `skipCards`: leave out what the page shows as cards itself (and its subtitle).
 export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: boolean; title?: string; skipCards?: boolean }): ReactNode {
   const all = useStore((s) => s.inbox.needs)
+  const agents = useStore((s) => s.agents)
   const [gone, setGone] = useState<Set<string>>(() => new Set())
   const [busy, setBusy] = useState<string | null>(null)
   const [more, setMore] = useState(false)
@@ -136,6 +177,20 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
   // "Também" only makes sense when the page shows other waiting things above this list.
   const heading = (skipCards && !all?.some(listedAsCards) ? undefined : title) ?? L('ui.attention.needsYou.needsYou')
   if (!needs || (needs.length === 0 && hideWhenEmpty)) return null
+  // A suggested card: yes or no, right here.
+  const answer = (n: AttentionItem, cardId: string, yes: boolean): void => {
+    if (busy) return
+    setBusy(n.id)
+    call('flowAnswerSuggestion', { cardId, yes })
+      .then(
+        () => {
+          setGone((g) => new Set(g).add(n.id))
+          toast(L(yes ? 'ui.flow.app.accepted' : 'ui.attention.needsYou.suggestionDismissed'))
+        },
+        (e: unknown) => toast(refusal(e, L('ui.flow.common.didntWork')))
+      )
+      .finally(() => setBusy(null))
+  }
   // Accepting a suggested task happens right here: one call at a time, and the row leaves at once on success.
   const accept = (n: AttentionItem): void => {
     if (busy) return
@@ -189,7 +244,7 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
       .then(
         (took) => {
           // false: it was already handled somewhere else, so there is nothing to undo.
-          if (took) offerUndo([n.id], L(ON_BOARD.includes(n.type) ? 'ui.attention.needsYou.dismissedStaysOnBoard' : 'ui.attention.needsYou.dismissedOne'))
+          if (took) offerUndo([n.id], n.card && n.card.mine !== 'asker_out' ? L('ui.flow.app.dismissed') : L(ON_BOARD.includes(n.type) ? 'ui.attention.needsYou.dismissedStaysOnBoard' : 'ui.attention.needsYou.dismissedOne'))
         },
         () => {
           back([n.id])
@@ -201,6 +256,7 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
   // What has nothing to do but look (a limit, a goal, a wait...): opening it takes it off the list, until
   // it comes back. The core decides which rows those are; the row only leaves here once it took it.
   const go = (n: AttentionItem): void => {
+    if (n.card) return openNeed(n.card) // it leaves when it is solved, not by being looked at
     if (LOOK_KINDS.includes(n.type)) {
       call('noticeSeen', { key: n.id }).then(
         (took) => {
@@ -212,7 +268,7 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
     open(n)
   }
   // "Dispensar o que não é decisão": what only asks to look leaves at once, with "Desfazer" on the toast.
-  const lookOnly = needs.filter((n) => !DECISION_TYPES.includes(n.type) && n.type !== 'task_for_me' && !/^wait:[^:]+:stuck:/.test(n.id)).length
+  const lookOnly = needs.filter((n) => n.card ? n.card.mine === 'asker_out' : !DECISION_TYPES.includes(n.type) && n.type !== 'task_for_me' && !/^wait:[^:]+:stuck:/.test(n.id)).length
   const dismissAll = (): void => {
     if (busy) return
     setBusy('all')
@@ -246,14 +302,26 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
         <p className="att-needs__empty">{L('ui.attention.needsYou.nothingWaitingForYou')}</p>
       ) : (
         shown.map((n) => {
-          const tag = TAG(n.type)
-          const line = n.why ?? n.detail
+          const card = n.card
+          const tag = card ? CARD_TAG(card.mine) : TAG(n.type)
+          const line = card ? cardLine(n, card, agents.find((a) => a.id === n.agentId)?.name) : (n.why ?? n.detail)
+          const suggested = card?.mine === 'suggested' ? card.id : undefined
+          const name = card && card.mine !== 'asker_out' ? ((card.mine === 'step_ok' || card.mine === 'steps') && card.stepTitle) || card.title : n.title
           return (
             <div key={n.id} className="att-need">
               <Face agentId={n.agentId} />
               <div className="att-need__text">
                 <span className={`att-tag att-tag--${tag.tone}`}>{tag.label}</span>
-                <b>{n.title}</b>
+                {/* Its button answers it, so the name is the way to read it first. */}
+                {card && suggested ? (
+                  <b>
+                    <button className="link" style={{ textAlign: 'left' }} onClick={() => openNeed(card)}>
+                      {name}
+                    </button>
+                  </b>
+                ) : (
+                  <b>{name}</b>
+                )}
                 <span className="att-need__line">{[line, ago(n.at)].filter(Boolean).join(' · ')}</span>
                 {n.noticeId && (
                   <button className="link att-need__why" onClick={() => setWhy(n.noticeId ?? null)}>
@@ -263,17 +331,17 @@ export function NeedsYou({ hideWhenEmpty, title, skipCards }: { hideWhenEmpty?: 
               </div>
               <div className="att-need__acts">
                 {n.type === 'task_suggested' && (
-                  <button className="btn btn--sm" disabled={busy === n.id} onClick={() => notNow(n)}>
+                  <button className="btn btn--sm" disabled={busy === n.id} onClick={() => (suggested ? answer(n, suggested, false) : notNow(n))}>
                     {L('ui.attention.needsYou.notNow')}
                   </button>
                 )}
                 {!NEEDS_ANSWER.includes(n.type) && (
                   <button className="btn btn--sm" title={L('ui.attention.needsYou.okTitle')} disabled={busy === n.id} onClick={() => ok(n)}>
-                    {L('ui.attention.needsYou.ok')}
+                    {card ? L('ui.flow.app.dismiss') : L('ui.attention.needsYou.ok')}
                   </button>
                 )}
-                <button className="btn btn--sm btn--primary" disabled={busy === n.id} onClick={() => (n.type === 'task_suggested' ? accept(n) : go(n))}>
-                  {BUTTON(n.type)}
+                <button className="btn btn--sm btn--primary" disabled={busy === n.id} onClick={() => (suggested ? answer(n, suggested, true) : n.type === 'task_suggested' ? accept(n) : go(n))}>
+                  {card ? CARD_BUTTON(card.mine) : BUTTON(n.type)}
                 </button>
               </div>
             </div>

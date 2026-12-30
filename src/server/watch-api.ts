@@ -426,11 +426,11 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
         (async () => {
           const b = await readJson(req)
           if (!b || (b['decision'] !== 'accept' && b['decision'] !== 'dismiss')) return void json(res, 400, { error: 'bad request' })
-          // A task an agent suggested to this person, and only that: dismissing removes the task.
+          // What an agent suggested to this person, and only that: dismissing takes it off the board.
           const state = await call<WatchState>(who, device, 'watchState')
           if (!state.ok) return failed(res, state)
           if (!state.result.needs?.some((n) => n.type === 'task_suggested' && n.ref === id)) return void json(res, 404, { error: 'gone' })
-          const a = await call<unknown>(who, device, b['decision'] === 'accept' ? 'acceptTask' : 'removeTask', { id })
+          const a = await call<unknown>(who, device, 'watchBoard', { kind: 'task', id, ok: b['decision'] === 'accept' })
           if (!a.ok) return a.userFacing ? json(res, 404, { error: 'gone' }) : failed(res, a)
           json(res, 200, { ok: true })
         })()
@@ -444,7 +444,7 @@ export function createWatchApi(deps: WatchDeps): (req: IncomingMessage, res: Ser
           const b = await readJson(req)
           const note = b?.['note']
           if (!b || (b['decision'] !== 'accepted' && b['decision'] !== 'adjust') || (note !== undefined && (typeof note !== 'string' || note.length > 4000))) return void json(res, 400, { error: 'bad request' })
-          const a = await call<unknown>(who, device, 'decideDelivery', { taskId: delivery[1], decision: b['decision'], ...(typeof note === 'string' ? { note } : {}) })
+          const a = await call<unknown>(who, device, 'watchBoard', { kind: 'delivery', id: delivery[1], ok: b['decision'] === 'accepted', ...(typeof note === 'string' ? { note } : {}) })
           if (!a.ok) return failed(res, a)
           json(res, 200, { ok: true })
         })()

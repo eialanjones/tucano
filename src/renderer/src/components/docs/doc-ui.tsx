@@ -188,11 +188,11 @@ export function NameDialog({ title, label, initial = '', hint, confirm, onSubmit
 // ---------- the folder picker ----------
 
 // Folders in order, each with how deep it is: the ones this person may change, under their parents.
-function pickable(tree: DocsTree): { folder: DocFolder; depth: number }[] {
+function pickable(tree: DocsTree, only?: (tree: DocsTree, folderId: string) => boolean): { folder: DocFolder; depth: number }[] {
   const out: { folder: DocFolder; depth: number }[] = []
   const walk = (parentId: string | null, depth: number): void => {
     for (const f of childFolders(tree, parentId)) {
-      const may = mayEdit(tree, f.id)
+      const may = mayEdit(tree, f.id) && (!only || only(tree, f.id))
       if (may) out.push({ folder: f, depth })
       walk(f.id, may ? depth + 1 : depth)
     }
@@ -202,8 +202,8 @@ function pickable(tree: DocsTree): { folder: DocFolder; depth: number }[] {
 }
 
 // Where a file goes: the folders this person may write in, as an indented list, with a suggestion
-// already marked and a way to make a new folder right there.
-export function FolderPicker({ title, confirm, suggest, current, onPick, onClose }: { title: string; confirm: string; suggest?: string | null; current?: string; onPick: (folderId: string) => Promise<void>; onClose: () => void }): ReactNode {
+// already marked and a way to make a new folder right there. `only`: which of them (the same function every time).
+export function FolderPicker({ title, confirm, suggest, current, only, onPick, onClose }: { title: string; confirm: string; suggest?: string | null; current?: string; only?: (tree: DocsTree, folderId: string) => boolean; onPick: (folderId: string) => Promise<void>; onClose: () => void }): ReactNode {
   const { tree, loading, error, retry } = useDocs()
   const [chosen, setChosen] = useState<string | null>(suggest ?? null)
   const [made, setMade] = useState<Set<string>>(new Set())
@@ -211,7 +211,7 @@ export function FolderPicker({ title, confirm, suggest, current, onPick, onClose
   const [fresh, setFresh] = useState('')
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
-  const rows = useMemo(() => (tree ? pickable(tree) : []), [tree])
+  const rows = useMemo(() => (tree ? pickable(tree, only) : []), [tree, only])
   const ok = (id: string | null): id is string => !!id && (made.has(id) || rows.some((r) => r.folder.id === id))
   // Nothing marked yet: the first one the person may write in.
   useEffect(() => {

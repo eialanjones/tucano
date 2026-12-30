@@ -2,15 +2,15 @@
 // the company's, and whoever wants to know when one runs turns "Me avise" on. A row opens the routine.
 import { useMemo, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
-import type { Routine } from '../../../../../shared/types'
+import { flowOn, type Routine } from '../../../../../shared/types'
 import { channelTitle, navigate, useStore, watchRoutine } from '../../../store'
 import { Toggle } from '../../Pages'
-import { scheduleWords } from '../../routines-view'
+import { asTheyRun, scheduleWords } from '../../routines-view'
 import { AgentAvatar, Icon } from '../../ui'
 import { routineLists, watching } from './shared-data'
 
 export function ActivityRoutines(): ReactNode {
-  const routines = useStore((s) => s.routines)
+  const routines = useStore((s) => asTheyRun(s.routines, flowOn(s.settings)))
   const agents = useStore((s) => s.agents)
   const conversations = useStore((s) => s.conversations)
   const you = useStore((s) => s.you)

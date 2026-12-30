@@ -88,11 +88,13 @@ import { requesterDecides } from '../../shared/actions'
 import { call, callWithTimeout, connect, disconnect } from './rpc'
 import { loadRest, pendingParts, type Later } from './opening-rest'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
-import { hashToView, viewToHash } from './address'
+import { addressBar } from './address-bar'
+import { boardAt, hashToView as viewIn, viewToHash as hashOf } from './address'
 
 import type { MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 import { FELT_LOOK } from '../../shared/felt'
+import { flowOn } from '../../shared/types'
 export * from '../../shared/types'
 
 export type View =
@@ -111,14 +113,14 @@ export type View =
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
-  | { kind: 'board'; tab?: 'epics'; epic?: string; task?: string; card?: string } // card: opens that card on its conversation. task: opens that task's panel on arrival; every agent's work as cards (components/Board.tsx); the Épicos tab, or one epic's page (components/epics)
+  | { kind: 'board'; board?: string; tab?: 'epics'; epic?: string; task?: string; card?: string } // board: which one, in the new board (components/flow), where `card` is the card open on it. card: opens that card on its conversation. task: opens that task's panel on arrival; every agent's work as cards (components/Board.tsx); the Épicos tab, or one epic's page (components/epics)
   | { kind: 'settings' }
   | { kind: 'missions' } // what to try next, each bringing a part of the sidebar on a new install
   | { kind: 'store'; item?: string; tab?: 'agents' | 'teams' | 'mine' } // the Loja (components/store): its home on one kind (agents when unset), the person's own publications, or an item's page
   | { kind: 'app'; id: string } // a mini-app on its own (components/MiniApp.tsx)
   | { kind: 'apps' } // every mini-app this person sees
   // Leve (settings.viewMode 'leve'), the simple face over the same data (components/leve):
-  | { kind: 'home' } // Início: what needs me, what was done, the team now
+  | { kind: 'home'; card?: string } // Início: what needs me, what was done, the team now. card: the new board's card to unfold there
   | { kind: 'pedidos' } // Pedidos ao Tuca: every request to the Tuca; one opens as a conversation
   | { kind: 'feito'; tab?: 'feito' | 'rotinas'; agent?: string } // O que foi feito: the history, and the routines' week
   | { kind: 'rotina'; id: string } // one routine, in Leve: what it does, when, its last runs
@@ -206,6 +208,7 @@ export interface Toast {
   text: string
   action?: { label: string; run: () => void } // one thing to do about it, right there ("Desfazer")
   leaving?: boolean // fading out
+  calm?: true // it went well: said in the colors of the text, not of the notice
 }
 
 // 'invite': a new invite (its form, and first the team's name when it has none); 'invite-ready': an invite's
@@ -339,7 +342,7 @@ export const subscribe = (l: () => void): (() => void) => {
   return () => listeners.delete(l)
 }
 
-function shallowEqual(a: unknown, b: unknown): boolean {
+export function shallowEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
   if (Array.isArray(a) !== Array.isArray(b)) return false
@@ -365,6 +368,10 @@ export function useStore<T>(select: (s: State) => T): T {
 }
 
 export const getState = (): State => state
+
+// The addresses of the new board exist only while it is on.
+const viewToHash = (view: View): string | undefined => hashOf(view, flowOn(state.settings))
+const hashToView = (hash: string, s: Pick<State, 'settings'> = state): View | undefined => viewIn(hash, flowOn(s.settings))
 
 const upsert = <T extends { id: string }>(list: T[], item: T): T[] =>
   list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item]
@@ -594,6 +601,8 @@ let wantCards = false
 let taskRead = 0
 export async function loadTasks(): Promise<void> {
   const read = ++taskRead
+  // The new board is on: none of this is anyone's work any more. Emptied here, everything drawn from it goes.
+  if (flowOn(state.settings)) return void set((s) => ({ ...s, tasks: [], forMe: [], forMeError: false, cards: s.cards && { cards: [], docs: [], notes: [], targets: [] }, cardsError: false }))
   const [all, cards] = await Promise.all([call('tasks').catch(() => null), wantCards ? call('cards').catch(() => null) : null])
   if (read !== taskRead) return // a later read is on its way, with newer rows
   if (!all) return void set((s) => ({ ...s, forMeError: true, cardsError: wantCards }))
@@ -632,7 +641,9 @@ export function dropForMe(id: string): void {
 
 // My goals read again (same moments as the to-dos, plus when a delivery changes them). false: it couldn't, so a screen can say so.
 export async function loadGoals(): Promise<boolean> {
-  const goals = await call('goals').catch(() => null)
+  const off = (): boolean => flowOn(state.settings) // asked again after the read: it may have changed meanwhile
+  const read = off() ? null : await call('goals').catch(() => null)
+  const goals = off() ? { goals: [], epics: [], notes: [], readings: [] } : read
   if (goals) set((s) => ({ ...s, goals }))
   return !!goals
 }
@@ -866,6 +877,7 @@ function apply(e: CoreEvent): void {
   }
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
+  if (e.type === 'flow') return void flowListeners.forEach((fn) => fn(e.boardId)) // a signal: the board's own screens read again (store/flow.ts)
   set((s) => {
     switch (e.type) {
       case 'node':
@@ -1019,13 +1031,28 @@ export async function start(): Promise<void> {
     navigate({ kind: 'conversation', id, ...(message && at ? { message: at } : {}) })
     if (thread) openThread(thread, message)
   })
+  // The window may have been opened by the click: until the first state is here, neither the board nor the view is known.
+  const whenReady = (go: () => void): void => {
+    if (state.ready) return go()
+    const off = subscribe(() => state.ready && (off(), queueMicrotask(go))) // after the first screen, which Back returns to
+  }
   window.tucano.onNavigatePage?.((page) => {
+    if (page === 'needs') return whenReady(() => navigate({ kind: isLeve(state) ? 'home' : 'approvals' }))
     if (page === 'servers') setTab('settings', 'servidores')
     navigate({ kind: page === 'servers' ? 'settings' : page })
   })
+  window.tucano.onNavigateCard?.((id) => whenReady(() => openCard(id)))
   window.tucano.onCoreDown?.(() => {
     disconnect()
     set((s) => ({ ...s, coreDown: true }))
+  })
+  // The board changed for the new one, or back: what was read of the old one is read again.
+  let flow = flowOn(state.settings)
+  subscribe(() => {
+    if (flowOn(state.settings) === flow) return
+    flow = !flow
+    if (state.tasks) void loadTasks()
+    if (state.goals) void loadGoals()
   })
   let viewing: string | null = null
   subscribe(() => {
@@ -1039,15 +1066,19 @@ export async function start(): Promise<void> {
   // opens where it was. Desktop sessions are scoped below.
   const web = windowless()
   if (web) {
-    const write = (): void => {
-      const hash = state.view && viewToHash(state.view)
-      if (hash && location.hash !== hash) history.replaceState(history.state, '', `${location.pathname}${location.search}${hash}`)
-    }
+    const steps = (): boolean => flowOn(state.settings)
+    const write = addressBar({ now: () => state.view, hash: viewToHash, steps })
     let last: View | null = null
     subscribe(() => state.view !== last && ((last = state.view), write()))
     // An address typed or pasted while the page is open: there, or back to where it is.
     window.addEventListener('hashchange', () => {
       if (!state.ready) return
+      const is = (v: View | undefined): boolean => !!v && viewToHash(v) === location.hash
+      if (steps() && !is(state.view ?? undefined)) {
+        // The browser's Back and Forward over a card or a project: the app's own, so both keep the same steps.
+        if (is(state.navBack.at(-1))) return goBack()
+        if (is(state.navForward.at(-1))) return goForward()
+      }
       const view = stillThere(hashToView(location.hash), state)
       if (view && viewToHash(view) !== (state.view && viewToHash(state.view))) navigate(view)
       else write()
@@ -1059,7 +1090,7 @@ export async function start(): Promise<void> {
   const snap = await call('snapshot', { light: web })
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
-  const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
+  const resume = !web && !state.view && stillThere(hashToView(readSession('route'), snap), snap)
   let route = ''
   let thread = readSession('thread')
   if (!web) subscribe(() => {
@@ -1075,7 +1106,7 @@ export async function start(): Promise<void> {
   const arrival = state.view ? undefined : arrivalView(snap)
   set((s) => {
     const first = snap.conversations.find((c) => c.kind === 'channel') ?? snap.conversations[0]
-    const there = web ? stillThere(hashToView(location.hash), snap) : resume || undefined
+    const there = web ? stillThere(hashToView(location.hash, snap), snap) : resume || undefined
     const view: View = s.view ?? arrival ?? there ?? (snap.settings.viewMode === 'leve' ? { kind: 'home' } : first ? { kind: 'conversation', id: first.id } : { kind: 'new-agent' })
     return {
       ...withSettings({ ...s, you: snap.you, people: snap.people }, snap.settings),
@@ -1283,9 +1314,9 @@ let toastSeq = 0
 const toastTimers = new Map<number, ReturnType<typeof setTimeout>>()
 let toastsHeld = false
 const toastLater = (id: number): void => void toastTimers.set(id, setTimeout(() => dismissToast(id), TOAST_MS))
-export function toast(text: string, action?: Toast['action']): void {
+export function toast(text: string, action?: Toast['action'], calm?: true): void {
   const id = ++toastSeq
-  set((s) => ({ ...s, toasts: [...s.toasts.slice(-2), { id, text, ...(action ? { action } : {}) }] })) // three at most
+  set((s) => ({ ...s, toasts: [...s.toasts.slice(-2), { id, text, ...(action ? { action } : {}), ...(calm ? { calm } : {}) }] })) // three at most
   if (!toastsHeld) toastLater(id)
 }
 
@@ -1332,7 +1363,7 @@ const NAV_STEPS = 50 // how far back the history goes
 
 // A view as it goes into the history: without the "scroll to this message" cue, so going
 // back lands on the conversation itself, not on some old message.
-const cleanView = (v: View): View => (v.kind === 'conversation' ? { kind: 'conversation', id: v.id } : v.kind === 'board' && v.card ? { kind: 'board' } : v)
+const cleanView = (v: View): View => (v.kind === 'conversation' ? { kind: 'conversation', id: v.id } : v.kind === 'board' && v.card && !flowOn(state.settings) ? { kind: 'board' } : v)
 
 // Every navigation goes here: the current screen steps into the back stack, and the forward
 // stack (a branch we went back from) clears — the same screen again keeps both, like Slack.
@@ -1358,18 +1389,29 @@ export const navigate = (view: View): void =>
     }
   })
 
+// A card of the new board, from outside it (what needs me, a message, a notification): on its board, or in Leve, which has
+// none, on Início. Already on screen it stays as it is.
+export function openCard(id: string, board?: string): void {
+  const { view, settings } = state
+  if (!flowOn(settings)) return navigate({ kind: 'board' })
+  if (isLeve(state)) return navigate({ kind: 'home', card: id })
+  if (view?.kind !== 'board' || view.card !== id) navigate(boardAt({ board, card: id }))
+}
+
 // The ← button: back to the last screen, this one going onto the forward stack. Not a
 // navigation, so nothing is registered (no loop, and no history lost).
-export const goBack = (): void =>
+export const goBack = (): void => stepBack(0)
+// `over`: how many of the last screens to leave out on the way.
+export const stepBack = (over: number): void =>
   set((s) => {
     // On the Tuca's screen, back closes it: to where it was opened from, which was never a step.
     if (s.view?.kind === 'tuca' && s.view.from) return { ...s, view: s.view.from, navOpen: false, panel: null, panelWide: false }
-    const prev = s.navBack.at(-1)
+    const prev = s.navBack.at(-1 - over)
     if (!prev || !s.view) return s
     return {
       ...s,
       view: prev,
-      navBack: s.navBack.slice(0, -1),
+      navBack: s.navBack.slice(0, -1 - over),
       navForward: [...s.navForward, cleanView(s.view)].slice(-NAV_STEPS),
       navOpen: false,
       panel: null,
@@ -1378,6 +1420,9 @@ export const goBack = (): void =>
         prev.kind === 'conversation' ? s.conversations.map((c) => (c.id === prev.id ? { ...c, unread: 0 } : c)) : s.conversations
     }
   })
+
+// The same screen said better (the address named a card, and its board is known by now): not a step.
+export const replaceView = (view: View): void => set((s) => ({ ...s, view }))
 
 // The → button: forward again, this one going onto the back stack.
 export const goForward = (): void =>
@@ -1725,6 +1770,12 @@ const miniAppDataListeners = new Set<(appId: string, change: MiniAppDataChange) 
 export const onMiniAppData = (fn: (appId: string, change: MiniAppDataChange) => void): (() => void) => {
   miniAppDataListeners.add(fn)
   return () => void miniAppDataListeners.delete(fn)
+}
+
+const flowListeners = new Set<(boardId: string) => void>()
+export const onFlow = (fn: (boardId: string) => void): (() => void) => {
+  flowListeners.add(fn)
+  return () => void flowListeners.delete(fn)
 }
 
 export const pinMiniApp = (id: string, pinned: boolean): void => {

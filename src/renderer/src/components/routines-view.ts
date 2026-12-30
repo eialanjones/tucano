@@ -18,6 +18,18 @@ export type Occ = {
   upcoming?: boolean
 }
 
+// Made for a task of the old board: with the new one on it never runs (Settings.flow), so it is shown as off, with why,
+// and all there is to do is delete it.
+export const ofOldBoard = (r: Routine | undefined, flow: boolean): boolean => flow && !!r?.taskId
+// The routines as they really run. The same list gives the same answer: the screens compare it.
+const stopped = new WeakMap<Routine[], Routine[]>()
+export function asTheyRun(all: Routine[], flow: boolean): Routine[] {
+  if (!flow || !all.some((r) => r.taskId)) return all
+  const out = stopped.get(all) ?? all.map((r) => (r.taskId ? { ...r, enabled: false } : r))
+  stopped.set(all, out)
+  return out
+}
+
 export const FAILED: ReadonlySet<RunStatus> = new Set(['failed', 'limit_reached'])
 export const WAITS: ReadonlySet<RunStatus> = new Set(['waiting_approval', 'waiting_input'])
 const OK: ReadonlySet<RunStatus> = new Set(['done'])

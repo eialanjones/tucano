@@ -3,6 +3,7 @@
 // Two ways to see them: the week (the default), where every run sits at its own hour, and a light
 // list that starts with what needs me.
 import { L, locale } from '../../../shared/lang'
+import { flowOn } from '../../../shared/types'
 import { nodeOf } from '../../../shared/node-link'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
@@ -52,7 +53,7 @@ import { AgentAvatar, Icon, ownColor, shiftWeek, startOfWeek, weekRange } from '
 import { Modal } from './Modal'
 import { AgentFaces, FACES } from './AgentFaces'
 import { Select } from './Select'
-import { calledWords, canTurnOn, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
+import { asTheyRun, ofOldBoard, calledWords, canTurnOn, FAILED, failedWords, finished, firstLine, isOff, listSections, markOf, nextWords, quietWords, routineWords, waitWords, WAITS, type Need, type Occ } from './routines-view'
 import { RoutinePrompt } from './RoutinePrompt'
 import { useRoutineRuns } from '../opening-rest'
 import { Waiting } from './Later'
@@ -152,13 +153,15 @@ type View = 'week' | 'list'
 let lastView: View = 'week'
 
 export function RoutinesPage(): ReactNode {
-  const routines = useStore((s) => s.routines)
+  const all = useStore((s) => s.routines)
+  const flow = useStore((s) => flowOn(s.settings))
+  const routines = asTheyRun(all, flow)
   const agents = useStore((s) => s.agents.filter(isTeam))
   const runs = useStore(allRuns)
   const [view, setView] = useState<View>(lastView)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [week, setWeek] = useState(() => startOfWeek(Date.now()))
-  const [open, setOpen] = useState<{ occ: Occ; rect: DOMRect } | null>(null)
+  const [open, setOpen] = useState<{ occ: Occ; rect: DOMRect; remove?: boolean } | null>(null)
   const [only, setOnly] = useState<string | null>(null)
   const [problems, setProblems] = useState(false)
   const [showOff, setShowOff] = useState(false)
@@ -218,7 +221,7 @@ export function RoutinesPage(): ReactNode {
   const days = Array.from({ length: 7 }, (_, i) => dayAt(week, i))
   const end = dayAt(week, 7)
   // A routine that's off keeps its place in the week; a deleted one leaves it with its runs.
-  const occs = [...runs, ...planned(routines, week, now)].filter((o) => o.routine && o.at >= week && o.at < end)
+  const occs = [...runs, ...planned(flow ? routines.filter((r) => !r.taskId) : routines, week, now)].filter((o) => o.routine && o.at >= week && o.at < end)
   const grid = occs
   const failedHere = occs.filter((o) => !o.upcoming && o.status && FAILED.has(o.status) && mine(o.agentId)).length
   const onlyProblems = problems && failedHere > 0
@@ -235,7 +238,8 @@ export function RoutinesPage(): ReactNode {
   let h1 = hours.length ? Math.min(24, Math.max(...hours) + 2) : 18
   if (h1 - h0 < 9) (h1 = Math.min(24, h0 + 9)), (h0 = Math.max(0, h1 - 9))
 
-  const pick = (occ: Occ, rect: DOMRect): void => setOpen({ occ, rect })
+  const pick = (occ: Occ, rect: DOMRect, remove?: boolean): void => setOpen({ occ, rect, remove })
+  const mayChange = mayChangeIn(useStore(amAdmin), useStore((s) => s.you))
 
   return (
     <Sheet
@@ -354,12 +358,18 @@ export function RoutinesPage(): ReactNode {
                   <div key={r.id} className="cal-off__row">
                     {a && <AgentAvatar agent={a} size={18} />}
                     <strong className="truncate">{r.name}</strong>
-                    <span className="muted small truncate">{describeRoutine(r)}</span>
+                    <span className="muted small truncate">{ofOldBoard(r, flow) ? L('ui.flow.app.oldRoutine') : describeRoutine(r)}</span>
                     <span className="grow" />
-                    <button className="text-btn" onClick={() => setDraft({ ...r })}>
-                      {L('ui.routines.edit')}
-                    </button>
-                    <Toggle on={r.enabled} onChange={(enabled) => turn(r, enabled)} />
+                    {ofOldBoard(r, flow) ? (
+                      mayChange(r) && <DeleteOld r={r} onPick={pick} />
+                    ) : (
+                      <>
+                        <button className="text-btn" onClick={() => setDraft({ ...r })}>
+                          {L('ui.routines.edit')}
+                        </button>
+                        <Toggle on={r.enabled} onChange={(enabled) => turn(r, enabled)} />
+                      </>
+                    )}
                   </div>
                 )
               })}
@@ -367,10 +377,10 @@ export function RoutinesPage(): ReactNode {
           )}
         </>
       ) : (
-        <RoutineList routines={routines.filter((r) => mine(r.agentId))} runs={runs} now={now} empty={routines.length === 0} onPick={pick} onEdit={(r) => (setOpen(null), setDraft({ ...r }))} onExample={fromExample} />
+        <RoutineList routines={routines.filter((r) => mine(r.agentId))} runs={flow ? runs.filter((o) => !o.routine?.taskId) : runs} now={now} empty={routines.length === 0} onPick={pick} onEdit={(r) => (setOpen(null), setDraft({ ...r }))} onExample={fromExample} />
       )}
 
-      {open && <Popover occ={open.occ} rect={open.rect} onClose={() => setOpen(null)} onEdit={(r) => (setOpen(null), setDraft({ ...r }))} onDuplicate={(r) => (setOpen(null), setDraft(duplicateDraft(r)))} />}
+      {open && <Popover occ={open.occ} rect={open.rect} remove={open.remove} onClose={() => setOpen(null)} onEdit={(r) => (setOpen(null), setDraft({ ...r }))} onDuplicate={(r) => (setOpen(null), setDraft(duplicateDraft(r)))} />}
 
       {draft && (
         <Modal usage="routine" title={draft.id ? L('ui.routines.editRoutine') : L('ui.routines.newRoutine')} variant="form" onClose={() => setDraft(null)}>
@@ -656,6 +666,15 @@ const mayChangeIn = (admin: boolean, you: string | undefined) => (r: Routine): b
 const occOf = (r: Routine, last: Occ | undefined, next: number | undefined): Occ =>
   last ?? { key: next ? `${r.id}-${next}` : `routine-${r.id}`, routine: r, name: r.name, agentId: r.agentId, at: next ?? 0, conversationId: r.conversationId, upcoming: !!next }
 
+// Its card opens already asking: the replies stay, the routine doesn't come back.
+function DeleteOld({ r, onPick }: { r: Routine; onPick: (occ: Occ, rect: DOMRect, remove?: boolean) => void }): ReactNode {
+  return (
+    <button className="text-btn" onClick={(e) => onPick(occOf(r, undefined, undefined), e.currentTarget.getBoundingClientRect(), true)}>
+      {L('ui.routines.delete')}
+    </button>
+  )
+}
+
 // The card opens beside the name, not beside the whole row.
 const nameRect = (e: React.MouseEvent<HTMLElement>): DOMRect => (e.currentTarget.querySelector('.rt-row__name') ?? e.currentTarget).getBoundingClientRect()
 
@@ -672,7 +691,7 @@ function RoutineList({
   runs: Occ[]
   now: number
   empty: boolean
-  onPick: (occ: Occ, rect: DOMRect) => void
+  onPick: (occ: Occ, rect: DOMRect, remove?: boolean) => void
   onEdit: (r: Routine) => void
   onExample: (ex: Example) => void
 }): ReactNode {
@@ -681,6 +700,7 @@ function RoutineList({
   const admin = useStore(amAdmin)
   const you = useStore((s) => s.you)
   const mayChange = mayChangeIn(admin, you)
+  const flow = useStore((s) => flowOn(s.settings))
   const { needs, next, off } = useMemo(() => listSections(routines, runs, now), [routines, runs, now])
   // One problem is open at a time: the first, until another is picked (or it's closed).
   const [picked, setPicked] = useState<string | null | undefined>(undefined)
@@ -697,7 +717,7 @@ function RoutineList({
         <span className="rt-row__name">{r.name}</span>
         <span className="rt-row__sub">
           {a ? `${a.name} · ` : ''}
-          {words(r)}
+          {ofOldBoard(r, flow) ? L('ui.flow.app.oldRoutine') : words(r)}
         </span>
       </>
     )
@@ -775,11 +795,15 @@ function RoutineList({
                     <span className="rt-row__last" />
                   </button>
                   <span className="rt-row__acts is-shown">
-                    <button className="text-btn" onClick={() => onEdit(r)}>
-                      {L('ui.routines.edit')}
-                    </button>
+                    {ofOldBoard(r, flow) ? (
+                      mayChange(r) && <DeleteOld r={r} onPick={onPick} />
+                    ) : (
+                      <button className="text-btn" onClick={() => onEdit(r)}>
+                        {L('ui.routines.edit')}
+                      </button>
+                    )}
                     {finished(r, now) && <span className="rt-row__done">{L('ui.routines.ranWhen', { when: when(r.lastAt!) })}</span>}
-                    {canTurnOn(r, now) && <Toggle on={r.enabled} label={L('ui.routines.turnNameOn', { name: r.name })} onChange={(enabled) => turn(r, enabled)} />}
+                    {!ofOldBoard(r, flow) && canTurnOn(r, now) && <Toggle on={r.enabled} label={L('ui.routines.turnNameOn', { name: r.name })} onChange={(enabled) => turn(r, enabled)} />}
                   </span>
                 </div>
               ))}
@@ -849,7 +873,7 @@ function Hook({ token }: { token: string }): ReactNode {
 }
 
 // A routine's card, next to the block: what it does, how it's been going, and what to do with it.
-function Popover({ occ, rect, onClose, onEdit, onDuplicate }: { occ: Occ; rect: DOMRect; onClose: () => void; onEdit: (r: Routine) => void; onDuplicate: (r: Routine) => void }): ReactNode {
+function Popover({ occ, rect, remove, onClose, onEdit, onDuplicate }: { occ: Occ; rect: DOMRect; remove?: boolean; onClose: () => void; onEdit: (r: Routine) => void; onDuplicate: (r: Routine) => void }): ReactNode {
   const r = useStore((s) => (occ.routine ? s.routines.find((x) => x.id === occ.routine!.id) : undefined))
   const agent = useStore((s) => agentById(s, occ.agentId))
   const conv = useStore((s) => s.conversations.find((c) => c.id === (r?.conversationId ?? occ.conversationId)))
@@ -859,7 +883,8 @@ function Popover({ occ, rect, onClose, onEdit, onDuplicate }: { occ: Occ; rect: 
   const many = useStore((s) => s.partial) && history.length >= RUNS_ASKED
   const connector = useStore((s) => (r?.trigger?.kind === 'poll' ? s.connectors.find((c) => c.id === (r.trigger as { connectorId: string }).connectorId) : undefined))
   const now = useNow()
-  const [confirm, setConfirm] = useState(false)
+  const [confirm, setConfirm] = useState(!!remove)
+  const old = useStore((s) => ofOldBoard(r, flowOn(s.settings)))
   // Someone else's own routine, or the channel's for a member: seen, not changed here (the editor says why).
   const mayChange = useStore((s) => !r || amAdmin(s) || (r.scope !== 'channel' && (!r.owner || r.owner === s.you)))
   const ref = useRef<HTMLDivElement>(null)
@@ -900,7 +925,7 @@ function Popover({ occ, rect, onClose, onEdit, onDuplicate }: { occ: Occ; rect: 
           {agent?.name ?? L('ui.routines.agent')} · {where}
         </span>
         <span className="grow" />
-        {r && canTurnOn(r, now) && <Toggle on={r.enabled} onChange={(enabled) => turn(r, enabled)} />}
+        {r && !old && canTurnOn(r, now) && <Toggle on={r.enabled} onChange={(enabled) => turn(r, enabled)} />}
         <button className="icon-btn" title={L('ui.routines.closeEsc')} onClick={onClose}>
           <Icon name="x" size={14} />
         </button>
@@ -915,12 +940,12 @@ function Popover({ occ, rect, onClose, onEdit, onDuplicate }: { occ: Occ; rect: 
         ) : occ.upcoming ? (
           <span>{isOff(occ) ? L('ui.routines.offWouldRun') : L('ui.routines.willRun2')} {when(occ.at)}</span>
         ) : null}
-        {r && <span className="cal-pop__rule">{describeRoutine(r, connector?.name)}</span>}
+        {r && <span className="cal-pop__rule">{old ? L('ui.flow.app.oldRoutine') : describeRoutine(r, connector?.name)}</span>}
         {!r && <span className="cal-pop__rule">{L('ui.routines.thisRoutineWasDeleted')}</span>}
       </p>
       {r && <RoutinePrompt text={r.prompt} className="cal-pop__prompt" lines={5} perLine={52} open={whole} onOpen={setWhole} />}
       {r?.trigger?.kind === 'webhook' && !r.trigger.outside && <Hook token={r.trigger.token} />}
-      {r?.trigger?.kind === 'webhook' && <RoutineOutside r={r} mayChange={mayChange} />}
+      {r?.trigger?.kind === 'webhook' && <RoutineOutside r={r} mayChange={mayChange && !old} />}
       {r?.trigger?.kind === 'poll' && r.trigger.error && (
         <p className="cal-pop__error" title={r.trigger.error}>
           {L('ui.routines.couldntReadTheConnectorCheck', { name: connector?.name, hasName: connector?.name != null })}
@@ -955,7 +980,7 @@ function Popover({ occ, rect, onClose, onEdit, onDuplicate }: { occ: Occ; rect: 
           </>
         ) : (
           <>
-            {r && mayChange && (
+            {r && mayChange && !old && (
               <button className="btn btn--sm btn--primary" disabled={live} onClick={() => runRoutine(r.id)}>
                 <Icon name="play" size={12} /> {L('ui.routines.runNow')}
               </button>
@@ -966,7 +991,12 @@ function Popover({ occ, rect, onClose, onEdit, onDuplicate }: { occ: Occ; rect: 
               </button>
             )}
             <span className="grow" />
-            {r && (
+            {r && old && mayChange && (
+              <button className="btn btn--sm" onClick={() => setConfirm(true)}>
+                {L('ui.routines.delete')}
+              </button>
+            )}
+            {r && !old && (
               <>
                 <button className="icon-btn" title={L('ui.routines.duplicate')} onClick={() => onDuplicate(r)}>
                   <Icon name="copy" size={14} />

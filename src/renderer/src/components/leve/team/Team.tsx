@@ -6,12 +6,13 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import { requesterDecides } from '../../../../../shared/actions'
 import { channelsOf } from '../../../../../shared/org'
-import { isTeam, type Agent } from '../../../../../shared/types'
+import { flowOn, isTeam, type Agent } from '../../../../../shared/types'
 import { agentNow } from '../../../agent-card'
 import { amAdmin, canDecide, chatWith, deciderOf, navigate, personById, personName, saveAgent, useStore, type State } from '../../../store'
 import { AgentAvatar, Icon, ownColor } from '../../ui'
 import { message as errorText } from '../../Invite'
 import { clock, dayStart, firstLine, onIt } from '../leve-data'
+import { asTheyRun } from '../../routines-view'
 import { useNow } from '../hooks'
 import { leveWhat } from '../what'
 import { Pick, PersonFace, Sheet, firstName } from './bits'
@@ -49,7 +50,7 @@ function doingOf(s: State, a: Agent, now: number): Doing {
     return { text: who === s.you ? L('ui.leve.team.team.waitingForYourOk') : L('ui.leve.team.team.waitingForFirstSOk', { first: first(who) }), kind: 'wait' }
   }
   if (n.kind === 'limit') return { text: L('ui.leve.team.team.atTheMonthlyLimit'), kind: 'wait' }
-  const next = s.routines.filter((r) => r.agentId === a.id && r.enabled && r.nextAt).sort((x, y) => x.nextAt! - y.nextAt!)[0]
+  const next = asTheyRun(s.routines, flowOn(s.settings)).filter((r) => r.agentId === a.id && r.enabled && r.nextAt).sort((x, y) => x.nextAt! - y.nextAt!)[0]
   if (next?.nextAt) return { text: dayStart(next.nextAt) === dayStart(now) ? L('ui.leve.team.team.nameAtClock', { name: next.name, clock: clock(next.nextAt) }) : L('ui.leve.team.team.nextName', { name: next.name }), kind: 'free' }
   return { text: L('ui.leve.team.team.free'), kind: 'free' }
 }

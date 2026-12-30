@@ -34,7 +34,7 @@ import { NewVersionCard } from './NewVersion'
 import { GuideHost } from '../cards/GuideHost'
 import { useNeeds, useNow } from './hooks'
 import { newRequest } from './Home'
-import { shortAgo } from './leve-data'
+import { waitingCount, shortAgo } from './leve-data'
 import { Talks } from './team/Talks'
 import { GroupTalk } from './team/Group'
 import { TeamPage } from './team/Team'
@@ -197,7 +197,7 @@ function LeveSidebar(): ReactNode {
   const myself = useStore(youPerson)
   const you = useStore((s) => s.you)
   const unread = useStore(talksUnread)
-  const needs = useNeeds().length
+  const needs = waitingCount(useNeeds())
   // Someone came in with an invite of mine and I haven't put the notice away: a dot on Pessoas.
   const joined = useStore((s) => (s.inbox.joined ?? []).some((j) => s.people.some((p) => p.id === j.personId)))
   // A conversation lights up whose it is: an agent's own conversation its row, the Tuca's Pedidos.

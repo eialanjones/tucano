@@ -11,6 +11,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, renameSync, rmSync } fr
 import { ALL_PARTS, GENERAL_SETTINGS, WORKSPACE_PARTS, type WorkspaceParts } from '../shared/workspaces'
 import { dirname, join } from 'node:path'
 import { foldText } from '../shared/fold-text'
+import { findableText } from '../shared/said'
 import { backfillBoardNotes, parseBoardNote } from './board-message'
 import { parseWaNote } from '../shared/whatsapp-ignore'
 import { GUIDE_PLACES, type GuideSource, type PersonGuide } from '../shared/person-guide'
@@ -82,6 +83,8 @@ import type { Job } from './jobs'
 import { inboxRows, inboxSummary, keepReply, markAllRepliesRead, markReplyRead, readConversationReplies, unreadRepliesIn, type InboxRow } from './db-inbox'
 import * as att from './db-attention'
 import { CARD_DRAFTS_TABLE, cardDraftStore } from './db-card-drafts'
+import { FLOW_TABLES, flowStore } from './db-flow'
+import { settleBoards } from './flow/with-you'
 import { BOARD_TASKS_SQL, cardStore, DONE_KEEP_MS } from './db-cards'
 import type { Priority } from '../shared/cards'
 import type { AttentionPrefs, Channel, DeviceAttention, Level, NoticeRow, NoticeType } from '../shared/attention'
@@ -1380,6 +1383,7 @@ export function freshSchema(): Shape {
     `)
     // Additive tables: no numbered migration, whose place in the list may differ between builds.
     mem.exec(CARD_DRAFTS_TABLE)
+    mem.exec(FLOW_TABLES)
     for (const [table, column, type] of COLUMNS)
       if (!(mem.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column)) mem.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
     for (const sql of INDEXES_AFTER_COLUMNS) mem.exec(sql)
@@ -1540,6 +1544,8 @@ export class Db {
     this.db.exec('PRAGMA cache_size = -131072')
     // The message search compares without accents or case (SQLite's LIKE ignores case in ASCII only).
     this.db.function('tucano_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? foldText(t) : t) as string | null)
+    // And reads one the board sent as people do, without what is there for the agent.
+    this.db.function('tucano_read', { deterministic: true }, (text: unknown, board: unknown) => findableText({ text: String(text ?? ''), board: parseBoardNote(board) }))
     unsynced(this.db)
     if (copy) {
       // The one thing the migrations make at random: the owner's id. Two databases never share it.
@@ -1693,12 +1699,17 @@ export class Db {
           DELETE FROM board_targets;
           DELETE FROM epics;
           DELETE FROM goals;
+          DELETE FROM notice_log;
           DELETE FROM activity;
           DELETE FROM kept_sessions;
           DELETE FROM telemetry_people;
           DELETE FROM meta WHERE key LIKE 'telemetry.%';
           DELETE FROM meta WHERE key LIKE 'accountSession:%' OR key = 'accountInstall' OR key LIKE 'storeSubmission:%';
         `)
+        // The new board's cards, comments and history too, whatever its tables are by then; the ones a way back put
+        // aside (flow_old_*) go whole.
+        for (const { name: t } of target.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'flow\\_%' ESCAPE '\\'").all() as { name: string }[])
+          target.db.exec(t.startsWith('flow_old_') ? `DROP TABLE "${t}"` : `DELETE FROM "${t}"`)
         target.keepOnly(parts)
         if (!parts.wiki) target.db.prepare("DELETE FROM settings WHERE key = 'wikiDir'").run() // its own, empty
         else if (wikiDir) target.setSettings({ wikiDir })
@@ -2375,11 +2386,12 @@ export class Db {
     return !!this.db.prepare('SELECT 1 FROM messages WHERE conversation_id = ? LIMIT 1').get(conversationId)
   }
 
-  // Whether an agent left any trace of work: a message it wrote, a to-do on someone's board, a memory or note.
+  // Whether an agent left any trace of work: a message it wrote, a to-do on someone's board, a card or subtask of the
+  // new one, a memory or note.
   agentUsed(agentId: string): boolean {
     return !!this.db
-      .prepare("SELECT 1 WHERE EXISTS (SELECT 1 FROM messages WHERE author_kind = 'agent' AND author_id = ?) OR EXISTS (SELECT 1 FROM tasks WHERE agent_id = ?) OR EXISTS (SELECT 1 FROM memories WHERE agent_id = ? OR scope = ?)")
-      .get(agentId, agentId, agentId, agentId)
+      .prepare("SELECT 1 WHERE EXISTS (SELECT 1 FROM messages WHERE author_kind = 'agent' AND author_id = ?) OR EXISTS (SELECT 1 FROM tasks WHERE agent_id = ?) OR EXISTS (SELECT 1 FROM memories WHERE agent_id = ? OR scope = ?) OR EXISTS (SELECT 1 FROM flow_cards WHERE lead = ?) OR EXISTS (SELECT 1 FROM flow_steps WHERE who = ?) OR EXISTS (SELECT 1 FROM flow_works WHERE agent_id = ?)")
+      .get(agentId, agentId, agentId, agentId, agentId, agentId, agentId)
   }
 
   // An agent gone for good, with its places in channels: only for one taken back before it did anything
@@ -2418,6 +2430,8 @@ export class Db {
              auto_approve = '[]', action_rules = '{}', folders = '[]', reports_to = NULL, sector_name = NULL, sector_does = NULL, entry = NULL, specialty = NULL WHERE id = ?`
         )
         .run(Date.now(), `~${id}`, id)
+      this.flow.dropAgent(id, this.ownerId()) // its places on the new board
+      settleBoards(this)
     })
   }
 
@@ -2982,7 +2996,7 @@ export class Db {
         `SELECT m.* FROM (
            SELECT rowid AS r, at FROM messages WHERE conversation_id IN (SELECT value FROM json_each(?)) AND at > ? ORDER BY at DESC LIMIT ?
          ) AS recent CROSS JOIN messages m ON m.rowid = recent.r
-         WHERE tucano_fold(m.text) LIKE ? ESCAPE '\\' ORDER BY recent.at DESC LIMIT ?`
+         WHERE tucano_fold(CASE WHEN m.board_note IS NULL THEN m.text ELSE tucano_read(m.text, m.board_note) END) LIKE ? ESCAPE '\\' ORDER BY recent.at DESC LIMIT ?`
       )
       .all(JSON.stringify(conversationIds), since, scan, like, limit) as Row[]
     return rows.map((r) => this.toMessage(r))
@@ -4413,6 +4427,10 @@ export class Db {
       this.db.prepare('DELETE FROM routine_watchers WHERE routine_id IN (SELECT id FROM routines WHERE task_id IN (SELECT id FROM tasks WHERE owner = ?))').run(id)
       this.db.prepare('DELETE FROM routines WHERE task_id IN (SELECT id FROM tasks WHERE owner = ?)').run(id)
       this.db.prepare('DELETE FROM harness_keys WHERE person_id = ?').run(id) // their harnesses stop at once too
+      if (id !== this.ownerId()) {
+        this.flow.dropPerson(id, this.ownerId()) // the new board's, the same way
+        settleBoards(this)
+      }
       this.board.dropOwner(id) // their cards, before the tasks and projects their documents hang on
       this.db.prepare('DELETE FROM tasks WHERE owner = ?').run(id) // their to-dos: never started, only theirs
       // The routines that take their goals' readings go too: nothing else would remove them.
@@ -5029,6 +5047,9 @@ export class Db {
   // ---------- the board's to-dos ----------
 
   // The board's cards, their documents, notes and targets (db-cards.ts).
+  get flow(): ReturnType<typeof flowStore> {
+    return flowStore(this.db)
+  }
   get board(): ReturnType<typeof cardStore> {
     return cardStore(this.db)
   }

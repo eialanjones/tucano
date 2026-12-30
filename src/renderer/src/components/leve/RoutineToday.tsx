@@ -5,13 +5,14 @@
 // marks where the clock is. A day with nothing set says so calmly and names the next run.
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
-import { nextRun, type Agent, type Routine } from '../../../../shared/types'
+import { flowOn, nextRun, type Agent, type Routine } from '../../../../shared/types'
 import { navigate, retryRun, runRoutine, toast, useStore } from '../../store'
 import { AgentAvatar, agentHex, Icon } from '../ui'
 import { useRoutineRuns } from '../../opening-rest'
 import { Waiting } from '../Later'
 import { useNow } from './hooks'
 import { clock, dayStart } from './leve-data'
+import { asTheyRun } from '../routines-view'
 import { addDays, familyName, hoursOf, pastRuns, tally, type HourChip, type HourRow, type Run } from './routine-tracks'
 
 const KEEP = 3 // the hours behind that stay open; the ones before fold into a line (unless one has a failure)
@@ -77,7 +78,7 @@ function Failure({ run: f, agent: who }: { run: Run; agent?: Agent }): ReactNode
 }
 
 export function RoutineToday({ onOpen }: { onOpen: (agentId: string, family: string) => void }): ReactNode {
-  const routines = useStore((s) => s.routines)
+  const routines = useStore((s) => asTheyRun(s.routines, flowOn(s.settings)))
   const agents = useStore((s) => s.agents)
   const messages = useStore((s) => s.messages)
   const now = useNow()

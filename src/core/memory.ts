@@ -696,6 +696,11 @@ export class Memories {
     return this.deps.db.people({ removed: true }).map((p) => (p.id === owner ? { id: p.id, name: settings.workspaceName } : p))
   }
 
+  // What the board writes about a card goes out in a person's name, with what others wrote on it: not their own words.
+  private fromBoard(m: Message): boolean {
+    return m.origin === 'board' && !!m.board?.cardId && !!this.deps.db.flow.card(m.board.cardId)
+  }
+
   // `counts`: which messages of the chunk may back a memory (the rest is only read for context).
   // Each memory is about the person whose own words back it, and kept in their scope: someone
   // else's word about them, or an agent's guess, never is.
@@ -704,7 +709,7 @@ export class Memories {
     const known = new Map(this.about(learners, conv).map((m) => [m.id, m]))
     // Learned in a DM: that person's, for their DMs alone. In a closed channel, whoever it is about (below).
     const inDm = this.privateIn(conv)
-    const backing = (nums: number[]): Message[] => nums.map((n) => chunk[n - 1]).filter((m): m is Message => m?.author.kind === 'person' && learners.includes(m.author.id) && counts(m))
+    const backing = (nums: number[]): Message[] => nums.map((n) => chunk[n - 1]).filter((m): m is Message => m?.author.kind === 'person' && learners.includes(m.author.id) && counts(m) && !this.fromBoard(m))
     const by = (msgs: Message[], person: string): string[] => msgs.filter((m) => m.author.kind === 'person' && m.author.id === person).map((m) => m.id)
     for (const op of ops) {
       if (op.op === 'confirm') {
