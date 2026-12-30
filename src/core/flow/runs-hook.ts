@@ -1,6 +1,5 @@
 // What the runner needs from the new board for one reply: who the agent acts for there, which tools it gets, what a
 // call does and says, and whether the turn may use anything personal of who asked for the card.
-import { canEdit } from '../../shared/flow/rules'
 import type { FlowCard } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { flowOn, type Message, type Step } from '../../shared/types'
@@ -15,15 +14,19 @@ import { cardToolsFor, runCardTool } from './tools'
 import { FLOW_CARD_TOOLS } from './tools-defs'
 import { FLOW_BOARD_TOOLS, runBoardTool } from './tools-board'
 import { cardBrief } from './words-card'
+import { sharedCard } from './shared-card'
 import { cardLabel } from './words-sight'
 import { loadWorld, roleOf, type Actor } from './world'
 
-export { noteTurnEnd, noteTurnStart, flowTick, type EngineDeps } from './engine'
+export { noteGoOn, noteTurnEnd, noteTurnStart, flowTick, type EngineDeps } from './engine'
+export { sharedCard } from './shared-card'
 
 // Their names are taken while the board is on: no connector's tool answers to one.
 export const FLOW_TOOL_NAMES = [...FLOW_CARD_TOOLS, ...FLOW_BOARD_TOOLS].map((t) => t.name)
 // All that work nobody asked for may do with the board.
-const READS = new Set(['ver_quadro', 'ver_cartao'])
+const READS = new Set(['ver_quadro', 'ver_cartao', 'projeto'])
+// `projeto` reads and writes: which one is in its action.
+const looks = (name: string, args: Record<string, unknown>): boolean => READS.has(name) && (name !== 'projeto' || args['acao'] === 'ver')
 const LABELS: Record<string, () => string> = {
   ver_quadro: () => L('core.flow.run.lookedAtBoard'),
   ver_cartao: () => L('core.flow.run.lookedAtCard'),
@@ -52,7 +55,6 @@ export interface FlowFacts {
 }
 
 export interface FlowReply {
-  shared: boolean // the card was changed by someone else than who asked: nothing personal of theirs is used
   tools: ToolDef[]
   reads: (name: string) => boolean // may be called in work nobody asked for
   has: (name: string) => boolean
@@ -68,7 +70,6 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
   // Read once: a session the reply itself ends is still its session to the end.
   const work = workOfMessage(db, msg)
   const card = work && db.flow.card(work.cardId)
-  const shared = !!card?.shared
   // The agent's own say on the card: only in a turn the board sent.
   const session = card && work.state !== 'ended' && origin === 'board' && !outside ? card.id : undefined
   const heard = new Set<string>()
@@ -85,7 +86,7 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
       ...(others.length ? { also: others } : {}),
       ...(session && !heard.size ? { session } : {}),
       ...(outside ? { outside: true } : {}),
-      ...(shared ? { shared: true } : {}),
+      ...(sharedCard(db, msg.id) ? { shared: true } : {}),
       ...(origin === 'person' && !facts.routine ? { asked: true } : {})
     }
   }
@@ -100,7 +101,7 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
   const offered = cardToolsFor(start)
   if (!outside && offered.length) {
     const roles = boardsFor(start).map((b) => roleOf(db, b, start.actor))
-    offered.push(...FLOW_BOARD_TOOLS.filter((t) => (t.name === 'projeto' ? roles.some(canEdit) : !start.actor.session && roles.includes('admin'))))
+    offered.push(...FLOW_BOARD_TOOLS.filter((t) => (t.name === 'projeto' ? roles.some((r) => r !== 'none') : !start.actor.session && roles.includes('admin'))))
   }
   const tools = own ? offered.filter((t) => READS.has(t.name)) : offered
   const names = new Set(tools.map((t) => t.name))
@@ -120,7 +121,6 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
   }
 
   return {
-    shared,
     tools,
     brief,
     reads: (name) => names.has(name) && READS.has(name),
@@ -129,8 +129,9 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
     heard: (id) => void heard.add(id),
     call: (name, args) => {
       const ctx = context()
-      const label = LABELS[name]?.() ?? name
-      if (!names.has(name)) return { reply: L('core.runs.notInWorkNobodyAskedFor', { me: deps.settings().workspaceName }), error: true, step: { label, detail: '', status: 'error' } }
+      const look = looks(name, args)
+      const label = name === 'projeto' && look ? L('core.flow.run.readProject') : (LABELS[name]?.() ?? name)
+      if (!names.has(name) || (own && !looks(name, args))) return { reply: L('core.runs.notInWorkNobodyAskedFor', { me: deps.settings().workspaceName }), error: true, step: { label, detail: '', status: 'error' } }
       const out = name === 'projeto' || name === 'configurar_quadro' ? runBoardTool(ctx, name, args) : runCardTool(ctx, name, args)
       // Before the engine hears of it: it would otherwise start the card somewhere else.
       for (const r of out.effects) {
@@ -145,17 +146,10 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
       return {
         reply: out.reply,
         ...(out.error ? { error: true as const } : {}),
-        step: { label, detail, status: out.error ? 'error' : 'done', ...(out.error ? { error: out.reply } : {}), ...(READS.has(name) ? { work: 'look' as const } : {}) }
+        step: { label, detail, status: out.error ? 'error' : 'done', ...(out.error ? { error: out.reply } : {}), ...(look ? { work: 'look' as const } : {}) }
       }
     }
   }
-}
-
-// Whether what runs for this reply outside its turn (an approved command) is for a shared card too.
-export function sharedCard(db: EngineDeps['db'], messageId: string): boolean {
-  const msg = db.message(messageId)
-  const work = msg && workOfMessage(db, msg)
-  return !!work && !!db.flow.card(work.cardId)?.shared
 }
 
 // ---------- the old board, frozen while the new one is on ----------

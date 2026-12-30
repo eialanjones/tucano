@@ -6,8 +6,8 @@ import { WAIT_MAX_ROUNDS } from '../../shared/board-work'
 import { stageIndex, startable, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowSent, FlowWork } from '../../shared/flow/types'
 import { flowOn, inQuietHours } from '../../shared/types'
-import { boardRuns, workOfMessage } from './engine-live'
-import { changed, markOf, MAX_ASKS, MAX_BACKS, progressed, seenOf, sendCard, stopWorks, type EngineDeps } from './engine-send'
+import { boardRuns, workOfMessage, stillWanted } from './engine-live'
+import { answersSince, changed, markOf, MAX_ASKS, MAX_BACKS, MAX_BROKE, progressed, seenOf, sendCard, stopWorks, type EngineDeps } from './engine-send'
 import { giveUp, keep, settleWork, tellStuck, tidyBoard } from './engine-settle'
 import type { OpResult } from './ops-base'
 import { loadWorld, withSessions } from './world'
@@ -20,8 +20,7 @@ const MIN = 60_000
 // ---------- what is due ----------
 
 type Due = { rank: 0 | 1 | 2; kind: FlowSent['kind'] }
-const ANSWERS = ['ok_given', 'ok_refused', 'step_ok_given', 'step_ok_refused', 'steps_done', 'sent_back']
-const answered = (deps: EngineDeps, cardId: string): boolean => ANSWERS.includes(deps.db.flow.events({ cardId }).at(-1)?.what ?? '')
+const answered = (deps: EngineDeps, work: FlowWork): boolean => answersSince(deps.db, work.cardId, work.agentId, work.sent?.at ?? work.startedAt).length > 0
 
 // What an open session is owed, if anything; whether it may be sent now is whyNot's.
 export function dueOf(deps: EngineDeps, w: FlowWorld, c: FlowCard, work: FlowWork): Due | undefined {
@@ -32,7 +31,7 @@ export function dueOf(deps: EngineDeps, w: FlowWorld, c: FlowCard, work: FlowWor
   const news = seenOf(w, c, work.agentId)
   if (seen && changed(seen, news)) {
     const waited = stepsOf(w, c.id).some((s) => news.ready.includes(s.id) && !seen.ready.includes(s.id) && s.wait)
-    return waited ? { rank: 1, kind: 'wait' } : { rank: 0, kind: answered(deps, c.id) ? 'answer' : 'again' }
+    return waited ? { rank: 1, kind: 'wait' } : { rank: 0, kind: answered(deps, work) ? 'answer' : 'again' }
   }
   if (work.state !== 'back') return undefined
   if (!sent) return { rank: 2, kind: 'again' }
@@ -70,8 +69,8 @@ function ownPick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTur
       if (open.has(card.id)) continue
       has = true
       // A card it already worked on that came back or was answered goes first, with no gap.
-      const again = deps.db.flow.works(card.id).some((x) => x.agentId === agentId) && answered(deps, card.id)
-      if (again) all.push({ w, card, rank: 0, kind: 'back' })
+      const last = deps.db.flow.works(card.id).filter((x) => x.agentId === agentId).at(-1)
+      if (last && answered(deps, last)) all.push({ w, card, rank: 0, kind: 'back' })
       else if (rested && !fresh) {
         all.push({ w, card, rank: 3, kind: 'start' })
         fresh = true // startable is already best first
@@ -108,9 +107,11 @@ function deliver(deps: EngineDeps, pick: Pick, agentId: string, now: number, rea
     // A wait that came back too often isn't sent again, and neither is a card asked about too often.
     const came = kind === 'wait' && stepsOf(w, card.id).some((s) => s.wait?.until !== undefined && s.wait.until <= now && !stepWaits(w, s) && (s.wait.rounds ?? 0) + 1 >= WAIT_MAX_ROUNDS)
     const spent = ((prev.asks ?? 0) >= MAX_ASKS || prev.backs >= MAX_BACKS) && !(prev.sent && progressed(prev.sent.mark, markOf(db, card)))
-    if (came || spent) {
+    // Messages that never got out: the reply that would have said so doesn't exist.
+    const failing = (prev.broke ?? 0) >= MAX_BROKE
+    if (came || spent || failing) {
       const { endedAt: _e, ...open } = prev
-      keep(deps, prev, giveUp(deps, { ...open, state: 'waiting', turnAt: now, seen: seenOf(w, card, agentId) }, card, came ? 'rounds' : 'asks', now), w.board.id)
+      keep(deps, prev, giveUp(deps, { ...open, state: 'waiting', turnAt: now, seen: seenOf(w, card, agentId) }, card, came ? 'rounds' : failing ? 'broke' : 'asks', now), w.board.id)
       read.world = withSessions(db, w)
       return false
     }
@@ -132,7 +133,7 @@ export function flowTick(deps: EngineDeps, now = Date.now()): void {
     }
   }
   // A reply of a session someone else ended must not run again, however it came back.
-  attempt('cut', () => stopWorks(deps, boardRuns(db, now).filter((r) => r.work.cut !== undefined && r.message.author.kind === 'agent' && r.message.at <= r.work.cut).map((r) => r.work)))
+  attempt('cut', () => stopWorks(deps, boardRuns(db, now).flatMap((r) => (r.work?.cut !== undefined && r.message.author.kind === 'agent' && r.message.at <= r.work.cut ? [r.work] : []))))
   const read = new Map<string, FlowWorld>()
   for (const work of db.flow.openWorks()) attempt(work.id, () => settleWork(deps, work, now, read))
   const boards = db.flow.boards()
@@ -144,7 +145,7 @@ export function flowTick(deps: EngineDeps, now = Date.now()): void {
   const worlds = new Map(boards.map((b) => [b.id, read.has(b.id) ? withSessions(db, read.get(b.id)!) : loadWorld(db, b, settings, now)]))
   const team = [...new Set([...worlds.values()].flatMap((w) => w.agents))]
   // Busy: a reply to board work running or in line, or a message of ours not yet settled.
-  const busy = new Set([...boardRuns(db, now).map((r) => r.work.agentId), ...db.flow.openWorks().filter((x) => x.state === 'going').map((x) => x.agentId)])
+  const busy = new Set([...boardRuns(db, now).filter((r) => !r.later).map((r) => r.agentId), ...db.flow.openWorks().filter((x) => x.state === 'going').map((x) => x.agentId)])
   const turns = db.flow.turns()
   // Heads of cards the app stopped asking about first: it takes their turn in this tick.
   attempt('tell', () => tellStuck(deps, worlds, busy))
@@ -196,14 +197,29 @@ export function applyEffects(deps: EngineDeps, effects: OpResult | OpResult[]): 
   scheduleTick(deps)
 }
 
-// A reply began: when it is work on a card, the session is going (it counts against the limits).
-export function noteTurnStart(deps: EngineDeps, messageId: string): void {
-  if (!flowOn(deps.settings())) return
+// A reply began: when it is work on a card, the session is going (it counts against the limits). False: it waited in line
+// and its card is someone else's by now, so it isn't to run.
+export function noteTurnStart(deps: EngineDeps, messageId: string): boolean {
+  if (!flowOn(deps.settings())) return true
   const message = deps.db.message(messageId)
-  const work = message && workOfMessage(deps.db, message)
-  if (!work || work.state === 'ended') return
+  if (!message) return true
+  if (!stillWanted(deps.db, { agentId: message.author.kind === 'agent' ? message.author.id : '', threadId: message.threadId, asked: message.run?.replyTo })) return false
+  const work = workOfMessage(deps.db, message)
+  if (!work || work.state === 'ended') return true
   const { asked: _a, ...rest } = work
+  // Answering what someone wrote after stopping it: the stop is over.
+  if (rest.stuck?.why === 'stopped' && (deps.db.message(message.run?.replyTo ?? '')?.at ?? 0) > rest.stuck.at) delete rest.stuck
   keep(deps, work, { ...rest, state: 'going', ...(rest.sent ? { sent: { ...rest.sent, heard: true } } : {}) }, deps.db.flow.card(work.cardId)?.boardId)
+  return true
+}
+
+// A person pressed Try again or Continue on a reply of a card's work they had stopped: the stop is over.
+export function noteGoOn(deps: EngineDeps, messageId: string): void {
+  const message = flowOn(deps.settings()) ? deps.db.message(messageId) : undefined
+  const work = message && workOfMessage(deps.db, message)
+  if (!work || work.state === 'ended' || work.stuck?.why !== 'stopped') return
+  const { stuck: _s, ...rest } = work
+  keep(deps, work, { ...rest, state: 'back', backs: 0, asks: 0, turnAt: Date.now() }, deps.db.flow.card(work.cardId)?.boardId)
 }
 
 export function noteTurnEnd(deps: EngineDeps): void {

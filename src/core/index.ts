@@ -153,7 +153,7 @@ import { findLocalSkills, unpackSkill } from './local-skills'
 import { Routines } from './routines'
 import { cleanSchedule, cleanTaskText, cleanTaskTitle, taskBody, taskState, topPosition } from './task-tools'
 import { receiveFeed } from './goal-feed'
-import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoal, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
+import { addReading, assertFree, beginEpicWork, blockerOf, carriedWork, focusGoal, goalOfRoutine, isBlocked, listGoals, removeEpic, removeGoal, saveEpic, saveGoal, taskLinks } from './goals'
 import { returnWork, setTrainWait } from './board-work'
 import { carriedBack, returnedWork, isPause } from '../shared/board-work'
 import { trainLeftByPerson } from './board-train'
@@ -165,7 +165,8 @@ import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './disp
 import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { startWaiting, unblocked } from './board-order'
-import { flowTick, oldBoardCall, type EngineDeps } from './flow/runs-hook'
+import { flowApi } from './flow/rpc'
+import { flowTick, noteGoOn, oldBoardCall, type EngineDeps } from './flow/runs-hook'
 import { extendWait, handOver } from './board-wait'
 import { CardDrafts } from './card-drafts'
 import { askCard } from './card-talk'
@@ -2074,6 +2075,8 @@ const routines = new Routines({
   connectorsReady: () => connectors.settled(),
   blocked: () => !!settings().paused || inQuietHours(settings().quietHours),
   paused: () => !!settings().paused,
+  // With the new board on, what works on a task or measures a goal of the old one waits for it to be off again.
+  held: (r) => flowOn(settings()) && ((!!r.taskId && !!db.task(r.taskId)) || !!goalOfRoutine(db, r)),
   // A routine changed or deleted: its address from outside follows (on the relay, off it).
   emit: (e) => {
     emit(e)
@@ -3604,7 +3607,7 @@ function checkUndo(ctx: Ctx, p: Proposal, rs: Rename[] = []): void {
     if (!mayEditChannel(ctx.person, c, db.ownerId())) throw new Error(channelEditError())
     if (db.hasMessages(c.id)) throw new Error(undoErrors.talked(c.name))
   } else if (p.kind === 'goal' || p.kind === 'epic') (assertOldBoard(), checkGoalUndo(db, p, ctx.person.id))
-  else if (p.kind === 'board') checkBoardUndo(db, p, ctx.person.id)
+  else if (p.kind === 'board') (assertOldBoard(), checkBoardUndo(db, p, ctx.person.id))
 }
 // …and taking it back, once checked: what it made goes (gone already: nothing to do).
 function takeBack(ctx: Ctx, p: Proposal, rs: Rename[] = []): void {
@@ -4031,6 +4034,7 @@ const listedModels = async (engine: EngineId): Promise<{ models: string[]; label
 const searchGate = new SearchGate(250)
 
 const api: Handlers = {
+  ...flowApi({ deps: flowDeps, docs, people, halt: (ids) => runner.cutReplies(ids, true) }),
   markRead: ({ conversationId }, ctx) => {
     reach(ctx, conversationId)
     db.markRead(conversationId, ctx.person.id)
@@ -4255,9 +4259,9 @@ const api: Handlers = {
 
   followDecline: ({ messageId }, ctx) => (reachMessage(ctx, messageId), runner.followDecline(messageId, ctx.person.id)),
 
-  retryRun: ({ messageId, note }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), runner.retry(messageId, note ?? undefined)),
+  retryRun: ({ messageId, note }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), noteGoOn(flowDeps, messageId), runner.retry(messageId, note ?? undefined)),
 
-  continueRun: ({ messageId }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), bg(runner.continue(messageId), 'continueRun')),
+  continueRun: ({ messageId }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), noteGoOn(flowDeps, messageId), bg(runner.continue(messageId), 'continueRun')),
   // The note a job left where it stopped on its brakes: Continuar, by whoever can see it.
   continueJob: ({ messageId }, ctx) => {
     reachMessage(ctx, messageId)

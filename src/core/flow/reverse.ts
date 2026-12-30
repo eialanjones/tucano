@@ -6,15 +6,25 @@ import type { FlowBoard, FlowCard, FlowDocRow, FlowNote, FlowProject, FlowStep, 
 import { FLOW_TABLES, flowStore } from '../db-flow'
 import { migratedAt } from './migrate'
 import { rowsOf } from './migrate-read'
-import { cardsBack } from './reverse-cards'
+import { cardsBack, daysBack } from './reverse-cards'
 import { same, writer, type Cols, type ReverseReport, type Writer } from './reverse-rows'
 import type { Back } from './reverse-state'
 import { tasksBack } from './reverse-tasks'
 
-
 const TABLES = ['boards', 'cards', 'steps', 'works', 'projects', 'notes', 'docs', 'events', 'meta', 'before']
 
 const byId = <T extends { id: string }>(items: T[]): Map<string, T> => new Map(items.map((x) => [x.id, x]))
+
+// What a project has that an old one can't keep, said in full: it is nowhere else after this.
+function projectLeft(p: FlowProject, b: FlowProject | undefined, projects: FlowProject[], boards: Map<string, FlowBoard>, w: Writer): void {
+  const parts = [
+    (p.start !== b?.start || p.end !== b?.end) && `datas ${p.start ?? '?'} → ${p.end ?? '?'}`,
+    !same(p.milestones, b?.milestones ?? []) && `marcos: ${p.milestones.map((m) => `${m.name} (${m.date}${m.done ? ', alcançado' : ''})`).join(', ') || 'nenhum'}`,
+    !same(p.after, b?.after ?? []) && `depois de: ${p.after.map((id) => projects.find((x) => x.id === id)?.name ?? id).join(', ') || 'nenhum'}`,
+    p.categoryId !== b?.categoryId && `categoria: ${boards.get(p.boardId)?.categories.find((c) => c.id === p.categoryId)?.name ?? 'nenhuma'}`
+  ].filter(Boolean)
+  if (parts.length) w.left('Datas, marcos, ordem ou categoria de projeto', `${p.name}: ${parts.join('; ')}`)
+}
 
 // Projects of every board go back: the old side has one list of them.
 function projectsBack(projects: FlowProject[], was: Map<string, FlowProject>, boards: Map<string, FlowBoard>, agents: Set<string>, w: Writer): void {
@@ -23,6 +33,7 @@ function projectsBack(projects: FlowProject[], was: Map<string, FlowProject>, bo
     // An old project is led by an agent or by no one.
     const lead = p.lead && agents.has(p.lead) ? p.lead : null
     if (p.lead && !lead && p.lead !== b?.lead) w.left('Projeto com uma pessoa responsável', p.name)
+    projectLeft(p, b, projects, boards, w)
     if (!b || !w.row('epics', p.id)) {
       w.insert('epics', { id: p.id, goal_id: '', owner: boards.get(p.boardId)?.createdBy ?? '', title: p.name, why: p.why ?? null, done_when: p.doneWhen ?? null, out_of_scope: p.outOfScope ?? null, agent_id: lead, position: p.position, state: p.doneAt ? 'done' : 'open', created_at: p.createdAt, done_at: p.doneAt ?? null }, 'Projetos novos')
       continue
@@ -36,7 +47,6 @@ function projectsBack(projects: FlowProject[], was: Map<string, FlowProject>, bo
     if (p.position !== b.position) c['position'] = p.position
     if (p.doneAt !== b.doneAt) Object.assign(c, { state: p.doneAt ? 'done' : 'open', done_at: p.doneAt ?? null })
     w.update('epics', p.id, c, 'Projetos atualizados')
-    if (p.start !== b.start || p.end !== b.end || !same(p.milestones, b.milestones) || !same(p.after, b.after) || p.categoryId !== b.categoryId) w.left('Datas, marcos ou categoria de projeto', p.name)
   }
   const there = new Set(projects.map((p) => p.id))
   for (const [id, p] of was) if (!there.has(id)) w.left('Projeto apagado no quadro novo (o antigo ficou)', p.name)
@@ -118,6 +128,7 @@ export function flowToOld(db: DatabaseSync, now: number): ReverseReport {
     projectsBack(data<FlowProject>('flow_projects'), snapshot<FlowProject>('project'), boards, agents, w)
     cardsBack(back, loose)
     tasksBack(back)
+    daysBack(back)
     hungBack(db, notes, docs, was, back, loose)
 
     if ([...boards.values()].some((b) => b.version > 1)) w.left('Regras do quadro mudadas (etapas, horário, ritmo, acesso)', 'o quadro antigo segue com os ajustes que tinha')
@@ -128,6 +139,10 @@ export function flowToOld(db: DatabaseSync, now: number): ReverseReport {
     const sent = works.flatMap((x) => (x.prs ?? []).filter((p) => !had.get(x.id)?.prs?.some((q) => q.repo === p.repo && q.n === p.n)).map((p) => `${p.repo}#${p.n}`))
     if (fresh) w.left('Conversas de trabalho novas', String(fresh))
     if (sent.length) w.left('PRs novos ligados a conversas', `${sent.length}: ${[...new Set(sent)].join(', ')}`)
+    for (const e of db.prepare("SELECT card_id, at, data FROM flow_events WHERE what = 'progress' AND at > ? ORDER BY at").all(since) as Record<string, unknown>[]) {
+      const said = (JSON.parse(String(e['data'] ?? '{}')) as { text?: string }).text
+      if (said) w.left('Andamento escrito no quadro novo', `${cards.get(String(e['card_id']))?.title ?? '?'} (${new Date(Number(e['at'])).toISOString().slice(0, 10)}): ${said.replace(/\s+/g, ' ')}`)
+    }
     const waiting = [...cards.values()].filter((c) => c.you && !same(c.you, cardsBefore.get(c.id)?.you)).length
     if (waiting) w.left('Perguntas a pessoas feitas no quadro novo', String(waiting))
 

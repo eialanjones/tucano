@@ -8,7 +8,7 @@ import { isTeam } from '../../shared/types'
 import type { CoreEvent } from '../../shared/rpc'
 import type { Docs } from '../docs'
 import type { OpResult } from './ops-base'
-import { agentRole, loadWorld, openToReaders, personRole, roleOf, type Actor, type FlowDeps } from './world'
+import { agentRole, loadWorld, openToReaders, personRole, roleOf, withCard, type Actor, type FlowDeps } from './world'
 import { fence, findCard, labelIn, one, sightOf } from './words-sight'
 
 export interface ToolCtx {
@@ -89,7 +89,7 @@ export function cardFor(ctx: ToolCtx, ref: unknown): Found {
     const world = worldOf(ctx, board)
     const seen = canSee(who.outside ? agentRole(db, board, who.id) : roleOf(db, board, who))
     const hit = findCard(db, who, seen ? world : { ...world, cards: world.cards.filter((c) => c.id === who.session) }, ref)
-    if (hit.card && (seen || hit.card.id === who.session)) found.push({ board, world, card: hit.card })
+    if (hit.card && (seen || hit.card.id === who.session)) found.push({ board, world: withCard(db, world, hit.card), card: hit.card })
     // "Several match" says more than "not found" on another board.
     else if (!hit.card && (!refusal || hit.reply.includes('<<<TAREFA'))) refusal = hit.reply
   }

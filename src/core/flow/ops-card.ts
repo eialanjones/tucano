@@ -6,10 +6,10 @@ import { canEdit, isSettled, leadOf, leadsTo, stageOf, openHere, startStage, sta
 import type { FieldValue, FlowCard, FlowField, FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
-import { assertWorker, behind, blockText, cardName, denied, endWork, isAgentId, lastPosition, markShared, mayName, need, nameOf, oneLine, openWorksOf, pick, runOp, settle, text, timeOf, listOf, waitGraph, type Op, type OpResult } from './ops-base'
+import { assertNotAsked, assertWorker, behind, blockText, cardName, denied, endWork, fits, isAgentId, lastPosition, markShared, mayName, need, nameOf, oneLine, openCircles, openWorksOf, pick, runOp, settle, text, timeOf, listOf, waitGraph, type Op, type OpResult } from './ops-base'
 import { moveInner } from './ops-move'
 import { addStepsInner, type StepInput } from './ops-step'
-import { hang, type DocInput } from './ops-talk'
+import { hang, MAX_LINK, type DocInput } from './ops-talk'
 import { agentRole, personRole, roleOf, type Actor, type FlowDeps, forRole } from './world'
 
 export interface CardFields {
@@ -59,8 +59,10 @@ export function fieldValue(op: Op, f: FlowField, v: unknown): FieldValue {
     case 'link': {
       try {
         const url = new URL(s)
-        if ((url.protocol === 'http:' || url.protocol === 'https:') && url.href.length <= 2_000) return url.href
-      } catch {}
+        if (url.protocol === 'http:' || url.protocol === 'https:') return fits(url.href, MAX_LINK)
+      } catch (e) {
+        if (e instanceof UserError) throw e
+      }
       return bad(L('core.flow.ops.wantsLink'))
     }
     case 'person': return op.deps.db.person(s) ? s : bad(L('core.flow.ops.wantsPerson'))
@@ -75,7 +77,8 @@ function apply(op: Op, c: FlowCard, input: CardFields): boolean {
   if (input.description !== undefined) {
     const said = text(input.description, MAX_CARD_TEXT) || undefined
     // What an agent wrote is a draft until a person writes it.
-    if (said !== c.description) c.draft = op.actor.kind === 'agent' && said ? true : undefined
+    // A person sending it as it is says it is right: it is theirs too from then on.
+    if (said !== c.description || op.actor.kind === 'person') c.draft = op.actor.kind === 'agent' && said ? true : undefined
     c.description = said
   }
   if (input.typeId !== undefined) c.typeId = input.typeId ? pick(b.types, input.typeId, (valid) => L('core.flow.ops.noSuchType', { valid })).id : undefined
@@ -111,12 +114,20 @@ function linkInner(op: Op, c: FlowCard, beforeId: string): void {
 
 // ---------- making and writing ----------
 
-// An agent doesn't start a card past a check or an ok, nor already finished.
+// An agent doesn't start a card where it couldn't take one: past a check, an ok or a stage with its own people, nor
+// already finished.
 function stageForNew(op: Op, id: string | undefined, suggestion: boolean): FlowStage {
   const b = op.board
   const stage = id && !suggestion ? pick(b.stages, id, (valid) => L('core.flow.ops.noSuchStage', { valid })) : startStage(b)
-  if (op.actor.kind === 'agent' && (stage.done || stage.other || b.stages.slice(0, stageIndex(b, stage.id)).some((s) => s.other || s.ok))) throw new UserError(L('core.flow.ops.cantStartThere', { stage: stage.name }))
+  const theirs = (s: FlowStage): boolean => !worksIn(s, op.actor.id) && agentRole(op.deps.db, b, op.actor.id) !== 'admin'
+  if (op.actor.kind === 'agent' && (stage.done || stage.other || b.stages.slice(0, stageIndex(b, stage.id)).some((s) => s.other || s.ok || theirs(s)))) throw new UserError(L('core.flow.ops.cantStartThere', { stage: stage.name }))
   return stage
+}
+
+// The one who works in a stage that hands its cards out, as when a card arrives there.
+function assignedIn(op: Op, stage: FlowStage): string | undefined {
+  const here = stage.assign ? stage.people.filter((id) => op.world().canWork(id)) : []
+  return here.length === 1 ? here[0] : undefined
 }
 
 export function createCard(deps: FlowDeps, actor: Actor, input: NewCard, docs?: Docs, now = Date.now()): OpResult {
@@ -155,8 +166,7 @@ export function createCard(deps: FlowDeps, actor: Actor, input: NewCard, docs?: 
     }
     markShared(op, card)
     const given = trusted ? (input.lead ?? (input.comecar && agent && !suggestion ? actor.id : undefined)) : undefined
-    const assigned = stage.assign && stage.people.length === 1 && canEdit(agentRole(db, op.board, stage.people[0]!)) ? stage.people[0] : undefined
-    const lead = given ? assertWorker(op, given) : suggestion ? undefined : assigned
+    const lead = given ? assertWorker(op, given) : suggestion ? undefined : assignedIn(op, stage)
     if (lead) {
       card.lead = lead
       card.people = card.people.filter((id) => id !== lead)
@@ -181,25 +191,32 @@ export function createCard(deps: FlowDeps, actor: Actor, input: NewCard, docs?: 
   }, { role: 'none', outside: true })
 }
 
+// Nothing changed: nothing is written nor told.
+const EDITED = ['title', 'description', 'typeId', 'categoryId', 'projectId', 'urgent', 'dueAt', 'vals', 'people', 'askedBy'] as const
 export function editCard(deps: FlowDeps, actor: Actor, input: { cardId: string; askedBy?: string } & CardFields, now = Date.now()): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
     const c = op.card(input.cardId)
+    const was = { ...c }
     if (apply(op, c, input)) markShared(op, c)
     if (input.askedBy !== undefined && input.askedBy !== c.askedBy) {
       // Whose accounts the agents use: the one who asked or who runs the board, never a tool.
       personOnly(actor)
       if (actor.id !== c.askedBy && personRole(deps.db, op.board, actor.id) !== 'admin') throw new UserError(L('core.flow.ops.askedByNotYours'))
       if (!canEdit(personRole(deps.db, op.board, input.askedBy))) throw new UserError(L('core.flow.ops.notOnBoardShort'))
-      const was = c.askedBy
       c.askedBy = input.askedBy
       c.shared = true
-      if (c.you?.for === 'ok' && c.you.who === was) c.you = { ...c.you, who: c.askedBy }
-      for (const s of deps.db.flow.steps(c.id)) if (s.wait?.kind === 'person' && s.wait.about === was) op.saveStep({ ...s, wait: { ...s.wait, about: c.askedBy } })
+      if (c.you?.for === 'ok' && c.you.who === was.askedBy) c.you = { ...c.you, who: c.askedBy }
+      for (const s of deps.db.flow.steps(c.id)) if (s.wait?.kind === 'person' && s.wait.about === was.askedBy) op.saveStep({ ...s, wait: { ...s.wait, about: c.askedBy } })
     }
+    op.out.card = c
+    const changed: string[] = EDITED.filter((k) => JSON.stringify(c[k]) !== JSON.stringify(was[k]))
+    if (was.draft && !c.draft && !changed.includes('description')) changed.push('draft')
+    op.out.changed = changed
+    if (!changed.length) return
+    assertNotAsked(op, was)
     op.saveCard(c)
     settle(op, c.id)
-    op.out.card = c
-    op.event = { what: 'edited', cardId: c.id }
+    op.event = { what: 'edited', cardId: c.id, data: { changed } }
   })
 }
 export const setUrgent = (deps: FlowDeps, actor: Actor, input: { cardId: string; urgent: boolean }, now = Date.now()): OpResult => editCard(deps, actor, input, now)
@@ -327,10 +344,11 @@ export function archiveCard(deps: FlowDeps, actor: Actor, input: { cardId: strin
       const stage = stageOf(op.board, back.stageId) ?? startStage(op.board)
       // Finished long ago, it counts from now, or it would leave the board at once.
       op.saveCard({ ...back, stageId: stage.id, position: lastPosition(op, stage.id, c.id), ...(stage.done ? { doneAt: op.now } : { doneAt: undefined }) })
+      if (!stage.done) openCircles(op, c.id)
       settle(op, c.id)
     }
     op.out.card = c
-    op.event = { what: input.archived ? 'archived' : 'restored', cardId: c.id }
+    op.event = { what: input.archived ? 'archived' : 'restored', cardId: c.id, ...(op.out.unlinked ? { data: { unlinked: op.out.unlinked } } : {}) }
   }, { archived: true })
 }
 
@@ -354,8 +372,8 @@ export function acceptSuggestion(deps: FlowDeps, actor: Actor, input: { cardId: 
     const { suggestedBy, ...c } = op.card(input.cardId)
     if (!suggestedBy) throw new UserError(L('core.flow.ops.notASuggestion'))
     const stage = stageOf(op.board, c.stageId)!
-    const only = stage.assign && stage.people.length === 1 ? stage.people[0]! : undefined
-    if (!leadOf(op.world(), c) && only && op.world().canWork(only)) c.lead = only
+    const only = assignedIn(op, stage)
+    if (!leadOf(op.world(), c) && only) c.lead = only
     op.saveCard(c)
     settle(op, c.id)
     op.out.card = c

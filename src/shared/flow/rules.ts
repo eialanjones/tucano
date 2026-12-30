@@ -69,11 +69,12 @@ export const worksOn = (w: FlowWorld, cardId: string): FlowWork[] => index(w).wo
 // Anyone's place on the board. The owner of the app is always in charge (`isOwner`), so no board is left with no one.
 export function roleOn(b: FlowBoard, who: { id: string; agent: boolean; isOwner?: boolean }): FlowRole {
   if (who.isOwner) return 'admin'
-  if (who.agent) return b.access.agents === 'all' ? 'edit' : (b.access.agents[who.id] ?? 'none')
+  if (who.agent) return b.access.agents[who.id] ?? b.access.agentBase
   return b.access.people[who.id] ?? b.access.base
 }
 export const canSee = (r: FlowRole): boolean => r !== 'none'
 export const canEdit = (r: FlowRole): boolean => r === 'edit' || r === 'admin'
+export const seesBoard = (w: FlowWorld, personId: string): boolean => canSee(roleOn(w.board, { id: personId, agent: false, isOwner: personId === w.ownerId }))
 const agentRole = (w: FlowWorld, id: string): FlowRole => (w.isAgent(id) ? roleOn(w.board, { id, agent: true }) : 'none')
 
 export const isPaused = (s: FlowStage, at: number): boolean => !!s.paused && (s.paused.until === null || s.paused.until > at)
@@ -126,6 +127,24 @@ export function stepWaits(w: FlowWorld, s: FlowStep): boolean {
 // The steps one agent gets when it works on the card: those with its name, and, when it leads the card or is one of the
 // ones who work in this stage on a card with no lead, every one with nobody's name on it.
 export const stepsFor = (w: FlowWorld, c: FlowCard, agentId: string): FlowStep[] => openHere(w, c).filter((s) => isFor(w, c, s, agentId))
+
+// The stage (its place in the board) the card goes to once this agent is done: past the ones it can work through itself,
+// to the first that takes someone else, is a check, asks for an ok on the way out or is the end. Only its lead takes it
+// that far.
+export function goesTo(w: FlowWorld, c: FlowCard, agentId: string): number {
+  const stages = w.board.stages
+  const from = stageIndex(w.board, c.stageId)
+  let to = from + 1
+  const lead = leadOf(w, c)
+  if (stages[from]?.other || stages[from]?.ok || (lead && lead !== agentId) || !worksIn(stages[from], agentId)) return to
+  for (let s = stages[to]; s && !s.done && !s.other && !s.ok && worksIn(s, agentId); s = stages[++to]);
+  return to
+}
+// The card as it will be in the last stage this agent works through.
+export const cardBefore = (w: FlowWorld, c: FlowCard, to: number): FlowCard => ({ ...c, stageId: w.board.stages[to - 1]?.id ?? c.stageId })
+// Every step that is this agent's to do in this session: what it is told to do and what it may mark are the same.
+export const stepsNow = (w: FlowWorld, c: FlowCard, agentId: string): FlowStep[] => stepsFor(w, cardBefore(w, c, goesTo(w, c, agentId)), agentId)
+
 // Waits on something: every step left does.
 export function cardWaits(w: FlowWorld, c: FlowCard): boolean {
   const open = openHere(w, c)
@@ -135,14 +154,18 @@ export function cardWaits(w: FlowWorld, c: FlowCard): boolean {
 export const withPerson = (w: FlowWorld, c: FlowCard, personId: string): boolean =>
   c.you?.who === personId || openHere(w, c).some((s) => (!!s.who && doerOf(w, c, s) === personId && !stepWaits(w, s)) || (s.wait?.kind === 'person' && s.wait.about === personId))
 
+const isCheck = (b: FlowBoard, id: string | undefined): boolean => !!id && !!stageOf(b, id)?.other
+// The agent whose work on the card this step is. One made for a check, or done during it, is not.
+export const workerOf = (w: FlowWorld, s: FlowStep): string | undefined => (s.doneBy && w.isAgent(s.doneBy) && !isCheck(w.board, s.stageId) && !isCheck(w.board, s.doneIn) ? s.doneBy : undefined)
 // The agents that worked on it so far: a check has to be someone else's. Who led it or did a step before the check
-// counts; who only checked it earlier (a step made for a stage that is a check) doesn't.
-export function workedOn(w: FlowWorld, c: FlowCard): Set<string> {
-  const b = w.board
-  const checks = (id: string | undefined): boolean => !!id && !!stageOf(b, id)?.other
+// counts; who only checked it earlier doesn't. `idle`: its lead never began, so leading it says nothing.
+export function workedOn(w: FlowWorld, c: FlowCard, idle = false): Set<string> {
   const out = new Set(c.did)
-  for (const s of stepsOf(w, c.id)) if (s.doneBy && w.isAgent(s.doneBy) && !checks(s.stageId) && !checks(s.doneIn)) out.add(s.doneBy)
-  if (c.lead && w.isAgent(c.lead) && !checks(c.stageId)) out.add(c.lead)
+  for (const s of stepsOf(w, c.id)) {
+    const who = workerOf(w, s)
+    if (who) out.add(who)
+  }
+  if (!idle && c.lead && w.isAgent(c.lead) && !isCheck(w.board, c.stageId)) out.add(c.lead)
   if (c.maker) out.add(c.maker)
   return out
 }
@@ -185,6 +208,7 @@ export type Block =
   | { why: 'asked' } // it asked a person and waits for the answer
   | { why: 'resting'; until: number } // its last try broke
   | { why: 'stuck' } // the app stopped asking: someone has to change the card
+  | { why: 'asker_out' } // who asked for the card can't see this board any more
   | { why: 'no_reach' } // who asked for the card can't call this agent
 
 // Its session at work on the card right now. One that only waits doesn't count: the agent may go on with what is ready.
@@ -223,12 +247,14 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   if (c.you) return { why: 'person', who: c.you.who }
   const role = agentRole(w, agentId)
   if (!canEdit(role)) return { why: 'role', role }
+  // Its messages go in the conversation with who asked: the whole card would be said to them there.
+  if (!seesBoard(w, c.askedBy)) return { why: 'asker_out' }
   if (w.reaches && !w.reaches(c.askedBy, agentId)) return { why: 'no_reach' }
   const mine = sessionOf(w, c.id, agentId)
   if (mine?.stuck) return { why: 'stuck' }
   if (mine?.asked) return { why: 'asked' }
-  const rest = w.rests?.get(agentId) ?? mine?.restUntil
-  if (rest !== undefined && rest > at) return { why: 'resting', until: rest }
+  const rest = Math.max(w.rests?.get(agentId) ?? 0, mine?.restUntil ?? 0)
+  if (rest > at) return { why: 'resting', until: rest }
   const busyHere = goingWork(w, c.id, agentId)
   if (busyHere) return { why: busyHere.sent && !busyHere.sent.heard ? 'awaiting_answer' : 'running' }
   // A step with this agent's name on it is theirs whoever leads the card.
@@ -246,8 +272,10 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   if (open.length) {
     const todo = stepsFor(w, takes ? { ...c, lead: agentId } : c, agentId)
     if (!todo.length) return { why: 'no_steps' }
-    if (todo.every((s) => stepWaits(w, s))) return { why: 'waits' }
   }
+  // What it was offered may be of the stage ahead, which its start moves the card to.
+  const now = stepsNow(w, takes ? { ...c, lead: agentId } : c, agentId)
+  if (now.length && now.every((s) => stepWaits(w, s))) return { why: 'waits' }
   const going = w.works.filter((x) => x.state === 'going' && x.cardId !== c.id)
   const has = going.filter((x) => x.agentId === agentId && index(w).card.get(x.cardId)?.stageId === stage.id).length
   if (stage.each && has >= stage.each) return { why: 'busy_here', has }
@@ -255,6 +283,15 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   const busy = new Set(going.map((x) => x.agentId))
   if (!opts.byHand && max && !busy.has(agentId) && busy.size >= max) return { why: 'team_full', max }
   return undefined
+}
+
+// Whether someone would take the card by itself if it had no lead: who works in the stage where it is done, or, in a
+// check open to all, an agent that didn't make it. Anywhere else a card with no lead stands until someone gives it one.
+export function offered(w: FlowWorld, c: FlowCard): boolean {
+  const s = workStage(w.board, c)
+  if (!s?.people.length && !s?.other) return false
+  const did = s.other ? workedOn(w, { ...c, lead: undefined }) : undefined
+  return (s.people.length ? s.people : w.agents).some((id) => w.canWork(id) && !did?.has(id))
 }
 
 // The cards an agent could start now, best first: urgent ones, then the stages nearest the end (finish before starting
@@ -325,14 +362,15 @@ export function whyNotMove(w: FlowWorld, c: FlowCard, to: string, agentId: strin
 // Going on: an agent that doesn't work there, or that can't check its own work, leaves the card free for the ones who do;
 // a person's card stays theirs. Coming back: it is again of who made it, when they can still have it.
 // `from`: the stage it was in; other than the board's when the rules of the stage it sits in changed. `nobody`: a stage
-// with its own people or a check, and there is no one to take it there.
-export function arrival(w: FlowWorld, c: FlowCard, to: FlowStage, from = stageOf(w.board, c.stageId)): Pick<FlowCard, 'stageId' | 'did'> & { lead: string | undefined; maker: string | undefined; nobody: boolean } {
+// with its own people or a check, and there is no one to take it there. `idle`: its lead never began: it made nothing.
+export function arrival(w: FlowWorld, c: FlowCard, to: FlowStage, from = stageOf(w.board, c.stageId), idle = false): Pick<FlowCard, 'stageId' | 'did'> & { lead: string | undefined; maker: string | undefined; nobody: boolean } {
   const b = w.board
   const lead = leadOf(w, c)
   const back = !!from && stageIndex(b, to.id) < stageIndex(b, from.id)
   // The last one to lead it before a check; with no check on the board, the first one to pass it on or get it back.
-  const maker = lead && w.isAgent(lead) && !from?.other && (!c.maker || (!back && to.other)) ? lead : c.maker
-  const did = back ? c.did : [...new Set([...workedOn(w, c), ...(lead && w.isAgent(lead) && !from?.other ? [lead] : [])])]
+  const made = !idle && lead && w.isAgent(lead) && !from?.other ? lead : undefined
+  const maker = made && (!c.maker || (!back && to.other)) ? made : c.maker
+  const did = back ? c.did : [...new Set([...workedOn(w, c, idle), ...(made ? [made] : [])])]
   const fits = (id: string | undefined): id is string => !!id && w.canWork(id) && (!w.isAgent(id) || (worksIn(to, id) && !(to.other && did.includes(id))))
   const here = to.people.filter((id) => fits(id))
   const next = to.done

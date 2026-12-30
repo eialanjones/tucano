@@ -68,12 +68,24 @@ function onTasks(back: Back, c: FlowCard, b: FlowCard, mine: FlowStep[]): void {
   for (const s of mine) back.w.update('tasks', s.id, t, 'Tarefas atualizadas')
 }
 
-// A day set on the card itself lands on its first open task.
-function dayBack(back: Back, c: FlowCard, b: FlowCard, mine: FlowStep[]): void {
-  if (c.dueAt === b.dueAt || mine.some((s) => s.dueAt !== back.stepsBefore.get(s.id)?.dueAt)) return
-  const open = mine.filter((s) => !s.doneAt)
-  if (c.dueAt !== undefined && open[0]) back.w.update('tasks', open[0].id, { due_at: c.dueAt }, 'Tarefas atualizadas')
-  else for (const s of open) if (s.dueAt === b.dueAt) back.w.update('tasks', s.id, { due_at: null }, 'Tarefas atualizadas')
+// A day set on the card itself lands on its first open task, but never over one set on that task. After the tasks are
+// written (tasksBack): a new one has to be there to take it.
+export function daysBack(back: Back): void {
+  const { w, cards, cardsBefore, steps, stepsBefore } = back
+  for (const c of cards.values()) {
+    const b = cardsBefore.get(c.id)
+    if (c.dueAt === b?.dueAt || placeOf(back, c) === 'done') continue
+    const open = steps.filter((s) => s.cardId === c.id && !s.doneAt)
+    const own = (s: FlowStep): boolean => s.dueAt !== undefined && s.dueAt !== stepsBefore.get(s.id)?.dueAt
+    if (c.dueAt === undefined) {
+      for (const s of open) if (s.dueAt === b?.dueAt && !own(s)) w.update('tasks', s.id, { due_at: null }, 'Tarefas atualizadas')
+      continue
+    }
+    const to = open.find((s) => !own(s))
+    if (to) w.update('tasks', to.id, { due_at: c.dueAt }, 'Tarefas atualizadas')
+    // A card with no steps may have gone back as a task of its own, with its day (asTask).
+    else if (w.row('tasks', `s-${c.id}`)?.['due_at'] !== c.dueAt) w.left('Prazo do cartão sem tarefa aberta para recebê-lo', `${c.title}: ${new Date(c.dueAt).toISOString().slice(0, 10)}`)
+  }
 }
 
 export function cardsBack(back: Back, loose: Map<string, string>): void {
@@ -102,14 +114,13 @@ export function cardsBack(back: Back, loose: Map<string, string>): void {
       const step = mine[0]!
       if (c.title !== b.title && step.title === stepsBefore.get(task)?.title) w.update('tasks', task, { title: c.title }, 'Tarefas atualizadas')
       onTasks(back, c, b, mine)
-      dayBack(back, c, b, mine)
       if (c.position !== b.position) w.left('Ordem de um cartão de uma tarefa só', c.title)
       continue
     }
     if (!w.row('cards', c.id)) {
       w.insert('cards', newCard(back, c), 'Cartões novos')
       // A loose task that becomes a card: its task still has to follow what changed.
-      if (b) (onTasks(back, c, b, mine), dayBack(back, c, b, mine))
+      if (b) onTasks(back, c, b, mine)
       asTask(back, c, b)
       continue
     }
@@ -125,7 +136,6 @@ export function cardsBack(back: Back, loose: Map<string, string>): void {
     if (c.archivedAt !== b.archivedAt) set['archived_at'] = c.archivedAt ?? null
     if (c.askedBy !== b.askedBy) set['owner'] = c.askedBy
     w.update('cards', c.id, set, 'Cartões atualizados')
-    dayBack(back, c, b, mine)
   }
   for (const [id, c] of cardsBefore) if (!cards.has(id)) w.left('Cartão apagado no quadro novo (o antigo ficou)', c.title)
 }

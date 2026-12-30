@@ -3,11 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { MAX_CARD_TASKS, MAX_CARD_TEXT, MAX_CARD_TITLE } from '../../shared/cards'
 import { parseClock, WAIT_MAX_ROUNDS } from '../../shared/board-work'
 import { UserError } from '../../shared/errors'
-import { doerOf, isSettled, leadOf, leadsTo, openHere, stageIndex, stepsFor } from '../../shared/flow/rules'
+import { doerOf, isSettled, leadOf, leadsTo, openHere, stageIndex, stepsNow, stepsOf } from '../../shared/flow/rules'
 import type { FlowCard, FlowStep, FlowWait } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { MAX_ABOUT, normAbout } from '../board-wait'
-import { assertWorker, isAgentId, markShared, MAX_REASON, MAX_RESULT, need, oneLine, pick, runOp, settle, text, timeOf, waitGraph, type Op, type OpResult } from './ops-base'
+import { assertNotAsked, assertWorker, credit, isAgentId, markShared, MAX_REASON, MAX_RESULT, need, oneLine, pick, runOp, settle, text, timeOf, waitGraph, type Op, type OpResult } from './ops-base'
 import { writeNote } from './ops-talk'
 import { personRole, type Actor, type FlowDeps } from './world'
 
@@ -29,16 +29,19 @@ function stepOwner(op: Op, who: string): string {
   return id
 }
 
-export function addStepsInner(op: Op, cardId: string, steps: StepInput[]): void {
+export function addStepsInner(op: Op, cardId: string, steps: StepInput[]): string[] {
   const had = op.deps.db.flow.steps(cardId)
   if (op.actor.kind === 'agent' && had.filter((s) => !s.doneAt).length + steps.length > MAX_CARD_TASKS) throw new UserError(L('core.flow.ops.tooManySteps', { max: MAX_CARD_TASKS }))
   let position = Math.max(0, ...had.map((s) => s.position))
+  const ids: string[] = []
   for (const input of steps) {
     const title = need(oneLine(input.title, MAX_CARD_TITLE), L('core.flow.ops.nameTheStep'))
     const notes = text(input.notes, MAX_CARD_TEXT)
     const due = timeOf(input.dueAt)
+    const id = randomUUID()
+    ids.push(id)
     op.saveStep({
-      id: randomUUID(), cardId, title, position: ++position, createdAt: op.now,
+      id, cardId, title, position: ++position, createdAt: op.now,
       ...(notes ? { notes } : {}),
       ...(input.who ? { who: stepOwner(op, input.who) } : {}),
       ...(input.stageId ? { stageId: stageId(op, input.stageId) } : {}),
@@ -46,6 +49,7 @@ export function addStepsInner(op: Op, cardId: string, steps: StepInput[]): void 
       ...(input.ok ? { ok: true as const } : {})
     })
   }
+  return ids
 }
 
 // The steps asked about, all of one card, checked before any changes.
@@ -67,14 +71,14 @@ function assertAnswers(op: Op, card: FlowCard, s: FlowStep): void {
   if (op.actor.kind !== 'person' || (me !== s.wait.about && me !== card.askedBy && personRole(op.deps.db, op.board, me) !== 'admin')) throw new UserError(L('core.flow.ops.okNotYours'))
 }
 
-// An agent changes its own steps and, on a card it leads, the ones with no name. `progress` (done, waits) only what is
-// its to do now; the rest (edit, remove, give) also what comes later.
+// An agent changes its own steps and, on a card it leads, the ones with no name. `progress` (done, waits) only what it
+// was told is its to do now (rules.ts, stepsNow); the rest (edit, remove, give) also what comes later.
 function assertMine(op: Op, card: FlowCard, steps: FlowStep[], progress: boolean): void {
   if (op.actor.kind !== 'agent') return
   const w = op.world()
   if (card.suggestedBy) throw new UserError(L('core.flow.ops.blockSuggested'))
   if (isSettled(op.board, card)) throw new UserError(L('core.flow.ops.blockDone'))
-  const now = new Set(stepsFor(w, card, op.actor.id).map((s) => s.id))
+  const now = new Set(stepsNow(w, card, op.actor.id).map((s) => s.id))
   const leads = leadOf(w, card) === op.actor.id
   if (steps.some((s) => !now.has(s.id) && !(!progress && leads && doerOf(w, card, s) === op.actor.id))) throw new UserError(L('core.flow.ops.stepNotYours'))
 }
@@ -96,12 +100,13 @@ export function addSteps(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     const card = op.card(input.cardId)
     if (!input.steps.length) throw new UserError(L('core.flow.ops.nameTheStep'))
     if (actor.kind === 'agent' && isSettled(op.board, card)) throw new UserError(L('core.flow.ops.blockDone'))
-    addStepsInner(op, card.id, input.steps)
+    assertNotAsked(op, card)
+    const steps = addStepsInner(op, card.id, input.steps)
     markShared(op, card)
     op.saveCard(card)
     settle(op, card.id)
     op.out.card = card
-    op.event = { what: 'steps_added', cardId: card.id }
+    op.event = { what: 'steps_added', cardId: card.id, data: { steps } }
   })
 }
 
@@ -109,6 +114,7 @@ export function editStep(deps: FlowDeps, actor: Actor, input: { stepId: string; 
   return onSteps(deps, actor, [input.stepId], now, 'step_edited', (op, card, [step]) => {
     const s = step!
     assertMine(op, card, [s], false)
+    assertNotAsked(op, card)
     if (actor.kind === 'agent' && guarded(s) && (input.ok === false || (input.stageId !== undefined && (input.stageId ?? undefined) !== s.stageId))) throw new UserError(L('core.flow.ops.stepGuarded'))
     // What the person is being asked to approve doesn't change under them.
     const reworded = (input.title !== undefined && oneLine(input.title, MAX_CARD_TITLE) !== s.title) || (input.notes !== undefined && (text(input.notes, MAX_CARD_TEXT) || undefined) !== s.notes)
@@ -120,6 +126,8 @@ export function editStep(deps: FlowDeps, actor: Actor, input: { stepId: string; 
     if (input.dueAt !== undefined) next.dueAt = timeOf(input.dueAt)
     if (input.ok !== undefined) next.ok = input.ok ? true : undefined
     if (next.stageId !== s.stageId) {
+      // Said to be part of a check, it would no longer count as work.
+      credit(op, card, [s])
       // Moved, it must not leave a step of this card waiting for one that only comes later.
       const all = deps.db.flow.steps(card.id).map((x) => (x.id === s.id ? next : x)).filter((x) => !x.doneAt)
       for (const x of all) {
@@ -149,6 +157,8 @@ export function removeSteps(deps: FlowDeps, actor: Actor, input: { stepIds: stri
   return onSteps(deps, actor, input.stepIds, now, 'steps_removed', (op, card, steps) => {
     assertMine(op, card, steps, false)
     if (actor.kind === 'agent' && steps.some(guarded)) throw new UserError(L('core.flow.ops.stepGuarded'))
+    assertNotAsked(op, card)
+    credit(op, card, steps)
     for (const s of steps) op.deps.db.flow.dropStep(s.id)
     op.touch()
     markShared(op, card)
@@ -187,6 +197,7 @@ export function doneSteps(deps: FlowDeps, actor: Actor, input: { stepIds: string
     if (!open.length) throw new UserError(L('core.flow.ops.alreadyDone'))
     assertMine(op, card, open, true)
     const result = text(input.result, MAX_RESULT)
+    credit(op, card, open) // one handed in before and given back: whoever ends it now, that one worked on it too
     for (const s of open) {
       if (actor.kind === 'agent' && s.wait?.kind === 'person') throw new UserError(L('core.flow.ops.waitsForPerson'))
       if (actor.kind === 'person') assertAnswers(op, card, s)
@@ -207,7 +218,9 @@ export function undoneSteps(deps: FlowDeps, actor: Actor, input: { stepIds: stri
       if (isSettled(op.board, card)) throw new UserError(L('core.flow.ops.blockDone'))
       const leads = leadOf(op.world(), card) === actor.id
       if (steps.some((s) => !leads && s.doneBy !== actor.id)) throw new UserError(L('core.flow.ops.stepNotYours'))
+      assertNotAsked(op, card)
     }
+    credit(op, card, steps)
     for (const s of steps.filter((x) => x.doneAt)) {
       const { doneAt: _a, doneBy: _b, doneIn: _c, repeated: _r, ...open } = s
       op.saveStep(open)
@@ -227,6 +240,22 @@ export interface WaitInput {
 function comesLater(op: Op, card: FlowCard, waiting: FlowStep, other: FlowStep): boolean {
   const at = (id?: string): number => (id ? stageIndex(op.board, id) : -1)
   return at(other.stageId) > Math.max(at(card.stageId), at(waiting.stageId))
+}
+
+// The stages changed, or the card went back: a step that waits for one of its own card that now only comes later would hold it for good.
+export function dropLateWaits(op: Op, cardId?: string): string[] {
+  const dropped: string[] = []
+  for (const card of op.world().cards.filter((c) => (!cardId || c.id === cardId) && !isSettled(op.board, c))) {
+    const open = stepsOf(op.world(), card.id).filter((s) => !s.doneAt)
+    for (const s of open) {
+      const other = s.wait?.kind === 'task' ? open.find((x) => x.id === s.wait!.about) : undefined
+      if (!other || !comesLater(op, card, s, other)) continue
+      const { wait: _w, ...rest } = s
+      op.saveStep(rest)
+      dropped.push(s.id)
+    }
+  }
+  return dropped
 }
 
 // The card or step it waits for has to be open, on this board, and not waiting for this one.
@@ -265,7 +294,7 @@ export function waitSteps(deps: FlowDeps, actor: Actor, input: WaitInput, now = 
     if (kind === 'task') about = waitTarget(op, card, steps, input.about)
     else {
       about = need(oneLine(input.about, MAX_ABOUT), L('core.flow.ops.waitOnWhom'))
-      if ((kind === 'teammate' || kind === 'outside') && namesAsker(op, card, about)) throw new UserError(L('core.flow.ops.askThePerson'))
+      if (actor.kind === 'agent' && (kind === 'teammate' || kind === 'outside') && namesAsker(op, card, about)) throw new UserError(L('core.flow.ops.askThePerson'))
       if (kind === 'teammate') {
         const said = normAbout(about.replace(/^@/, ''))
         const mate = deps.db.agents().find((a) => !a.archived && (a.id === about || normAbout(a.handle) === said || normAbout(a.name) === said))
@@ -285,7 +314,7 @@ export function waitSteps(deps: FlowDeps, actor: Actor, input: WaitInput, now = 
       const came = same && prev!.until !== undefined && prev!.until <= op.now
       const rounds = same ? (prev!.rounds ?? 0) + (came ? 1 : 0) : 0
       if (actor.kind === 'agent' && came && rounds >= WAIT_MAX_ROUNDS) throw new UserError(L('core.flow.ops.waitedTooLong', { rounds }))
-      const words = said || (kind === 'task' ? L('core.flow.ops.waitsCard') : kind === 'teammate' ? (deps.db.agent(about)?.name ?? about) : about)
+      const words = said || (kind === 'task' ? L('core.flow.ops.waitsCard') : kind === 'teammate' ? (deps.db.agent(about)?.name ?? deps.db.person(about)?.name ?? about) : about)
       op.saveStep({ ...s, wait: { kind, text: words, about, since: same ? prev!.since : op.now, ...(until !== undefined ? { until } : {}), ...(rounds ? { rounds } : {}) } })
     }
   }, true)
@@ -314,6 +343,7 @@ export function answerStep(deps: FlowDeps, actor: Actor, input: { stepId: string
     if (input.ok) op.saveStep(closed(op, card, s, ''))
     else {
       const reason = need(text(input.reason, MAX_REASON), L('core.flow.ops.sayWhyNo'))
+      credit(op, card, [s])
       const { wait: _w, doneBy: _b, doneIn: _i, ...open } = s
       op.saveStep(open)
       writeNote(op, { cardId: card.id, stepId: s.id }, reason)

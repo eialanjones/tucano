@@ -108,6 +108,12 @@ export const ORIENTAR_PEDIDO: ToolDef = {
 }
 
 export const DELEGATION_TOOLS = [DELEGATE, ANSWER_DELEGATION, CANCEL_DELEGATION, ORIENTAR_PEDIDO]
+// Without the old board there is no task to hand on with a request.
+export function delegationTools(tasks: boolean): ToolDef[] {
+  if (tasks) return DELEGATION_TOOLS
+  const { tarefa: _t, ...properties } = DELEGATE.inputSchema.properties ?? {}
+  return DELEGATION_TOOLS.map((t) => (t === DELEGATE ? { name: t.name, description: t.description, inputSchema: { ...t.inputSchema, properties } } : t))
+}
 export const DELEGATION_TOOL_NAMES = new Set(DELEGATION_TOOLS.map((t) => t.name))
 
 // The code an agent names a request by: short enough to copy, long enough to tell its own apart.

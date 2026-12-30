@@ -10,7 +10,9 @@ import { addStage, editBoard, editStage, pauseStage, removeCategory, removeField
 import { addProjectNote, createProject, editProject, finishProject, removeMilestone, saveMilestone, setProjectAfter, type ProjectFields, type ProjectResult } from './ops-project'
 import { boardFor, boardsFor, boolArg, fail, needText, objectArg, onlyArgs, runTool, textArg, textList, workerFor, worldOf, type ToolCtx, type ToolReply } from './tools-base'
 import { openToReaders, roleOf, type FlowDeps } from './world'
-import { one, sightOf, fence } from './words-sight'
+import { FIELD_WORDS, some } from './words-board'
+import { projectBrief } from './words-project'
+import { fence, nameOf, one, sightOf } from './words-sight'
 
 type Args = Record<string, unknown>
 type Did = <T extends BoardResult | ProjectResult>(r: T) => T
@@ -44,6 +46,7 @@ const word = <T>(said: string, words: Record<string, T>, key: string): T => {
 
 const PROJECT_SHARED = ['nome', 'categoria', 'responsavel', 'inicio', 'fim', 'porque', 'pronto_quando', 'fora']
 const PROJECT_ARGS: Record<string, string[]> = {
+  ver: ['projeto'],
   criar: [...PROJECT_SHARED, 'depois_de'],
   editar: ['projeto', ...PROJECT_SHARED],
   marco: ['projeto', 'marco', 'data', 'feito'],
@@ -84,12 +87,13 @@ function projectFields(ctx: ToolCtx, board: FlowBoard, args: Args): ProjectField
 // The dates and milestones as they stand, and what else moved.
 function projectWords(ctx: ToolCtx, board: FlowBoard, r: ProjectResult): string {
   const p = r.project!
-  if (!maySee(ctx, board)) return [L('core.flow.project.saved'), r.pushed ? L('core.flow.project.pushedSome', { n: r.pushed.length }) : ''].filter(Boolean).join(' ')
+  if (!maySee(ctx, board)) return [L('core.flow.project.saved'), r.moved ? L('core.flow.project.startsAfter') : '', r.pushed ? L('core.flow.project.pushedSome', { n: r.pushed.length }) : ''].filter(Boolean).join(' ')
   const when = (x: FlowProject): string => `${x.start ?? '?'} → ${x.end ?? '?'}`
   return [
     L('core.flow.project.stands', { name: one(p.name, 80), dates: when(p) }),
     p.doneAt ? L('core.flow.project.isDone') : '',
     p.milestones.length ? L('core.flow.project.milestones', { list: p.milestones.map((m) => `${one(m.name, 60)} (${m.date}${m.done ? ' ✓' : ''})`).join(', ') }) : '',
+    r.moved ? L('core.flow.project.startsAfter') : '',
     r.pushed ? L('core.flow.project.pushed', { list: r.pushed.map((x) => `${one(x.name, 60)} (${when(x)})`).join(', ') }) : ''
   ].filter(Boolean).join('\n')
 }
@@ -102,6 +106,7 @@ function projectAct(ctx: ToolCtx, deps: FlowDeps, did: Did, action: string, args
     return projectWords(ctx, board, did(createProject(deps, actor, { ...projectFields(ctx, board, args), boardId: board.id, name: needText(args, 'nome'), after }, now)))
   }
   const { board, project } = projectFor(ctx, args)
+  if (action === 'ver') return maySee(ctx, board) ? projectBrief(deps.db, actor, worldOf(ctx, board), project, ctx.docs) : L('core.flow.words.hiddenFromReaders')
   const projectId = project.id
   const say = (r: ProjectResult): string => projectWords(ctx, board, did(r))
   if (action === 'editar') return say(editProject(deps, actor, { ...projectFields(ctx, board, args), projectId }, now))
@@ -139,13 +144,14 @@ const BOARD_ARGS: Record<string, string[]> = {
   tirar_tipo: ['tipo'],
   categoria: ['categoria', 'nome', 'cor'],
   tirar_categoria: ['categoria'],
-  campo: ['campo', 'nome', 'formato', 'opcoes', 'dica', 'mostrar'],
+  campo: ['campo', 'nome', 'formato', 'opcoes', 'renomear', 'dica', 'mostrar'],
   tirar_campo: ['campo'],
-  acesso: ['quem', 'papel', 'todos_os_agentes', 'demais_pessoas'],
+  acesso: ['quem', 'papel', 'demais_agentes', 'demais_pessoas'],
   ritmo: ['ritmo', 'ate']
 }
-const KINDS: Record<string, FieldKind> = { texto: 'text', escolha: 'choice', sim_nao: 'yesno', numero: 'number', dinheiro: 'money', data: 'date', link: 'link', pessoa: 'person' }
+const KINDS = Object.fromEntries(Object.entries(FIELD_WORDS).map(([kind, said]) => [said, kind as FieldKind]))
 const ROLES: Record<string, FlowRole | null> = { administra: 'admin', edita: 'edit', ve: 'view', nenhum: 'none', padrao: null }
+const BASES = { edita: 'edit', ve: 'view', nenhum: 'none' } as const
 const RHYTHMS: Record<string, Rhythm> = { parado: 'stop', normal: 'normal', rapido: 'fast' }
 
 // Noon, so the day reads the same in most time zones.
@@ -182,14 +188,12 @@ function stagePatch(ctx: ToolCtx, board: FlowBoard, args: Args): StagePatch {
 function accessPatch(ctx: ToolCtx, board: FlowBoard, args: Args): AccessPatch {
   const { db } = ctx.deps
   const out: AccessPatch = {}
-  const all = boolArg(args, 'todos_os_agentes')
-  if (all) out.agents = 'all'
-  else if (all === false) fail(L('core.flow.board.allAgentsOnlyTrue'))
+  const agents = textArg(args, 'demais_agentes')
+  if (agents) out.agentBase = word<'edit' | 'view' | 'none'>(agents, BASES, 'demais_agentes')
   const base = textArg(args, 'demais_pessoas')
-  if (base) out.base = word(base, { edita: 'edit' as const, ve: 'view' as const, nenhum: 'none' as const }, 'demais_pessoas')
+  if (base) out.base = word<'edit' | 'view' | 'none'>(base, BASES, 'demais_pessoas')
   const who = textArg(args, 'quem')
   if (who) {
-    if (all) fail(L('core.flow.board.oneOrAll'))
     const said = who.replace(/^\s*@/, '')
     const team = db.agents().filter(isTeam).map((a) => ({ id: a.id, name: a.name, handle: a.handle, agent: true }))
     const people = db.people().map((p) => ({ id: p.id, name: p.name, handle: '', agent: false }))
@@ -202,6 +206,13 @@ function accessPatch(ctx: ToolCtx, board: FlowBoard, args: Args): AccessPatch {
   } else if (args['papel'] !== undefined) fail(L('core.flow.tools.missing', { arg: 'quem' }))
   if (!Object.keys(out).length) fail(L('core.flow.tools.missing', { arg: 'quem' }))
   return out
+}
+
+// Options that change names, old to new.
+function renames(args: Args): Record<string, string> | undefined {
+  if (args['renomear'] === undefined || args['renomear'] === null) return undefined
+  const said = objectArg(args['renomear'], 'renomear')
+  return Object.fromEntries(Object.keys(said).map((k) => [k, needText(said, k)]))
 }
 
 function rulesAct(ctx: ToolCtx, deps: FlowDeps, board: FlowBoard, action: string, args: Args): BoardResult {
@@ -236,7 +247,7 @@ function rulesAct(ctx: ToolCtx, deps: FlowDeps, board: FlowBoard, action: string
   if (action === 'tirar_categoria') return removeCategory(deps, actor, { boardId, categoryId: must('categoria', board.categories) }, now)
   if (action === 'campo') {
     const format = textArg(args, 'formato')
-    return saveField(deps, actor, { boardId, fieldId: existing('campo', board.fields), name: textArg(args, 'nome'), kind: format ? word(format, KINDS, 'formato') : undefined, options: textList(args, 'opcoes'), hint: textArg(args, 'dica'), show: boolArg(args, 'mostrar') }, now)
+    return saveField(deps, actor, { boardId, fieldId: existing('campo', board.fields), name: textArg(args, 'nome'), kind: format ? word(format, KINDS, 'formato') : undefined, options: textList(args, 'opcoes'), renamed: renames(args), hint: textArg(args, 'dica'), show: boolArg(args, 'mostrar') }, now)
   }
   if (action === 'tirar_campo') return removeField(deps, actor, { boardId, fieldId: must('campo', board.fields) }, now)
   if (action === 'acesso') return setAccess(deps, actor, { boardId, ...accessPatch(ctx, board, args) }, now)
@@ -246,6 +257,14 @@ function rulesAct(ctx: ToolCtx, deps: FlowDeps, board: FlowBoard, action: string
   return setPace(deps, actor, at ? { boardId, hold: { pace: rhythm, until: at } } : { boardId, rhythm }, now)
 }
 
+// Whose place changed, from what to what.
+function accessWords(ctx: ToolCtx, b: FlowBoard, changed: NonNullable<BoardResult['access']>): string {
+  if (!changed.length) return L('core.flow.board.accessSame')
+  if (!openToReaders(ctx.deps.db, b, ctx.actor)) return L('core.flow.board.accessSome', { n: changed.length })
+  const role = (r: FlowRole): string => ({ admin: L('core.flow.board.roleAdmin'), edit: L('core.flow.board.roleEdit'), view: L('core.flow.board.roleView'), none: L('core.flow.board.roleNone') })[r]
+  return L('core.flow.board.accessChanged', { list: some(changed.map((x) => `${nameOf(ctx.deps.db, ctx.actor, x.id)} (${role(x.was)} → ${role(x.now)})`), 30) })
+}
+
 // What the board is made of now, and what the change left behind.
 function rulesWords(ctx: ToolCtx, r: BoardResult): string {
   const b = r.board!
@@ -253,6 +272,9 @@ function rulesWords(ctx: ToolCtx, r: BoardResult): string {
   return [
     L('core.flow.board.saved'),
     openToReaders(ctx.deps.db, b, ctx.actor) && !b.archivedAt ? L('core.flow.board.stands', { stages: b.stages.map((s) => one(s.name, 60)).join(' → '), types: names(b.types), categories: names(b.categories), fields: names(b.fields) }) : '',
+    r.access ? accessWords(ctx, b, r.access) : '',
+    r.moved !== undefined ? L('core.flow.board.movedCards', { n: r.moved, done: r.finished ?? 0 }) : '',
+    r.unwaited ? L('core.flow.board.unwaited', { n: r.unwaited.length }) : '',
     r.noLeads ? L('core.flow.board.leftWithNoOne', { n: r.noLeads.length }) : '',
     r.running ? L('core.flow.board.stillWorking', { n: r.running.length }) : '',
     r.stopped.length ? L('core.flow.board.stopped', { n: r.stopped.length }) : ''
@@ -327,12 +349,13 @@ export const FLOW_BOARD_TOOLS: ToolDef[] = [
     campo: str(L('core.flow.board.argField')),
     formato: { type: 'string', enum: Object.keys(KINDS) },
     opcoes: list(L('core.flow.board.argOptions')),
+    renomear: { type: 'object', description: L('core.flow.board.argRename') },
     dica: str(L('core.flow.board.argHint')),
     mostrar: bool(L('core.flow.board.argShow')),
     quem: str(L('core.flow.board.argWho')),
     papel: { type: 'string', enum: Object.keys(ROLES) },
-    todos_os_agentes: bool(L('core.flow.board.argAllAgents')),
-    demais_pessoas: { type: 'string', enum: ['edita', 've', 'nenhum'], description: L('core.flow.board.argBase') },
+    demais_agentes: { type: 'string', enum: Object.keys(BASES), description: L('core.flow.board.argAgentBase') },
+    demais_pessoas: { type: 'string', enum: Object.keys(BASES), description: L('core.flow.board.argBase') },
     ritmo: { type: 'string', enum: Object.keys(RHYTHMS) }
   }))
 ]

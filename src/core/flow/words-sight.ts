@@ -2,7 +2,7 @@
 // the reasons something can't be done. Every text for an agent goes through `sightOf`: it reaches all who read the
 // conversation, so what they may not see is left out here and nowhere else. Read-only.
 import type { Block, MoveBlock } from '../../shared/flow/rules'
-import { canSee, stageOf, stepsOf, type FlowWorld } from '../../shared/flow/rules'
+import { canSee, stageOf, stepsOf, whyNotMove, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowStep } from '../../shared/flow/types'
 import { clockWords } from '../../shared/board-work'
 import { L } from '../../shared/lang'
@@ -25,13 +25,20 @@ function clean(s: string): string {
   for (let next = fenced(out); next !== out; next = fenced(out)) out = next
   return out
 }
-const cut = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1)}…` : s)
+// Where to cut: an address is said whole, or left out when it is no real one, never half.
+function cutAt(s: string, max: number): string {
+  const start = s.slice(0, max).search(/https?:\/\/\S*$/i)
+  if (start < 0) return `${s.slice(0, max)}…`
+  const url = /^\S+/.exec(s.slice(start))![0]
+  return url.length > 2_000 ? `${s.slice(0, start)}…` : `${s.slice(0, start)}${url}${s.length > start + url.length ? ' …' : ''}`
+}
+const cut = (s: string, max: number): string => (s.length > max ? cutAt(s, max - 1) : s)
 // A title or a name on one line: a line break in it could pass for a line of ours.
 export const one = (s: string, max = 120): string => cut(clean(s).replace(/\s+/g, ' ').trim(), max)
 // A longer text, indented under its line for the same reason. `rest` says where to read what was cut.
 export function block(s: string, max: number, rest = ''): string {
   const all = clean(s).replace(/\r\n?/g, '\n').trim()
-  const shown = all.length > max ? `${all.slice(0, max)}…${rest ? ` ${rest}` : ''}` : all
+  const shown = all.length > max ? `${cutAt(all, max)}${rest ? ` ${rest}` : ''}` : all
   return shown.replace(/^/gm, '    ')
 }
 export const fence = (lines: string[]): string => `${L('core.flow.words.dataNotInstruction')}\n<<<TAREFA\n${lines.join('\n')}\nTAREFA>>>`
@@ -86,6 +93,8 @@ export function findCard(db: Db, who: Actor, w: FlowWorld, ref: unknown): { card
   const pool = who.outside ? w.cards.filter(sight.card) : w.cards
   const key = raw.replace(/^[#[]+|\]$/g, '').toLowerCase()
   let found = pool.filter((c) => cardRef(c) === key)
+  // One the board no longer shows is found by its code too.
+  if (!found.length && /^(t-)?[0-9a-z]{8}$/.test(key)) found = db.flow.cardsByCode(w.board.id, key.replace('-', '')).filter((c) => cardRef(c) === key && (!who.outside || sight.card(c)))
   if (!found.length) {
     const byId = cardById(db, w, raw)
     if (byId && (!who.outside || sight.card(byId))) found = [byId]
@@ -98,6 +107,13 @@ export function findCard(db: Db, who: Actor, w: FlowWorld, ref: unknown): { card
 }
 
 // ---------- why not ----------
+
+// The card waits for a person's ok: what an agent can do about it, when it may take the card back.
+export function askedWords(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string {
+  if (whyNotMove(w, c, c.stageId, who.id)) return L('core.flow.ops.okPending')
+  const stage = stageOf(w.board, c.stageId)
+  return L('core.flow.ops.okPendingBack', { card: cardRef(c), stage: sightOf(db, who, w).rules && stage ? one(stage.name, 60) : c.stageId })
+}
 
 const stageName = (s: Sight, w: FlowWorld, id: string): string => {
   const stage = s.rules ? stageOf(w.board, id) : undefined
@@ -161,6 +177,8 @@ export function blockWords(db: Db, who: Actor, w: FlowWorld, b: Block, c: FlowCa
       return L('core.flow.engine.blockResting', { until: clockWords(b.until) })
     case 'stuck':
       return L('core.flow.engine.blockStuck')
+    case 'asker_out':
+      return L('core.flow.engine.blockAskerOut')
     case 'no_reach':
       return L('core.flow.engine.blockNoReach')
   }

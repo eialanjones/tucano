@@ -1,11 +1,13 @@
 // The board as the rules read it (src/shared/flow/rules.ts), who is asking, and how far they go.
 import { boardNow, type NowSettings } from '../../shared/board-now'
 import { canEdit, roleOn, type FlowWorld } from '../../shared/flow/rules'
-import type { FlowBoard, FlowRole } from '../../shared/flow/types'
+import type { FlowBoard, FlowCard, FlowEvent, FlowRole } from '../../shared/flow/types'
 import { isTeam, type Person, type Settings } from '../../shared/types'
 import type { CoreEvent } from '../../shared/rpc'
 import { agentsFor } from '../access-policy'
 import type { Db } from '../db'
+
+export const BROKEN_REST = 30 * 60_000 // after a reply that broke, or a message that never showed up
 
 export interface FlowDeps {
   db: Db
@@ -73,12 +75,22 @@ export function loadWorld(db: Db, board: FlowBoard, settings: Settings, now = Da
   }
 }
 
+// A card the board no longer shows (archived, or finished long ago), read with its steps like the others.
+export const withCard = (db: Db, w: FlowWorld, c: FlowCard): FlowWorld => (w.cards.some((x) => x.id === c.id) ? w : { ...w, cards: [...w.cards, c], steps: [...w.steps, ...db.flow.steps(c.id)] })
+
+// A card's history without the moves someone undid: for whoever acts on what happened, they never did.
+export function standing(all: FlowEvent[]): FlowEvent[] {
+  const undone = new Set(all.flatMap((e) => (e.what === 'move_undone' ? [e.data?.['eventId']] : [])))
+  return undone.size ? all.filter((e) => !undone.has(e.id)) : all
+}
+
 // The part of a world that changes with every message sent: the open sessions and who is resting.
 function sessions(db: Db, here: Set<string>, now: number): Pick<FlowWorld, 'works' | 'rests'> {
   return {
     works: db.flow.openWorks().filter((x) => here.has(x.cardId)),
-    // The longest one wins (the map keeps the last).
-    rests: new Map(db.flow.resting(now).sort((a, b) => a.restUntil! - b.restUntil!).map((x) => [x.agentId, x.restUntil!]))
+    // The longest one wins (the map keeps the last). What keeps breaking on one card holds back the agent's others only
+    // for the first rest: the longer ones are that card's.
+    rests: new Map(db.flow.resting(now).map((x) => [x.agentId, x.broke && x.state === 'back' ? Math.min(x.restUntil!, (x.turnAt ?? 0) + BROKEN_REST) : x.restUntil!] as const).filter(([, at]) => at > now).sort((a, b) => a[1] - b[1]))
   }
 }
 // A new object, so the rules index it anew.

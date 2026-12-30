@@ -1,6 +1,6 @@
 // One card as an agent reads it, and the message that starts its work: everything of the card and all its steps at once,
 // so no prompt has to teach the board. Read-only.
-import { doerOf, isFor, leadOf, missingFields, isFull, openHere, roleOn, sessionOf, stageIndex, stageOf, stepsFor, stepsOf, stepWaits, waitingFor, worksIn, type FlowWorld } from '../../shared/flow/rules'
+import { cardBefore, doerOf, goesTo, isFor, leadOf, missingFields, isFull, openHere, roleOn, sessionOf, stageIndex, stageOf, stepsFor, stepsOf, stepWaits, waitingFor, worksIn, type FlowWorld } from '../../shared/flow/rules'
 import type { FieldValue, FlowCard, FlowDocRow, FlowField, FlowStep } from '../../shared/flow/types'
 import { clockWords } from '../../shared/board-work'
 import type { Requester } from '../../shared/doc-access'
@@ -8,7 +8,7 @@ import { L } from '../../shared/lang'
 import type { Person } from '../../shared/types'
 import type { Db } from '../db'
 import type { Docs } from '../docs'
-import { readersOf, type Actor } from './world'
+import { readersOf, standing, type Actor } from './world'
 import { boardRules, linked, stageRules } from './words-board'
 import { block, blockWords, cardRef, fence, nameOf, one, sightOf, stepRef } from './words-sight'
 
@@ -25,6 +25,8 @@ const FULL = [
   { description: 8000, notes: 200, result: 120, doneSteps: 15, comments: 5, comment: 300, title: 100, guide: 80 }
 ]
 type Limits = typeof BRIEF
+const MAX_VALUE = 300 // a field's value in the start message
+const MAX_PROJECT = 500 // each text of its project
 
 export interface BriefOptions {
   docs?: Docs // unset: documents are only counted
@@ -34,10 +36,10 @@ export interface BriefOptions {
 
 const day = (at: number): string => new Date(at).toISOString().slice(0, 10)
 
-function fieldValue(db: Db, who: Actor, f: FlowField, v: FieldValue): string {
+function fieldValue(db: Db, who: Actor, f: FlowField, v: FieldValue, max: number): string {
   if (f.kind === 'person') return nameOf(db, who, String(v))
   if (f.kind === 'yesno') return L(v ? 'core.flow.words.yes' : 'core.flow.words.no')
-  return one(String(v), 300)
+  return one(String(v), max)
 }
 
 function waitWords(db: Db, who: Actor, w: FlowWorld, s: FlowStep): string {
@@ -64,19 +66,8 @@ function waitWords(db: Db, who: Actor, w: FlowWorld, s: FlowStep): string {
   return [kind, about, one(wait.text, 200), wait.until ? L('core.flow.words.comesBack', { at: clockWords(wait.until) }) : ''].filter(Boolean).join(' · ')
 }
 
-// Where the card goes once this agent is done: past the stages it can work through itself, to the first that takes
-// someone else, is a check, asks for an ok on the way out or is the end. Only its lead takes it that far.
-function destination(w: FlowWorld, c: FlowCard, agentId: string, rules: boolean): number {
-  const stages = w.board.stages
-  const from = stageIndex(w.board, c.stageId)
-  let to = from + 1
-  const lead = leadOf(w, c)
-  if (!rules || stages[from]?.other || stages[from]?.ok || (lead && lead !== agentId) || !worksIn(stages[from], agentId)) return to
-  for (let s = stages[to]; s && !s.done && !s.other && !s.ok && (!s.people.length || s.people.includes(agentId)); s = stages[++to]);
-  return to
-}
-// The card as it will be in the last stage this agent works through: the steps up to there are its to do now.
-const through = (w: FlowWorld, c: FlowCard, to: number): FlowCard => ({ ...c, stageId: w.board.stages[to - 1]?.id ?? c.stageId })
+// Where the card goes once this agent is done (rules.ts, goesTo). Where the rules may not be said, no later stage is named.
+const destination = (w: FlowWorld, c: FlowCard, agentId: string, rules: boolean): number => (rules ? goesTo(w, c, agentId) : stageIndex(w.board, c.stageId) + 1)
 
 // The card's steps as this agent stands to them. Every open one is in exactly one list.
 function split(w: FlowWorld, c: FlowCard, agentId: string): { ready: FlowStep[]; waiting: FlowStep[]; later: FlowStep[]; others: FlowStep[]; done: FlowStep[] } {
@@ -94,15 +85,14 @@ function split(w: FlowWorld, c: FlowCard, agentId: string): { ready: FlowStep[];
   }
 }
 
-// The documents on the card and its steps: the links, and the ones of the app's Docs this agent may open for who reads.
-function documents(db: Db, who: Actor, c: FlowCard, docs: Docs | undefined): string[] {
-  const rows: FlowDocRow[] = db.flow.docs({ cardId: c.id })
+// The documents hung on a card and its steps, or on a project: the links, and the ones of the app's Docs this agent may open for who reads.
+export function documents(db: Db, who: Actor, rows: FlowDocRow[], docs: Docs | undefined, c?: FlowCard): string[] {
   if (!rows.length) return []
   const agent = db.agent(who.id)
   // Only what the requester and every reader may open. A request someone else changed takes the team's access on top.
-  const people = who.outside ? [] : [...new Set([c.askedBy, ...readersOf(db, who)])].map((id) => db.person(id)).filter((p): p is Person => !!p)
+  const people = who.outside ? [] : [...new Set([...(c ? [c.askedBy] : []), ...readersOf(db, who)])].map((id) => db.person(id)).filter((p): p is Person => !!p)
   const open = (requester: Requester): [string, string][] => (agent && docs?.ready ? docs.foldersFor(agent, requester, 'read').map((f) => [f.id, f.path]) : [])
-  const team = c.shared || who.shared ? new Set(open(null).map(([id]) => id)) : undefined
+  const team = c?.shared || who.shared ? new Set(open(null).map(([id]) => id)) : undefined
   // With no person known, `foldersFor` would answer with the team's access: nothing is named then.
   const paths = new Map(people.length ? open(people.length === 1 ? people[0] : people).filter(([id]) => !team || team.has(id)) : [])
   const out: string[] = []
@@ -112,7 +102,7 @@ function documents(db: Db, who: Actor, c: FlowCard, docs: Docs | undefined): str
     const id = r.docId ?? r.url ?? r.id
     if (seen.has(id)) continue
     seen.add(id)
-    if (r.url) out.push(`- ${r.name ? `${one(r.name, 80)}: ` : ''}${one(r.url, 300)}`)
+    if (r.url) out.push(`- ${r.name ? `${one(r.name, 80)}: ` : ''}${one(r.url, Infinity)}`)
     else {
       const d = r.docId && docs?.ready ? docs.index.doc(r.docId) : undefined
       if (!d || d.trashedAt || !paths.has(d.folderId)) closed++
@@ -127,9 +117,11 @@ function documents(db: Db, who: Actor, c: FlowCard, docs: Docs | undefined): str
 export function cardBrief(db: Db, who: Actor, w: FlowWorld, c: FlowCard, opts: BriefOptions = {}): string {
   if (!opts.full) return written(db, who, w, c, opts, BRIEF)
   let out = ''
-  for (const max of FULL) if ((out = written(db, who, w, c, opts, max)).length <= MOST) return out
+  // The fields' values are whole on top of that: nowhere else gives them.
+  const most = MOST + Object.values(c.vals).reduce<number>((n, v) => n + String(v).length, 0)
+  for (const max of FULL) if ((out = written(db, who, w, c, opts, max)).length <= most) return out
   // Hundreds of steps: the end is left out, and said so. The fence stays closed.
-  return `${out.slice(0, MOST)}\n${L('core.flow.words.cutHere')} ${L('core.flow.words.seeStepWhole', { card: cardRef(c) })}\nTAREFA>>>`
+  return `${out.slice(0, out.lastIndexOf('\n', most))}\n${L('core.flow.words.cutHere')} ${L('core.flow.words.seeStepWhole', { card: cardRef(c) })}\nTAREFA>>>`
 }
 
 function written(db: Db, who: Actor, w: FlowWorld, c: FlowCard, opts: BriefOptions, max: Limits): string {
@@ -151,7 +143,9 @@ function written(db: Db, who: Actor, w: FlowWorld, c: FlowCard, opts: BriefOptio
     L('core.flow.words.askedBy', { who: nameOf(db, who, c.askedBy) }),
     c.createdBy ? L('core.flow.words.createdBy', { who: nameOf(db, who, c.createdBy) }) : '',
     c.urgent ? L('core.flow.words.urgent') : '',
-    c.dueAt ? L('core.flow.words.due', { date: day(c.dueAt) }) : ''
+    c.dueAt ? L('core.flow.words.due', { date: day(c.dueAt) }) : '',
+    c.doneAt ? L('core.flow.words.doneOn', { date: day(c.doneAt) }) : '',
+    c.archivedAt ? L('core.flow.words.archivedOn', { date: day(c.archivedAt) }) : ''
   ].filter(Boolean)
   out.push(facts.join(' · '))
   if (c.people.length) out.push(L('core.flow.words.alsoTakePart', { who: c.people.map((id) => nameOf(db, who, id)).join(', ') }))
@@ -164,19 +158,21 @@ function written(db: Db, who: Actor, w: FlowWorld, c: FlowCard, opts: BriefOptio
     const category = b.categories.find((x) => x.id === c.categoryId)
     if (type) out.push(L('core.flow.words.typeIs', { name: one(type.name, 60) }))
     if (category) out.push(L('core.flow.words.categoryIs', { name: one(category.name, 60) }))
-    const values = b.fields.flatMap((f) => (c.vals[f.id] === undefined || c.vals[f.id] === '' ? [] : [`${one(f.name, 60)}: ${fieldValue(db, who, f, c.vals[f.id]!)}`]))
-    if (values.length) out.push(`${L('core.flow.words.fieldsTitle')} ${values.join(' · ')}`)
+    const values = b.fields.flatMap((f) => (c.vals[f.id] === undefined || c.vals[f.id] === '' ? [] : [`${one(f.name, 60)}: ${fieldValue(db, who, f, c.vals[f.id]!, opts.full ? Infinity : MAX_VALUE)}`]))
+    const more = !opts.full && Object.values(c.vals).some((v) => String(v).length > MAX_VALUE)
+    if (values.length) out.push(`${L('core.flow.words.fieldsTitle')} ${values.join(' · ')}${more ? ` ${rest}` : ''}`)
     const project = c.projectId ? db.flow.project(c.projectId) : undefined
     if (project) {
       out.push(L('core.flow.words.projectIs', { name: one(project.name, 80) }))
-      if (project.why) out.push(`  ${L('core.flow.words.projectWhy')} ${one(project.why, 500)}`)
-      if (project.doneWhen) out.push(`  ${L('core.flow.words.projectDoneWhen')} ${one(project.doneWhen, 500)}`)
-      if (project.outOfScope) out.push(`  ${L('core.flow.words.projectOutOfScope')} ${one(project.outOfScope, 500)}`)
+      if (project.why) out.push(`  ${L('core.flow.words.projectWhy')} ${one(project.why, MAX_PROJECT)}`)
+      if (project.doneWhen) out.push(`  ${L('core.flow.words.projectDoneWhen')} ${one(project.doneWhen, MAX_PROJECT)}`)
+      if (project.outOfScope) out.push(`  ${L('core.flow.words.projectOutOfScope')} ${one(project.outOfScope, MAX_PROJECT)}`)
+      if (sight.board && [project.why, project.doneWhen, project.outOfScope].some((t) => (t?.length ?? 0) > MAX_PROJECT)) out.push(`  ${L('core.flow.words.projectWhole', { name: one(project.name, 80) })}`)
     }
   }
   if (c.description && !again) out.push(L('core.flow.words.descriptionTitle'), block(c.description, max.description, rest))
 
-  const { ready, waiting, later, others, done } = split(w, through(w, c, destination(w, c, who.id, sight.rules)), who.id)
+  const { ready, waiting, later, others, done } = split(w, cardBefore(w, c, destination(w, c, who.id, sight.rules)), who.id)
   const noted = [...ready, ...waiting].filter((s) => s.notes).length
   const notesMax = opts.full ? max.notes : again ? 300 : Math.max(NOTES.least, Math.min(max.notes, Math.floor(NOTES.all / Math.max(1, noted))))
   const line = (s: FlowStep, extra: string[] = [], notes = true): string[] => {
@@ -212,7 +208,7 @@ function written(db: Db, who: Actor, w: FlowWorld, c: FlowCard, opts: BriefOptio
 
   section(L('core.flow.words.comesBefore'), c.after.map((id) => `- ${linked(db, who, w, id)}`))
   section(L('core.flow.words.waitsForThis'), waitingFor(w, c.id).map((x) => `- ${linked(db, who, w, x.id)}`))
-  section(L('core.flow.words.documentsTitle'), documents(db, who, c, opts.docs))
+  section(L('core.flow.words.documentsTitle'), documents(db, who, db.flow.docs({ cardId: c.id }), opts.docs, c))
 
   const notes = db.flow.notes({ cardId: c.id }).filter((n) => !again || n.at > opts.since!)
   const shown = notes.slice(-max.comments)
@@ -259,7 +255,7 @@ function howToFinish(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string {
   const stage = stageOf(b, c.stageId)
   if (!stage || stage.done) return [...out, blockWords(db, who, w, { why: 'done' }, c)].join('\n')
 
-  const { ready, waiting } = split(w, through(w, c, destination(w, c, who.id, sight.rules)), who.id)
+  const { ready, waiting } = split(w, cardBefore(w, c, destination(w, c, who.id, sight.rules)), who.id)
   const codes = (steps: FlowStep[]): string => steps.map((s) => `"${stepRef(s)}"`).join(', ')
   const say = (id: string, values: Record<string, string | number> = {}): void => void out.push(`- ${L(id, values)}`)
 
@@ -285,7 +281,7 @@ function howToFinish(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string {
 
 // The agent's steps it can do in this session, down to where it takes the card.
 export function readySteps(db: Db, who: Actor, w: FlowWorld, c: FlowCard): FlowStep[] {
-  return split(w, through(w, c, destination(w, c, who.id, sightOf(db, who, w).rules)), who.id).ready
+  return split(w, cardBefore(w, c, destination(w, c, who.id, sightOf(db, who, w).rules)), who.id).ready
 }
 
 // When and how to move the card, as it stands now: at the end of the start message, and again when steps are done.
@@ -297,7 +293,7 @@ export function moveLines(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string
   const card = cardRef(c)
   const from = stageIndex(b, c.stageId)
   const to = destination(w, c, who.id, sight.rules)
-  const reach = through(w, c, to)
+  const reach = cardBefore(w, c, to)
   const { ready, waiting, others } = split(w, reach, who.id)
   const lead = leadOf(w, c)
   const asksOk = ready.some((s) => s.ok)
@@ -341,7 +337,7 @@ export function moveLines(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string
 // Sent back, by a check or by the person who had to say ok, and not passed on since.
 function cameBack(db: Db, w: FlowWorld, c: FlowCard, agentId: string): boolean {
   if (leadOf(w, c) !== agentId) return false
-  const last = db.flow.events({ cardId: c.id }).filter((e) => ['moved', 'sent_back', 'ok_given', 'ok_refused'].includes(e.what)).at(-1)
+  const last = standing(db.flow.events({ cardId: c.id })).filter((e) => ['moved', 'sent_back', 'ok_given', 'ok_refused'].includes(e.what)).at(-1)
   return last?.what === 'sent_back' || last?.what === 'ok_refused'
 }
 

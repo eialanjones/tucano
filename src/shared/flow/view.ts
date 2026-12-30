@@ -2,7 +2,7 @@
 import type { BoardNow } from '../board-now'
 import type { PersonGuide } from '../person-guide'
 import type { Block } from './rules'
-import type { FieldValue, FlowAgentState, FlowBoard, FlowEvent, FlowIcon, FlowProject, FlowRole, FlowRunState, FlowWait, FlowAccess } from './types'
+import type { FieldValue, FlowAccess, FlowAgentState, FlowBoard, FlowEvent, FlowIcon, FlowProject, FlowRole, FlowRunState, FlowWait } from './types'
 
 export type FlowNames = Record<string, { name: string; agent?: true; gone?: true }> // everyone quoted in the answer
 // Why a card isn't moving. The Block's own reasons, plus what only a screen needs.
@@ -19,7 +19,7 @@ export interface FlowRun {
   agentId: string
   state: FlowRunState
   why?: FlowWhy
-  at?: number
+  at?: number // working: since when; stuck: since when; resting: when it is tried again; next: the earliest it starts
   to?: string // asked: the person it waits for
   stuck?: 'backs' | 'asks' | 'rounds' | 'broke' | 'stopped' // stuck: how it got there
 }
@@ -54,6 +54,7 @@ export interface FlowTile {
   waits?: { text: string; until?: number } // all that is open waits: the wait that ends first
   runs?: FlowRun[]
   why?: FlowWhy // no agent on it and none coming: why
+  whyAgent?: string // the agent that `why` is about, when it is about one
 }
 
 export type FlowBoardSeen = Omit<FlowBoard, 'access'> & { access?: FlowAccess } // access: only for who runs it
@@ -90,10 +91,10 @@ export interface FlowStepView {
   files?: { id: string; name: string }[] // only those this person may open
   guide?: PersonGuide
 }
-export type FlowDocView = { id: string; stepId?: string; by: string; at: number } & (
-  | { kind: 'link'; url: string; name: string }
-  | { kind: 'doc'; docId: string; name: string; summary: string; folderId: string; updatedAt: number; trashed?: true }
-  | { kind: 'hidden' })
+export type FlowDocView = { id: string; stepId?: string; at: number } & (
+  | { kind: 'link'; by: string; url: string; name: string }
+  | { kind: 'doc'; by: string; docId: string; name: string; summary: string; folderId: string; updatedAt: number; trashed?: true }
+  | { kind: 'hidden' }) // the reader may not open it: neither what it is nor who hung it
 export interface FlowTalkRow { id: string; at: number; by: string; text: string; stepId?: string; own?: true }
 export interface FlowWorkView {
   agentId: string
@@ -104,14 +105,14 @@ export interface FlowWorkView {
   stuck?: 'backs' | 'asks' | 'rounds' | 'broke' | 'stopped'
   open?: { conversationId: string; messageId: string } // only for who may open that conversation
 }
-// A question an agent has open. `text` and `questionId` only for who it is for, or who asked for the card.
+// A question an agent has open. `text` and `questionId` only for who it is for, or whose request it was working on.
 export interface FlowAsk { agentId: string; to: string; at: number; kind: 'question' | 'approval'; questionId?: string; text?: string; mine?: true }
 
 export interface FlowCardView {
   at: number
   boardId: string
   role: Exclude<FlowRole, 'none'>
-  away?: true // archived, or finished over 30 days ago: read-only until brought back
+  away?: true // archived, or finished over 7 days ago: read-only until brought back
   tile: FlowTile
   description?: string
   createdBy?: string
@@ -156,7 +157,24 @@ export interface FlowDone {
   missing?: string[] // field ids the stage it left asked for and that are empty
   full?: true // the stage it went to is over its limit
   noLeads?: number // cards left with no one
-  running?: number // agents who lost access and finish what they are doing
+  running?: number // cards whose agent lost access and finishes what it is doing
+  version?: number // the board's rules after this change: what the next edit is made on
+  moved?: number // cards that went to another stage with the one taken away
+  finished?: number // of them, those that finished by it
+  unwaited?: number // subtasks that no longer wait for one that would only come later
+  access?: { id: string; was: FlowRole; now: FlowRole }[] // whose place on the board changed
+  changed?: string[] // what an edit really changed, by the card's own keys ('vals': its fields; 'draft': the text is a person's now)
+  unlinked?: string[] // cards it no longer waits for: each would have waited for the other
+  dates?: { start?: string; end?: string } // the project's own dates aren't the ones asked: what they became
   pushed?: { id: string; start?: string; end?: string }[] // projects whose dates moved along
-  block?: FlowWhy // asked to start by hand, and it can't
+  block?: FlowWhy // asked to start by hand, and it can't yet
 }
+
+// ---------- what the screens send, inside a call ----------
+
+export interface FlowStepInput { title: string; notes?: string; who?: string; stageId?: string; dueAt?: number; ok?: boolean }
+export interface FlowDocInput { docId?: string; url?: string; name?: string } // one of the app's, or a link
+export interface FlowMilestoneInput { name: string; date: string }
+// `about`: the card or subtask it waits for ('task'), else who or what; `until`: ISO, with its zone.
+export interface FlowWaitInput { kind: Exclude<FlowWait['kind'], 'person'>; about?: string; until?: string; text?: string }
+export interface FlowAccessInput { base?: FlowAccess['base']; people?: Record<string, FlowRole | null>; agentBase?: FlowAccess['agentBase']; agents?: Record<string, FlowRole | null> }
