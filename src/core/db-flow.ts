@@ -204,6 +204,7 @@ export function flowStore(db: DatabaseSync) {
           delete next.lead
           delete next.pinned
           delete next.given
+          delete next.took
           if (!next.doneAt && !next.archivedAt) next.noLead = 'new' // the board's admins hear of it
         }
         if (next.maker === id) delete next.maker

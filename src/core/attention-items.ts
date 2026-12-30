@@ -98,6 +98,7 @@ export interface Keyed {
   card?: FlowNeed // a row of the new board
   shown?: false // live, but behind another row of the same card: neither told nor listed
   newest?: number // when the last thing the row stands for came to them
+  silent?: true // they know of it already: listed, logged as told
   again?: true // after their OK something else came under the same key: listed and told anew
   fell?: { who?: string } // it came by itself; `who`: who had it and left. Many at once are one notice
 }
@@ -409,7 +410,8 @@ export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
       // The item came back after its old episode was acted on: that row goes, so the new episode is told.
       db.forgetActed(p.id, key)
       changed = true
-      if (k.fell) fell.push(k)
+      if (k.silent) db.logNotice(quietRow(p.id, k, k.at || now, now))
+      else if (k.fell) fell.push(k)
       else deps.notice(noticeOf(k, p.id))
     }
     tellFallen(deps, p.id, fell, now)

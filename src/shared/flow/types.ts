@@ -100,7 +100,9 @@ export interface FlowCard {
   halt?: { at: number; agents: string[]; all?: true } // a person stopped the work here: these agents wait to be told to go on; `all`: no other begins either
   given?: FlowGiven // who gave it to the person who leads it
   fell?: FlowFell // who asked for it left the team: what waited for them then is with who asks now
-  noLead?: 'new' | 'told' // came back or arrived with nobody to have it, and whether the board's admins heard
+  // Came back or arrived with nobody to have it, and whether the board's admins heard. 'back': they had, before someone took it and let go.
+  noLead?: 'new' | 'told' | 'back'
+  took?: { at: number; noLead: 'new' | 'told' | 'back' } // the person who leads it took it while it had nobody; `noLead`: as it was then
   doneAt?: number
   archivedAt?: number
 }

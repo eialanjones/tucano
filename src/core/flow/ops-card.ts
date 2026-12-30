@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { MAX_CARD_TEXT, MAX_CARD_TITLE, similarOpenCard, type Card } from '../../shared/cards'
 import { UserError } from '../../shared/errors'
-import { canEdit, isSettled, leadOf, leadsTo, stageOf, openHere, startStage, stageIndex, upForGrabs, whyNot, workStage, worksIn } from '../../shared/flow/rules'
+import { canEdit, isSettled, leadOf, leadsTo, offered, stageOf, openHere, startStage, stageIndex, upForGrabs, whyNot, workStage, worksIn } from '../../shared/flow/rules'
 import type { FieldValue, FlowCard, FlowField, FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
@@ -318,6 +318,8 @@ export function dropLead(deps: FlowDeps, actor: Actor, input: { cardId: string }
     const c = op.card(input.cardId)
     if (!c.lead) throw new UserError(L('core.flow.ops.noLeadThere'))
     if (actor.kind === 'agent' && c.lead !== actor.id) throw new UserError(L('core.flow.ops.notYourLead'))
+    // Taken while it had nobody: it has nobody again, unless it moved on to where someone would take it by itself.
+    if (c.took && actor.kind === 'person' && c.lead === actor.id && (c.stageAt <= c.took.at || !offered(op.world(), c))) c.noLead = c.took.noLead === 'new' ? 'new' : 'back'
     setLead(op, c, undefined, false)
     op.out.card = c
     op.event = { what: 'dropped', cardId: c.id }

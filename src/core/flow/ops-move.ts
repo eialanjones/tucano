@@ -195,7 +195,7 @@ export function moveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
 
 // A move back is not a move the other way: arriving changes who has the card, who made it and what waits. So a person's
 // move keeps the card as it was.
-const KEPT = ['stageId', 'position', 'stageAt', 'lead', 'maker', 'did', 'pinned', 'people', 'noLead', 'reseat', 'you', 'doneAt', 'after', 'given'] as const
+const KEPT = ['stageId', 'position', 'stageAt', 'lead', 'maker', 'did', 'pinned', 'people', 'noLead', 'reseat', 'you', 'doneAt', 'after', 'given', 'took'] as const
 type Was = Pick<FlowCard, (typeof KEPT)[number]> & { waits?: Record<string, FlowWait> }
 const before = (c: FlowCard, waits: (readonly [string, FlowWait])[]): Was => ({ ...(Object.fromEntries(KEPT.map((k) => [k, c[k]])) as unknown as Was), ...(waits.length ? { waits: Object.fromEntries(waits) } : {}) })
 

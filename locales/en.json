@@ -15973,6 +15973,8 @@
   "core.flow.needs.stoppedBody": "On the card {card}. {why}",
   "core.flow.needs.suggestBody": "{agent} suggests this card. Accept or dismiss it.",
   "core.flow.needs.suggestTitle": "Suggested card: {card}",
+  "core.flow.needs.took": "It is with you.",
+  "core.flow.needs.tookOne": "Left to do: {step}",
   "core.flow.ops.agentNoAccess": "Neither you nor the person you work for can change this board. Say so, and ask whoever runs it to let you in.",
   "core.flow.ops.agentNotAdmin": "That takes whoever runs the board.",
   "core.flow.ops.agentOnlyViews": "You, or the person you work for, can only look at this board. Say so; whoever runs it can give permission to change it.",

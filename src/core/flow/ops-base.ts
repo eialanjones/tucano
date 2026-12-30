@@ -76,6 +76,14 @@ function handed(op: Op, holder: string | undefined, was: { holder: string | unde
   return holder && (app || holder !== id) && op.deps.db.person(holder) ? { given: { by: app ? 'app' : id, at: op.now } } : {}
 }
 
+// A card a person took while it had nobody stays on their list (needs.ts), whichever road it came by. Gone with its lead.
+function taken(op: Op, lead: string | undefined, was: FlowCard | undefined): Pick<FlowCard, 'took'> {
+  if (!lead || !was) return {}
+  if (lead === was.lead) return was.took ? { took: was.took } : {}
+  const { id, kind, app } = op.actor
+  return kind === 'person' && !app && lead === id && !was.lead && was.noLead ? { took: { at: op.now, noLead: was.noLead } } : {}
+}
+
 export function runOp(deps: FlowDeps, actor: Actor, at: Who, now: number, fn: (op: Op) => void, opts: Opts = {}): OpResult {
   const { db } = deps
   const card = at.cardId ? db.flow.card(at.cardId) : undefined
@@ -107,9 +115,9 @@ export function runOp(deps: FlowDeps, actor: Actor, at: Who, now: number, fn: (o
     },
     // Many are written at once: the world read is patched, not read again. A new object, so the rules index it anew.
     saveCard: (card) => {
-      const { given, ...rest } = card
+      const { given, took, ...rest } = card
       const was = db.flow.card(card.id)
-      const c: FlowCard = { ...rest, ...(op.asWas ? (given ? { given } : {}) : handed(op, card.lead, { holder: was?.lead, given: was?.given })) }
+      const c: FlowCard = { ...rest, ...(op.asWas ? { ...(given ? { given } : {}), ...(took ? { took } : {}) } : { ...handed(op, card.lead, { holder: was?.lead, given: was?.given }), ...taken(op, card.lead, was) }) }
       db.flow.saveCard(c)
       const saved = db.flow.card(c.id)!
       const had = world?.cards.some((x) => x.id === c.id)

@@ -58,6 +58,8 @@ interface Row {
   card: FlowNeed
   newest?: number
   fell?: { who?: string }
+  silent?: true
+  shown?: false
 }
 
 // Who had it, by name, once they are off the board: someone who only does other work there now is no reason to give.
@@ -154,8 +156,19 @@ function cardRows(db: Db, w: FlowWorld, c: FlowCard, admins: string[], stuck: Fl
       title: L('core.flow.engine.stuckTitle', { card: title }), body: starts(stuckReason(db, x))
     })
   }
-  if (c.noLead === 'told' && !c.lead)
-    rows.push({ fell: {}, to: admins, key: `flow:${c.id}:nolead`, type: 'task_waiting', at: c.stageAt, card: about('no_lead'), title: L('core.flow.engine.noLeadTitle', { card: title }), body: L('core.flow.engine.noLeadBody') })
+  if (c.noLead && c.noLead !== 'new' && !c.lead)
+    rows.push({ ...(c.noLead === 'back' ? { silent: true as const } : { fell: {} }), to: admins, key: `flow:${c.id}:nolead`, type: 'task_waiting', at: c.stageAt, card: about('no_lead'), title: L('core.flow.engine.noLeadTitle', { card: title }), body: L('core.flow.engine.noLeadBody') })
+  // Last: anything else about the card says more. They know they took it, so it is only listed, and not while only others
+  // have something to do.
+  const lead = leadOf(w, c)
+  if (c.took && lead) {
+    const theirs = open.filter((s) => doerOf(w, c, s) === lead && !stepWaits(w, s))
+    rows.push({
+      silent: true, ...(open.length && !theirs.length ? { shown: false as const } : {}), to: [lead], key: `flow:${c.id}:took:${c.took.at}`, type: 'task_for_me', at: c.took.at, card: about('steps'),
+      title: L('core.flow.needs.doTitle', { what: title }),
+      body: theirs.length > 1 ? L('core.flow.needs.doMany', { n: theirs.length }) : theirs[0] ? L('core.flow.needs.tookOne', { step: cut(theirs[0].title) }) : L('core.flow.needs.took')
+    })
+  }
   return rows
 }
 
@@ -222,7 +235,9 @@ export function flowNeeds(deps: ItemsDeps, person: Person, now: number): Keyed[]
   const all = mine.map((k): Keyed => {
     const card = k.card?.id
     if (!card) return k
-    if (taken.has(card)) return { ...k, shown: false }
+    // An OK to what they were given there is one to the card they took, too.
+    const mineToo = k.silent && k.card?.mine === 'steps' && (seen.get(`flow:${card}:do`) ?? 0) > k.at
+    if (k.shown === false || mineToo || taken.has(card)) return { ...k, shown: false }
     const ok = seen.get(k.key)
     const again = ok !== undefined && (k.newest ?? 0) > ok
     if (ok === undefined || again) taken.add(card)

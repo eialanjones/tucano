@@ -15973,6 +15973,8 @@
   "core.flow.needs.stoppedBody": "No cartão {card}. {why}",
   "core.flow.needs.suggestBody": "{agent} sugere este cartão. Aceite ou dispense.",
   "core.flow.needs.suggestTitle": "Sugestão de cartão: {card}",
+  "core.flow.needs.took": "Está com você.",
+  "core.flow.needs.tookOne": "Falta: {step}",
   "core.flow.ops.agentNoAccess": "Você ou a pessoa para quem você trabalha não tem acesso a este quadro. Diga isso e peça a quem administra o quadro para liberar.",
   "core.flow.ops.agentNotAdmin": "Isso é só de quem administra o quadro.",
   "core.flow.ops.agentOnlyViews": "Você ou a pessoa para quem você trabalha só pode ver este quadro. Diga isso; quem administra o quadro pode liberar a edição.",
