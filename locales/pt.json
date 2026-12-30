@@ -16273,6 +16273,7 @@
   "core.flow.words.cardAmbiguous": "{n} cartões combinam. Chame de novo com o código do que você quer:",
   "core.flow.words.cardMissing": "Diga qual cartão: o código que aparece em ver_quadro (cartao).",
   "core.flow.words.cardNotFound": "Não há cartão \"{ref}\" neste quadro. Use o código que aparece em ver_quadro.",
+  "core.flow.words.isStepOf": "\"{ref}\" é uma subtarefa do cartão {card}. Use o código do cartão.",
   "core.flow.words.cardTitle": "Cartão",
   "core.flow.words.cardsTitle": "Cartões",
   "core.flow.words.categoriesTitle": "Categorias:",

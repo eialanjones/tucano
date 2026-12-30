@@ -40,6 +40,7 @@
 /* ---------- the bar ---------- */
 /* The tabs in the middle while there is room; the buttons take what they need, and the name is cut before them. */
 .fl-top { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr); align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--fl-line); }
+:root[data-shell='old'] .fl-top { padding-top: 54px; }
 .fl-top-l, .fl-top-r { min-width: 0; display: flex; align-items: center; gap: 8px; }
 .fl-top-r { grid-column: 3; justify-content: flex-end; }
 .fl-top-name { min-width: 0; max-width: 100%; min-height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 6px; border-radius: 11px; color: var(--text-3); transition: var(--transition-ui); }

@@ -16273,6 +16273,7 @@
   "core.flow.words.cardAmbiguous": "{n} cards match. Call again with the code of the one you mean:",
   "core.flow.words.cardMissing": "Say which card: its code from ver_quadro (cartao).",
   "core.flow.words.cardNotFound": "No card \"{ref}\" on this board. Use the code shown by ver_quadro.",
+  "core.flow.words.isStepOf": "\"{ref}\" is a subtask of the card {card}. Use the code of the card.",
   "core.flow.words.cardTitle": "Card",
   "core.flow.words.cardsTitle": "Cards",
   "core.flow.words.categoriesTitle": "Categories:",

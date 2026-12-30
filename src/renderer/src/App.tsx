@@ -47,6 +47,13 @@ const SkillsPage = lazy(() => import('./components/Skills').then((m) => ({ defau
 const MemoryPage = lazy(() => import('./components/Memory').then((m) => ({ default: m.MemoryPage })))
 const DocumentsView = lazy(() => import('./components/docs/Documents').then((m) => ({ default: m.DocumentsView })))
 
+// A server's page inside a Mac app from before 0.8.3: that app's own window strip lies over the top of this page and takes
+// its clicks (#970, fixed in the app only). What has buttons up there keeps below it.
+const oldShell = (agent: string): boolean => {
+  const [, major, minor, patch] = /\bTucano\/(\d+)\.(\d+)\.(\d+)/i.exec(agent)?.map(Number) ?? []
+  return 'tucanoDesktop' in window && major === 0 && (minor! < 8 || (minor === 8 && patch! < 3))
+}
+
 export function App(): ReactNode {
   const view = useStore((s) => s.view)
   const home = useStore((s) => completoStart(s))
@@ -77,6 +84,7 @@ export function App(): ReactNode {
 
   useEffect(() => {
     document.documentElement.dataset['os'] = mac ? 'mac' : 'other'
+    if (mac && oldShell(navigator.userAgent)) document.documentElement.dataset['shell'] = 'old'
   }, [mac])
 
   useEffect(() => paintOmarchy(omarchy, theme), [omarchy, theme])

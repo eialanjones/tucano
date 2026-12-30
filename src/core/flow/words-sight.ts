@@ -106,9 +106,15 @@ export function findCard(db: Db, who: Actor, w: FlowWorld, ref: unknown): { card
     const byId = cardById(db, w, raw)
     if (byId && (!who.outside || sight.card(byId))) found = [byId]
   }
+  // A task of the old board that had no card is a card now: its old code, without the mark, still finds it.
+  if (!found.length && /^[0-9a-f]{8}$/.test(key)) found = pool.filter((c) => cardRef(c) === `t-${key}`)
   if (!found.length) found = pool.filter((c) => same(c.title) === same(raw))
   if (found.length === 1) return { card: found[0]! }
-  if (!found.length) return { reply: L('core.flow.words.cardNotFound', { ref: one(raw, 80) }) }
+  if (!found.length) {
+    // The code of a subtask: say whose it is. The card isn't taken for it, or what was meant for one part would be done to the whole.
+    const of = pool.find((c) => stepsOf(w, c.id).some((x) => stepRef(x) === key))
+    return { reply: of ? L('core.flow.words.isStepOf', { ref: one(raw, 80), card: labelIn(sight, of) }) : L('core.flow.words.cardNotFound', { ref: one(raw, 80) }) }
+  }
   const options = found.slice(0, 8).map((c) => `- ${labelIn(sight, c)}`)
   return { reply: `${L('core.flow.words.cardAmbiguous', { n: found.length })}\n${fence(options)}` }
 }
