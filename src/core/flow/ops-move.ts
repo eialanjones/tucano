@@ -1,13 +1,15 @@
 // A card going from stage to stage, and the ok of the person who asked for it.
 import { UserError } from '../../shared/errors'
-import { arrival, leadOf, openHere, stageIndex, stageOf, stepsOf, whyNotMove, workedOn, worksIn, type FlowWorld } from '../../shared/flow/rules'
-import type { FlowCard, FlowStage } from '../../shared/flow/types'
+import { arrival, isFull, leadOf, missingFields, openHere, stageIndex, stageOf, stepsOf, whyNotMove, workedOn, worksIn, type FlowWorld } from '../../shared/flow/rules'
+import type { FlowCard, FlowStage, FlowWait } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { endWork, GAP, lastPosition, MAX_REASON, moveBlockText, openCircles, openWorksOf, pick, runOp, settle, text, type Op, type OpResult } from './ops-base'
 import { writeNote } from './ops-talk'
 import { setLead } from './ops-card'
 import { dropLateWaits } from './ops-step'
 import { personRole, type Actor, type FlowDeps } from './world'
+
+const UNDO_MS = 10 * 60_000 // how long a move can be undone; the notice that offers it is gone long before
 
 export interface Place { above?: string; below?: string } // the neighbours it is dropped between
 
@@ -162,10 +164,49 @@ export function moveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
       if (block) throw new UserError(moveBlockText(op, card, block))
       if (j < i && !reason) throw new UserError(L('core.flow.ops.sayWhyBack'))
     }
+    // A person is held by nothing, only told what the stage asked for.
+    const goes = actor.kind === 'person' && i !== j
+    const waits = goes ? stepsOf(op.world(), card.id).flatMap((s) => (s.wait ? [[s.id, s.wait] as const] : [])) : []
+    if (goes && j > i) {
+      const missing = missingFields(op.board, card, op.board.stages[i]!)
+      if (missing.length) op.out.missing = missing
+    }
+    if (goes && isFull(op.world(), to)) op.out.full = true
     moveInner(op, card.id, to, input)
     if (reason) writeNote(op, { cardId: card.id }, reason)
     op.out.card = card
-    op.event = { what: j < i ? 'sent_back' : 'moved', cardId: card.id, data: { from: card.stageId, to: to.id, ...(op.out.unlinked ? { unlinked: op.out.unlinked } : {}) } }
+    op.event = { what: j < i ? 'sent_back' : 'moved', cardId: card.id, data: { from: card.stageId, to: to.id, ...(op.out.unlinked ? { unlinked: op.out.unlinked } : {}), ...(goes ? { was: before(card, waits) } : {}) } }
+  })
+}
+
+// A move back is not a move the other way: arriving changes who has the card, who made it and what waits. So a person's
+// move keeps the card as it was.
+const KEPT = ['stageId', 'position', 'stageAt', 'lead', 'maker', 'did', 'pinned', 'people', 'noLead', 'reseat', 'you', 'doneAt', 'after'] as const
+type Was = Pick<FlowCard, (typeof KEPT)[number]> & { waits?: Record<string, FlowWait> }
+const before = (c: FlowCard, waits: (readonly [string, FlowWait])[]): Was => ({ ...(Object.fromEntries(KEPT.map((k) => [k, c[k]])) as unknown as Was), ...(waits.length ? { waits: Object.fromEntries(waits) } : {}) })
+
+// By whoever moved it, while nothing else happened to it. An agent the app set to work there meanwhile doesn't count: it
+// begins half a second after the move.
+export function undoMove(deps: FlowDeps, actor: Actor, input: { cardId: string; eventId: string }, now = Date.now()): OpResult {
+  return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
+    const all = deps.db.flow.events({ cardId: input.cardId })
+    const at = all.findIndex((e) => e.id === input.eventId)
+    const event = all[at]
+    const since = all.slice(at + 1)
+    const was = event?.data?.['was'] as Was | undefined
+    const card = op.card(input.cardId)
+    if (!event || !was || actor.kind !== 'person' || event.by !== actor.id || now - event.at > UNDO_MS || since.some((e) => e.what !== 'started') || (!since.length && card.stageId !== event.data!['to']) || !stageOf(op.board, was.stageId)) throw new UserError(L('core.flow.ops.undoLate'))
+    // What it was asked since then is about a place the card never got to. One thread may hold several goes at it.
+    for (const work of openWorksOf(op, card.id)) if ((work.sent?.at ?? work.startedAt) >= event.at) endWork(op, work)
+    const { waits, ...facts } = was
+    const next: FlowCard = { ...op.card(card.id) }
+    for (const k of KEPT) delete (next as Partial<FlowCard>)[k]
+    op.saveCard({ ...next, ...facts })
+    for (const s of stepsOf(op.world(), card.id)) if (waits?.[s.id] && !s.doneAt && !s.wait) op.saveStep({ ...s, wait: waits[s.id] })
+    if (event.data!['to'] !== was.stageId && stageOf(op.board, String(event.data!['to']))?.done) openCircles(op, card.id)
+    settle(op, card.id)
+    op.out.card = card
+    op.event = { what: 'move_undone', cardId: card.id, data: { eventId: event.id, from: card.stageId, to: was.stageId } }
   })
 }
 

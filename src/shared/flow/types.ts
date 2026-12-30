@@ -5,6 +5,7 @@ import type { BoardHold } from '../board-now'
 import type { BoardPlan } from '../board-hours'
 import type { GuideSource, PersonGuide } from '../person-guide'
 import type { Rhythm, TrainPr, WaitKind } from '../types'
+import type { FlowRun } from './view'
 
 // ---------- the board and its rules ----------
 
@@ -173,13 +174,7 @@ export interface FlowSeen { stage: string; ready: string[]; open: number; you: b
 // ---------- what a screen shows of the engine ----------
 
 export type FlowRunState = 'working' | 'asked' | 'resting' | 'stuck' | 'waiting' | 'next' | 'held'
-export interface FlowCardState {
-  cardId: string
-  agentId: string
-  state: FlowRunState
-  why?: string // 'held': the Block's reason (rules.ts)
-  at?: number // 'next': the earliest it is sent; 'resting': when it is tried again
-}
+export interface FlowCardState extends FlowRun { cardId: string }
 export interface FlowAgentState {
   agentId: string
   state: 'working' | 'waiting' | 'resting' | 'stuck' | 'free'

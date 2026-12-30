@@ -30,6 +30,9 @@ export interface OpResult {
   okWithdrawn?: true // taken back from the person who had to say ok
   changed?: string[] // what an edit really changed, by the card's own keys
   unlinked?: string[] // back on the board, it no longer waits for these cards: each would have waited for the other
+  missing?: string[] // moved by a person: fields the stage it left asks for and that are empty
+  full?: true // moved by a person into a stage that already had all it takes
+  event?: { id: string; what: string; data?: Record<string, unknown> } // the line of history it wrote; none when nothing changed
 }
 
 export interface Op {
@@ -117,7 +120,9 @@ export function runOp(deps: FlowDeps, actor: Actor, at: Who, now: number, fn: (o
     const w = op.world()
     const after = held(w)
     out.freed = w.cards.filter((c) => before.has(c.id) && !after.has(c.id) && !isSettled(w.board, c))
-    db.flow.saveEvent({ id: randomUUID(), boardId: board.id, at: now, by: actor.id, ...op.event })
+    const id = randomUUID()
+    db.flow.saveEvent({ id, boardId: board.id, at: now, by: actor.id, ...op.event })
+    out.event = { id, what: op.event.what, ...(op.event.data ? { data: op.event.data } : {}) }
   })
   if (deps.read) deps.read.world = world
   if (!op.event) return out

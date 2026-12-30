@@ -8,12 +8,14 @@ import { UserError } from '../../shared/errors'
 import { FIELD_KINDS, type FieldKind, type FlowBoard, type FlowCategory, type FlowField, type FlowIcon, type FlowStage, type FlowType } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { isAdmin } from '../policy-people'
-import { assertWorker, credit, endWork, oneLine, pick, text, type Op } from './ops-base'
+import { setAccess, type AccessPatch } from './ops-access'
+import { assertWorker, credit, denied, endWork, oneLine, pick, text, type Op } from './ops-base'
 import { fieldValue } from './ops-card'
 import { moveInner, reseat } from './ops-move'
 import { changeRules, colorGiven, count, iconGiven, MAX_BOARD_NAME, nameGiven, sameName, settleAll, type BoardResult, type OnBoard } from './ops-rules'
 import { dropLateWaits } from './ops-step'
-import { openToReaders, type Actor, type FlowDeps } from './world'
+import { settled } from './with-you'
+import { loadWorld, openToReaders, personRole, type Actor, type FlowDeps } from './world'
 
 export * from './ops-access'
 export { MAX_BOARD_NAME, sameName, type BoardResult, type OnBoard } from './ops-rules'
@@ -23,25 +25,30 @@ const MAX_EXIT = 400
 
 // ---------- boards ----------
 
-export function createBoard(deps: FlowDeps, actor: Actor, input: { name: string; icon?: FlowIcon }, now = Date.now()): BoardResult {
+const COLORS = ['#5d6470', '#3f6fd8', '#8a5cd6', '#c2651d', '#1f8a8a', '#b8447a', '#8a7a1f'] // the start's first, then around
+const DONE_COLOR = '#2f8f4e'
+const MAX_STAGES = 20
+
+// `stages`: the names before the end, the first being where new work comes in; unset: a queue and one to work in.
+// `access`: who else gets in, so a board is never half made.
+export function createBoard(deps: FlowDeps, actor: Actor, input: { name: string; icon?: FlowIcon; stages?: string[]; access?: AccessPatch }, now = Date.now()): BoardResult {
   const { db } = deps
   const person = actor.kind === 'person' ? db.person(actor.id) : undefined
   if (!person || (!isAdmin(person) && person.id !== db.ownerId())) throw new UserError(L('core.flow.board.onlyAppAdmin'))
-  const board = db.tx(() => {
+  let board = db.tx(() => {
     const boards = db.flow.boards()
     const s = deps.settings()
-    const stage = (name: string, color: string, more: Partial<FlowStage> = {}): FlowStage => ({ id: randomUUID(), name, color, people: [], guide: '', exit: '', need: [], limit: 0, hold: false, each: 0, ...more })
+    const stages: FlowStage[] = []
+    const add = (name: string, color: string, more: Partial<FlowStage> = {}): void => void stages.push({ id: randomUUID(), name: nameGiven(name, stages), color, people: [], guide: '', exit: '', need: [], limit: 0, hold: false, each: 0, ...more })
+    const names = input.stages?.length ? input.stages : [L('core.flow.board.stageQueue'), L('core.flow.board.stageDoing')]
+    if (names.length > MAX_STAGES) throw new UserError(L('core.flow.board.tooManyStages', { max: MAX_STAGES }))
+    names.forEach((name, i) => add(name, COLORS[i ? ((i - 1) % (COLORS.length - 1)) + 1 : 0]!, i ? {} : { start: true }))
+    add(L('core.flow.board.stageDone'), DONE_COLOR, { done: true })
     const made: FlowBoard = {
       id: randomUUID(),
       name: nameGiven(input.name, boards),
       ...(input.icon ? { icon: iconGiven(input.icon) } : {}),
-      guide: '',
-      stages: [
-        stage(L('core.flow.board.stageQueue'), '#5d6470', { start: true }),
-        stage(L('core.flow.board.stageDoing'), '#3f6fd8'),
-        stage(L('core.flow.board.stageDone'), '#2f8f4e', { done: true })
-      ],
-      types: [], categories: [], fields: [],
+      guide: '', stages, types: [], categories: [], fields: [],
       access: { base: 'none', people: { [actor.id]: 'admin' }, agentBase: 'edit', agents: {} },
       pace: { rhythm: s.rhythm ?? 'stop', plan: s.boardPlan ?? DEFAULT_PLAN, hold: null },
       position: Math.max(-1, ...boards.map((b) => b.position)) + 1,
@@ -51,10 +58,41 @@ export function createBoard(deps: FlowDeps, actor: Actor, input: { name: string;
     }
     db.flow.saveBoard(made)
     db.flow.saveEvent({ id: randomUUID(), boardId: made.id, at: now, by: actor.id, what: 'board_created' })
+    // Said once below, after all of it is in.
+    if (input.access) setAccess({ db, settings: deps.settings, emit: () => {} }, actor, { boardId: made.id, ...input.access }, now)
     return made
   })
+  board = db.flow.board(board.id)!
   deps.emit({ type: 'flow', boardId: board.id })
   return { stopped: [], freed: [], board }
+}
+
+// Back as it was, last in the list. Not through runOp, which refuses an archived board.
+export function restoreBoard(deps: FlowDeps, actor: Actor, input: { boardId: string }, now = Date.now()): BoardResult {
+  const { db } = deps
+  const board = db.flow.board(input.boardId)
+  if (!board) throw new UserError(L('core.flow.ops.boardGone'))
+  if (actor.kind !== 'person') throw new UserError(L('core.flow.ops.onlyPeople'))
+  const role = personRole(db, board, actor.id)
+  if (role !== 'admin') throw denied(role, actor)
+  if (!board.archivedAt) return { stopped: [], freed: [], board }
+  const { archivedAt: _a, ...rest } = board
+  const back: FlowBoard = { ...rest, version: board.version + 1 }
+  db.tx(() => {
+    const others = db.flow.boards()
+    nameGiven(back.name, others)
+    back.position = Math.max(-1, ...others.map((b) => b.position)) + 1
+    db.flow.saveBoard(back)
+    db.flow.saveEvent({ id: randomUUID(), boardId: back.id, at: now, by: actor.id, what: 'board_restored' })
+    // Who left the team meanwhile left its cards too: what is with whom is worked out again.
+    const w = loadWorld(db, back, deps.settings(), now)
+    for (const c of w.cards) {
+      const next = settled(w, c)
+      if (next !== c) db.flow.saveCard(next)
+    }
+  })
+  deps.emit({ type: 'flow', boardId: back.id })
+  return { stopped: [], freed: [], board: back }
 }
 
 export function editBoard(deps: FlowDeps, actor: Actor, input: OnBoard & { name?: string; icon?: FlowIcon | null; guide?: string; multi?: boolean }, now = Date.now()): BoardResult {

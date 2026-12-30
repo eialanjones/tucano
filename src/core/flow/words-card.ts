@@ -8,7 +8,7 @@ import { L } from '../../shared/lang'
 import type { Person } from '../../shared/types'
 import type { Db } from '../db'
 import type { Docs } from '../docs'
-import { readersOf, type Actor } from './world'
+import { readersOf, standing, type Actor } from './world'
 import { boardRules, linked, stageRules } from './words-board'
 import { block, blockWords, cardRef, fence, nameOf, one, sightOf, stepRef } from './words-sight'
 
@@ -337,7 +337,7 @@ export function moveLines(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string
 // Sent back, by a check or by the person who had to say ok, and not passed on since.
 function cameBack(db: Db, w: FlowWorld, c: FlowCard, agentId: string): boolean {
   if (leadOf(w, c) !== agentId) return false
-  const last = db.flow.events({ cardId: c.id }).filter((e) => ['moved', 'sent_back', 'ok_given', 'ok_refused'].includes(e.what)).at(-1)
+  const last = standing(db.flow.events({ cardId: c.id })).filter((e) => ['moved', 'sent_back', 'ok_given', 'ok_refused'].includes(e.what)).at(-1)
   return last?.what === 'sent_back' || last?.what === 'ok_refused'
 }
 

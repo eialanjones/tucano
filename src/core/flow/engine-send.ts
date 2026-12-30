@@ -15,7 +15,7 @@ import { liveRepliesOf } from './engine-live'
 import { rulesUpdate } from './words-board'
 import { moveLines, readySteps, startText } from './words-card'
 import { cardLabel, fence, one, stepRef } from './words-sight'
-import { BROKEN_REST, loadWorld, withSessions, type Actor, type FlowDeps } from './world'
+import { BROKEN_REST, loadWorld, standing, withSessions, type Actor, type FlowDeps } from './world'
 
 export const BROKEN_RESTS = [BROKEN_REST, 2 * 60 * 60_000, 6 * 60 * 60_000] // one break after another: the last one repeats
 export const MAX_BROKE = 5 // breaks in a row, on one card
@@ -87,7 +87,7 @@ export function holds(w: FlowWorld, c: FlowCard, agentId: string): boolean {
 
 // What others answered or finished on the card since this agent was last written to, oldest first.
 const ANSWERS = ['ok_given', 'ok_refused', 'step_ok_given', 'step_ok_refused', 'steps_done', 'sent_back']
-export const answersSince = (db: Db, cardId: string, agentId: string, since: number): FlowEvent[] => db.flow.events({ cardId }).filter((e) => e.at > since && e.by !== agentId && ANSWERS.includes(e.what))
+export const answersSince = (db: Db, cardId: string, agentId: string, since: number): FlowEvent[] => standing(db.flow.events({ cardId })).filter((e) => e.at > since && e.by !== agentId && ANSWERS.includes(e.what))
 
 // Each answer in one line: what was said, about what, and why.
 function answerLines(db: Db, w: FlowWorld, c: FlowCard, answers: FlowEvent[]): string[] {
@@ -145,7 +145,7 @@ const before = (c: FlowCard): NonNullable<FlowSent['was']> => ({ stageId: c.stag
 
 // Puts the agent to work on the card and tells it. The caller asked whyNot; startCard asks again when it changes the card.
 // `read`: the board as the caller has it, taken and given back patched, so a send reads it from the database only once.
-export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind: FlowSent['kind'], now: number, opts: { colleague?: boolean; read?: { world?: FlowWorld | undefined } } = {}): boolean {
+export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind: FlowSent['kind'], now: number, opts: { byHand?: boolean; colleague?: boolean; read?: { world?: FlowWorld | undefined } } = {}): boolean {
   const { db } = deps
   const card = db.flow.card(cardId)!
   // Outside the tx: it says the new conversation on the app's events.

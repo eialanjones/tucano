@@ -207,8 +207,19 @@ export function noteTurnStart(deps: EngineDeps, messageId: string): boolean {
   const work = workOfMessage(deps.db, message)
   if (!work || work.state === 'ended') return true
   const { asked: _a, ...rest } = work
+  // Answering what someone wrote after stopping it: the stop is over.
+  if (rest.stuck?.why === 'stopped' && (deps.db.message(message.run?.replyTo ?? '')?.at ?? 0) > rest.stuck.at) delete rest.stuck
   keep(deps, work, { ...rest, state: 'going', ...(rest.sent ? { sent: { ...rest.sent, heard: true } } : {}) }, deps.db.flow.card(work.cardId)?.boardId)
   return true
+}
+
+// A person pressed Try again or Continue on a reply of a card's work they had stopped: the stop is over.
+export function noteGoOn(deps: EngineDeps, messageId: string): void {
+  const message = flowOn(deps.settings()) ? deps.db.message(messageId) : undefined
+  const work = message && workOfMessage(deps.db, message)
+  if (!work || work.state === 'ended' || work.stuck?.why !== 'stopped') return
+  const { stuck: _s, ...rest } = work
+  keep(deps, work, { ...rest, state: 'back', backs: 0, asks: 0, turnAt: Date.now() }, deps.db.flow.card(work.cardId)?.boardId)
 }
 
 export function noteTurnEnd(deps: EngineDeps): void {

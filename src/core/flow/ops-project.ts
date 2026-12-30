@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { MAX_CARD_NOTE, MAX_CARD_TEXT, MAX_CARD_TITLE } from '../../shared/cards'
 import { UserError } from '../../shared/errors'
+import { addDays, dayMs, daysTo, moveMilestones, push } from '../../shared/flow/progress'
 import { leadsTo } from '../../shared/flow/rules'
 import type { FlowMilestone, FlowProject } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
@@ -27,12 +28,6 @@ export interface ProjectDates { start?: string | null; end?: string | null } // 
 
 const projectGone = (): UserError => new UserError(L('core.flow.project.gone'))
 
-// ---------- days, in UTC so no clock change moves them ----------
-
-const DAY = 86_400_000
-const dayMs = (d: string): number => Date.parse(`${d}T00:00:00Z`)
-const daysTo = (a: string, b: string): number => Math.round((dayMs(b) - dayMs(a)) / DAY)
-const addDays = (d: string, n: number): string => new Date(dayMs(d) + n * DAY).toISOString().slice(0, 10)
 function dayOf(v: unknown): string | undefined {
   if (v === null || v === undefined || v === '') return undefined
   const s = typeof v === 'string' ? v.trim() : ''
@@ -40,33 +35,11 @@ function dayOf(v: unknown): string | undefined {
   return s
 }
 
-const moveMilestones = (p: FlowProject, by: number): FlowMilestone[] => p.milestones.map((m) => (!m.done && by ? { ...m, date: addDays(m.date, by) } : m))
-
-// Who comes after can't start before the one before ends: each is pushed by what is missing, and so on down the line.
-// `all` is changed in place; returns who moved. Finished projects stay where they were.
-function push(all: FlowProject[], from: string): FlowProject[] {
-  const moved = new Map<string, FlowProject>()
-  const queue = [from]
-  while (queue.length) {
-    const a = all.find((p) => p.id === queue[0])
-    queue.shift()
-    if (!a?.end) continue
-    for (const q of all) {
-      if (!q.after.includes(a.id) || q.doneAt || !q.start || !q.end || q.id === from || q.start > a.end) continue
-      const by = daysTo(q.start, a.end) + 1
-      Object.assign(q, { start: addDays(q.start, by), end: addDays(q.end, by), milestones: moveMilestones(q, by) })
-      moved.set(q.id, q)
-      queue.push(q.id)
-    }
-  }
-  return [...moved.values()]
-}
-
 // ---------- the one way a project changes ----------
 
 interface Change { project: FlowProject; all: FlowProject[]; pushed: FlowProject[] }
 
-function onProject(deps: FlowDeps, actor: Actor, projectId: string, now: number, what: string, fn: (op: Op, c: Change) => void): ProjectResult {
+function onProject(deps: FlowDeps, actor: Actor, projectId: string, now: number, what: string, fn: (op: Op, c: Change) => Record<string, unknown> | void): ProjectResult {
   const boardId = deps.db.flow.project(projectId)?.boardId
   if (!boardId) throw projectGone()
   let change: Change | undefined
@@ -76,10 +49,11 @@ function onProject(deps: FlowDeps, actor: Actor, projectId: string, now: number,
     if (!project) throw projectGone()
     const before = JSON.stringify(project)
     change = { project, all, pushed: [] }
-    fn(op, change)
+    const more = fn(op, change)
     if (JSON.stringify(project) === before && !change.pushed.length) return
     for (const p of [project, ...change.pushed]) deps.db.flow.saveProject(p)
-    op.event = { what, projectId, ...(change.pushed.length ? { data: { pushed: change.pushed.map((p) => p.id) } } : {}) }
+    const data = { ...more, ...(change.pushed.length ? { pushed: change.pushed.map((p) => p.id) } : {}) }
+    op.event = { what, projectId, ...(Object.keys(data).length ? { data } : {}) }
   })
   return { ...out, project: change!.project, ...(change!.pushed.length ? { pushed: change!.pushed } : {}) }
 }
@@ -178,7 +152,9 @@ const milestoneIn = (p: FlowProject, id: string): FlowMilestone => {
 export function saveMilestone(deps: FlowDeps, actor: Actor, input: { projectId: string; milestoneId?: string; name?: string; date?: string; done?: boolean }, now = Date.now()): ProjectResult {
   return onProject(deps, actor, input.projectId, now, 'milestone_saved', (_op, c) => {
     const had = input.milestoneId ? milestoneIn(c.project, input.milestoneId) : undefined
-    c.project.milestones = [...c.project.milestones.filter((m) => m.id !== had?.id), milestone(input, had)].sort(byDate)
+    const saved = milestone(input, had)
+    c.project.milestones = [...c.project.milestones.filter((m) => m.id !== had?.id), saved].sort(byDate)
+    return { milestoneId: saved.id }
   })
 }
 export function removeMilestone(deps: FlowDeps, actor: Actor, input: { projectId: string; milestoneId: string }, now = Date.now()): ProjectResult {
@@ -219,8 +195,9 @@ export function addProjectNote(deps: FlowDeps, actor: Actor, input: { projectId:
   if (!p) throw projectGone()
   return runOp(deps, actor, { boardId: p.boardId }, now, (op) => {
     const said = need(text(input.text, MAX_CARD_NOTE), L('core.flow.ops.writeSomething'))
-    deps.db.flow.saveNote({ projectId: p.id, id: randomUUID(), at: now, by: actor.id, text: said })
-    op.event = { what: 'project_note', projectId: p.id }
+    const noteId = randomUUID()
+    deps.db.flow.saveNote({ projectId: p.id, id: noteId, at: now, by: actor.id, text: said })
+    op.event = { what: 'project_note', projectId: p.id, data: { noteId } }
   })
 }
 

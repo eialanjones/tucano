@@ -4,7 +4,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { FlowBoard, FlowCard, FlowDocRow, FlowEvent, FlowNote, FlowPlace, FlowProject, FlowStep, FlowWork } from '../shared/flow/types'
 
-export const FLOW_DONE_KEEP_MS = 30 * 86_400_000 // a finished card stays on the board this long, then archives itself
+export const FLOW_DONE_KEEP_MS = 7 * 86_400_000 // a finished card stays on the board this long, then archives itself
 
 // Made by the reconciliation pass (freshSchema in db.ts), not by a numbered migration: builds number those differently.
 export const FLOW_TABLES = `
@@ -43,6 +43,7 @@ export const FLOW_TABLES = `
   CREATE TABLE IF NOT EXISTS flow_events (id TEXT PRIMARY KEY, board_id TEXT NOT NULL, card_id TEXT, project_id TEXT, at INTEGER NOT NULL, by TEXT NOT NULL, what TEXT NOT NULL, data TEXT);
   CREATE INDEX IF NOT EXISTS flow_events_by_board ON flow_events (board_id, at);
   CREATE INDEX IF NOT EXISTS flow_events_by_card ON flow_events (card_id, at) WHERE card_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS flow_events_by_project ON flow_events (project_id, at) WHERE project_id IS NOT NULL;
   -- The migration from the old board (src/core/flow/migrate.ts): when it ran, and each row as it wrote it, so the way back
   -- touches only what changed since.
   CREATE TABLE IF NOT EXISTS flow_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -93,6 +94,7 @@ export function flowStore(db: DatabaseSync) {
   return {
     // ---------- boards ----------
     boards: (): FlowBoard[] => all('SELECT data FROM flow_boards WHERE archived_at IS NULL ORDER BY position', toBoard),
+    archivedBoards: (): FlowBoard[] => all('SELECT data FROM flow_boards WHERE archived_at IS NOT NULL ORDER BY archived_at DESC', toBoard),
     board: (id: string): FlowBoard | undefined => one('SELECT data FROM flow_boards WHERE id = ?', toBoard, id),
     saveBoard: (b: FlowBoard): void => run('INSERT OR REPLACE INTO flow_boards (id, position, archived_at, data) VALUES (?, ?, ?, ?)', b.id, b.position, b.archivedAt ?? null, JSON.stringify(b)),
 
@@ -103,11 +105,33 @@ export function flowStore(db: DatabaseSync) {
     // What it doesn't show: put away by hand, or finished longer ago than that.
     archived: (boardId: string, limit: number, now = Date.now()): FlowCard[] =>
       all('SELECT data FROM flow_cards WHERE board_id = ? AND (archived_at IS NOT NULL OR done_at < ?) ORDER BY coalesce(archived_at, done_at) DESC LIMIT ?', whole<FlowCard>, boardId, now - FLOW_DONE_KEEP_MS, limit),
+    // The same, without reading them: newest first, each with when it left. Many can have left at the same moment.
+    awayIds: (boardId: string, now = Date.now()): { id: string; at: number }[] =>
+      all('SELECT id, coalesce(archived_at, done_at) AS at FROM flow_cards WHERE board_id = ? AND (archived_at IS NOT NULL OR done_at < ?) ORDER BY at DESC, id', (r) => ({ id: String(r['id']), at: Number(r['at']) }), boardId, now - FLOW_DONE_KEEP_MS),
+    awayCount: (boardId: string, now = Date.now()): number =>
+      one('SELECT count(*) AS n FROM flow_cards WHERE board_id = ? AND (archived_at IS NOT NULL OR done_at < ?)', (r) => Number(r['n']), boardId, now - FLOW_DONE_KEEP_MS) ?? 0,
     // Every card the board ever had.
     everyCard: (boardId: string): FlowCard[] => all('SELECT data FROM flow_cards WHERE board_id = ? ORDER BY position', whole<FlowCard>, boardId),
     // By the start of its id, dashes left out, whether the board still shows it or not.
     cardsByCode: (boardId: string, code: string): FlowCard[] => all("SELECT data FROM flow_cards WHERE board_id = ? AND substr(replace(id, '-', ''), 1, ?) = ?", whole<FlowCard>, boardId, code.length, code),
     cardsOfProject: (projectId: string): FlowCard[] => all('SELECT data FROM flow_cards WHERE project_id = ? ORDER BY position', whole<FlowCard>, projectId),
+    // What a project's progress takes of each of its cards, the ones the board no longer shows too.
+    projectCards: (boardId: string): { id: string; projectId: string; done: boolean; archived: boolean; steps: [number, number] }[] =>
+      all(
+        `SELECT c.id, c.project_id, c.done_at, c.archived_at, count(s.id) AS total, count(s.done_at) AS done
+           FROM flow_cards c LEFT JOIN flow_steps s ON s.card_id = c.id WHERE c.board_id = ? AND c.project_id IS NOT NULL GROUP BY c.id`,
+        (r) => ({ id: String(r['id']), projectId: String(r['project_id']), done: r['done_at'] !== null, archived: r['archived_at'] !== null, steps: [Number(r['done']), Number(r['total'])] as [number, number] }), boardId
+      ),
+    // Everything written on a board's cards, to search in: a card has several rows. `docId`: a document hung there,
+    // whose name is the caller's to read, as far as whoever searches may. `vals`: the card's fields.
+    texts: (boardId: string): { cardId: string; text?: string; docId?: string; vals?: FlowCard['vals'] }[] =>
+      all(
+        `SELECT c.id AS card_id, coalesce(json_extract(c.data, '$.title'), '') || char(10) || coalesce(json_extract(c.data, '$.description'), '') AS text, NULL AS doc_id, json_extract(c.data, '$.vals') AS vals FROM flow_cards c WHERE c.board_id = ?1
+         UNION ALL SELECT c.id, json_extract(s.data, '$.title') || char(10) || coalesce(json_extract(s.data, '$.notes'), '') || char(10) || coalesce(json_extract(s.data, '$.result'), ''), NULL, NULL FROM flow_steps s JOIN flow_cards c ON c.id = s.card_id WHERE c.board_id = ?1
+         UNION ALL SELECT c.id, n.text, NULL, NULL FROM flow_notes n JOIN flow_cards c ON c.id = n.card_id WHERE c.board_id = ?1
+         UNION ALL SELECT c.id, coalesce(d.name, '') || char(10) || coalesce(d.url, ''), d.doc_id, NULL FROM flow_docs d JOIN flow_cards c ON c.id = d.card_id WHERE c.board_id = ?1`,
+        (r) => ({ cardId: String(r['card_id']), ...(text(r['text']) ? { text: text(r['text'])! } : {}), ...(text(r['doc_id']) ? { docId: text(r['doc_id'])! } : {}), ...(r['vals'] ? { vals: JSON.parse(String(r['vals'])) as FlowCard['vals'] } : {}) }), boardId
+      ),
     card: (id: string): FlowCard | undefined => one('SELECT data FROM flow_cards WHERE id = ?', whole<FlowCard>, id),
     saveCard: (c: FlowCard): void =>
       run(
@@ -233,8 +257,13 @@ export function flowStore(db: DatabaseSync) {
            FROM flow_cards c WHERE c.board_id = ? AND c.archived_at IS NULL`,
         (r) => ({ cardId: String(r['id']), notes: Number(r['notes']), docs: Number(r['docs']) }), boardId
       ),
-    events: (p: { cardId: string } | { boardId: string; limit: number }): FlowEvent[] =>
-      'cardId' in p ? all('SELECT * FROM flow_events WHERE card_id = ? ORDER BY at', toEvent, p.cardId) : all('SELECT * FROM flow_events WHERE board_id = ? ORDER BY at DESC LIMIT ?', toEvent, p.boardId, p.limit),
+    // Of a card or a project, oldest first: in the order they were written, for several can share a moment.
+    events: (p: { cardId: string } | { projectId: string } | { boardId: string; limit: number }): FlowEvent[] =>
+      'boardId' in p
+        ? all('SELECT * FROM flow_events WHERE board_id = ? ORDER BY at DESC LIMIT ?', toEvent, p.boardId, p.limit)
+        : 'cardId' in p
+          ? all('SELECT * FROM flow_events WHERE card_id = ? ORDER BY at, rowid', toEvent, p.cardId)
+          : all('SELECT * FROM flow_events WHERE project_id = ? ORDER BY at, rowid', toEvent, p.projectId),
     saveEvent: (e: FlowEvent): void =>
       run('INSERT OR REPLACE INTO flow_events (id, board_id, card_id, project_id, at, by, what, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', e.id, e.boardId, e.cardId ?? null, e.projectId ?? null, e.at, e.by, e.what, e.data ? JSON.stringify(e.data) : null)
   }

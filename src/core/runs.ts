@@ -2108,8 +2108,8 @@ export class Runner {
   }
 
   // The new board ends these replies of a session (src/core/flow/): cancelled, not stopped by a person, and what
-  // they left open with someone closes.
-  cutReplies(ids: string[]): void {
+  // they left open with someone closes. `byPerson`: someone stopped the work on the card, so it reads as any stop of theirs.
+  cutReplies(ids: string[], byPerson?: boolean): void {
     const { db, emit } = this.deps
     for (const id of ids) {
       const m = db.message(id)
@@ -2121,9 +2121,9 @@ export class Runner {
         emit({ type: 'inbox' })
       }
       const running = this.controllers.get(id)
-      if (!running) this.update(m, { run: { ...m.run, status: 'stopped', cancelled: true, retryAt: undefined, endedAt: Date.now() } })
+      if (!running) this.update(m, { run: { ...m.run, status: 'stopped', ...(byPerson ? {} : { cancelled: true }), retryAt: undefined, endedAt: Date.now() } })
       else {
-        running.cancelled = true
+        if (!byPerson) running.cancelled = true
         this.stop(id)
       }
     }
@@ -3617,7 +3617,7 @@ export class Runner {
 
     // The same, while this one got ready: from here on it can be stopped.
     // Deleted, or ended by the new board meanwhile.
-    if (db.messageDeleted(msg) || (flowing && db.message(msg.id)?.run?.cancelled)) return void traced.reply?.end({ status: 'stopped' })
+    if (db.messageDeleted(msg) || (flowing && db.message(msg.id)?.run?.status === 'stopped')) return void traced.reply?.end({ status: 'stopped' })
     const control: Control = { ctl: new AbortController(), msg }
     control.flush = () => flush() // a steer's row goes in after the words streamed so far
     this.controllers.set(msg.id, control)

@@ -18,7 +18,7 @@ import { sharedCard } from './shared-card'
 import { cardLabel } from './words-sight'
 import { loadWorld, roleOf, type Actor } from './world'
 
-export { noteTurnEnd, noteTurnStart, flowTick, type EngineDeps } from './engine'
+export { noteGoOn, noteTurnEnd, noteTurnStart, flowTick, type EngineDeps } from './engine'
 export { sharedCard } from './shared-card'
 
 // Their names are taken while the board is on: no connector's tool answers to one.

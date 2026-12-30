@@ -29,7 +29,7 @@ export function keep(deps: EngineDeps, was: FlowWork, next: FlowWork, boardId?: 
 // ---------- the app stops asking ----------
 
 // Nothing more is sent to this agent about this card until someone changes it.
-export function giveUp(deps: EngineDeps, work: FlowWork, card: FlowCard, why: NonNullable<FlowWork['stuck']>['why'], now: number): FlowWork {
+export function giveUp(deps: Pick<EngineDeps, 'db'>, work: FlowWork, card: FlowCard, why: NonNullable<FlowWork['stuck']>['why'], now: number): FlowWork {
   // `told` empty: still owed. A person who stopped it needs no telling.
   return { ...work, ...(work.sent ? { sent: { ...work.sent, mark: markOf(deps.db, card) } } : {}), stuck: { at: now, told: '', why } }
 }
@@ -88,14 +88,23 @@ export function tellStuck(deps: EngineDeps, boards: Map<string, FlowWorld>, busy
 }
 
 // Whether someone did something about a card the app had stopped asking about. An agent's comment doesn't count: two of
-// them would keep waking each other.
+// them would keep waking each other. Stopped by a person, only being told to go on counts, by giving it to someone or
+// writing to the agent too: who stopped it to fix the text doesn't want it running halfway through.
+const GOES_ON = ['resumed', 'given', 'taken']
 function movedOn(deps: EngineDeps, work: FlowWork, card: FlowCard): boolean {
   const { db } = deps
   const since = work.stuck!.at
-  if (work.sent && progressed(work.sent.mark, markOf(db, card))) return true
-  if (db.flow.events({ cardId: card.id }).some((e) => e.at > since && !db.agent(e.by))) return true
+  const stopped = work.stuck!.why === 'stopped'
+  if (!stopped && work.sent && progressed(work.sent.mark, markOf(db, card))) return true
+  if (db.flow.events({ cardId: card.id }).some((e) => e.at > since && !db.agent(e.by) && (!stopped || GOES_ON.includes(e.what)))) return true
   const conversationId = db.messageConversation(work.messageId)
   return !!conversationId && db.lastWordOfPerson(conversationId, work.messageId) > since
+}
+
+// Stopped on the card and told to go on before that reply had ended: the stop is over.
+function wentOn(db: EngineDeps['db'], card: FlowCard, since: number): boolean {
+  const said = db.flow.events({ cardId: card.id }).filter((e) => e.at >= since && !db.agent(e.by) && [...GOES_ON, 'stopped'].includes(e.what))
+  return said.some((e) => e.what === 'stopped') && said.at(-1)!.what !== 'stopped'
 }
 
 // ---------- one session ----------
@@ -120,10 +129,14 @@ export function settleWork(deps: EngineDeps, saved: FlowWork, now: number, world
   const sent = work.sent
   const heard = sent && { ...sent, heard: true as const }
   const { asked: _a, ...quiet } = work
+  // Stopped by a person, what still runs is on its way out and what is in line won't begin (stillWanted).
+  if ((live.running || live.queued) && work.stuck?.why === 'stopped') return put({ ...quiet, state: 'waiting' })
   if (live.running) return put({ ...quiet, state: 'going', ...(heard ? { sent: heard } : {}) })
   if (live.queued) return put({ ...quiet, state: 'going' })
   const reply = live.reply
   const ended = reply ? (reply.run!.endedAt ?? reply.at) : 0
+  // The reply a person's stop ended, or one that was in line behind it, says nothing new.
+  if (work.stuck?.why === 'stopped' && reply?.run!.status === 'stopped') return put({ ...quiet, state: 'waiting', turnAt: Math.max(ended, work.turnAt ?? 0) })
   // A question open with a person: it waits, and asking was progress.
   if (live.asking) return put({ ...work, state: 'waiting', asked: true, asks: 0, backs: 0, ...(reply ? { turnAt: ended } : {}), ...(heard ? { sent: heard } : {}) })
   // Out of its plan: the reply tries again by itself then, and nothing else is sent to this agent before that.
@@ -154,6 +167,7 @@ export function settleWork(deps: EngineDeps, saved: FlowWork, now: number, world
   // for lack of an answer isn't that: the agent is called again there.
   const asked = questionsOf(reply.run)
   const dismissed = status === 'done' && reply.run!.cancelled && !reply.run!.staleClosed && (asked.length ? !asked.every(isNextSteps) : work.asked)
+  if (status === 'stopped' && wentOn(db, card, reply.at)) return put({ ...turn, state: 'back' })
   if (dismissed || (status === 'stopped' && !reply.run!.cancelled)) return put(giveUp(deps, turn, card, 'stopped', now))
   // Broken, out of quota or budget, or ended by the app itself.
   if (status !== 'done') return put(broken(deps, turn, card, now))

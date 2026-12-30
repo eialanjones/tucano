@@ -77,7 +77,8 @@ function apply(op: Op, c: FlowCard, input: CardFields): boolean {
   if (input.description !== undefined) {
     const said = text(input.description, MAX_CARD_TEXT) || undefined
     // What an agent wrote is a draft until a person writes it.
-    if (said !== c.description) c.draft = op.actor.kind === 'agent' && said ? true : undefined
+    // A person sending it as it is says it is right: it is theirs too from then on.
+    if (said !== c.description || op.actor.kind === 'person') c.draft = op.actor.kind === 'agent' && said ? true : undefined
     c.description = said
   }
   if (input.typeId !== undefined) c.typeId = input.typeId ? pick(b.types, input.typeId, (valid) => L('core.flow.ops.noSuchType', { valid })).id : undefined
@@ -208,7 +209,8 @@ export function editCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
       for (const s of deps.db.flow.steps(c.id)) if (s.wait?.kind === 'person' && s.wait.about === was.askedBy) op.saveStep({ ...s, wait: { ...s.wait, about: c.askedBy } })
     }
     op.out.card = c
-    const changed = EDITED.filter((k) => JSON.stringify(c[k]) !== JSON.stringify(was[k]))
+    const changed: string[] = EDITED.filter((k) => JSON.stringify(c[k]) !== JSON.stringify(was[k]))
+    if (was.draft && !c.draft && !changed.includes('description')) changed.push('draft')
     op.out.changed = changed
     if (!changed.length) return
     assertNotAsked(op, was)

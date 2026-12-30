@@ -18,16 +18,18 @@ export function placeOn(op: Op, cardId: string, stepId?: string): { cardId: stri
   return { cardId, ...(stepId ? { stepId } : {}) }
 }
 
-export function writeNote(op: Op, place: FlowPlace, said: unknown): void {
+export function writeNote(op: Op, place: FlowPlace, said: unknown): string {
   const note = need(text(said, MAX_CARD_NOTE), L('core.flow.ops.writeSomething'))
-  op.deps.db.flow.saveNote({ ...place, id: randomUUID(), at: op.now, by: op.actor.id, text: note })
+  const id = randomUUID()
+  op.deps.db.flow.saveNote({ ...place, id, at: op.now, by: op.actor.id, text: note })
+  return id
 }
 
 export function addComment(deps: FlowDeps, actor: Actor, input: { cardId: string; stepId?: string; text: string }, now = Date.now()): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
-    writeNote(op, placeOn(op, input.cardId, input.stepId), input.text)
+    const noteId = writeNote(op, placeOn(op, input.cardId, input.stepId), input.text)
     op.out.card = op.card(input.cardId)
-    op.event = { what: 'comment', cardId: input.cardId }
+    op.event = { what: 'comment', cardId: input.cardId, data: { noteId } }
   }, { outside: true })
 }
 
@@ -76,21 +78,24 @@ function readable(op: Op, docs: Docs | undefined, docId: string, shared?: boolea
   return d.id
 }
 
+// One document of the app's or one web link, checked.
+function given(op: Op, input: DocInput, docs: Docs | undefined, shared?: boolean): { docId: string } | { url: string; name: string } {
+  if (!input.docId === !input.url) throw new UserError(L('core.flow.ops.oneDocOrLink'))
+  if (input.docId) return { docId: readable(op, docs, input.docId, shared) }
+  let link: URL | undefined
+  try {
+    link = new URL(String(input.url).trim())
+  } catch {}
+  if (!link || (link.protocol !== 'http:' && link.protocol !== 'https:')) throw new UserError(L('core.flow.ops.badLink'))
+  fits(link.href, MAX_LINK)
+  return { url: link.href, name: oneLine(input.name, MAX_LINK_NAME) || `${link.hostname}${link.pathname === '/' ? '' : link.pathname}`.slice(0, MAX_LINK_NAME) }
+}
+const isSame = (r: FlowDocRow, what: { docId: string } | { url: string }): boolean => ('docId' in what ? r.docId === what.docId : r.url === what.url)
+
 export function hang(op: Op, card: FlowCard, input: DocInput & { stepId?: string }, docs?: Docs): FlowDocRow {
   const place = placeOn(op, card.id, input.stepId)
-  if (!input.docId === !input.url) throw new UserError(L('core.flow.ops.oneDocOrLink'))
-  let what: { docId: string } | { url: string; name: string }
-  if (input.docId) what = { docId: readable(op, docs, input.docId, card.shared) }
-  else {
-    let link: URL | undefined
-    try {
-      link = new URL(String(input.url).trim())
-    } catch {}
-    if (!link || (link.protocol !== 'http:' && link.protocol !== 'https:')) throw new UserError(L('core.flow.ops.badLink'))
-    fits(link.href, MAX_LINK)
-    what = { url: link.href, name: oneLine(input.name, MAX_LINK_NAME) || `${link.hostname}${link.pathname === '/' ? '' : link.pathname}`.slice(0, MAX_LINK_NAME) }
-  }
-  const had = op.deps.db.flow.docs({ cardId: card.id }).find((r) => r.stepId === input.stepId && ('docId' in what ? r.docId === what.docId : r.url === what.url))
+  const what = given(op, input, docs, card.shared)
+  const had = op.deps.db.flow.docs({ cardId: card.id }).find((r) => r.stepId === input.stepId && isSame(r, what))
   const row: FlowDocRow = had ?? { ...place, ...what, id: randomUUID(), by: op.actor.id, at: op.now }
   if (!had) {
     op.deps.db.flow.saveDoc(row)
@@ -104,9 +109,9 @@ export function hang(op: Op, card: FlowCard, input: DocInput & { stepId?: string
 export function hangDoc(deps: FlowDeps, actor: Actor, input: DocInput & { cardId: string; stepId?: string }, docs?: Docs, now = Date.now()): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
     assertNotAsked(op, op.card(input.cardId))
-    hang(op, op.card(input.cardId), input, docs)
+    const row = hang(op, op.card(input.cardId), input, docs)
     op.out.card = op.card(input.cardId)
-    op.event = { what: 'doc_added', cardId: input.cardId }
+    op.event = { what: 'doc_added', cardId: input.cardId, data: { rowId: row.id } }
   })
 }
 export function unhangDoc(deps: FlowDeps, actor: Actor, input: { rowId: string }, now = Date.now()): OpResult {
@@ -120,5 +125,27 @@ export function unhangDoc(deps: FlowDeps, actor: Actor, input: { rowId: string }
     op.saveCard(c)
     op.out.card = c
     op.event = { what: 'doc_removed', cardId: row.cardId }
+  })
+}
+
+// The same for a project, whose documents nobody's accounts depend on: nothing to mark as shared.
+export function hangProjectDoc(deps: FlowDeps, actor: Actor, input: DocInput & { projectId: string }, docs?: Docs, now = Date.now()): OpResult {
+  const p = deps.db.flow.project(input.projectId)
+  if (!p) throw new UserError(L('core.flow.project.gone'))
+  return runOp(deps, actor, { boardId: p.boardId }, now, (op) => {
+    const what = given(op, input, docs)
+    if (deps.db.flow.docs({ projectId: p.id }).some((r) => isSame(r, what))) return
+    const rowId = randomUUID()
+    deps.db.flow.saveDoc({ projectId: p.id, ...what, id: rowId, by: actor.id, at: now })
+    op.event = { what: 'doc_added', projectId: p.id, data: { rowId } }
+  })
+}
+export function unhangProjectDoc(deps: FlowDeps, actor: Actor, input: { rowId: string }, now = Date.now()): OpResult {
+  const row = deps.db.flow.doc(input.rowId)
+  const p = row && 'projectId' in row ? deps.db.flow.project(row.projectId) : undefined
+  if (!row || !p) throw new UserError(L('core.flow.project.gone'))
+  return runOp(deps, actor, { boardId: p.boardId }, now, (op) => {
+    deps.db.flow.dropDoc(row.id)
+    op.event = { what: 'doc_removed', projectId: p.id }
   })
 }

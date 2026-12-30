@@ -29,16 +29,19 @@ function stepOwner(op: Op, who: string): string {
   return id
 }
 
-export function addStepsInner(op: Op, cardId: string, steps: StepInput[]): void {
+export function addStepsInner(op: Op, cardId: string, steps: StepInput[]): string[] {
   const had = op.deps.db.flow.steps(cardId)
   if (op.actor.kind === 'agent' && had.filter((s) => !s.doneAt).length + steps.length > MAX_CARD_TASKS) throw new UserError(L('core.flow.ops.tooManySteps', { max: MAX_CARD_TASKS }))
   let position = Math.max(0, ...had.map((s) => s.position))
+  const ids: string[] = []
   for (const input of steps) {
     const title = need(oneLine(input.title, MAX_CARD_TITLE), L('core.flow.ops.nameTheStep'))
     const notes = text(input.notes, MAX_CARD_TEXT)
     const due = timeOf(input.dueAt)
+    const id = randomUUID()
+    ids.push(id)
     op.saveStep({
-      id: randomUUID(), cardId, title, position: ++position, createdAt: op.now,
+      id, cardId, title, position: ++position, createdAt: op.now,
       ...(notes ? { notes } : {}),
       ...(input.who ? { who: stepOwner(op, input.who) } : {}),
       ...(input.stageId ? { stageId: stageId(op, input.stageId) } : {}),
@@ -46,6 +49,7 @@ export function addStepsInner(op: Op, cardId: string, steps: StepInput[]): void 
       ...(input.ok ? { ok: true as const } : {})
     })
   }
+  return ids
 }
 
 // The steps asked about, all of one card, checked before any changes.
@@ -97,12 +101,12 @@ export function addSteps(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     if (!input.steps.length) throw new UserError(L('core.flow.ops.nameTheStep'))
     if (actor.kind === 'agent' && isSettled(op.board, card)) throw new UserError(L('core.flow.ops.blockDone'))
     assertNotAsked(op, card)
-    addStepsInner(op, card.id, input.steps)
+    const steps = addStepsInner(op, card.id, input.steps)
     markShared(op, card)
     op.saveCard(card)
     settle(op, card.id)
     op.out.card = card
-    op.event = { what: 'steps_added', cardId: card.id }
+    op.event = { what: 'steps_added', cardId: card.id, data: { steps } }
   })
 }
 
@@ -290,7 +294,7 @@ export function waitSteps(deps: FlowDeps, actor: Actor, input: WaitInput, now = 
     if (kind === 'task') about = waitTarget(op, card, steps, input.about)
     else {
       about = need(oneLine(input.about, MAX_ABOUT), L('core.flow.ops.waitOnWhom'))
-      if ((kind === 'teammate' || kind === 'outside') && namesAsker(op, card, about)) throw new UserError(L('core.flow.ops.askThePerson'))
+      if (actor.kind === 'agent' && (kind === 'teammate' || kind === 'outside') && namesAsker(op, card, about)) throw new UserError(L('core.flow.ops.askThePerson'))
       if (kind === 'teammate') {
         const said = normAbout(about.replace(/^@/, ''))
         const mate = deps.db.agents().find((a) => !a.archived && (a.id === about || normAbout(a.handle) === said || normAbout(a.name) === said))
@@ -310,7 +314,7 @@ export function waitSteps(deps: FlowDeps, actor: Actor, input: WaitInput, now = 
       const came = same && prev!.until !== undefined && prev!.until <= op.now
       const rounds = same ? (prev!.rounds ?? 0) + (came ? 1 : 0) : 0
       if (actor.kind === 'agent' && came && rounds >= WAIT_MAX_ROUNDS) throw new UserError(L('core.flow.ops.waitedTooLong', { rounds }))
-      const words = said || (kind === 'task' ? L('core.flow.ops.waitsCard') : kind === 'teammate' ? (deps.db.agent(about)?.name ?? about) : about)
+      const words = said || (kind === 'task' ? L('core.flow.ops.waitsCard') : kind === 'teammate' ? (deps.db.agent(about)?.name ?? deps.db.person(about)?.name ?? about) : about)
       op.saveStep({ ...s, wait: { kind, text: words, about, since: same ? prev!.since : op.now, ...(until !== undefined ? { until } : {}), ...(rounds ? { rounds } : {}) } })
     }
   }, true)

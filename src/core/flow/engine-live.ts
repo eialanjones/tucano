@@ -79,6 +79,8 @@ export function stillWanted(db: Db, at: { agentId: string; threadId?: string | u
   const work = root ? db.flow.workByMessage(root) : undefined
   if (!work || work.agentId !== at.agentId) return true
   const asked = at.asked ? db.message(at.asked) : undefined
+  // Stopped by a person: not what was in line, nor a colleague's answer or a command that ended. Only someone's words.
+  if (work.state !== 'ended' && work.stuck?.why === 'stopped' && (asked?.author.kind !== 'person' || asked.origin === 'board')) return false
   if (asked && asked.origin !== 'board') return true // a person's words are always answered
   if (work.state === 'ended' && work.cut !== undefined) return !!asked && asked.at > work.cut
   // The board wrote again since: that message has the whole of it, and has its own turn.

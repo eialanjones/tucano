@@ -165,7 +165,8 @@ import { dispatchState, dispatchTick, retryDispatch, servedAgents } from './disp
 import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { startWaiting, unblocked } from './board-order'
-import { flowTick, oldBoardCall, type EngineDeps } from './flow/runs-hook'
+import { flowApi } from './flow/rpc'
+import { flowTick, noteGoOn, oldBoardCall, type EngineDeps } from './flow/runs-hook'
 import { extendWait, handOver } from './board-wait'
 import { CardDrafts } from './card-drafts'
 import { askCard } from './card-talk'
@@ -4033,6 +4034,7 @@ const listedModels = async (engine: EngineId): Promise<{ models: string[]; label
 const searchGate = new SearchGate(250)
 
 const api: Handlers = {
+  ...flowApi({ deps: flowDeps, docs, people, halt: (ids) => runner.cutReplies(ids, true) }),
   markRead: ({ conversationId }, ctx) => {
     reach(ctx, conversationId)
     db.markRead(conversationId, ctx.person.id)
@@ -4257,9 +4259,9 @@ const api: Handlers = {
 
   followDecline: ({ messageId }, ctx) => (reachMessage(ctx, messageId), runner.followDecline(messageId, ctx.person.id)),
 
-  retryRun: ({ messageId, note }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), runner.retry(messageId, note ?? undefined)),
+  retryRun: ({ messageId, note }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), noteGoOn(flowDeps, messageId), runner.retry(messageId, note ?? undefined)),
 
-  continueRun: ({ messageId }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), bg(runner.continue(messageId), 'continueRun')),
+  continueRun: ({ messageId }, ctx) => (reachMessage(ctx, messageId), assertReplyVisible(db, ctx.person, messageId), noteGoOn(flowDeps, messageId), bg(runner.continue(messageId), 'continueRun')),
   // The note a job left where it stopped on its brakes: Continuar, by whoever can see it.
   continueJob: ({ messageId }, ctx) => {
     reachMessage(ctx, messageId)
