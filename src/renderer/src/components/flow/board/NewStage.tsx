@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import type { FlowBoardView } from '../../../../../shared/flow/view'
 import { call } from '../../../rpc'
-import { act } from '../../../store/flow'
+import { same, saveRule } from '../rules/save'
 import { COLORS, FlIcon } from '../symbols'
 import { Btn } from '../ui'
 
@@ -22,7 +22,7 @@ export function NewStage({ view, before, last, onMade }: { view: FlowBoardView; 
     const words = name?.trim()
     if (!words || busy) return
     setBusy(true)
-    const out = await act(() => call('flowAddStage', { boardId: board.id, version: board.version, before, name: words, color }), { board: board.id })
+    const out = await saveRule(view, (on) => call('flowAddStage', { ...on, before, name: words, color }), same)
     setBusy(false)
     if (!out) return // what was typed stays
     setName(null)

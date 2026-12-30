@@ -24,7 +24,7 @@ export interface ArchiveProps { boardId: string; view: FlowBoardView; q?: string
 export interface RulesPanelProps { view: FlowBoardView; stageId?: string; onStage: (stageId?: string) => void; onClose: () => void }
 export interface StageMenuProps { view: FlowBoardView; stage: FlowStage; from: Element; onRename: () => void; onEdit: () => void; onClose: () => void }
 export interface BoardDialogProps { board?: FlowBoardView; onClose: () => void; onDone: (boardId: string) => void }
-export interface IconPickerProps { from: Element; value?: FlowIcon; onPick: (i: FlowIcon | null) => void; onClose: () => void }
+export interface IconPickerProps { from: Element; value?: FlowIcon; must?: boolean; onPick: (i: FlowIcon | null) => void; onClose: () => void }
 export interface PaceButtonProps { view: FlowBoardView }
 export interface PaceDialogProps { view: FlowBoardView; onClose: () => void }
 export interface RoadmapProps { view: FlowBoardView; q: string; onOpen: (projectId: string) => void; onNew: (at?: { start: string; end: string }) => void }

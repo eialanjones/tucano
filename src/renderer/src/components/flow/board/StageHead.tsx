@@ -6,8 +6,9 @@ import { isPaused } from '../../../../../shared/flow/rules'
 import type { FlowStage } from '../../../../../shared/flow/types'
 import type { FlowBoardView, FlowDone } from '../../../../../shared/flow/view'
 import { call } from '../../../rpc'
-import { act, useNow } from '../../../store/flow'
+import { useNow } from '../../../store/flow'
 import { Faces, type Who } from '../Face'
+import { patchStage, saveRule } from '../rules/save'
 import { StageMenu } from '../rules/StageMenu'
 import { FlIcon, StageMark } from '../symbols'
 import { Btn, Linked, Pop } from '../ui'
@@ -16,12 +17,10 @@ import { listWords } from '../words'
 
 const MAX_NAME = 60 // the core cuts there
 
-// A rule changed from the board itself. The version goes up here too, so a second change right after isn't refused.
-const withStage = (id: string, to: (s: FlowStage) => FlowStage) => (v: FlowBoardView): FlowBoardView => ({ ...v, board: { ...v.board, version: v.board.version + 1, stages: v.board.stages.map((s) => (s.id === id ? to(s) : s)) } })
-const at = (v: FlowBoardView, s: FlowStage): { boardId: string; version: number; stageId: string } => ({ boardId: v.board.id, version: v.board.version, stageId: s.id })
-const rename = (v: FlowBoardView, s: FlowStage, name: string): Promise<FlowDone | undefined> => act(() => call('flowEditStage', { ...at(v, s), name }), { board: v.board.id, patch: withStage(s.id, (x) => ({ ...x, name })) })
+// A rule changed from the board itself, in line with the ones changed in Personalizar.
+const rename = (v: FlowBoardView, s: FlowStage, name: string): Promise<FlowDone | undefined> => saveRule(v, (on) => call('flowEditStage', { ...on, stageId: s.id, name }), patchStage(s.id, { name }))
 const resume = (v: FlowBoardView, s: FlowStage): Promise<FlowDone | undefined> =>
-  act(() => call('flowPauseStage', { ...at(v, s), paused: false }), { board: v.board.id, patch: withStage(s.id, ({ paused: _, ...x }) => x), say: L('ui.flow.board.resumed', { stage: s.name }) })
+  saveRule(v, (on) => call('flowPauseStage', { ...on, stageId: s.id, paused: false }), (b) => ({ ...b, stages: b.stages.map(({ paused, ...x }) => (x.id === s.id || !paused ? x : { ...x, paused })) }), { say: L('ui.flow.board.resumed', { stage: s.name }) })
 
 export interface StageHeadProps {
   view: FlowBoardView

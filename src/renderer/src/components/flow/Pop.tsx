@@ -68,6 +68,9 @@ function Box({ at, label, role, tall, onClose, children, onKeyDown }: { at?: Pla
     first.scrollIntoView?.({ block: 'nearest' })
     const away = (e: PointerEvent): void => {
       if (open.at(-1) !== me || el.contains(e.target as Node)) return
+      // A window opened over it (a confirmation) is not outside.
+      const over = (e.target as Element).closest?.('[aria-modal="true"]')
+      if (over && !over.contains(el)) return
       // The press that closes it on its own button must not open it again.
       if (from?.contains(e.target as Node)) {
         const once = (c: Event): void => (c.stopPropagation(), c.preventDefault())
