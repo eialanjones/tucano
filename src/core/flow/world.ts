@@ -1,6 +1,6 @@
 // The board as the rules read it (src/shared/flow/rules.ts), who is asking, and how far they go.
 import { boardNow, type NowSettings } from '../../shared/board-now'
-import { roleOn, type FlowWorld } from '../../shared/flow/rules'
+import { canEdit, roleOn, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowBoard, FlowRole } from '../../shared/flow/types'
 import { isTeam, type Person, type Settings } from '../../shared/types'
 import type { CoreEvent } from '../../shared/rpc'
@@ -27,8 +27,18 @@ export interface Actor {
 export function loadWorld(db: Db, board: FlowBoard, settings: Settings, now = Date.now()): FlowWorld {
   const cards = db.flow.cards(board.id, now)
   const here = new Set(cards.map((c) => c.id))
-  const agents = new Set(db.agents().filter(isTeam).map((a) => a.id))
+  const all = db.agents()
+  const agents = new Map(all.filter(isTeam).map((a) => [a.id, a]))
+  const everyAgent = new Set(all.map((a) => a.id))
   const people = new Set(db.people().map((p) => p.id))
+  const ownerId = db.ownerId()
+  // Asked for every card and agent: worked out once each.
+  const worker = new Map<string, boolean>()
+  const canWork = (id: string): boolean => {
+    let known = worker.get(id)
+    if (known === undefined) worker.set(id, (known = (agents.has(id) || people.has(id)) && canEdit(roleOn(board, { id, agent: agents.has(id), isOwner: id === ownerId }))))
+    return known
+  }
   const pace: NowSettings = { ...settings, rhythm: board.pace.rhythm, boardPlan: board.pace.plan, boardHold: board.pace.hold ?? undefined }
   return {
     board, cards, at: now,
@@ -36,7 +46,12 @@ export function loadWorld(db: Db, board: FlowBoard, settings: Settings, now = Da
     works: db.flow.openWorks().filter((x) => here.has(x.cardId)),
     now: boardNow(pace, now),
     isAgent: (id) => agents.has(id),
-    isPerson: (id) => people.has(id)
+    isPerson: (id) => people.has(id),
+    anAgent: (id) => everyAgent.has(id),
+    canWork,
+    jobOf: (id) => (agents.get(id)?.role ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim(),
+    agents: [...agents.keys()],
+    ownerId
   }
 }
 
@@ -63,10 +78,12 @@ export function roleOf(db: Db, b: FlowBoard, who: Actor, cardId?: string): FlowR
   return lower(own, personRole(db, b, who.for ?? db.ownerId()))
 }
 
+// Who reads what an agent writes in this conversation.
+export const readersOf = (db: Db, who: Actor): string[] => (who.readers?.length ? who.readers : [who.for ?? db.ownerId()])
+
 // Whether everyone who reads this conversation may see the board: what an agent writes there reaches all of them.
 export function openToReaders(db: Db, b: FlowBoard, who: Actor): boolean {
   if (who.kind === 'person') return true
   if (who.outside) return false
-  const readers = who.readers?.length ? who.readers : [who.for ?? db.ownerId()]
-  return readers.every((id) => personRole(db, b, id) !== 'none')
+  return readersOf(db, who).every((id) => personRole(db, b, id) !== 'none')
 }

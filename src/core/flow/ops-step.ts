@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { MAX_CARD_TASKS, MAX_CARD_TEXT, MAX_CARD_TITLE } from '../../shared/cards'
 import { parseClock, WAIT_MAX_ROUNDS } from '../../shared/board-work'
 import { UserError } from '../../shared/errors'
-import { isSettled, leadOf, leadsTo, openHere, stepsFor } from '../../shared/flow/rules'
+import { doerOf, isSettled, leadOf, leadsTo, openHere, stageIndex, stepsFor } from '../../shared/flow/rules'
 import type { FlowCard, FlowStep, FlowWait } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { MAX_ABOUT, normAbout } from '../board-wait'
@@ -76,7 +76,7 @@ function assertMine(op: Op, card: FlowCard, steps: FlowStep[], progress: boolean
   if (isSettled(op.board, card)) throw new UserError(L('core.flow.ops.blockDone'))
   const now = new Set(stepsFor(w, card, op.actor.id).map((s) => s.id))
   const leads = leadOf(w, card) === op.actor.id
-  if (steps.some((s) => !now.has(s.id) && !(!progress && leads && !s.who))) throw new UserError(L('core.flow.ops.stepNotYours'))
+  if (steps.some((s) => !now.has(s.id) && !(!progress && leads && doerOf(w, card, s) === op.actor.id))) throw new UserError(L('core.flow.ops.stepNotYours'))
 }
 
 // Runs one step change: the card and its steps read now, the card's "with you" worked out again after it.
@@ -110,12 +110,23 @@ export function editStep(deps: FlowDeps, actor: Actor, input: { stepId: string; 
     const s = step!
     assertMine(op, card, [s], false)
     if (actor.kind === 'agent' && guarded(s) && (input.ok === false || (input.stageId !== undefined && (input.stageId ?? undefined) !== s.stageId))) throw new UserError(L('core.flow.ops.stepGuarded'))
+    // What the person is being asked to approve doesn't change under them.
+    const reworded = (input.title !== undefined && oneLine(input.title, MAX_CARD_TITLE) !== s.title) || (input.notes !== undefined && (text(input.notes, MAX_CARD_TEXT) || undefined) !== s.notes)
+    if (actor.kind === 'agent' && s.ok && s.wait?.kind === 'person' && reworded) throw new UserError(L('core.flow.ops.stepAsked'))
     const next: FlowStep = { ...s }
     if (input.title !== undefined) next.title = need(oneLine(input.title, MAX_CARD_TITLE), L('core.flow.ops.nameTheStep'))
     if (input.notes !== undefined) next.notes = text(input.notes, MAX_CARD_TEXT) || undefined
     if (input.stageId !== undefined) next.stageId = input.stageId ? stageId(op, input.stageId) : undefined
     if (input.dueAt !== undefined) next.dueAt = timeOf(input.dueAt)
     if (input.ok !== undefined) next.ok = input.ok ? true : undefined
+    if (next.stageId !== s.stageId) {
+      // Moved, it must not leave a step of this card waiting for one that only comes later.
+      const all = deps.db.flow.steps(card.id).map((x) => (x.id === s.id ? next : x)).filter((x) => !x.doneAt)
+      for (const x of all) {
+        const other = x.wait?.kind === 'task' ? all.find((y) => y.id === x.wait!.about) : undefined
+        if (other && (x === next || other === next) && comesLater(op, card, x, other)) throw new UserError(L('core.flow.ops.waitLater'))
+      }
+    }
     op.saveStep(next)
     if (next.title !== s.title || next.notes !== s.notes) {
       markShared(op, card)
@@ -212,6 +223,12 @@ export interface WaitInput {
   text?: string
 }
 
+// Whether `other` is only done in a stage the card reaches after the one where `waiting` has to be done.
+function comesLater(op: Op, card: FlowCard, waiting: FlowStep, other: FlowStep): boolean {
+  const at = (id?: string): number => (id ? stageIndex(op.board, id) : -1)
+  return at(other.stageId) > Math.max(at(card.stageId), at(waiting.stageId))
+}
+
 // The card or step it waits for has to be open, on this board, and not waiting for this one.
 function waitTarget(op: Op, card: FlowCard, mine: FlowStep[], about: string | undefined): string {
   const w = op.world()
@@ -220,6 +237,7 @@ function waitTarget(op: Op, card: FlowCard, mine: FlowStep[], about: string | un
   if (!about || !other) throw new UserError(L('core.flow.ops.waitWhichCard'))
   if (step ? mine.some((s) => s.id === step.id) || !!step.doneAt : other.id === card.id) throw new UserError(L('core.flow.ops.waitWhichCard'))
   if (isSettled(op.board, other)) throw new UserError(L('core.flow.ops.waitAlreadyDone'))
+  if (step && other.id === card.id && mine.some((m) => comesLater(op, card, m, step))) throw new UserError(L('core.flow.ops.waitLater'))
   // Steps of the same card can't end up waiting on each other either.
   for (let at = step, hops = 0; at && hops < 50; at = at.wait?.kind === 'task' && at.wait.about ? op.deps.db.flow.step(at.wait.about) : undefined, hops++)
     if (mine.some((m) => m.id === at!.id)) throw new UserError(L('core.flow.ops.waitCircle'))

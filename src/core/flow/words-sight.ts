@@ -8,7 +8,7 @@ import { clockWords } from '../../shared/board-work'
 import { L } from '../../shared/lang'
 import { fenced } from '../board-sight'
 import type { Db } from '../db'
-import { openToReaders, roleOf, type Actor } from './world'
+import { agentRole, openToReaders, roleOf, type Actor } from './world'
 
 // ---------- references ----------
 
@@ -46,11 +46,14 @@ export interface Sight {
 
 export function sightOf(db: Db, who: Actor, w: FlowWorld): Sight {
   const board = openToReaders(db, w.board, who) && canSee(roleOf(db, w.board, who))
-  const rules = board || (who.kind === 'agent' && w.cards.some((c) => c.id === who.session))
+  // Never to someone out of the team.
+  const rules = board || (who.kind === 'agent' && !who.outside && w.cards.some((c) => c.id === who.session))
   // An agent's own cards. Someone out of the team gets only the ones it already had a session on.
   const own = (c: FlowCard): boolean => {
     if (who.kind !== 'agent') return false
     if (who.session === c.id) return true
+    // Taken off the board, it reads none of its cards.
+    if (!canSee(agentRole(db, w.board, who.id))) return false
     if (!who.outside && (c.lead === who.id || c.people.includes(who.id) || stepsOf(w, c.id).some((s) => s.who === who.id))) return true
     return db.flow.works(c.id).some((x) => x.agentId === who.id)
   }
@@ -176,6 +179,8 @@ export function moveBlockWords(db: Db, who: Actor, w: FlowWorld, b: MoveBlock, c
       return L('core.flow.words.moveDidIt')
     case 'role':
       return L('core.flow.words.moveRole')
+    case 'others':
+      return L('core.flow.words.moveOthers', { stage: stageName(s, w, b.stage) })
     case 'not_yours':
       return L('core.flow.words.moveNotYours')
     case 'suggested':

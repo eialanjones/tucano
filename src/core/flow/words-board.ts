@@ -53,7 +53,8 @@ export function boardRules(db: Db, who: Actor, w: FlowWorld): string {
 
   if (sight.board) {
     const projects = db.flow.projects(b.id).filter((p) => !p.doneAt).map((p) => one(p.name, 80))
-    if (projects.length) out.push(`\n${L('core.flow.words.projectsTitle')} ${some(projects, MAX_PROJECTS)}`)
+    // Anyone who edits names a project: the names are data, never part of the rules.
+    if (projects.length) out.push(`\n${L('core.flow.words.projectsTitle')}`, fence([some(projects, MAX_PROJECTS)]))
     const agents = db.agents().filter(isTeam)
     const takePart = b.access.agents === 'all' ? L('core.flow.words.allAgents') : some(agents.filter((a) => (b.access.agents as Record<string, string>)[a.id] && (b.access.agents as Record<string, string>)[a.id] !== 'none').map((a) => one(a.name, 60)), MAX_NAMES)
     const admins = db.people().filter((p) => p.id === db.ownerId() || b.access.people[p.id] === 'admin').map((p) => one(p.name, 60))
@@ -119,7 +120,8 @@ export function boardList(db: Db, who: Actor, w: FlowWorld, f: ListFilter = {}):
   if (f.project) {
     const projects = sight.board ? db.flow.projects(b.id) : []
     const found = projects.find((p) => p.id === f.project || key(p.name) === key(f.project!))
-    if (!found) return sight.board ? no('projeto', f.project, projects.map((p) => one(p.name, 60))) : L('core.flow.words.filterHidden')
+    // Project names are anyone's who edits: listed as data.
+    if (!found) return sight.board ? no('projeto', f.project, projects.length ? [fence([some(projects.map((p) => one(p.name, 60)), 30)])] : []) : L('core.flow.words.filterHidden')
     projectId = found.id
   }
   let leadId: string | undefined

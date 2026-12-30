@@ -2,7 +2,7 @@
 // and what it did to the agents' work (src/core/flow/ops-*.ts). The pieces the ops share are here too.
 import { randomUUID } from 'node:crypto'
 import { UserError } from '../../shared/errors'
-import { canEdit, cardWaits, isSettled, leadOf, openBefore, openHere, stageOf, stepsOf, stepWaits, type Block, type FlowWorld, type MoveBlock } from '../../shared/flow/rules'
+import { canEdit, cardWaits, doerOf, isSettled, openBefore, openHere, stageOf, stepsOf, stepWaits, type Block, type FlowWorld, type MoveBlock } from '../../shared/flow/rules'
 import type { FlowBoard, FlowCard, FlowRole, FlowStep, FlowWork } from '../../shared/flow/types'
 import { L, locale } from '../../shared/lang'
 import { cleanTaskText } from '../task-tools'
@@ -11,7 +11,7 @@ import { agentRole, loadWorld, openToReaders, personRole, roleOf, type Actor, ty
 
 export const MAX_RESULT = 8_000
 export const MAX_REASON = 2_000
-const GAP = 60_000 // between two cards' places, like shared/cards.ts
+export const GAP = 60_000 // between two cards' places, like shared/cards.ts
 
 // What the engine has to do after a change. `stopped` never holds the acting agent's own session: cancelling it would
 // cut the very reply that made the change.
@@ -34,7 +34,7 @@ export interface Op {
   now: number
   board: FlowBoard
   out: OpResult
-  event?: { what: string; cardId?: string; data?: Record<string, unknown> }
+  event?: { what: string; cardId?: string; projectId?: string; data?: Record<string, unknown> }
   world: () => FlowWorld
   card: (id: string) => FlowCard // read now, never a copy from before a write
   saveCard: (c: FlowCard) => void
@@ -85,8 +85,20 @@ export function runOp(deps: FlowDeps, actor: Actor, at: Who, now: number, fn: (o
       if (!c || c.boardId !== board.id) throw gone()
       return c
     },
-    saveCard: (c) => (db.flow.saveCard(c), void (world = undefined)),
-    saveStep: (s) => (db.flow.saveStep(s), void (world = undefined)),
+    // Many are written at once: the world read is patched, not read again. A new object, so the rules index it anew.
+    saveCard: (c) => {
+      db.flow.saveCard(c)
+      const saved = db.flow.card(c.id)!
+      const had = world?.cards.some((x) => x.id === c.id)
+      // One that comes back to the board brings steps that weren't read.
+      world = world && !saved.archivedAt && (had || !saved.doneAt) && (had || !db.flow.steps(c.id).length) ? { ...world, cards: had ? world.cards.map((x) => (x.id === c.id ? saved : x)) : [...world.cards, saved] } : undefined
+    },
+    saveStep: (s) => {
+      db.flow.saveStep(s)
+      const had = world?.steps.some((x) => x.id === s.id)
+      const step = { ...s }
+      world = world && world.cards.some((x) => x.id === s.cardId) ? { ...world, steps: had ? world.steps.map((x) => (x.id === s.id ? step : x)) : [...world.steps, step] } : undefined
+    },
     touch: () => void (world = undefined)
   }
   db.tx(() => {
@@ -95,7 +107,6 @@ export function runOp(deps: FlowDeps, actor: Actor, at: Who, now: number, fn: (o
     const before = held(op.world())
     fn(op)
     if (!op.event) return
-    op.touch()
     const w = op.world()
     const after = held(w)
     out.freed = w.cards.filter((c) => before.has(c.id) && !after.has(c.id) && !isSettled(w.board, c))
@@ -162,7 +173,9 @@ export function assertWorker(op: Op, id: unknown): string {
 export const behind = (op: Op): string => (op.actor.kind === 'person' ? op.actor.id : (op.actor.for ?? op.deps.db.ownerId()))
 // Asked by one and changed by another: the agent then works with the team's access only. Nothing takes the mark off.
 export function markShared(op: Op, c: FlowCard): void {
-  if (op.actor.outside || behind(op) !== c.askedBy) c.shared = true
+  // What is written from the session of a shared card carries the mark with it.
+  const from = op.actor.session ? op.deps.db.flow.card(op.actor.session) : undefined
+  if (op.actor.outside || behind(op) !== c.askedBy || from?.shared) c.shared = true
 }
 
 // ---------- the agents' sessions ----------
@@ -182,9 +195,8 @@ export function settle(op: Op, cardId: string): void {
   if (c.you && c.you.for !== 'steps') return
   const w = op.world()
   const stage = stageOf(op.board, c.stageId)
-  const lead = leadOf(w, c)
   const holder = (s: FlowStep): string | undefined => {
-    const id = s.wait?.kind === 'person' ? s.wait.about : (s.who ?? lead)
+    const id = doerOf(w, c, s.wait?.kind === 'person' ? { who: s.wait.about } : s)
     return id && w.isPerson(id) ? id : undefined
   }
   const open = !stage || stage.done || c.suggestedBy || c.archivedAt ? [] : openHere(w, c)
@@ -204,7 +216,6 @@ export const lastPosition = (op: Op, stageId: string, except?: string): number =
   const all = op.world().cards.filter((c) => c.stageId === stageId && c.id !== except).map((c) => c.position)
   return all.length ? Math.max(...all) + GAP : op.now
 }
-export { GAP }
 
 // ---------- why not, in words ----------
 

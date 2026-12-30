@@ -11,7 +11,6 @@ import { same, writer, type Cols, type ReverseReport, type Writer } from './reve
 import type { Back } from './reverse-state'
 import { tasksBack } from './reverse-tasks'
 
-export type { ReverseReport } from './reverse-rows'
 
 const TABLES = ['boards', 'cards', 'steps', 'works', 'projects', 'notes', 'docs', 'events', 'meta', 'before']
 

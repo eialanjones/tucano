@@ -2,9 +2,12 @@
 // state; what did not change is not written.
 import type { FlowCard, FlowStep } from '../../shared/flow/types'
 import { same, type Cols } from './reverse-rows'
-import { accepted, assignee, deliveryOf, finished, holder, IDLE, placeOf, UNDONE, waitCols, type Back } from './reverse-state'
+import { accepted, assignee, deliveryOf, finished, holder, IDLE, placeOf, review, UNDONE, waitCols, type Back } from './reverse-state'
 
 const json = (v: unknown): string | null => (v === undefined ? null : JSON.stringify(v))
+
+// Its agent handed it in and it waits for the person's ok: on the old board that is a task in review by a person.
+const handedIn = (s: FlowStep): boolean => !s.doneAt && !!s.ok && !!s.doneBy && s.wait?.kind === 'person'
 
 function changed(s: FlowStep, was: FlowStep, card: FlowCard, cardWas: FlowCard, row: Record<string, unknown>, b: Back): Cols {
   const c: Cols = {}
@@ -39,7 +42,8 @@ function changed(s: FlowStep, was: FlowStep, card: FlowCard, cardWas: FlowCard, 
   // The same wait keeps the very task it was waiting for, while that one is open.
   const linked = same(s.wait, was.wait) && !!row['blocked_by'] && b.steps.some((x) => x.id === row['blocked_by'] && !x.doneAt)
   if (!s.doneAt && s.wait && s.wait.kind !== 'person' && (!same(s.wait, was.wait) || c['progress'] === null)) Object.assign(c, waitCols(s.wait, b, linked))
-  if (!s.doneAt && s.wait?.kind === 'person' && !same(s.wait, was.wait)) b.w.left('Passo que passou a esperar uma pessoa', `${s.title}: ${s.wait.text}`)
+  if (handedIn(s) && !same(s.wait, was.wait)) Object.assign(c, review(s, was, row, s.wait!.since, 'person'))
+  else if (!s.doneAt && s.wait?.kind === 'person' && !same(s.wait, was.wait)) b.w.left('Passo que passou a esperar uma pessoa', `${s.title}: ${s.wait.text}`)
   if (!s.wait && was.wait && was.wait.kind !== 'person') Object.assign(c, { progress: null }, was.wait.kind === 'task' ? { blocked_by: null } : {})
 
   if (done) {
@@ -101,7 +105,7 @@ export function tasksBack(b: Back): void {
       ...holder(s.who ?? assignee(b, card), b)
     }
     const at = s.doneAt ?? (placeOf(b, card) === 'done' ? (card.doneAt ?? b.now) : undefined)
-    Object.assign(made, at !== undefined ? finished(b, card, s, undefined, made, at) : s.wait && s.wait.kind !== 'person' ? waitCols(s.wait, b) : {})
+    Object.assign(made, at !== undefined ? finished(b, card, s, undefined, made, at) : handedIn(s) ? review(s, undefined, made, s.wait!.since, 'person') : s.wait && s.wait.kind !== 'person' ? waitCols(s.wait, b) : {})
     b.w.insert('tasks', made, 'Tarefas novas')
   }
   reopen(b)

@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { MAX_CARD_TEXT, MAX_CARD_TITLE, similarOpenCard, type Card } from '../../shared/cards'
 import { UserError } from '../../shared/errors'
-import { canEdit, isSettled, leadOf, leadsTo, stageOf, openHere, startStage, stageIndex, stepsOf, whyNot, workStage, worksOn } from '../../shared/flow/rules'
+import { canEdit, isSettled, leadOf, leadsTo, stageOf, openHere, startStage, stageIndex, upForGrabs, whyNot, workStage, worksIn } from '../../shared/flow/rules'
 import type { FieldValue, FlowCard, FlowField, FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
@@ -41,7 +41,7 @@ const personOnly = (actor: Actor): void => {
 
 // ---------- what goes on a card ----------
 
-function fieldValue(op: Op, f: FlowField, v: unknown): FieldValue {
+export function fieldValue(op: Op, f: FlowField, v: unknown): FieldValue {
   const bad = (hint: string): never => {
     throw new UserError(L('core.flow.ops.badField', { field: f.name, hint }))
   }
@@ -152,8 +152,8 @@ export function createCard(deps: FlowDeps, actor: Actor, input: NewCard, docs?: 
     if (suggestion) {
       const who = actor.outside ? L('core.flow.ops.askedByOutsider') : L('core.flow.ops.askedByName', { name: db.person(behind(op))?.name ?? L('core.flow.ops.someone') })
       card.description = [card.description, who].filter(Boolean).join('\n\n')
-      markShared(op, card)
     }
+    markShared(op, card)
     const given = trusted ? (input.lead ?? (input.comecar && agent && !suggestion ? actor.id : undefined)) : undefined
     const assigned = stage.assign && stage.people.length === 1 && canEdit(agentRole(db, op.board, stage.people[0]!)) ? stage.people[0] : undefined
     const lead = given ? assertWorker(op, given) : suggestion ? undefined : assigned
@@ -222,7 +222,8 @@ export const unlinkCards = (deps: FlowDeps, actor: Actor, input: { cardId: strin
 // ---------- who leads it ----------
 
 // The one who stops leading: its session ends, and what it began still counts when it comes to checking.
-export function setLead(op: Op, c: FlowCard, lead: string | undefined, pinned: boolean): void {
+// `quiet`: the board's doing, not a change to the card, so it doesn't mark it as shared.
+export function setLead(op: Op, c: FlowCard, lead: string | undefined, pinned: boolean, quiet = false): void {
   const old = c.lead
   if (old && old !== lead) {
     if (isAgentId(op, old) && !stageOf(op.board, c.stageId)?.other && op.deps.db.flow.works(c.id).some((x) => x.agentId === old) && !c.did.includes(old)) c.did = [...c.did, old]
@@ -231,31 +232,30 @@ export function setLead(op: Op, c: FlowCard, lead: string | undefined, pinned: b
   c.lead = lead
   c.pinned = pinned && lead ? true : undefined
   c.people = c.people.filter((id) => id !== lead)
-  markShared(op, c)
+  if (!quiet) markShared(op, c)
   op.saveCard(c)
   settle(op, c.id)
 }
-
-const roleKey = (s: string | undefined): string => (s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 
 export function takeCard(deps: FlowDeps, actor: Actor, input: { cardId: string }, now = Date.now()): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
     const c = op.card(input.cardId)
     const w = op.world()
     const lead = leadOf(w, c)
+    // With only a step of its own in a stage of others, it does the step: the card is not its to lead or move.
+    const leads = actor.kind === 'person' || worksIn(workStage(op.board, c), actor.id)
     if (actor.kind === 'agent') {
       // It never takes work going on: only a free card, or one a colleague of the same job hasn't begun.
-      // The same as the rules' upForGrabs: whyNot alone lets a named step through, whoever leads.
-      const mate = !!lead && lead !== actor.id && w.isAgent(lead) && !c.pinned && !worksOn(w, c.id).length && !stepsOf(w, c.id).some((s) => s.doneAt) &&
-        !!roleKey(deps.db.agent(lead)?.role) && roleKey(deps.db.agent(lead)?.role) === roleKey(deps.db.agent(actor.id)?.role)
+      // Asked here too: whyNot alone lets a named step through, whoever leads.
+      const mate = upForGrabs(w, c, actor.id)
       if (lead && lead !== actor.id && !mate) throw new UserError(blockText(op, c, w.isAgent(lead) ? { why: 'lead', who: lead } : { why: 'person', who: lead }))
       const block = whyNot(w, c, actor.id, { byHand: actor.asked, colleague: mate })
       if (block && !(block.why === 'running' && lead === actor.id)) throw new UserError(blockText(op, c, block))
       if (!block) op.out.started = { cardId: c.id, agentId: actor.id }
     } else if (isSettled(op.board, c)) throw new UserError(L('core.flow.ops.blockDone'))
     op.out.card = c
-    if (lead !== actor.id) setLead(op, c, actor.id, actor.kind === 'person' || !!actor.asked)
-    if (op.out.started) begin(op, c.id)
+    if (leads && lead !== actor.id) setLead(op, c, actor.id, actor.kind === 'person' || !!actor.asked)
+    if (leads && op.out.started) begin(op, c.id)
     op.event = { what: 'taken', cardId: c.id }
   })
 }
@@ -275,8 +275,10 @@ export function startCard(deps: FlowDeps, agentId: string, cardId: string, opts:
     if (block) throw new UserError(blockText(op, c, block))
     const lead = leadOf(w, c)
     const named = openHere(w, c).some((s) => s.who === agentId)
-    if (opts.colleague ? lead !== agentId : !lead && !named) setLead(op, c, agentId, false)
-    begin(op, cardId)
+    const leads = worksIn(workStage(op.board, c), agentId)
+    // The engine's doing, not a change to what is asked: it doesn't mark the card as shared.
+    if (leads && (opts.colleague ? lead !== agentId : !lead && !named)) setLead(op, c, agentId, false, true)
+    if (leads) begin(op, cardId)
     op.out.card = c
     op.out.started = { cardId, agentId }
     op.event = { what: 'started', cardId, data: { agentId } }
@@ -350,7 +352,8 @@ export function acceptSuggestion(deps: FlowDeps, actor: Actor, input: { cardId: 
     const { suggestedBy, ...c } = op.card(input.cardId)
     if (!suggestedBy) throw new UserError(L('core.flow.ops.notASuggestion'))
     const stage = stageOf(op.board, c.stageId)!
-    if (!c.lead && stage.assign && stage.people.length === 1) c.lead = stage.people[0]
+    const only = stage.assign && stage.people.length === 1 ? stage.people[0]! : undefined
+    if (!leadOf(op.world(), c) && only && op.world().canWork(only)) c.lead = only
     op.saveCard(c)
     settle(op, c.id)
     op.out.card = c

@@ -11,6 +11,7 @@ const SUMMARY_TEXT = 300
 // The migrated cards as the rules read them (src/shared/flow/rules.ts). Only once they are final: it is indexed once.
 export function worldOf(board: FlowBoard, all: Unit[], team: Team, people: Set<string>, now: number): FlowWorld {
   const settings = { paused: false, rhythm: board.pace.rhythm, boardPlan: board.pace.plan, boardHold: board.pace.hold } as NowSettings
+  const isAgent = (id: string): boolean => !!team.agents.get(id)?.active
   return {
     board,
     cards: all.map((u) => u.out).filter((c) => !c.archivedAt),
@@ -18,8 +19,14 @@ export function worldOf(board: FlowBoard, all: Unit[], team: Team, people: Set<s
     works: [],
     now: boardNow(settings, now),
     at: now,
-    isAgent: (id) => !!team.agents.get(id)?.active,
-    isPerson: (id) => people.has(id)
+    isAgent,
+    isPerson: (id) => people.has(id),
+    // The switch keeps who had each card: access is the new board's matter, asked after it.
+    canWork: (id) => isAgent(id) || people.has(id),
+    anAgent: (id) => team.agents.has(id),
+    jobOf: () => '',
+    agents: [...team.agents.keys()].filter(isAgent),
+    ownerId: ''
   }
 }
 

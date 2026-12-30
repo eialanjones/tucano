@@ -1,6 +1,6 @@
 // A card going from stage to stage, and the ok of the person who asked for it.
 import { UserError } from '../../shared/errors'
-import { arrival, leadOf, openHere, stageIndex, stageOf, stepsOf, whyNotMove } from '../../shared/flow/rules'
+import { arrival, leadOf, openHere, stageIndex, stageOf, stepsOf, whyNotMove, workedOn, worksIn, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { endWork, GAP, lastPosition, MAX_REASON, moveBlockText, openWorksOf, pick, runOp, settle, text, type Op, type OpResult } from './ops-base'
@@ -54,7 +54,7 @@ export function moveInner(op: Op, cardId: string, to: FlowStage, place?: Place):
     ...(to.done ? { doneAt: op.now } : {})
   }
   op.saveCard(moved)
-  if (back && !next && (card.lead || card.maker)) op.out.noLead = cardId
+  if (a.nobody || (back && !next && (card.lead || card.maker))) op.out.noLead = cardId
   if (to.done) {
     for (const s of stepsOf(op.world(), cardId)) if (s.wait) {
       const { wait: _w, ...rest } = s
@@ -66,6 +66,27 @@ export function moveInner(op: Op, cardId: string, to: FlowStage, place?: Place):
   const here = to.done ? [] : openHere(op.world(), moved)
   for (const work of openWorksOf(op, cardId)) if (to.done || (work.agentId !== next && !here.some((s) => s.who === work.agentId))) endWork(op, work)
   settle(op, cardId)
+}
+
+// Who works in a stage, or whether it is a check, changed: its cards are seated again. A session going stays as it is.
+export function reseat(op: Op, was: FlowStage, to: FlowStage): string[] {
+  const noLeads: string[] = []
+  // Who did the work is told by the stage as it was: in one that now is a check, the steps done there would not count.
+  const before: FlowWorld = { ...op.world(), board: { ...op.board, stages: op.board.stages.map((s) => (s.id === was.id ? was : s)) } }
+  const did = new Map(before.cards.filter((c) => c.stageId === to.id).map((c) => [c.id, [...workedOn(before, c)]]))
+  for (const { id } of op.world().cards.filter((c) => c.stageId === to.id && !c.suggestedBy)) {
+    const card = op.card(id)
+    const a = arrival(op.world(), { ...card, did: did.get(id)! }, to, was)
+    const { lead: _lead, maker: _maker, pinned, ...kept } = card
+    op.saveCard({
+      ...kept, did: a.did,
+      ...(a.lead ? { lead: a.lead, people: kept.people.filter((x) => x !== a.lead) } : {}),
+      ...(a.maker ? { maker: a.maker } : {}),
+      ...(pinned && a.lead === card.lead ? { pinned: true as const } : {})
+    })
+    if (card.lead && !a.lead) noLeads.push(id)
+  }
+  return noLeads
 }
 
 export function moveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; to: string; reason?: string } & Place, now = Date.now()): OpResult {
@@ -107,7 +128,12 @@ export function answerCard(deps: FlowDeps, actor: Actor, input: { cardId: string
     if (actor.kind !== 'person' || (actor.id !== card.askedBy && personRole(deps.db, op.board, actor.id) !== 'admin')) throw new UserError(L('core.flow.ops.okNotYours'))
     op.out.card = card
     if (input.ok) {
-      const to = stageOf(op.board, you.to ?? '') ?? op.board.stages[stageIndex(op.board, card.stageId) + 1]
+      // The board may have changed since it was asked: never over a check, and never backwards.
+      const at = stageIndex(op.board, card.stageId)
+      const asked = stageOf(op.board, you.to ?? '')
+      const aim = asked && stageIndex(op.board, asked.id) > at ? asked : op.board.stages[at + 1]
+      const lead = leadOf(op.world(), card) ?? ''
+      const to = aim && (op.board.stages.slice(at + 1, stageIndex(op.board, aim.id)).find((s) => s.other || !worksIn(s, lead)) ?? aim)
       op.saveCard(rest)
       if (to) moveInner(op, card.id, to)
       op.event = { what: 'ok_given', cardId: card.id, data: { to: to?.id } }

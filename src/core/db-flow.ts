@@ -109,9 +109,10 @@ export function flowStore(db: DatabaseSync) {
 
     // ---------- steps ----------
     steps: (cardId: string): FlowStep[] => all('SELECT data FROM flow_steps WHERE card_id = ? ORDER BY position', whole<FlowStep>, cardId),
+    // In no order (sorting them cost more than reading them): the rules index them by position.
     stepsOf: (boardId: string, now = Date.now()): FlowStep[] =>
       all(
-        'SELECT s.data FROM flow_steps s JOIN flow_cards c ON c.id = s.card_id WHERE c.board_id = ? AND c.archived_at IS NULL AND (c.done_at IS NULL OR c.done_at >= ?) ORDER BY s.position',
+        'SELECT s.data FROM flow_steps s JOIN flow_cards c ON c.id = s.card_id WHERE c.board_id = ? AND c.archived_at IS NULL AND (c.done_at IS NULL OR c.done_at >= ?)',
         whole<FlowStep>, boardId, now - FLOW_DONE_KEEP_MS
       ),
     step: (id: string): FlowStep | undefined => one('SELECT data FROM flow_steps WHERE id = ?', whole<FlowStep>, id),

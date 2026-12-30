@@ -13,6 +13,11 @@ export interface FlowWorld {
   at: number
   isAgent: (id: string) => boolean // a team agent that is still around
   isPerson: (id: string) => boolean // a person that is still around
+  anAgent: (id: string) => boolean // an agent's id, also one that left
+  canWork: (id: string) => boolean // still around, with a role that edits this board
+  jobOf: (agentId: string) => string // its job, to know a colleague by; '' when it has none
+  agents: string[] // the team
+  ownerId: string // the app's owner
 }
 
 // The world by card and by stage, made once: the board asks about every card for every agent.
@@ -80,8 +85,23 @@ export function workStage(b: FlowBoard, c: FlowCard): FlowStage | undefined {
   return at?.start && next && !next.done && !next.other && !at.ok && !missingFields(b, c, at).length ? next : at
 }
 
-// Who leads the card now. Someone who left the team leads nothing: the card is free.
-export const leadOf = (w: FlowWorld, c: FlowCard): string | undefined => (c.lead && (w.isAgent(c.lead) || w.isPerson(c.lead)) ? c.lead : undefined)
+// Who leads the card now. Someone who can't work here any more leads nothing: the card is free.
+export const leadOf = (w: FlowWorld, c: FlowCard): string | undefined => (c.lead && w.canWork(c.lead) ? c.lead : undefined)
+// A stage with its own people is theirs: nobody else leads a card there or takes it on, a step of their own or not.
+export const worksIn = (s: FlowStage | undefined, id: string): boolean => !s?.people.length || s.people.includes(id)
+
+// Who does this step: its name while they can still work here. An agent's that can't falls to the card's lead (unset:
+// whoever takes the card), a person's to who asked for it, or to the app's owner: never silently to an agent.
+export function doerOf(w: FlowWorld, c: FlowCard, s: Pick<FlowStep, 'who'>): string | undefined {
+  if (s.who && w.canWork(s.who)) return s.who
+  if (!s.who || w.anAgent(s.who)) return leadOf(w, c)
+  return w.canWork(c.askedBy) ? c.askedBy : w.ownerId
+}
+// Whether the step is this agent's to do when its time comes.
+export function isFor(w: FlowWorld, c: FlowCard, s: FlowStep, agentId: string): boolean {
+  const doer = doerOf(w, c, s)
+  return doer ? doer === agentId : worksIn(workStage(w.board, c), agentId)
+}
 
 // ---------- steps ----------
 
@@ -103,10 +123,7 @@ export function stepWaits(w: FlowWorld, s: FlowStep): boolean {
 
 // The steps one agent gets when it works on the card: those with its name, and, when it leads the card or is one of the
 // ones who work in this stage on a card with no lead, every one with nobody's name on it.
-export function stepsFor(w: FlowWorld, c: FlowCard, agentId: string): FlowStep[] {
-  const lead = leadOf(w, c)
-  return openHere(w, c).filter((s) => s.who === agentId || (!s.who && (!lead || lead === agentId)))
-}
+export const stepsFor = (w: FlowWorld, c: FlowCard, agentId: string): FlowStep[] => openHere(w, c).filter((s) => isFor(w, c, s, agentId))
 // Waits on something: every step left does.
 export function cardWaits(w: FlowWorld, c: FlowCard): boolean {
   const open = openHere(w, c)
@@ -114,7 +131,7 @@ export function cardWaits(w: FlowWorld, c: FlowCard): boolean {
 }
 // What waits on this person: the card itself, or a step of theirs or one waiting on their word. The rest of it may go on.
 export const withPerson = (w: FlowWorld, c: FlowCard, personId: string): boolean =>
-  c.you?.who === personId || openHere(w, c).some((s) => (s.who === personId && !stepWaits(w, s)) || (s.wait?.kind === 'person' && s.wait.about === personId))
+  c.you?.who === personId || openHere(w, c).some((s) => (!!s.who && doerOf(w, c, s) === personId && !stepWaits(w, s)) || (s.wait?.kind === 'person' && s.wait.about === personId))
 
 // The agents that worked on it so far: a check has to be someone else's. Who led it or did a step before the check
 // counts; who only checked it earlier (a step made for a stage that is a check) doesn't.
@@ -170,8 +187,13 @@ export const goingWork = (w: FlowWorld, cardId: string, agentId?: string): FlowW
 export const sessionOf = (w: FlowWorld, cardId: string, agentId: string): FlowWork | undefined =>
   worksOn(w, cardId).filter((x) => x.agentId === agentId).sort((a, b) => b.startedAt - a.startedAt)[0]
 
-// A colleague may take the card: its lead is an agent that never began, and nobody chose them by hand.
-const upForGrabs = (w: FlowWorld, c: FlowCard, lead: string): boolean => !c.pinned && w.isAgent(lead) && !worksOn(w, c.id).length && !stepsOf(w, c.id).some((s) => s.doneAt)
+// A colleague of the same job may take the card: its lead is an agent that never began, nobody chose them by hand, and
+// the card never went on or came back (that leaves a maker).
+export function upForGrabs(w: FlowWorld, c: FlowCard, agentId: string): boolean {
+  const lead = leadOf(w, c)
+  if (!lead || lead === agentId || !w.isAgent(lead) || c.pinned || c.maker) return false
+  return !!w.jobOf(lead) && w.jobOf(lead) === w.jobOf(agentId) && !worksOn(w, c.id).length && !stepsOf(w, c.id).some((s) => s.doneAt)
+}
 
 // Why this agent can't start this card now; undefined: it can. `byHand`: a person said to start it, which goes over the
 // pace and the hours (never over the pause of the whole app, a stage's, or who works where).
@@ -199,7 +221,7 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   const open = openHere(w, c)
   const named = open.some((s) => s.who === agentId)
   const lead = leadOf(w, c)
-  const takes = !!opts.colleague && !!lead && lead !== agentId && upForGrabs(w, c, lead)
+  const takes = !!opts.colleague && upForGrabs(w, c, agentId)
   if (lead && lead !== agentId && !named && !takes) return w.isAgent(lead) ? { why: 'lead', who: lead } : { why: 'person', who: lead }
   // No lead yet, and someone is already on it: it is theirs.
   const other = goingWork(w, c.id)
@@ -225,8 +247,10 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
 // more), then the board's order. Only its own: what it could take over is asked apart, card by card.
 export function startable(w: FlowWorld, agentId: string): FlowCard[] {
   const stage = (c: FlowCard): number => stageIndex(w.board, c.stageId)
+  // A check with no people of its own is for any agent that didn't make the card.
+  const openCheck = (c: FlowCard, s = workStage(w.board, c)): boolean => !!s?.other && !s.people.length && !leadOf(w, c)
   return w.cards
-    .filter((c) => (c.lead === agentId || !!workStage(w.board, c)?.people.includes(agentId) || openHere(w, c).some((s) => s.who === agentId)) && !whyNot(w, c, agentId))
+    .filter((c) => (c.lead === agentId || !!workStage(w.board, c)?.people.includes(agentId) || openCheck(c) || openHere(w, c).some((s) => s.who === agentId)) && !whyNot(w, c, agentId))
     .sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent) || stage(b) - stage(a) || a.position - b.position)
 }
 
@@ -238,15 +262,19 @@ export type MoveBlock =
   | { why: 'ok'; who: string } // waits for the person who asked
   | { why: 'full'; stage: string }
   | { why: 'skips'; stage: string } // it would go past a check nobody made
+  | { why: 'others'; stage: string } // that stage has its own people: they are the ones to take the card on
   | { why: 'did_it' | 'role' | 'not_yours' | 'suggested' }
 
 const filled = (c: FlowCard, fieldId: string): boolean => c.vals[fieldId] !== undefined && c.vals[fieldId] !== ''
 export const missingFields = (b: FlowBoard, c: FlowCard, stage: FlowStage): string[] => stage.need.filter((id) => b.fields.some((f) => f.id === id) && !filled(c, id))
 
-// Whether the agent has a say in where the card is: it leads it, works in its stage, has a step on it, or runs the board.
+// Whether the agent has a say in where the card is: it leads it, works in its stage, runs the board, or, in a stage with
+// no people of its own, has a step on it.
 function hasSay(w: FlowWorld, c: FlowCard, stage: FlowStage, agentId: string): boolean {
-  return leadOf(w, c) === agentId || stage.people.includes(agentId) || stepsOf(w, c.id).some((s) => s.who === agentId) || agentRole(w, agentId) === 'admin'
+  return leadOf(w, c) === agentId || stage.people.includes(agentId) || agentRole(w, agentId) === 'admin' || (!stage.people.length && stepsOf(w, c.id).some((s) => s.who === agentId))
 }
+// The first check a card would go past without stopping in it.
+const checkBetween = (b: FlowBoard, from: string, to: string): FlowStage | undefined => b.stages.slice(stageIndex(b, from) + 1, stageIndex(b, to)).find((s) => s.other)
 
 // Why an agent can't move the card there. Only going forward is held: sending back is always allowed to who has a say in
 // it, and a person moves a card wherever they want.
@@ -256,19 +284,22 @@ export function whyNotMove(w: FlowWorld, c: FlowCard, to: string, agentId: strin
   const target = stageOf(b, to)
   if (!from || !target || !canEdit(agentRole(w, agentId))) return { why: 'role' }
   if (c.suggestedBy) return { why: 'suggested' }
-  if (!hasSay(w, c, from, agentId)) return { why: 'not_yours' }
+  if (!hasSay(w, c, from, agentId)) return from.people.length ? { why: 'others', stage: from.id } : { why: 'not_yours' }
   const [i, j] = [stageIndex(b, from.id), stageIndex(b, to)]
   if (j <= i) return undefined
   // Every stage it would go through counts: skipping one is not a way around it.
-  const skipped = b.stages.slice(i + 1, j).find((s) => s.other)
+  const skipped = checkBetween(b, from.id, to)
   if (skipped) return { why: 'skips', stage: skipped.id }
+  const passed = b.stages.slice(i, j)
+  // What a stage with its own people holds goes on by their hand.
+  const theirs = agentRole(w, agentId) === 'admin' ? undefined : passed.find((s) => !worksIn(s, agentId))
+  if (theirs) return { why: 'others', stage: theirs.id }
   if (from.other && workedOn(w, c).has(agentId)) return { why: 'did_it' }
   // A step for no stage in particular has to be done before the card leaves the work: for a check, for a stage with its
   // own people, for the end. Between two stages where the same one goes on, it goes along.
   const leaves = !!from.other || !!from.people.length || b.stages.slice(i + 1, j + 1).some((s) => s.other || s.done || s.people.length)
   const open = stepsOf(w, c.id).filter((s) => !s.doneAt && (s.stageId ? stageIndex(b, s.stageId) < j : leaves))
   if (open.length) return { why: 'steps', steps: open.map((s) => s.id) }
-  const passed = b.stages.slice(i, j)
   const fields = [...new Set(passed.flatMap((s) => missingFields(b, c, s)))]
   if (fields.length) return { why: 'fields', fields }
   if (passed.some((s) => s.ok)) return { why: 'ok', who: c.askedBy }
@@ -279,16 +310,16 @@ export function whyNotMove(w: FlowWorld, c: FlowCard, to: string, agentId: strin
 // What changes on the card for getting to a stage: who leads it there, and the memory of who made it.
 // Going on: an agent that doesn't work there, or that can't check its own work, leaves the card free for the ones who do;
 // a person's card stays theirs. Coming back: it is again of who made it, when they can still have it.
-export function arrival(w: FlowWorld, c: FlowCard, to: FlowStage): Pick<FlowCard, 'stageId' | 'did'> & { lead: string | undefined; maker: string | undefined } {
+// `from`: the stage it was in; other than the board's when the rules of the stage it sits in changed. `nobody`: a stage
+// with its own people or a check, and there is no one to take it there.
+export function arrival(w: FlowWorld, c: FlowCard, to: FlowStage, from = stageOf(w.board, c.stageId)): Pick<FlowCard, 'stageId' | 'did'> & { lead: string | undefined; maker: string | undefined; nobody: boolean } {
   const b = w.board
-  const from = stageOf(b, c.stageId)
   const lead = leadOf(w, c)
   const back = !!from && stageIndex(b, to.id) < stageIndex(b, from.id)
-  // The last one to lead it before a check; with no check on the board, the first one to pass it on.
-  const maker = !back && lead && w.isAgent(lead) && !from?.other && (to.other || !c.maker) ? lead : c.maker
-  const did = back ? c.did : [...workedOn(w, c)]
-  const fits = (id: string | undefined): id is string =>
-    !!id && (!w.isAgent(id) ? w.isPerson(id) : canEdit(agentRole(w, id)) && (!to.people.length || to.people.includes(id)) && !(to.other && did.includes(id)))
+  // The last one to lead it before a check; with no check on the board, the first one to pass it on or get it back.
+  const maker = lead && w.isAgent(lead) && !from?.other && (!c.maker || (!back && to.other)) ? lead : c.maker
+  const did = back ? c.did : [...new Set([...workedOn(w, c), ...(lead && w.isAgent(lead) && !from?.other ? [lead] : [])])]
+  const fits = (id: string | undefined): id is string => !!id && w.canWork(id) && (!w.isAgent(id) || (worksIn(to, id) && !(to.other && did.includes(id))))
   const here = to.people.filter((id) => fits(id))
   const next = to.done
     ? c.lead
@@ -301,5 +332,6 @@ export function arrival(w: FlowWorld, c: FlowCard, to: FlowStage): Pick<FlowCard
         : fits(lead)
           ? lead
           : undefined
-  return { stageId: to.id, lead: next, maker, did }
+  const nobody = !next && !to.done && (!!to.other || !!to.people.length) && !(to.people.length ? to.people : w.agents).some(fits)
+  return { stageId: to.id, lead: next, maker, did, nobody }
 }

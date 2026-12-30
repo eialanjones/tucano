@@ -1,14 +1,13 @@
 // What is said on a card and what hangs on it: comments, documents and links.
 import { randomUUID } from 'node:crypto'
 import { MAX_CARD_NOTE } from '../../shared/cards'
-import type { Requester } from '../../shared/doc-access'
 import { UserError } from '../../shared/errors'
 import type { FlowCard, FlowDocRow, FlowPlace } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
 import { trashedError } from '../docs-core'
 import { gone, markShared, need, oneLine, runOp, text, type Op, type OpResult } from './ops-base'
-import type { Actor, FlowDeps } from './world'
+import { readersOf, type Actor, type FlowDeps } from './world'
 
 const MAX_LINK = 2_000
 const MAX_LINK_NAME = 200
@@ -68,12 +67,10 @@ function readable(op: Op, docs: Docs | undefined, docId: string): string {
     if (d.trashedAt) throw trashedError()
     return d.id
   }
-  const person = db.person(op.actor.for ?? db.ownerId())
-  const readers = (op.actor.readers ?? []).flatMap((id) => db.person(id) ?? [])
-  const requester: Requester = readers.length ? readers : person
+  const readers = readersOf(db, op.actor).flatMap((id) => db.person(id) ?? [])
   const agent = db.agent(op.actor.id)!
   const d = docs.index.doc(docId)
-  if (!d || d.trashedAt || !docs.foldersFor(agent, requester, 'read').some((f) => f.id === d.folderId)) throw new UserError(L('core.flow.ops.docNotFound'))
+  if (!d || d.trashedAt || !readers.length || !docs.foldersFor(agent, readers, 'read').some((f) => f.id === d.folderId)) throw new UserError(L('core.flow.ops.docNotFound'))
   return d.id
 }
 

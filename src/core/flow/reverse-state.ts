@@ -68,7 +68,11 @@ export function finished(b: Back, card: FlowCard, s: FlowStep, was: FlowStep | u
       progress: JSON.stringify({ text: 'Conferido, aguardando a publicação', waitingOn: 'a próxima publicação', kind: 'train', at, since: at, ...(prs ? { prs } : {}) })
     }
   }
-  const stage = s.ok || row['person_ok'] || !row['reviewer_agent_id'] ? 'person' : 'agent'
+  return review(s, was, row, at, s.ok || row['person_ok'] || !row['reviewer_agent_id'] ? 'person' : 'agent')
+}
+
+// Handed in, waiting for who looks at it.
+export function review(s: FlowStep, was: FlowStep | undefined, row: Record<string, unknown>, at: number, stage: 'person' | 'agent'): Cols {
   const had = deliveryOf(row['delivery'])
   const { requestId: _asked, held: _held, unfinished: _stopped, ...kept } = had ?? { text: '', artifactIds: [], at: 0 }
   const delivery: Delivery = {
@@ -85,7 +89,7 @@ export function finished(b: Back, card: FlowCard, s: FlowStep, was: FlowStep | u
 // A wait as the old task keeps it. One on another card waits on that card's first open task. `linked`: the task it
 // already waits on stays.
 export function waitCols(wait: FlowWait, b: Back, linked = false): Cols {
-  const blocker = wait.kind === 'task' && !linked ? b.steps.find((s) => s.cardId === wait.about && !s.doneAt)?.id : undefined
+  const blocker = wait.kind === 'task' && !linked ? b.steps.find((s) => (s.id === wait.about || s.cardId === wait.about) && !s.doneAt)?.id : undefined
   return {
     ...(blocker ? { blocked_by: blocker } : {}),
     progress: JSON.stringify({ text: wait.text, waitingOn: wait.text.slice(0, 120), at: wait.since, since: wait.since, ...(wait.kind !== 'person' ? { kind: wait.kind } : {}), ...(wait.until !== undefined ? { until: wait.until } : {}) })
