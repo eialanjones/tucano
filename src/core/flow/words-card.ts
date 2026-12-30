@@ -259,7 +259,7 @@ function howToFinish(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string {
 
   const { ready, waiting } = split(w, cardBefore(w, c, destination(w, c, who.id, sight.rules)), who.id)
   const codes = (steps: FlowStep[]): string => steps.map((s) => `"${stepRef(s)}"`).join(', ')
-  const say = (id: string, values: Record<string, string | number> = {}): void => void out.push(`- ${L(id, values)}`)
+  const say = (id: string, values: Record<string, string | number> = {}): void => void out.push(`- ${L(id, { ...values })}`)
 
   if (ready.length) say('core.flow.words.doAll', { n: ready.length })
   else if (waiting.length) say('core.flow.words.allYoursWait')
@@ -304,7 +304,7 @@ export function moveLines(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string
   const lead = leadOf(w, c)
   const asksOk = ready.some((s) => s.ok)
   const out: string[] = []
-  const say = (id: string, values: Record<string, string | number> = {}): void => void out.push(`- ${L(id, values)}`)
+  const say = (id: string, values: Record<string, string | number> = {}): void => void out.push(`- ${L(id, { ...values })}`)
   // Steps of others that have to be done before the card goes on.
   const holding = openHere(w, reach).filter((s) => others.some((o) => o.id === s.id) && !released.some((r) => r.id === s.id))
   const refs = (steps: FlowStep[]): string => steps.map((s) => `[${stepRef(s)}]`).join(' ')

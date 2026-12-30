@@ -172,6 +172,7 @@ describe('G. every event reaches only who may see what it is about', () => {
       invites: { event: { type: 'invites' }, is: 'hidden' }, // a member: the invites are the admins'
       tasks: { event: { type: 'tasks', for: ana.id }, is: 'hidden' },
       goals: { event: { type: 'goals', for: ana.id }, is: 'hidden' },
+      flow: { event: { type: 'flow', boardId: 'b1' }, is: 'shown' }, // an id only: reading the board asks who may
       follow_offer: { event: { type: 'follow_offer', for: ana.id, conversationId: 'dm-ana', messageId: 'm-dm', agentId: 'a1' }, is: 'hidden' },
       attention: { event: { type: 'attention' }, is: 'shown' }
     }
