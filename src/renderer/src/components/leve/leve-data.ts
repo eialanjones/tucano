@@ -6,6 +6,7 @@ import { personScope, type Agent, type Approval, type Inbox, type Memory, type M
 import { stillWaits } from '../../../../shared/run-progress'
 import { nextRun } from '../../../../shared/types'
 import type { InboxDoc } from '../../../../shared/docs'
+import type { AttentionItem } from '../../../../shared/attention'
 import type { ActionKind, ActionRules } from '../../../../shared/actions'
 import { isGuided } from '../cards/is-guided'
 import { ownValue } from '../../../../shared/own-value'
@@ -57,7 +58,7 @@ export const routineRuns = eachList((list) => list.filter((m) => m.author.kind =
 // ---------- what needs me ----------
 
 // With a team, two more: someone called me in a group ('call'), and a file waits for my yes ('file').
-export type NeedKind = 'approval' | 'question' | 'memory' | 'stopped' | 'skill' | 'service' | 'ai' | 'call' | 'file' | 'task'
+export type NeedKind = 'approval' | 'question' | 'memory' | 'stopped' | 'skill' | 'service' | 'ai' | 'call' | 'file' | 'task' | 'card'
 
 // A service the team can't use until the person signs in again (or that stopped answering), by the name the
 // person knows it by ("Google", not the connector's).
@@ -98,6 +99,7 @@ export interface Need {
   call?: Call
   file?: InboxDoc
   task?: Task // a guided task given to me (components/cards/PersonGuide.tsx)
+  card?: AttentionItem // a card of the new board that waits for me (CardNeed.tsx)
   status?: RunStatus
   text: string // the question, the reason, what the agent noticed
   highRisk?: boolean
@@ -121,8 +123,9 @@ export function needsOf(input: {
   calls?: Call[] // with a team: who called me in a group
   files?: InboxDoc[] // with a team: files waiting for my yes
   tasks?: Task[] // what is given to me
+  cards?: AttentionItem[] // of the new board: my oks, my subtasks, what an agent suggests
 }): Need[] {
-  const { approvals, messages, memories, you, team, inbox, now, skills = [], services = [], ai = [], calls = [], files = [], tasks = [] } = input
+  const { approvals, messages, memories, you, team, inbox, now, skills = [], services = [], ai = [], calls = [], files = [], tasks = [], cards = [] } = input
   const out: Need[] = []
   const pending = team ? inbox.approvals : approvals.filter((a) => a.state === 'pending')
   for (const a of pending)
@@ -157,6 +160,7 @@ export function needsOf(input: {
   // Tasks an agent asked of me that say how to do them. Leve has no board, so this is where they are done.
   for (const t of tasks)
     if (isGuided(t, you)) out.push({ key: `t:${t.id}`, kind: 'task', ...(t.createdBy ? { agentId: t.createdBy } : {}), at: t.assignedAt ?? t.createdAt, task: t, text: '' })
+  for (const c of cards) out.push({ key: c.id, kind: 'card', ...(c.agentId ? { agentId: c.agentId } : {}), at: c.at, card: c, text: '' })
   // What stops the whole team goes first: a service to sign in to again, the AI at its limit.
   const top = [...services.map((c): Need => ({ key: `c:${c.id}:${c.status}`, kind: 'service', at: now, service: c, text: '' })), ...ai.filter((a) => a.resetsAt > now).map((a): Need => ({ key: `ai:${a.who}`, kind: 'ai', at: now, ai: a, text: '' }))]
   return [...top, ...out.sort((a, b) => b.at - a.at)]

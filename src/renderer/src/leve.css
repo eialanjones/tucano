@@ -5053,3 +5053,197 @@ a.lv-btn {
     flex-basis: 100%;
   }
 }
+
+/* ---------- a card of the new board that waits for me (CardNeed.tsx) ---------- */
+.lv-cn {
+  scroll-margin-top: 64px;
+}
+.lv-cn:focus {
+  outline: none;
+}
+.lv-cn:focus-visible {
+  outline: 2px solid var(--lv-go);
+  outline-offset: 2px;
+}
+.lv-cn .lv-need__meta span:last-child {
+  flex: none;
+}
+.lv-cn .lv-need__title,
+.lv-cn__steps b {
+  overflow-wrap: anywhere;
+}
+/* The board's own pieces, in Leve's colors and size. */
+.lv .fl.lv-fl {
+  --text: var(--lv-ink);
+  --text-2: var(--lv-ink-2);
+  --text-3: var(--lv-ink-3);
+  --panel: var(--lv-card);
+  --accent: var(--lv-go);
+  --accent-soft: color-mix(in srgb, var(--lv-go) 18%, transparent);
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  font-size: 15px;
+}
+.lv-fl > * {
+  min-width: 0;
+}
+.lv-fl .fl-text-ro {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.lv-fl a,
+.lv .lv-fl .fl-link {
+  color: var(--lv-link);
+}
+.lv .lv-fl .fl-btn {
+  border: 0;
+  border-radius: 18px;
+  background: var(--lv-fill);
+  font-weight: 500;
+  max-width: 100%;
+}
+.lv-cn__said,
+.lv-cn__no {
+  margin-top: 8px;
+}
+.lv-cn__about.is-cut {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.lv-cn__about {
+  white-space: pre-line;
+}
+.lv-cn__err {
+  margin: 10px 0 0;
+  color: var(--lv-bad);
+}
+.lv-cn .lv-btn {
+  max-width: 100%;
+}
+.lv-cn__more {
+  align-self: flex-start;
+  min-height: 32px;
+  margin: 8px 0 -6px;
+  font-size: 14px;
+}
+.lv .fl.lv-cn__all {
+  margin-top: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--lv-line);
+}
+.lv-cn__all h4 {
+  margin: 6px 0 -4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lv-ink-3);
+}
+.lv-cn__plan {
+  display: grid;
+  gap: 6px;
+}
+.lv-cn__plan li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.lv-cn__plan li:not(.is-done)::before {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 0 4px 2px;
+  border-radius: 50%;
+  background: var(--lv-ink-3);
+}
+.lv-cn__plan .is-done {
+  color: var(--lv-ink-3);
+}
+.lv-cn__steps {
+  display: flex;
+  flex-direction: column;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.lv-cn__steps > li + li {
+  border-top: 1px solid var(--lv-line);
+}
+.lv-cn__steps .is-on {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0 14px;
+}
+.lv-cn__steps .is-on:last-child {
+  padding-bottom: 0;
+}
+.lv-cn__steps .is-on .lv-cn__err {
+  margin: 0;
+}
+.lv-cn__steps .is-on .lv-need__actions {
+  margin-top: 4px;
+}
+.lv-cn__steps > li > b {
+  font-weight: 600;
+}
+.lv-cn__steps > li > small {
+  font-size: 13px;
+  color: var(--lv-ink-3);
+}
+.lv-cn__step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.lv-cn__step svg {
+  flex: none;
+  transform: rotate(90deg);
+  color: var(--lv-ink-3);
+}
+/* What is being read has the size of what is coming. */
+.lv-cn__wait {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+.lv-cn__wait i {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--lv-fill);
+  animation: lv-cn-wait 1.4s ease-in-out infinite;
+}
+.lv-cn__wait i:last-child {
+  width: 60%;
+}
+@keyframes lv-cn-wait {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lv-cn__wait i {
+    animation: none;
+  }
+}
+/* A finger needs more. */
+@media (pointer: coarse), (max-width: 760px) {
+  .lv-cn .lv-btn {
+    height: 44px;
+    border-radius: 22px;
+  }
+  .lv-cn__more {
+    min-height: 44px;
+    margin-bottom: -10px;
+  }
+}
