@@ -1,0 +1,74 @@
+diff --git a/bots/bot_controller/bot_websocket_client.py b/bots/bot_controller/bot_websocket_client.py
+index 0d0d4f0..fbf5e6d 100644
+--- a/bots/bot_controller/bot_websocket_client.py
++++ b/bots/bot_controller/bot_websocket_client.py
+@@ -49,7 +49,7 @@ class BotWebsocketClient:
+         return self.connection_state != self.NOT_STARTED
+ 
+     def start(self):
+-        logger.info(f"Starting BotWebsocketClient for url {self.websocket_url}")
++        logger.info("Starting BotWebsocketClient")
+         self._start_connection_thread()
+ 
+     def cleanup(self):
+diff --git a/bots/bot_controller/closed_caption_manager.py b/bots/bot_controller/closed_caption_manager.py
+index e165faa..267c980 100644
+--- a/bots/bot_controller/closed_caption_manager.py
++++ b/bots/bot_controller/closed_caption_manager.py
+@@ -4,6 +4,8 @@ from typing import Dict, Optional
+ 
+ logger = logging.getLogger(__name__)
+ 
++QUIET = timedelta(milliseconds=700)
++
+ 
+ class CaptionEntry:
+     def __init__(self, caption_data: dict):
+@@ -11,7 +13,8 @@ class CaptionEntry:
+         self.created_at = datetime.utcnow()
+         self.modified_at = self.created_at
+         self.last_upsert_to_db_at: Optional[datetime] = None
+-        self.only_save_final_captions = True
++        self.settled_for: Optional[datetime] = None
++        self.only_save_final_captions = False  # Tucano: an agent called by name can't wait for the final text
+ 
+     def update(self, caption_data: dict):
+         self.caption_data = caption_data
+@@ -27,15 +30,19 @@ class CaptionEntry:
+                 return True
+             return False
+ 
+-        # If never upserted to db, and it's been at least a second since creation
++        # Tucano: the final text goes at once; text still growing goes after a second; and when the person has been
++        # quiet for a moment it goes once more, changed or not, which is how Tucano knows the sentence is whole.
++        now = datetime.utcnow()
++        if self.settled_for != self.modified_at and now - self.modified_at > QUIET:
++            return True
+         if not self.last_upsert_to_db_at:
+-            return ((datetime.utcnow() - self.created_at) > timedelta(seconds=1)) or should_flush
+-
+-        # If modified since last upsert to db and hasn't been updated recently
+-        return self.modified_at > self.last_upsert_to_db_at and (((datetime.utcnow() - self.modified_at) > timedelta(seconds=2)) or should_flush)
++            return bool(self.caption_data.get("isFinal")) or should_flush or now - self.created_at > timedelta(seconds=1)
++        return self.modified_at > self.last_upsert_to_db_at and (bool(self.caption_data.get("isFinal")) or should_flush)
+ 
+     def mark_upserted_to_db(self):
+         self.last_upsert_to_db_at = datetime.utcnow()
++        if self.last_upsert_to_db_at - self.modified_at > QUIET:
++            self.settled_for = self.modified_at
+ 
+ 
+ class ClosedCaptionManager:
+diff --git a/bots/tasks/deliver_webhook_task.py b/bots/tasks/deliver_webhook_task.py
+index 6a652c0..bf9f8e8 100644
+--- a/bots/tasks/deliver_webhook_task.py
++++ b/bots/tasks/deliver_webhook_task.py
+@@ -185,7 +185,7 @@ def deliver_webhook(self, delivery_id):
+     if delivery.status == WebhookDeliveryAttemptStatus.FAILURE:
+         # Check if this was the last retry attempt
+         if delivery.attempt_count >= MAX_WEBHOOK_DELIVERY_ATTEMPTS:
+-            logger.error(f"Webhook delivery failed after {delivery.attempt_count} attempts. " + f"Webhook ID: {delivery.id}, URL: {subscription.url}, " + f"Event: {delivery.webhook_trigger_type}, Status: {delivery.status}")
++            logger.error(f"Webhook delivery failed after {delivery.attempt_count} attempts. " + f"Webhook ID: {delivery.id}, " + f"Event: {delivery.webhook_trigger_type}, Status: {delivery.status}")
+         else:
+             logger.info(f"Retrying webhook delivery {delivery.id} (attempt {delivery.attempt_count}/{MAX_WEBHOOK_DELIVERY_ATTEMPTS})")
+             raise Exception("Retry due to failure")

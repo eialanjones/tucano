@@ -107,6 +107,7 @@ import {
   type RestorePreview
 } from '../store'
 import { ActivityPane, AdminOnly, OpenInAppButton, PeoplePane } from './People'
+import { MeetPane } from './MeetSettings'
 import { WhatsAppPane } from './WhatsApp'
 import { UsageRow } from './UsageSetting'
 import { AgentWhatsApp } from './WhatsAppAgent'
@@ -4928,6 +4929,7 @@ export function SettingsPage(): ReactNode {
             <WhatsAppPane onOpen={setNumberOpen} />
           </SectionAnchor>
         )}
+        {on('conexoes') && admin && !numberOpen && <SectionAnchor id="connections-meet" sections={structure}><MeetPane /></SectionAnchor>}
         {on('conexoes') && admin && hasServers() && (
           <SectionAnchor id="connections-servers" sections={structure}>
             <ServersCard />

@@ -20,7 +20,7 @@ const LISTENING = ['aham', 'uhum', 'hum', 'hm', 'uh huh', 'mm hmm']
 
 export const voiceKey = (): string | undefined => process.env['ELEVENLABS_API_KEY']?.trim() || undefined
 
-class Gone extends Error {}
+export class Gone extends Error {}
 
 export interface Said {
   seconds: number
@@ -109,6 +109,25 @@ export const initData = (p: { prompt: string; firstMessage: string; language: 'p
   }
 })
 
+// One request to the service, also for the meetings' attendant (src/core/meetings/voice.ts). Its errors never quote
+// the key or what the service answered; a 404 comes as `Gone`.
+export async function askElevenLabs(fetcher: typeof fetch, method: string, path: string, body?: unknown, timeout = TIMEOUT_MS): Promise<Record<string, unknown>> {
+  const key = voiceKey()
+  if (!key) throw new UserError(L('core.calls.noKey'))
+  let res: Response
+  try {
+    res = await fetcher(`${API}${path}`, { method, headers: { 'xi-api-key': key, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(timeout) })
+  } catch {
+    throw new UserError(L('core.calls.voiceUnreachable'))
+  }
+  if (res.status === 404) throw new Gone('not found')
+  if (!res.ok) {
+    console.error('[calls]', `ElevenLabs answered ${res.status} to ${method} ${path.split('?')[0]!.replace(/\/[^/]*_[^/]*$/, '/…')}`)
+    throw new UserError(L(res.status === 401 || res.status === 403 ? 'core.calls.voiceKeyRefused' : 'core.calls.voiceRefused'))
+  }
+  return (await res.json().catch(() => ({}))) as Record<string, unknown>
+}
+
 export class ElevenLabs {
   private made?: { agentId: string; toolIds: string[]; version: number }
   private preparing?: Promise<string>
@@ -139,21 +158,8 @@ export class ElevenLabs {
     return this.made?.version === VERSION
   }
 
-  private async request(method: string, path: string, body?: unknown, timeout = TIMEOUT_MS): Promise<Record<string, unknown>> {
-    const key = voiceKey()
-    if (!key) throw new UserError(L('core.calls.noKey'))
-    let res: Response
-    try {
-      res = await this.fetcher(`${API}${path}`, { method, headers: { 'xi-api-key': key, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(timeout) })
-    } catch {
-      throw new UserError(L('core.calls.voiceUnreachable'))
-    }
-    if (res.status === 404) throw new Gone('not found')
-    if (!res.ok) {
-      console.error('[calls]', `ElevenLabs answered ${res.status} to ${method} ${path.split('?')[0]!.replace(/\/[^/]*_[^/]*$/, '/…')}`)
-      throw new UserError(L(res.status === 401 || res.status === 403 ? 'core.calls.voiceKeyRefused' : 'core.calls.voiceRefused'))
-    }
-    return (await res.json().catch(() => ({}))) as Record<string, unknown>
+  private request(method: string, path: string, body?: unknown, timeout = TIMEOUT_MS): Promise<Record<string, unknown>> {
+    return askElevenLabs(this.fetcher, method, path, body, timeout)
   }
 
   // The attendant, made on first use and again when it is gone or of an older shape. One at a time.

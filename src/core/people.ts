@@ -524,6 +524,7 @@ export class People {
         return event
       // A number's state (its link code among it) is the admins' to read.
       case 'whatsapp':
+      case 'meetings':
         return isAdmin(person) ? event : undefined
       default: {
         // A kind of event no one decided on yet doesn't compile, and reaches no one.

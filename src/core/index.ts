@@ -117,6 +117,10 @@ import { Telegram } from './telegram'
 import { chatKey, lineOf, tidyName, WhatsApp, type Inbound } from './whatsapp'
 import { DmNotes } from './whatsapp/dm-notes'
 import { Calls } from './calls'
+import type { LookupDeps } from './calls/lookups'
+import { Meetings } from './meetings'
+import { takeMeetEnv } from './meetings/env'
+import { written } from './meetings/written'
 import { callLine, callTask, helpTask } from './calls/text'
 import { ignorePrefill } from '../shared/whatsapp-ignore'
 import { AgentVoices } from './agent-voices'
@@ -209,6 +213,7 @@ import { COUNTED, USAGE_SETTINGS } from '../shared/usage-actions'
 
 // Before any child process: the OTEL_* settings can hold a backend's key, and agents inherit this environment.
 const otelEnv = takeOtelEnv(process.env)
+takeMeetEnv(process.env) // the meetings' keys, for the same reason
 
 // Before any request: the system's certificates and proxy, for networks that inspect HTTPS (src/core/network.ts).
 companyNetwork()
@@ -1454,6 +1459,7 @@ process.parentPort.on('message', (e) => {
     attention.stop()
     telegram?.stop()
     void whatsapp.stop()
+    void meetings.wipe()
     hooks.close()
     outsideHooks.stop()
     runner.stopAll()
@@ -2408,6 +2414,21 @@ const callWiki = (agentId: string, query: string): string => {
   return view.count() > 0 ? wikiCall(view, 'wiki_buscar', { busca: query }).text : ''
 }
 
+// What a voice reads in the agent's connectors (calls and meetings).
+const connectorLookups: LookupDeps = {
+  agent: (id) => db.agent(id),
+  admin: (id) => { const p = db.person(id); return !!p && isAdmin(p) },
+  connectors: () => connectors.list(),
+  // No account of theirs: not up. (A 'disconnected' one is: it connects at its first use.)
+  up: (c, person) => {
+    const status = person ? connectors.accountStatus(c.id, person)?.status : c.status
+    return !!status && connectionUp(status)
+  },
+  tools: (id) => db.tools(id),
+  call: (id, tool, args, person) => connectors.call(id, tool, args, person ? { person } : {}),
+  text: (r) => (r.isError ? errorReason(r) : contentText(r))
+}
+
 // Voice calls on the numbers linked by QR code (src/core/calls). The card of each call is a message in the
 // agent's DM with the owner, updated in place; the wake after it goes to the same thread as a message's.
 const calls = new Calls({
@@ -2431,19 +2452,7 @@ const calls = new Calls({
     const r = await whatsapp.approved(agentId, { number_id: numberId, chat_id: chat, text })
     if (!r.ok) console.log('[calls]', 'the busy message was not sent')
   },
-  lookups: {
-    agent: (id) => db.agent(id),
-    admin: (id) => { const p = db.person(id); return !!p && isAdmin(p) },
-    connectors: () => connectors.list(),
-    // No account of theirs: not up. (A 'disconnected' one is: it connects at its first use.)
-    up: (c, person) => {
-      const status = person ? connectors.accountStatus(c.id, person)?.status : c.status
-      return !!status && connectionUp(status)
-    },
-    tools: (id) => db.tools(id),
-    call: (id, tool, args, person) => connectors.call(id, tool, args, person ? { person } : {}),
-    text: (r) => (r.isError ? errorReason(r) : contentText(r))
-  },
+  lookups: connectorLookups,
   teamPaused: () => !!settings().paused,
   language: () => settings().language,
   workspace: () => settings().workspaceLabel ?? settings().workspaceName,
@@ -2466,6 +2475,37 @@ const calls = new Calls({
   notice: (agentId, title, body) => attention.notice({ type: 'failed', origin: 'outside', title, body, to: [db.ownerId()], ...(agentId ? { conversationId: dmWith(agentId, db.ownerId()), agentId } : {}) })
 })
 whatsapp.setCalls(calls)
+
+// Agents in Google Meet (src/core/meetings): off until an admin turns it on, and then nothing here may take the
+// rest down.
+const meetings = new Meetings({
+  dir: dataDir,
+  serverMode,
+  ...(publicUrl ? { publicUrl } : {}),
+  agent: (id) => db.agent(id),
+  voiceId: (id) => agentVoices.voice(id)?.voiceId,
+  admin: (id) => { const p = db.person(id); return !!p && isAdmin(p) },
+  people: () => [...db.people().map((p) => p.name), settings().workspaceName], // the owner is read by the workspace's name
+  paused: () => !!settings().paused,
+  language: () => settings().language,
+  workspace: () => settings().workspaceLabel ?? settings().workspaceName,
+  wiki: callWiki,
+  lookups: connectorLookups,
+  dm: (agentId, personId) => dmWith(agentId, personId),
+  thread: (conversationId, key, title) => runner.inboundThread(conversationId, key, title),
+  run: async (o) => {
+    const agent = db.agent(o.agentId)
+    const conv = agent && !agent.archived ? db.conversation(o.conversationId) : undefined
+    return agent && conv ? runner.runMeeting(agent, conv, o) : undefined
+  },
+  say: (conversationId, threadId, text) => {
+    const message: Message = { id: randomUUID(), conversationId, ...(threadId ? { threadId } : {}), author: { kind: 'system' }, text, at: Date.now() }
+    db.saveMessage(message)
+    emit({ type: 'message', message })
+  },
+  written: (agentId, system, prompt) => written({ db, engines: operationEngines(lightEngines, { operation: 'chime' }), settings: () => enginesReady.then(settings), workDir: join(dataDir, 'agents') }, agentId, system, prompt),
+  changed: () => emit({ type: 'meetings' })
+})
 
 // Replies to the app's contacts (docs/app-channel.md): their own pool, API key and connector slot. The server
 // checks each request's signature; what happens to a reply goes back to it as app-event messages.
@@ -2582,6 +2622,7 @@ const runner = new Runner({
     else if (engine === 'claude' && settings().accountUse !== 'balance') storeSpent(id) // balancing marks it itself (onSpent)
   }
 })
+runner.meetings = meetings
 clearSpentLogin = (engine, id) => runner.clearSpent(engine, id)
 
 // Agents made specialists (src/core/specialty.ts): each topic studied as a reply of its own in a thread of
@@ -2768,6 +2809,7 @@ void ready.then(async () => {
     hooks.listen(runtimePorts.webhook, '127.0.0.1')
     void telegram?.start()
     void whatsapp.start().catch((e: unknown) => console.error('[whatsapp]', e))
+    meetings.start() // opens nothing unless turned on; never throws
   }
   // The addresses from outside its people turned on: each one's line to the relay (none: nothing to do).
   void outsideHooks.sync()
@@ -5072,6 +5114,15 @@ const api: Handlers = {
     record(ctx, 'whatsapp.updated', id, { name: (await whatsapp.state()).numbers.find((n) => n.id === id)?.name, calls: state.settings.enabled })
     return state
   },
+  // Agents in Google Meet, in Settings › Connections (admins only).
+  meetingsState: async (_, ctx) => {
+    must(ctx.person, { kind: 'admin' })
+    return meetings.state()
+  },
+  meetingsUpdate: ({ settings: patch }, ctx) => {
+    must(ctx.person, { kind: 'admin' })
+    return meetings.update(patch)
+  },
   callHangup: ({ id }, ctx) => {
     must(ctx.person, { kind: 'admin' })
     return calls.hangup(id)
@@ -6898,6 +6949,7 @@ process.parentPort.on('message', (e) => {
 
 process.on('exit', () => {
   for (const e of Object.values(engineImpls)) e.dispose?.() // the Claude Code processes kept open between replies
+  meetings.stop() // a meeting that is on is picked up again at the next start
   void whatsapp.stop() // each number's link program is told to shut down (and its input closes with this process anyway)
   db.close()
 })

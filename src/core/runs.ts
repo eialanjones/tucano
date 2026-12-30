@@ -77,6 +77,9 @@ import { CARD_TOOL, cardPutting, helperReplied, puttingPrompt, puttingTools } fr
 import { applyGoalProposal, GOAL_PROPOSAL_TOOL_NAMES, GOAL_PROPOSAL_TOOLS, goalProposalFrom, goalsReport, VER_OBJETIVOS } from './goal-proposals'
 import { APAGAR_DO_QUADRO, EDITAR_TAREFA, editTask, GOAL_MANAGE_TOOL_NAMES, GRAVAR_EPICO, GRAVAR_OBJETIVO, removeFromBoard } from './goal-manage'
 import { afterAccept, releaseDependents, workingTask, reviewedTask, type DeliveryDeps } from './delivery'
+import { MEET_TOOL_NAMES, MEET_TOOLS } from './meetings/tool-defs'
+import type { Meetings } from './meetings'
+import type { MeetingRun } from './meetings/deps'
 import { DELIVERY_TOOL_NAMES, deliverWork, ENTREGAR_TAREFA, REVISAR_ENTREGA, reviewWork } from './delivery-tools'
 import { READ_SKILL, PROPOSE_SKILL, SKILL_TOOL_NAMES, withSkillChange, type Skills } from './skills'
 import { availableModels, builderGuide, builderSection, draftFrom, helperSection, PROPOSE_AGENT, PROPOSE_TEAM, teamFrom } from './tuca'
@@ -687,7 +690,7 @@ const doneTitle = (agent: Agent, msg: Message | undefined): string => {
 }
 
 // emptyRetried: this reply already goes on from one that ended without writing anything (see `continue`).
-type ReplyOpts = { background?: string[]; lane?: string; routineCurrent?: () => boolean; study?: boolean; webhook?: boolean; askedIn?: string; depth: number; job?: string; autoContinued?: number; existing?: Message; again?: boolean; task?: string; work?: string; routine?: boolean; routineAsk?: string; continues?: string; threadId?: string; trigger?: string; replyTo?: string; for?: string[]; own?: boolean; bring?: Bring; outside?: boolean; handed?: string; followed?: boolean; origin?: Origin; clarify?: string; whatsapp?: string; emptyRetried?: boolean; rev?: number } // again: it tries by itself after a failure that passes; rev: what the message it answers was when this was asked for (revision); for: person id(s) it's for, read fresh when it starts (an answer back or follow-up). clarify: the waiting question (its message) this quiet turn rewrites the context of
+type ReplyOpts = { background?: string[]; lane?: string; routineCurrent?: () => boolean; study?: boolean; webhook?: boolean; askedIn?: string; depth: number; job?: string; autoContinued?: number; existing?: Message; again?: boolean; task?: string; work?: string; routine?: boolean; suggest?: boolean; routineAsk?: string; continues?: string; threadId?: string; trigger?: string; replyTo?: string; for?: string[]; own?: boolean; bring?: Bring; outside?: boolean; handed?: string; followed?: boolean; origin?: Origin; clarify?: string; whatsapp?: string; emptyRetried?: boolean; rev?: number } // again: it tries by itself after a failure that passes; rev: what the message it answers was when this was asked for (revision); for: person id(s) it's for, read fresh when it starts (an answer back or follow-up). clarify: the waiting question (its message) this quiet turn rewrites the context of
 
 // A turn nobody asked for (src/core/stale.ts): what the agent comes with goes on `reach`, and nothing of the turn is
 // kept or shown until it has something to say (`speak`). `may`: asked right before that. `end`: how it ended, unsaid.
@@ -765,6 +768,7 @@ const answeredByClick = (run: Run | undefined): boolean =>
   run?.status === 'waiting_input' || run?.status === 'waiting_approval' || hasOpenSteps(run) || !!run?.result?.actions?.length
 
 export class Runner {
+  meetings?: Pick<Meetings, 'offered' | 'tool'> // Google Meet (src/core/meetings), set once it is made
   // `solo`: the agent of a reply that goes one at a time (Agent.oneAtATime), held back while another of its replies runs.
   // `p0`: it works on a P0 request or a P0 task the board sent (request-priority.ts): ahead of the rest, behind the urgent ones.
   // `key`: the place its reply is for (replyKey), when something urgent may have to wait for it there (hurry).
@@ -2331,6 +2335,15 @@ export class Runner {
     return this.startReply(agent, conv, { depth: 1, task, outside: true, ...(threadId ? { threadId } : {}), ...(chat ? { whatsapp: chat } : {}) }, now ? { urgent: true, parallel: true } : {})
   }
 
+  // A turn for a Google Meet (src/core/meetings): where it was asked for, or in the sender's own conversation, and
+  // for them. What was said in the room is from outside. `readOnly`: asked from inside the meeting, so it runs as
+  // work nobody asked for does: whatever changes something waits for a yes.
+  async runMeeting(agent: Agent, conv: Conversation, o: Pick<MeetingRun, 'personId' | 'threadId' | 'note' | 'task' | 'readOnly' | 'suggest'>): Promise<Message | undefined> {
+    if (this.paused || agent.archived) return undefined
+    this.post(conv.id, o.threadId, o.note)
+    return this.startReply(agent, conv, { depth: 1, task: o.task, outside: true, for: [o.personId], ...(o.threadId ? { threadId: o.threadId } : {}), ...(o.readOnly ? { own: true } : {}), ...(o.suggest ? { suggest: true } : {}) }, { urgent: !!o.readOnly && !o.suggest, parallel: true })
+  }
+
   // A turn nobody asked for: the agent looks into `task` and comes with what it has ready, or with nothing at all.
   // It has its own session, so what the person is talking about there goes on as it was.
   async bring(o: { agent: Agent; conversationId: string; threadId?: string; person: Person; task: string; reach: Reach; may: () => boolean }): Promise<Brought> {
@@ -3659,7 +3672,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, POST_IN_CHANNEL.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, MUDAR_RITMO.name, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_WEBHOOK, REQUEST_ACCOUNT, CONTINUE_IN_DM, CANT_DO.name, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES, SCRIPT_TOOL])
+    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, POST_IN_CHANNEL.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, MUDAR_RITMO.name, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_WEBHOOK, REQUEST_ACCOUNT, CONTINUE_IN_DM, CANT_DO.name, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES, SCRIPT_TOOL, ...MEET_TOOL_NAMES])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     // Whether everyone this reply is for answers for the agent, as whoever gives its approvals does: if not, "no
@@ -3989,8 +4002,10 @@ ${note}`,
       ...(wiki ? WIKI_TOOLS : []),
       ...(docs ? DOCS_TOOLS : []),
       ...(ownSearch ? [withStage(SEARCH_WEB)] : []),
-      ...(ownRead ? [withStage(READ_WEB_PAGE)] : [])
-    ].filter((t) => !own || OWN_TOOLS.has(t.name))
+      ...(ownRead ? [withStage(READ_WEB_PAGE)] : []),
+      // Offered while meetings are on, whoever asked: a list that changed would end the kept session. Refused when served.
+      ...(this.meetings?.offered() ? MEET_TOOLS : [])
+    ].filter((t) => !own || OWN_TOOLS.has(t.name) || (opts.suggest && t.name === SUGERIR_TAREFA.name)) // suggest: a proposal the person accepts
     // The connector tools it called lately, by the steps of its replies ("Linear · list_issues").
     const byStep = new Map([...exposed].map(([name, { connector, tool }]) => [`${connector.name} · ${tool.name}`, name]))
     const preload = new Set(
@@ -4110,7 +4125,7 @@ ${note}`,
     }
 
     const runTool = async (name: string, args: Record<string, unknown>, via?: ScriptVia): Promise<CallToolResult> => {
-        if (own && !OWN_TOOLS.has(name) && !exposed.has(name)) return textResult(L('core.runs.notInWorkNobodyAskedFor', { me: settings.workspaceName }), true)
+        if (own && !OWN_TOOLS.has(name) && !exposed.has(name) && !(opts.suggest && name === SUGERIR_TAREFA.name)) return textResult(L('core.runs.notInWorkNobodyAskedFor', { me: settings.workspaceName }), true)
         // The row of an own read (scriptOwnReads). From a script: under the script's row, saved at most every
         // SAVE_EVERY_MS like its other calls.
         const looked = (step: Step): void => {
@@ -5163,6 +5178,16 @@ ${note}`,
           msg.run = { ...msg.run!, routineIds: routineIds.length ? [...routineIds] : undefined }
           addSteps({ id: randomUUID(), label: name === SCHEDULE_ROUTINE.name ? L('core.runs.scheduledARoutine') : !('other' in r) || !r.other ? L('core.runs.deletedARoutine') : L('core.runs.deletedOtherSRoutine', { other: r.other }), detail: r.routine.name, ...(name === SCHEDULE_ROUTINE.name ? { card: true as const, made: true as const } : {}), status: 'done' })
           return textResult(r.reply)
+        }
+
+        if (this.meetings && MEET_TOOL_NAMES.has(name)) {
+          // Only what a person wrote in this conversation sends an agent into a meeting, or takes it out.
+          const askedBy = opts.routine || routineAskId || handedId ? undefined : typedBy(db, msg)
+          // What people wrote here: the link has to be in it (a code read in a file or a page sends nobody).
+          const here = [msg.run?.replyTo ? db.message(msg.run.replyTo) : undefined, msg.threadId ? db.message(msg.threadId) : undefined, ...db.recentMessages(conv.id, 30, msg.threadId ?? null)]
+          const written = here.flatMap((m) => (m?.author.kind === 'person' && m.origin !== 'board' ? [m.text] : [])).join('\n')
+          const r = await this.meetings.tool(name, args, { agentId: agent.id, conversationId: conv.id, ...(msg.threadId ? { threadId: msg.threadId } : {}), ...(askedBy ? { askedBy } : {}), written })
+          return textResult(r.reply, r.error)
         }
 
         // The agent raises a hand: automatic work that needs the person. It is told once per reply, and past the day's

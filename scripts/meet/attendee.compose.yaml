@@ -1,0 +1,90 @@
+# Attendee (the robot that joins the Google Meet) on the team's server, beside Tucano. Installed by attendee-setup.sh
+# in /opt/attendee-run; its source, at a fixed commit, is in /opt/attendee, which the robots mount.
+#
+# Everything is on the host's network because a robot is: Attendee starts one container per meeting there
+# (LAUNCH_BOT_METHOD=docker-compose-multi-host). Nothing listens beyond loopback, and nothing goes through nginx.
+name: attendee
+
+x-attendee: &attendee
+  image: ${ATTENDEE_IMAGE}
+  env_file: attendee.env
+  network_mode: host
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+  logging: &logs { driver: json-file, options: { max-size: 20m, max-file: '3' } }
+
+services:
+  app:
+    <<: *attendee
+    entrypoint: []
+    command: gunicorn attendee.wsgi --bind 127.0.0.1:8011 --workers 1 --threads 4 --timeout 60
+    mem_limit: 600m
+    cpus: 1
+
+  worker:
+    <<: *attendee
+    entrypoint: []
+    command: celery -A attendee worker -l INFO -Q celery -c 2 -n main@%h
+    mem_limit: 900m
+    cpus: 1
+
+  # Starts the robots, so it reaches Docker: it runs nothing else.
+  launcher:
+    <<: *attendee
+    entrypoint: []
+    command: celery -A attendee worker -l INFO -Q bot_launcher_vm -c 1 -n launcher@%h
+    group_add: ['${DOCKER_GID}']
+    volumes: ['/var/run/docker.sock:/var/run/docker.sock']
+    mem_limit: 600m
+    cpus: 1
+
+  scheduler:
+    <<: *attendee
+    entrypoint: []
+    command: python manage.py run_scheduler
+    mem_limit: 400m
+    cpus: 0.5
+
+  # Shows Tucano's own pages through the robot's camera and screen. One for all, so one meeting at a time.
+  # The robot finds it as attendee-webpage-streamer-local, which /etc/hosts points at 127.0.0.2.
+  webpage-streamer:
+    image: ${ATTENDEE_IMAGE}
+    env_file: attendee.env
+    command: python bots/webpage_streamer/run_webpage_streamer.py
+    environment: { ENABLE_CHROME_SANDBOX: 'true' }
+    ports: ['127.0.0.2:8000:8000']
+    security_opt: ['seccomp=/opt/attendee/bots/web_bot_adapter/chrome_seccomp.json']
+    restart: unless-stopped
+    mem_limit: 2500m
+    cpus: 2
+    logging: *logs
+    profiles: [screen]
+
+  postgres:
+    image: postgres:15.3-alpine
+    environment:
+      POSTGRES_DB: attendee
+      POSTGRES_USER: attendee
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports: ['127.0.0.1:5433:5432']
+    volumes: ['postgres:/var/lib/postgresql/data']
+    healthcheck: { test: ['CMD-SHELL', 'pg_isready -U attendee'], interval: 5s, retries: 20 }
+    restart: unless-stopped
+    mem_limit: 400m
+    logging: *logs
+
+  redis:
+    image: redis:7-alpine
+    command: ['redis-server', '--requirepass', '${REDIS_PASSWORD}', '--maxmemory', '128mb']
+    ports: ['127.0.0.1:6380:6379']
+    volumes: ['redis:/data']
+    healthcheck: { test: ['CMD-SHELL', 'redis-cli -a "${REDIS_PASSWORD}" ping | grep -q PONG'], interval: 5s, retries: 20 }
+    restart: unless-stopped
+    mem_limit: 200m
+    logging: *logs
+
+volumes:
+  postgres:
+  redis:
