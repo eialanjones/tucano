@@ -51,7 +51,7 @@ export function newBoard(old: OldBoard, who: { admin: string; editors: string[];
     types: TYPES,
     categories: [],
     fields: [],
-    access: { base: 'none', people: Object.fromEntries([...who.editors.map((id) => [id, 'edit' as const]), [who.admin, 'admin' as const]]), agents: 'all' },
+    access: { base: 'none', people: Object.fromEntries([...who.editors.map((id) => [id, 'edit' as const]), [who.admin, 'admin' as const]]), agentBase: 'edit', agents: {} },
     pace: { rhythm: s.rhythm ?? 'stop', plan: s.boardPlan ?? DEFAULT_PLAN, hold: s.boardHold ?? null },
     position: 0,
     createdAt: now,

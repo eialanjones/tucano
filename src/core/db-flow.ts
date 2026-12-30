@@ -52,6 +52,13 @@ export const FLOW_TABLES = `
 type Row = Record<string, unknown>
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
 const whole = <T>(r: Row): T => JSON.parse(String(r['data'])) as T
+// Boards saved before agents had a base like people's: 'all' of them edited, or only the ones listed took part.
+function toBoard(r: Row): FlowBoard {
+  const b = whole<FlowBoard>(r)
+  const old = b.access.agents as unknown
+  if (old === 'all' || b.access.agentBase === undefined) b.access = { ...b.access, agentBase: old === 'all' ? 'edit' : 'none', agents: old === 'all' ? {} : (old as FlowBoard['access']['agents']) }
+  return b
+}
 const placeOf = (r: Row): FlowPlace =>
   ({ ...(r['project_id'] ? { projectId: String(r['project_id']) } : { cardId: String(r['card_id']) }), ...(text(r['step_id']) ? { stepId: text(r['step_id'])! } : {}) })
 const placeCols = (p: FlowPlace): [string | null, string | null, string | null] => ('projectId' in p ? [null, p.stepId ?? null, p.projectId] : [p.cardId, p.stepId ?? null, null])
@@ -85,15 +92,21 @@ export function flowStore(db: DatabaseSync) {
   const run = (sql: string, ...p: (string | number | null)[]): void => void db.prepare(sql).run(...p)
   return {
     // ---------- boards ----------
-    boards: (): FlowBoard[] => all('SELECT data FROM flow_boards WHERE archived_at IS NULL ORDER BY position', whole<FlowBoard>),
-    board: (id: string): FlowBoard | undefined => one('SELECT data FROM flow_boards WHERE id = ?', whole<FlowBoard>, id),
+    boards: (): FlowBoard[] => all('SELECT data FROM flow_boards WHERE archived_at IS NULL ORDER BY position', toBoard),
+    board: (id: string): FlowBoard | undefined => one('SELECT data FROM flow_boards WHERE id = ?', toBoard, id),
     saveBoard: (b: FlowBoard): void => run('INSERT OR REPLACE INTO flow_boards (id, position, archived_at, data) VALUES (?, ?, ?, ?)', b.id, b.position, b.archivedAt ?? null, JSON.stringify(b)),
 
     // ---------- cards ----------
     // What the board shows: everything open, and what finished lately.
     cards: (boardId: string, now = Date.now()): FlowCard[] =>
       all('SELECT data FROM flow_cards WHERE board_id = ? AND archived_at IS NULL AND (done_at IS NULL OR done_at >= ?) ORDER BY position', whole<FlowCard>, boardId, now - FLOW_DONE_KEEP_MS),
-    archived: (boardId: string, limit: number): FlowCard[] => all('SELECT data FROM flow_cards WHERE board_id = ? AND archived_at IS NOT NULL ORDER BY archived_at DESC LIMIT ?', whole<FlowCard>, boardId, limit),
+    // What it doesn't show: put away by hand, or finished longer ago than that.
+    archived: (boardId: string, limit: number, now = Date.now()): FlowCard[] =>
+      all('SELECT data FROM flow_cards WHERE board_id = ? AND (archived_at IS NOT NULL OR done_at < ?) ORDER BY coalesce(archived_at, done_at) DESC LIMIT ?', whole<FlowCard>, boardId, now - FLOW_DONE_KEEP_MS, limit),
+    // Every card the board ever had.
+    everyCard: (boardId: string): FlowCard[] => all('SELECT data FROM flow_cards WHERE board_id = ? ORDER BY position', whole<FlowCard>, boardId),
+    // By the start of its id, dashes left out, whether the board still shows it or not.
+    cardsByCode: (boardId: string, code: string): FlowCard[] => all("SELECT data FROM flow_cards WHERE board_id = ? AND substr(replace(id, '-', ''), 1, ?) = ?", whole<FlowCard>, boardId, code.length, code),
     cardsOfProject: (projectId: string): FlowCard[] => all('SELECT data FROM flow_cards WHERE project_id = ? ORDER BY position', whole<FlowCard>, projectId),
     card: (id: string): FlowCard | undefined => one('SELECT data FROM flow_cards WHERE id = ?', whole<FlowCard>, id),
     saveCard: (c: FlowCard): void =>
@@ -138,7 +151,8 @@ export function flowStore(db: DatabaseSync) {
 
     // ---------- a person who leaves ----------
     // The board is the team's: what they asked for stays, now asked by the owner and marked shared (someone else wrote
-    // it, so the owner's own accounts and documents are not for it). What they held for others is let go.
+    // it, so the owner's own accounts and documents are not for it). What they held for others is let go. "It is with you"
+    // is worked out again by the caller (settleBoards, src/core/flow/with-you.ts): it takes the rules.
     dropPerson(id: string, ownerId: string, now = Date.now()): void {
       for (const c of all('SELECT data FROM flow_cards', whole<FlowCard>)) {
         const next: FlowCard = { ...c, people: c.people.filter((x) => x !== id) }
@@ -152,7 +166,11 @@ export function flowStore(db: DatabaseSync) {
             this.saveWork({ ...rest, state: 'ended', endedAt: now, cut: now, backs: 0, asks: 0 })
           }
         }
-        if (next.lead === id) (delete next.lead, delete next.pinned)
+        if (next.lead === id) {
+          delete next.lead
+          delete next.pinned
+          if (!next.doneAt && !next.archivedAt) next.noLead = 'new' // the board's admins hear of it
+        }
         if (next.maker === id) delete next.maker
         // What was asked of them is asked of the owner; "it is with you" just goes.
         if (next.you?.who === id) {
@@ -163,11 +181,13 @@ export function flowStore(db: DatabaseSync) {
       }
       for (const s of all('SELECT data FROM flow_steps', whole<FlowStep>)) {
         const next = { ...s }
-        if (next.who === id) delete next.who
-        if (next.wait?.kind === 'person' && next.wait.about === id) next.wait = { ...next.wait, about: this.card(s.cardId)?.askedBy }
+        const asker = this.card(s.cardId)?.askedBy ?? ownerId // the owner by now, if it was them
+        // With no name it would be the lead's, an agent's: what a person had to do stays with a person.
+        if (next.who === id) next.who = asker
+        if (next.wait?.kind === 'person' && next.wait.about === id) next.wait = { ...next.wait, about: asker }
         if (JSON.stringify(next) !== JSON.stringify(s)) this.saveStep(next)
       }
-      for (const b of all('SELECT data FROM flow_boards', whole<FlowBoard>)) {
+      for (const b of all('SELECT data FROM flow_boards', toBoard)) {
         const listed = id in b.access.people || b.stages.some((s) => s.people.includes(id))
         if (!listed) continue
         delete b.access.people[id]

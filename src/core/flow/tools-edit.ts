@@ -15,6 +15,7 @@ import { blockWords, cardLabel, cardRef, fence, nameOf, one, sightOf, stepRef } 
 type Args = Record<string, unknown>
 const SHARED = ['titulo', 'descricao', 'tipo', 'categoria', 'projeto', 'urgente', 'prazo', 'campos', 'depende_de', 'responsavel', 'documentos']
 type Where = Pick<Found, 'board' | 'world'>
+interface Stand { c: FlowCard; steps: FlowStep[]; docs: string[] }
 
 // A stage, type, category or field by name. The names that exist are the board's rules: listed only where those may be.
 function named<T extends { id: string; name: string }>(ctx: ToolCtx, at: Where, all: T[], value: unknown, what: string): T {
@@ -238,14 +239,14 @@ export function editTool(ctx: ToolCtx, args: Args): ToolReply {
 
     // How the card stands, by the argument that changes each part: only what differs after is said to have changed.
     const stood = new Set(had.map((s) => s.id))
-    const standing = (): Record<string, unknown> => {
-      const c = db.flow.card(cardId)!
-      const steps = db.flow.steps(cardId)
-      const kept = steps.filter((s) => stood.has(s.id)).sort((a, b) => (a.id < b.id ? -1 : 1))
+    const standing = (): Stand => ({ c: db.flow.card(cardId)!, steps: db.flow.steps(cardId), docs: db.flow.docs({ cardId }).map((d) => d.id).sort() })
+    // Steps are compared only while they are there on both sides: one taken out isn't also edited and given.
+    const parts = ({ c, steps, docs }: Stand, still: Set<string>): Record<string, unknown> => {
+      const kept = steps.filter((s) => still.has(s.id)).sort((a, b) => (a.id < b.id ? -1 : 1))
       return {
         titulo: c.title, descricao: c.description, tipo: c.typeId, categoria: c.categoryId, projeto: c.projectId, urgente: c.urgent, prazo: c.dueAt, campos: c.vals,
-        depende_de: [...c.after].sort(), documentos: db.flow.docs({ cardId }).map((d) => d.id).sort(), responsavel: c.lead,
-        passos_novos: steps.length - kept.length, passos_tirar: had.length - kept.length,
+        depende_de: [...c.after].sort(), documentos: docs, responsavel: c.lead,
+        passos_novos: steps.filter((s) => !stood.has(s.id)).length, passos_tirar: steps.filter((s) => stood.has(s.id)).length,
         passos_editar: kept.map((s) => [s.id, s.title, s.notes, s.stageId, s.dueAt, s.ok]), passos_dar: kept.map((s) => [s.id, s.who])
       }
     }
@@ -290,7 +291,9 @@ export function editTool(ctx: ToolCtx, args: Args): ToolReply {
     }
     if (!asked && !edited?.length && !given?.length) return fail(L('core.flow.tools.nothingToChange'))
     const last = standing()
-    const changed = Object.keys(last).filter((k) => JSON.stringify(first[k]) !== JSON.stringify(last[k]))
+    const still = new Set(last.steps.map((s) => s.id).filter((id) => stood.has(id)))
+    const [was, is] = [parts(first, still), parts(last, still)]
+    const changed = Object.keys(is).filter((k) => JSON.stringify(was[k]) !== JSON.stringify(is[k]))
     if (!changed.length) return L('core.flow.tools.unchanged')
     const w = worldOf(ctx, board)
     const out = [L('core.flow.tools.changed', { card: cardLabel(db, actor, w, db.flow.card(cardId)!), what: changed.join(', ') })]

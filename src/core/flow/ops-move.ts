@@ -3,7 +3,7 @@ import { UserError } from '../../shared/errors'
 import { arrival, leadOf, openHere, stageIndex, stageOf, stepsOf, whyNotMove, workedOn, worksIn, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
-import { endWork, GAP, lastPosition, MAX_REASON, moveBlockText, openWorksOf, pick, runOp, settle, text, type Op, type OpResult } from './ops-base'
+import { endWork, GAP, lastPosition, MAX_REASON, moveBlockText, openCircles, openWorksOf, pick, runOp, settle, text, type Op, type OpResult } from './ops-base'
 import { writeNote } from './ops-talk'
 import { setLead } from './ops-card'
 import { personRole, type Actor, type FlowDeps } from './world'
@@ -18,11 +18,15 @@ function positionIn(op: Op, card: FlowCard, stageId: string, place?: Place): num
   const find = (id?: string): FlowCard | undefined => (id ? inside().find((c) => c.id === id) : undefined)
   let above = find(place?.above)
   let below = find(place?.below)
+  // With one neighbour only, the other is whoever is on its other side.
+  const at = (c: FlowCard, by: number): FlowCard | undefined => inside()[inside().findIndex((x) => x.id === c.id) + by]
+  if (above && !below) below = at(above, 1)
+  else if (below && !above) above = at(below, -1)
   // Two with the same place leave no room between them: the stage is numbered again.
   if (above && below && !(below.position - above.position > 1e-6)) {
     inside().forEach((c, i) => op.saveCard({ ...c, position: (i + 1) * GAP }))
-    above = find(place?.above)
-    below = find(place?.below)
+    above = find(above.id)
+    below = find(below.id)
   }
   if (above && below) return (above.position + below.position) / 2
   if (above) return above.position + GAP
@@ -66,6 +70,7 @@ export function moveInner(op: Op, cardId: string, to: FlowStage, place?: Place):
     const left = stepsOf(op.world(), cardId).filter((s) => !s.doneAt).length
     if (left) op.out.openSteps = left
   }
+  if (from?.done && !to.done) openCircles(op, cardId)
   const here = to.done ? [] : openHere(op.world(), moved)
   for (const work of openWorksOf(op, cardId)) if (to.done || (work.agentId !== next && !here.some((s) => s.who === work.agentId))) endWork(op, work)
   settle(op, cardId)
@@ -77,10 +82,12 @@ export function reseat(op: Op, was: FlowStage, to: FlowStage): string[] {
   const noLeads: string[] = []
   // Who did the work is told by the stage as it was: in one that now is a check, the steps done there would not count.
   const before: FlowWorld = { ...op.world(), board: { ...op.board, stages: op.board.stages.map((s) => (s.id === was.id ? was : s)) } }
-  const did = new Map(before.cards.filter((c) => c.stageId === to.id).map((c) => [c.id, [...workedOn(before, c)]]))
+  // A lead that never began did nothing: neither made the card nor is kept from checking it.
+  const idle = (c: FlowCard): boolean => !!c.lead && !op.deps.db.flow.works(c.id).some((x) => x.agentId === c.lead) && !stepsOf(before, c.id).some((s) => s.doneAt && s.doneBy === c.lead)
+  const did = new Map(before.cards.filter((c) => c.stageId === to.id).map((c) => [c.id, [...workedOn(before, c, idle(c))]]))
   for (const { id } of op.world().cards.filter((c) => c.stageId === to.id && !c.suggestedBy)) {
     const card = op.card(id)
-    const a = arrival(op.world(), { ...card, did: did.get(id)! }, to, was)
+    const a = arrival(op.world(), { ...card, did: did.get(id)! }, to, was, idle(card))
     const { lead: _lead, maker: _maker, pinned, reseat: _reseat, ...kept } = card
     // Who did the work is written now: the stage as it was is gone later.
     const busy = !!card.lead && a.lead !== card.lead && openWorksOf(op, id).some((x) => x.agentId === card.lead && x.state === 'going')
@@ -125,7 +132,20 @@ export function moveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     const j = stageIndex(op.board, to.id)
     const reason = text(input.reason, MAX_REASON)
     // Where it sits inside a stage is a person's to choose.
-    if (actor.kind === 'agent' && to.id === card.stageId) return void (op.out.card = card)
+    if (actor.kind === 'agent' && to.id === card.stageId) {
+      op.out.card = card
+      if (card.you?.for !== 'ok') return
+      // It takes the card back from the person who was deciding, to change it.
+      const block = whyNotMove(op.world(), card, to.id, actor.id)
+      if (block) throw new UserError(moveBlockText(op, card, block))
+      const { you: _you, ...rest } = card
+      op.saveCard(rest)
+      if (reason) writeNote(op, { cardId: card.id }, reason)
+      settle(op, card.id)
+      op.out.okWithdrawn = true
+      op.event = { what: 'ok_withdrawn', cardId: card.id }
+      return
+    }
     if (actor.kind === 'agent') {
       if (j > i && card.you?.for === 'ok') throw new UserError(L('core.flow.ops.alreadyWaitsOk'))
       const block = whyNotMove(op.world(), card, to.id, actor.id)
@@ -143,7 +163,7 @@ export function moveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     moveInner(op, card.id, to, input)
     if (reason) writeNote(op, { cardId: card.id }, reason)
     op.out.card = card
-    op.event = { what: j < i ? 'sent_back' : 'moved', cardId: card.id, data: { from: card.stageId, to: to.id } }
+    op.event = { what: j < i ? 'sent_back' : 'moved', cardId: card.id, data: { from: card.stageId, to: to.id, ...(op.out.unlinked ? { unlinked: op.out.unlinked } : {}) } }
   })
 }
 

@@ -1,7 +1,7 @@
 // The board's rules and the list of its cards, as an agent reads them. The guide and the stages' guides are written by who
 // runs the board: they are rules to follow, so they stay outside the data fence. Read-only.
-import { cardWaits, doneStage, inStage, isPaused, isSettled, leadOf, nextStage, openBefore, sessionOf, stageOf, stepsOf, type FlowWorld } from '../../shared/flow/rules'
-import type { FlowCard, FlowStage } from '../../shared/flow/types'
+import { canSee, cardWaits, doneStage, inStage, isPaused, isSettled, leadOf, nextStage, openBefore, roleOn, sessionOf, stageOf, stepsOf, type FlowWorld } from '../../shared/flow/rules'
+import type { FieldKind, FlowCard, FlowStage } from '../../shared/flow/types'
 import { clockWords } from '../../shared/board-work'
 import { L } from '../../shared/lang'
 import { isTeam } from '../../shared/types'
@@ -9,12 +9,15 @@ import type { Db } from '../db'
 import type { Actor } from './world'
 import { cardById, cardRef, fence, labelIn, nameOf, one, sightOf } from './words-sight'
 
+// A field's kind by the word configurar_quadro takes for it: arguments are Portuguese in every language.
+export const FIELD_WORDS: Record<FieldKind, string> = { text: 'texto', choice: 'escolha', yesno: 'sim_nao', number: 'numero', money: 'dinheiro', date: 'data', link: 'link', person: 'pessoa' }
+
 const MAX_PROJECTS = 12
 const MAX_NAMES = 15
 const MAX_PER_STAGE = 25
 const MAX_LISTED = 80
 
-const some = (names: string[], max: number): string => (names.length > max ? `${names.slice(0, max).join(', ')} +${names.length - max}` : names.join(', '))
+export const some = (names: string[], max: number): string => (names.length > max ? `${names.slice(0, max).join(', ')} +${names.length - max}` : names.join(', '))
 const fieldName = (w: FlowWorld, id: string): string => one(w.board.fields.find((f) => f.id === id)?.name ?? id, 60)
 const paused = (w: FlowWorld, s: FlowStage): string =>
   !isPaused(s, w.at) ? '' : s.paused!.until === null ? L('core.flow.words.pausedNow') : L('core.flow.words.pausedUntil', { until: clockWords(s.paused!.until) })
@@ -49,14 +52,15 @@ export function boardRules(db: Db, who: Actor, w: FlowWorld): string {
   if (b.types.length) out.push(`\n${L('core.flow.words.typesTitle')}`, ...b.types.map((t) => `- ${one(t.name, 60)}${hint(t.hint)}`))
   if (b.categories.length) out.push(`\n${L('core.flow.words.categoriesTitle')} ${b.categories.map((c) => one(c.name, 60)).join(', ')}`)
   if (b.fields.length)
-    out.push(`\n${L('core.flow.words.fieldsTitle')}`, ...b.fields.map((f) => `- ${one(f.name, 60)} (${f.kind}${f.options.length ? `: ${f.options.map((o) => one(o, 60)).join(' | ')}` : ''})${hint(f.hint)}`))
+    out.push(`\n${L('core.flow.words.fieldsTitle')}`, ...b.fields.map((f) => `- ${one(f.name, 60)} (${FIELD_WORDS[f.kind]}${f.options.length ? `: ${f.options.map((o) => one(o, 60)).join(' | ')}` : ''})${hint(f.hint)}`))
 
   if (sight.board) {
     const projects = db.flow.projects(b.id).filter((p) => !p.doneAt).map((p) => one(p.name, 80))
     // Anyone who edits names a project: the names are data, never part of the rules.
     if (projects.length) out.push(`\n${L('core.flow.words.projectsTitle')}`, fence([some(projects, MAX_PROJECTS)]))
     const agents = db.agents().filter(isTeam)
-    const takePart = b.access.agents === 'all' ? L('core.flow.words.allAgents') : some(agents.filter((a) => (b.access.agents as Record<string, string>)[a.id] && (b.access.agents as Record<string, string>)[a.id] !== 'none').map((a) => one(a.name, 60)), MAX_NAMES)
+    const inside = agents.filter((a) => canSee(roleOn(b, { id: a.id, agent: true })))
+    const takePart = inside.length && inside.length === agents.length ? L('core.flow.words.allAgents') : some(inside.map((a) => one(a.name, 60)), MAX_NAMES)
     const admins = db.people().filter((p) => p.id === db.ownerId() || b.access.people[p.id] === 'admin').map((p) => one(p.name, 60))
     out.push(`\n${L('core.flow.words.takePart', { agents: takePart || L('core.flow.words.noOne'), admins: some(admins, MAX_NAMES) })}`)
   }
@@ -104,6 +108,24 @@ export interface ListFilter {
 
 const key = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/^@/, '').trim()
 
+// A card in a list: who has it and what holds it.
+export function cardLine(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string {
+  const lead = leadOf(w, c)
+  const steps = stepsOf(w, c.id)
+  const before = openBefore(w, c)
+  const bits = [
+    lead ? L('core.flow.words.leadIs', { who: nameOf(db, who, lead) }) : L('core.flow.words.noLead'),
+    steps.length ? L('core.flow.words.stepCount', { done: steps.filter((s) => s.doneAt).length, total: steps.length }) : '',
+    c.urgent ? L('core.flow.words.urgent') : '',
+    c.dueAt ? L('core.flow.words.due', { date: new Date(c.dueAt).toISOString().slice(0, 10) }) : '',
+    c.suggestedBy ? L('core.flow.words.suggestion') : '',
+    c.you ? L('core.flow.words.withPersonNow', { who: nameOf(db, who, c.you.who) }) : '',
+    cardWaits(w, c) ? L('core.flow.words.allWaiting') : '',
+    before.length ? L('core.flow.words.after', { cards: before.map((x) => `[${cardRef(x)}]`).join(' ') }) : ''
+  ].filter(Boolean)
+  return `- ${labelIn(sightOf(db, who, w), c)} · ${bits.join(' · ')}`
+}
+
 // `ver_quadro`: the board's rules, then its cards by stage, one line each.
 export function boardList(db: Db, who: Actor, w: FlowWorld, f: ListFilter = {}): string {
   const sight = sightOf(db, who, w)
@@ -128,7 +150,7 @@ export function boardList(db: Db, who: Actor, w: FlowWorld, f: ListFilter = {}):
   if (f.lead) {
     const all = [...db.agents().filter(isTeam), ...db.people()]
     const found = all.find((x) => x.id === f.lead || key(x.name) === key(f.lead!) || ('handle' in x && key(String(x.handle)) === key(f.lead!)))
-    if (!found) return no('responsavel', f.lead, sight.board ? all.map((x) => one(x.name, 60)) : [])
+    if (!found) return no('responsavel', f.lead, sight.board ? all.map((x) => one(x.name, 60)) : [L('core.flow.tools.notListed')])
     leadId = found.id
   }
 
@@ -143,23 +165,6 @@ export function boardList(db: Db, who: Actor, w: FlowWorld, f: ListFilter = {}):
       (!f.mine || involved(c)) &&
       (!want || key(c.title).includes(want) || key(c.description ?? '').includes(want) || cardRef(c) === want)
   )
-
-  const line = (c: FlowCard): string => {
-    const lead = leadOf(w, c)
-    const steps = stepsOf(w, c.id)
-    const before = openBefore(w, c)
-    const bits = [
-      lead ? L('core.flow.words.leadIs', { who: nameOf(db, who, lead) }) : L('core.flow.words.noLead'),
-      steps.length ? L('core.flow.words.stepCount', { done: steps.filter((s) => s.doneAt).length, total: steps.length }) : '',
-      c.urgent ? L('core.flow.words.urgent') : '',
-      c.dueAt ? L('core.flow.words.due', { date: new Date(c.dueAt).toISOString().slice(0, 10) }) : '',
-      c.suggestedBy ? L('core.flow.words.suggestion') : '',
-      c.you ? L('core.flow.words.withPersonNow', { who: nameOf(db, who, c.you.who) }) : '',
-      cardWaits(w, c) ? L('core.flow.words.allWaiting') : '',
-      before.length ? L('core.flow.words.after', { cards: before.map((x) => `[${cardRef(x)}]`).join(' ') }) : ''
-    ].filter(Boolean)
-    return `- ${labelIn(sight, c)} · ${bits.join(' · ')}`
-  }
 
   const head: string[] = []
   const rules = boardRules(db, who, w)
@@ -182,7 +187,7 @@ export function boardList(db: Db, who: Actor, w: FlowWorld, f: ListFilter = {}):
     }
     const room = Math.max(0, Math.min(stageId ? MAX_LISTED : MAX_PER_STAGE, MAX_LISTED - listed))
     const urgentFirst = [...g.cards].sort((x, y) => Number(!!y.urgent) - Number(!!x.urgent) || x.position - y.position)
-    lines.push(...urgentFirst.slice(0, room).map(line))
+    lines.push(...urgentFirst.slice(0, room).map((c) => cardLine(db, who, w, c)))
     listed += Math.min(room, g.cards.length)
     if (g.cards.length > room) lines.push(L('core.flow.words.moreCards', { n: g.cards.length - room }))
   }
