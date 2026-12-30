@@ -2,8 +2,11 @@
 import type { BoardSetup } from './migrate-board'
 
 export interface MigrateOptions {
-  reviewers?: string[] // the dedicated reviewers' names; unset: the two the old settings name
+  // Agents by name or @handle. One that isn't found, or could be two, stops the migration.
+  reviewers?: string[] // who works in the check; unset: the old board's list of checkers, or else the two its settings name
   publisher?: string // unset: the team's release manager
+  admins?: string[] // agents that run the board
+  noAccess?: string[] // agents left out of it: their open work goes where an archived agent's does
   admin?: string // a person's id; unset: the owner
   setup?: BoardSetup
   // 'majority': with more than half of a card's open tasks, the publisher leads it like anyone else. Unset: 'never'.
@@ -43,6 +46,10 @@ export interface Report {
   reviewers: string[]
   publisher?: string
   checkers: string[]
+  stages: { name: string; people: string[]; from: string }[] // who works where, and who said so
+  admins: string[] // agents
+  out: string[] // agents with no access
+  leftWork: { from: string; card: string; step: string; owner: string; to?: string }[] // open work of the ones with no access
   cards: CardFact[]
   redistributed: { from: string; to?: string; title: string; owner: string }[]
   staged: { agent: string; stage: string; card: string; step: string; doing: boolean }[]

@@ -1,7 +1,7 @@
 // criar_cartao and editar_cartao: names turned into ids, everything written or nothing.
 import { UserError } from '../../shared/errors'
-import { leadOf, stageOf, whyNot, workStage, type Block } from '../../shared/flow/rules'
-import type { FlowCard, FlowStep } from '../../shared/flow/types'
+import { isSettled, leadOf, stageOf, whyNot, workStage, type Block, type FlowWorld } from '../../shared/flow/rules'
+import type { FlowBoard, FlowCard, FlowStep } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
 import { createCard, dropLead, editCard, giveCard, linkCards, takeCard, unlinkCards, type CardFields } from './ops-card'
@@ -136,6 +136,27 @@ const stepLines = (ctx: ToolCtx, cardId: string, steps: FlowStep[]): string => {
 const laterWords = (b: Block): string | undefined =>
   b.why === 'after' ? L('core.flow.tools.laterAfter') : b.why === 'hours' || b.why === 'stopped' || b.why === 'paused' || b.why === 'stage_paused' || b.why === 'full' ? L('core.flow.tools.laterBoard') : undefined
 
+// Who has the card now, and whether it starts by itself.
+function standsWith(ctx: ToolCtx, board: FlowBoard, w: FlowWorld, card: FlowCard): string {
+  const { db } = ctx.deps
+  const { actor } = ctx
+  const ref = cardRef(card)
+  const lead = leadOf(w, card)
+  if (!lead) {
+    // Who works in its stage is offered it; one that can take it is told how; anyone else only why not, and how to give it.
+    const stage = workStage(board, card)
+    if (stage?.people.length || stage?.other) return L('core.flow.tools.noLeadForStage')
+    const block = whyNot(w, card, actor.id, { byHand: actor.asked })
+    return block ? `${L('core.flow.tools.noLeadBlocked', { card: ref })} ${blockWords(db, actor, w, block, card)}` : L('core.flow.tools.noLeadYet', { card: ref })
+  }
+  if (!w.isAgent(lead)) return L('core.flow.tools.withPerson', { who: nameOf(db, actor, lead) })
+  const block = whyNot(w, card, lead)
+  if (lead === actor.id) return block ? `${L('core.flow.tools.youLeadBlocked')} ${blockWords(db, actor, w, block, card)}` : L('core.flow.tools.youLead', { card: ref })
+  const who = nameOf(db, actor, lead)
+  const why = block && laterWords(block)
+  return !block ? L('core.flow.tools.startsByItself', { who }) : why ? L('core.flow.tools.startsLater', { who, why }) : L('core.flow.tools.leadsIt', { who })
+}
+
 export function createTool(ctx: ToolCtx, args: Args): ToolReply {
   onlyArgs(args, [...SHARED, 'passos', 'quadro', 'etapa', 'comecar', 'diferente'])
   return runTool(ctx, (deps, did) => {
@@ -165,7 +186,6 @@ export function createTool(ctx: ToolCtx, args: Args): ToolReply {
     did(r.started ? { ...r, started: undefined } : r)
     let card = r.card!
     let w = worldOf(ctx, board)
-    const ref = cardRef(card)
     const out = [L(r.suggested ? 'core.flow.tools.suggested' : 'core.flow.tools.created', { card: cardLabel(db, ctx.actor, w, card) })]
     const made = db.flow.steps(card.id)
     if (made.length) out.push(`${L('core.flow.tools.itsSteps')}\n${stepLines(ctx, card.id, made)}`)
@@ -177,23 +197,7 @@ export function createTool(ctx: ToolCtx, args: Args): ToolReply {
       w = worldOf(ctx, board)
       return `${out[0]}\n\n${startedHere(ctx, card) ? startText(db, ctx.actor, w, card, { docs: ctx.docs }) : L('core.flow.run.takenElsewhere', { card: cardLabel(db, ctx.actor, w, card) })}`
     }
-    const lead = leadOf(w, card)
-    if (!lead) {
-      // Who works in its stage is offered it; one that can take it is told how; anyone else only why not.
-      const stage = workStage(board, card)
-      const block = whyNot(w, card, ctx.actor.id, { byHand: ctx.actor.asked })
-      if (stage?.people.length || stage?.other) out.push(L('core.flow.tools.noLeadForStage'))
-      else out.push(block ? `${L('core.flow.tools.noLeadBlocked')} ${blockWords(db, ctx.actor, w, block, card)}` : L('core.flow.tools.noLeadYet', { card: ref }))
-    } else if (!w.isAgent(lead)) out.push(L('core.flow.tools.withPerson', { who: nameOf(db, ctx.actor, lead) }))
-    else {
-      const block = whyNot(w, card, lead)
-      if (lead === ctx.actor.id) out.push(block ? `${L('core.flow.tools.youLeadBlocked')} ${blockWords(db, ctx.actor, w, block, card)}` : L('core.flow.tools.youLead', { card: ref }))
-      else {
-        const who = nameOf(db, ctx.actor, lead)
-        const why = block && laterWords(block)
-        out.push(!block ? L('core.flow.tools.startsByItself', { who }) : why ? L('core.flow.tools.startsLater', { who, why }) : L('core.flow.tools.leadsIt', { who }))
-      }
-    }
+    out.push(standsWith(ctx, board, w, card))
     return out.join('\n')
   })
 }
@@ -297,6 +301,8 @@ export function editTool(ctx: ToolCtx, args: Args): ToolReply {
     if (!changed.length) return L('core.flow.tools.unchanged')
     const w = worldOf(ctx, board)
     const out = [L('core.flow.tools.changed', { card: cardLabel(db, actor, w, db.flow.card(cardId)!), what: changed.join(', ') })]
+    // On a finished card it changes only whose it was.
+    if (changed.includes('responsavel') && !isSettled(board, last.c)) out.push(standsWith(ctx, board, w, last.c))
     if (news.length) out.push(`${L('core.flow.tools.newSteps')}\n${stepLines(ctx, cardId, news)}`)
     const stage = stageOf(board, db.flow.card(cardId)!.stageId)
     if (news.length && stage?.done) out.push(L('core.flow.words.blockDone'))

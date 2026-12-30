@@ -131,6 +131,15 @@ export function flowToOld(db: DatabaseSync, now: number): ReverseReport {
     daysBack(back)
     hungBack(db, notes, docs, was, back, loose)
 
+    // Who runs it or is kept out has no place there: every agent of the team is on the old board.
+    const nameOf = new Map(rowsOf(db, 'agents').map((r) => [String(r['id']), String(r['name'])]))
+    const ROLE = { admin: 'administra', edit: 'participa', view: 'só vê', none: 'sem acesso' }
+    for (const b of boards.values()) {
+      const roles = Object.entries(b.access.agents).map(([id, role]) => `${nameOf.get(id) ?? id}: ${ROLE[role]}`)
+      if (roles.length) w.left('Acesso de agentes ao quadro', `${b.name}: ${roles.join('; ')}`)
+    }
+    const options = (db.prepare("SELECT value FROM flow_meta WHERE key = 'options'").get() as { value: string } | undefined)?.value
+    if (options) w.left('Escolhas da troca, para repetir se ela for feita de novo', options)
     if ([...boards.values()].some((b) => b.version > 1)) w.left('Regras do quadro mudadas (etapas, horário, ritmo, acesso)', 'o quadro antigo segue com os ajustes que tinha')
     if (boards.size > 1) w.left('Outros quadros criados: os cartões voltam para quem os pediu', [...boards.values()].slice(1).map((b) => b.name).join(', '))
     // Conversations of the new board have no place on the old one; what they sent up is said, so none is forgotten.

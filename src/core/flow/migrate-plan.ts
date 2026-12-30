@@ -79,7 +79,7 @@ function most(tasks: OldTask[], by: (t: OldTask) => string): string | undefined 
 
 export interface Choice {
   lead?: string
-  orphan?: string // the archived agent whose work needs a colleague
+  orphan?: string // the agent, archived or with no access, whose work needs a colleague
   person?: string // only a person has work left
 }
 export const dedicated = (id: string, team: Team): boolean => team.reviewers.has(id) || id === team.publisher
@@ -115,7 +115,8 @@ export function pickLead(u: Unit, team: Team): Choice {
   const open = u.tasks.filter(isOpen)
   if (open.length) return open.every((t) => t.personId) ? { person: most(open, (t) => t.personId!)! } : {}
   // All done: whoever did most of it, for the card's history.
-  const did = u.tasks.filter((t) => t.agentId && active(t))
+  // One who only has no access to the new board did it all the same.
+  const did = u.tasks.filter((t) => t.agentId && (active(t) || team.agents.get(t.agentId)?.out))
   const lead = most(did.filter((t) => !dedicated(t.agentId!, team)), (t) => t.agentId!) ?? most(did, (t) => t.agentId!)
   return lead ? { lead } : {}
 }

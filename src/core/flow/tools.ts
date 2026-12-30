@@ -2,20 +2,21 @@
 // words-sight.ts, as far as the readers of the conversation may see.
 import { UserError } from '../../shared/errors'
 import { canEdit, leadOf, sessionOf, stageIndex, stageOf, stepsNow, stepWaits, type FlowWorld } from '../../shared/flow/rules'
-import type { FlowCard, FlowStage, FlowStep, FlowWait } from '../../shared/flow/types'
+import type { FlowBoard, FlowCard, FlowStage, FlowStep, FlowWait } from '../../shared/flow/types'
 import { prLabel } from '../../shared/board-work'
 import { L } from '../../shared/lang'
 import type { TrainPr } from '../../shared/types'
 import type { ToolDef } from '../gateway'
 import { parsePrs } from '../train-prs'
 import { changeLines } from './changes'
+import { archiveRepeated, mayArchive } from './ops-archive'
 import { MAX_REASON, runOp, text } from './ops-base'
 import { takeCard } from './ops-card'
 import { moveCard } from './ops-move'
 import { doneSteps, undoneSteps, unwaitSteps, waitSteps, type WaitInput } from './ops-step'
 import { addComment } from './ops-talk'
 import { boardFor, boardsFor, boolArg, cardFor, fail, needText, objectArg, onlyArgs, runTool, same, startedHere, textArg, textList, worldOf, type Found, type ToolCtx, type ToolReply } from './tools-base'
-import { FLOW_CARD_TOOLS } from './tools-defs'
+import { FLOW_CARD_TOOLS, withArchive } from './tools-defs'
 import { createTool, editTool } from './tools-edit'
 import { boardList, rulesUpdate, stageRules } from './words-board'
 import { cardBrief, moveLines, readySteps, startText, stepBrief } from './words-card'
@@ -37,10 +38,12 @@ export function cardToolsFor(ctx: ToolCtx): ToolDef[] {
     return works ? only(...OUTSIDE) : []
   }
   const session = who.session ? db.flow.card(who.session) : undefined
-  const roles = boardsFor(ctx).map((b) => roleOf(db, b, who, b.id === session?.boardId ? session.id : undefined))
+  const boards = boardsFor(ctx)
+  const here = (b: FlowBoard): string | undefined => (b.id === session?.boardId ? session.id : undefined)
+  const roles = boards.map((b) => roleOf(db, b, who, here(b)))
   if (!roles.length) return []
   // Who only looks may still ask: what they create is a suggestion.
-  return roles.some(canEdit) ? [...FLOW_CARD_TOOLS] : only('ver_quadro', 'ver_cartao', 'criar_cartao')
+  return roles.some(canEdit) ? (boards.some((b) => mayArchive(db, b, who, here(b))) ? withArchive(FLOW_CARD_TOOLS) : [...FLOW_CARD_TOOLS]) : only('ver_quadro', 'ver_cartao', 'criar_cartao')
 }
 
 // The board's rules again, once, for a session told an older version of them.
@@ -225,10 +228,18 @@ function destination(ctx: ToolCtx, found: Found, to: string): FlowStage {
   return fail(L('core.flow.tools.noSuch', { what: 'etapa', value: one(to, 60), names: `proxima, volta, ${names}` }))
 }
 
+// A stage may have that very name: then it is the stage.
+const putsAway = (b: FlowBoard, to: string): boolean => same(to) === 'arquivar' && !b.stages.some((s) => same(s.name) === 'arquivar')
+
 function moveOne(ctx: ToolCtx, ref: string, to: string, reason: string | undefined): ToolReply {
   return runTool(ctx, (deps, did) => {
     const found = cardFor(ctx, ref)
     const { db } = deps
+    if (putsAway(found.board, to)) {
+      const { freed } = did(archiveRepeated(deps, ctx.actor, { cardId: found.card.id, reason }, ctx.now))
+      const away = L('core.flow.tools.archived', { card: cardLabel(db, ctx.actor, found.world, found.card) })
+      return freed.length ? `${away} ${L('core.flow.tools.archivedFreed', { cards: freed.map((c) => cardLabel(db, ctx.actor, found.world, c)).join('; ') })}` : away
+    }
     const target = destination(ctx, found, to)
     const sight = sightOf(db, ctx.actor, found.world)
     const label = cardLabel(db, ctx.actor, found.world, found.card)

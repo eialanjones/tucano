@@ -60,7 +60,7 @@ export function boardRules(db: Db, who: Actor, w: FlowWorld): string {
     const agents = db.agents().filter(isTeam)
     const inside = agents.filter((a) => canSee(roleOn(b, { id: a.id, agent: true })))
     const takePart = inside.length && inside.length === agents.length ? L('core.flow.words.allAgents') : some(inside.map((a) => one(a.name, 60)), MAX_NAMES)
-    const admins = db.people().filter((p) => p.id === db.ownerId() || b.access.people[p.id] === 'admin').map((p) => one(p.name, 60))
+    const admins = [...db.people().filter((p) => p.id === db.ownerId() || b.access.people[p.id] === 'admin'), ...agents.filter((a) => b.access.agents[a.id] === 'admin')].map((x) => one(x.name, 60))
     out.push(`\n${L('core.flow.words.takePart', { agents: takePart || L('core.flow.words.noOne'), admins: some(admins, MAX_NAMES) })}`)
   }
   return out.join('\n')

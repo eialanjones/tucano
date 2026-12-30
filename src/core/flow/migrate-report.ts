@@ -38,7 +38,7 @@ export function migrationReport(r: Report): string {
     `- Na tela: ${STAGES.map(([id, name]) => `${name} ${inStage(r.cards, id)}`).join(', ')}; ${r.cards.filter((c) => c.archived).length} arquivados.`,
     `- ${waiting.length} parados esperando algo, ${mine.length} com uma pessoa, ${urgent.length} urgentes.`,
     `- ${shared.length} cartões abertos tinham mais de um agente e agora têm um responsável.`,
-    `- ${r.redistributed.length} cartões de agentes arquivados passaram para colegas.`,
+    `- ${r.redistributed.length} cartões de agentes arquivados ou sem acesso precisaram de outro responsável.`,
     `- ${r.goals.filter((g) => g.state === 'active').length} metas ativas deixam de aparecer.`,
     ''
   )
@@ -87,7 +87,15 @@ export function migrationReport(r: Report): string {
     out.push(`**Quadro de ${owner}** (${cards.length})`, '', table(['Cartão', 'Antes (tarefas abertas)', 'Responsável agora', 'Etapa'], cards.map((c) => [short(c.title, 70), c.agents.map((a) => `${a.name} ${a.n}`).join(', '), c.lead ?? '—', stageName(c.stage)])), '')
   }
 
-  out.push('## Trabalho de agentes arquivados', '')
+  out.push('## Quem trabalha em cada etapa', '', table(['Etapa', 'Quem', 'De onde veio'], r.stages.map((s) => [s.name, s.people.join(', ') || 'qualquer agente com acesso', s.from])), '')
+
+  if (r.out.length) {
+    const done = r.out.filter((name) => !r.leftWork.some((x) => x.from === name))
+    out.push(`## Sem acesso ao quadro: ${r.out.join(', ')}`, '', `Trabalho aberto que era deles e com quem ficou (${r.leftWork.length}).${done.length ? ` Sem nada aberto: ${done.join(', ')}.` : ''}`, '')
+    out.push(table(['Agente', 'Cartão', 'Passo', 'Agora com'], r.leftWork.map((x) => [x.from, short(x.card, 60), short(x.step, 70), x.to ?? 'ninguém: escolha um responsável'])), '')
+  }
+
+  out.push('## Trabalho de agentes arquivados ou sem acesso', '')
   const moves = new Map<string, number>()
   for (const m of r.redistributed) {
     const move = `${m.from} → ${m.to ?? 'ninguém (sem colega da mesma função)'}`
@@ -108,7 +116,7 @@ export function migrationReport(r: Report): string {
   out.push(`### Ficaram de fora porque formavam um círculo (${r.links.left.length})`, '', table(['Cartão', 'Esperaria'], r.links.left.map((l) => [short(l.card, 70), short(l.on, 70)])), '')
 
   out.push('## Metas que deixam de existir', '', `${r.goals.length} no total.`, '', table(['Meta', 'Situação'], r.goals.map((g) => [short(g.title), GOAL_STATE[g.state] ?? g.state])), '')
-  out.push('## Quem entra no quadro', '', list(r.access.map((a) => `${a.name}: ${a.role === 'admin' ? 'administra' : 'participa'}`)), '', 'Os agentes do time participam todos.', '')
+  out.push('## Quem entra no quadro', '', list(r.access.map((a) => `${a.name}: ${a.role === 'admin' ? 'administra' : 'participa'}`)), '', `${[r.admins.length ? `Agentes que administram: ${r.admins.join(', ')}.` : '', r.out.length ? `Agentes sem acesso: ${r.out.join(', ')}.` : ''].filter(Boolean).join(' ')} ${r.admins.length || r.out.length ? 'Os outros agentes do time participam.' : 'Os agentes do time participam todos.'}`.trim(), '')
 
   out.push('## O que não coube ou mudou de sentido', '')
   const kinds = [...new Set(r.odd.map((o) => o.kind))]

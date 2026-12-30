@@ -3,7 +3,7 @@
 // one step. Runs once: the way back is reverse.ts.
 import type { DatabaseSync } from 'node:sqlite'
 import { namesAgent } from '../../shared/board-work'
-import type { FlowNote, FlowProject } from '../../shared/flow/types'
+import type { FlowBoard, FlowNote, FlowProject } from '../../shared/flow/types'
 import { FLOW_TABLES, flowStore } from '../db-flow'
 import { BOARD_ID, newBoard, STAGE, STAGE_RANK } from './migrate-board'
 import { link } from './migrate-links'
@@ -11,6 +11,7 @@ import { buildCard, deferred, isOpen, leadLoad, pickLead, publisherShare, roleKe
 import { readOld, rowsOf, type OldBoard } from './migrate-read'
 import { events, hung, progressNotes, works, worldOf } from './migrate-rest'
 import type { CardFact, MigrateOptions, Report } from './migrate-types'
+import { chooseTeam, optionsSaid } from './migrate-team'
 import { verify } from './migrate-verify'
 
 export const migratedAt = (db: DatabaseSync): number | undefined => {
@@ -20,32 +21,9 @@ export const migratedAt = (db: DatabaseSync): number | undefined => {
 
 function emptyReport(now: number): Report {
   return {
-    at: now, confere: true, problems: [], counts: [], extra: [], people: {}, admin: '', access: [], reviewers: [], checkers: [], cards: [],
+    at: now, confere: true, problems: [], counts: [], extra: [], people: {}, admin: '', access: [], reviewers: [], checkers: [], stages: [], admins: [], out: [], leftWork: [], cards: [],
     redistributed: [], staged: [], kept: [], pulledBack: [], links: { after: [], waits: [], left: [], inside: 0, gone: 0, appended: 0 }, publisherHeavy: [], goals: [], odd: []
   }
-}
-
-function theTeam(old: OldBoard, opts: MigrateOptions, report: Report): { team: Team; checkers: string[] } {
-  const agents = new Map(old.agents.map((a) => [a.id, a]))
-  const named = (name: string): string => {
-    const found = old.agents.filter((a) => a.active && roleKey(a.name) === roleKey(name))
-    if (found.length !== 1) throw new Error(`Agente não encontrado (ou repetido): ${name}`)
-    return found[0]!.id
-  }
-  const s = old.settings
-  const reviewers = opts.reviewers?.length
-    ? opts.reviewers.map(named)
-    : [s.rhythmReviewer, s.rhythmSiteReviewer].filter((id): id is string => !!id && !!agents.get(id)?.active)
-  const publisher = opts.publisher ? named(opts.publisher) : old.agents.find((a) => a.active && /release/i.test(a.role))?.id
-  const saved = (s.boardCheckers ?? []).map((c) => c.id).filter((id) => agents.get(id)?.active)
-  const team: Team = { agents, reviewers: new Set(reviewers), publisherLeads: opts.publisherLeads ?? 'never', ...(publisher ? { publisher } : {}) }
-  const names = (ids: string[]): string[] => ids.map((id) => agents.get(id)?.name ?? id)
-  const checkers = saved.length ? saved : reviewers
-  report.reviewers = names([...team.reviewers])
-  report.checkers = names(checkers)
-  if (publisher) report.publisher = agents.get(publisher)!.name
-  else report.problems.push('Ninguém para publicar: a etapa Publicar ficou sem responsável.')
-  return { team, checkers }
 }
 
 function projectsOf(old: OldBoard, team: Team, report: Report): FlowProject[] {
@@ -54,7 +32,7 @@ function projectsOf(old: OldBoard, team: Team, report: Report): FlowProject[] {
     const odd = (kind: string, detail: string): void => void report.odd.push({ kind, card: e.title, owner: e.owner, detail })
     if (e.bet !== undefined) odd('Aposta do projeto não continua', String(e.bet))
     if (e.priority !== undefined && e.priority !== 2) odd('Prioridade do projeto não continua', `P${e.priority}`)
-    if (e.agentId && !lead) odd('Projeto sem responsável', 'o agente dele não está mais no time')
+    if (e.agentId && !lead) odd('Projeto sem responsável', team.agents.get(e.agentId)?.out ? 'o agente dele não tem acesso ao quadro novo' : 'o agente dele não está mais no time')
     return {
       id: e.id,
       boardId: BOARD_ID,
@@ -73,7 +51,7 @@ function projectsOf(old: OldBoard, team: Team, report: Report): FlowProject[] {
 }
 
 // Every card gets its lead: first those whose own agents are still on the team, then, with the load known, the work of
-// the archived ones goes to a colleague of the same role.
+// the ones archived, or with no access, goes to a colleague of the same role.
 function cards(all: Unit[], c: CardContext): void {
   const { team, report, old } = c
   const load = new Map<string, number>()
@@ -100,7 +78,8 @@ function cards(all: Unit[], c: CardContext): void {
       .filter((a) => a.active && !!role && roleKey(a.role) === role)
       .sort((a, b) => (load.get(a.id) ?? 0) - (load.get(b.id) ?? 0) || a.id.localeCompare(b.id))[0]
     build(u, to ? { lead: to.id } : {})
-    report.redistributed.push({ from: team.agents.get(from)?.name ?? from, ...(to ? { to: to.name } : {}), title: u.out.title, owner: u.owner })
+    const had = team.agents.get(from)
+    report.redistributed.push({ from: had?.out ? `${had.name} (sem acesso)` : (had?.name ?? from), ...(to ? { to: to.name } : {}), title: u.out.title, owner: u.owner })
   }
 }
 
@@ -111,7 +90,23 @@ function personWait(u: Unit): string | undefined {
   return t && (t.personId ? `${t.personId}: ${t.title}` : `${u.owner}: Conferir a entrega: ${t.title}`)
 }
 
-function facts(all: Unit[], team: Team, old: OldBoard, report: Report): void {
+// Where each open step of an agent with no access went, whoever led the card: no work of theirs moves unsaid.
+function workLeft(all: Unit[], team: Team, board: FlowBoard, name: (id: string) => string, report: Report): void {
+  const stageName = (id: string): string => board.stages.find((s) => s.id === id)?.name ?? id
+  for (const u of all) {
+    if (u.out.archivedAt !== undefined) continue
+    for (const t of u.tasks) {
+      if (!isOpen(t) || !t.agentId || t.personId || !team.agents.get(t.agentId)?.out) continue
+      const step = u.steps.get(t.id)!
+      // With no lead, a check or a publish is for whoever works there.
+      const stage = step.stageId ?? (!u.out.lead && STAGE_RANK[u.out.stageId]! > 0 ? u.out.stageId : undefined)
+      const to = step.who ? name(step.who) : stage ? `quem trabalha em ${stageName(stage)}` : u.out.lead ? name(u.out.lead) : undefined
+      report.leftWork.push({ from: name(t.agentId), card: u.out.title, step: t.title, owner: u.owner, ...(to ? { to } : {}) })
+    }
+  }
+}
+
+function facts(all: Unit[], team: Team, board: FlowBoard, old: OldBoard, report: Report): void {
   const person = new Map(old.people.map((p) => [p.id, p]))
   const name = (id: string): string => team.agents.get(id)?.name ?? (person.get(id)?.name || id.slice(0, 8))
   for (const p of old.people) report.people[p.id] = p.name || (p.role === 'owner' ? 'Você' : p.id.slice(0, 8))
@@ -120,6 +115,7 @@ function facts(all: Unit[], team: Team, old: OldBoard, report: Report): void {
     const lead = u.out.lead ?? u.out.maker
     if (share) report.publisherHeavy.push({ title: u.out.title, owner: u.owner, ...share, ...(lead ? { lead: name(lead) } : {}) })
   }
+  workLeft(all, team, board, name, report)
   report.cards = all.map((u): CardFact => {
     const open = u.tasks.filter(isOpen)
     const agents = new Map<string, number>()
@@ -167,14 +163,15 @@ export function migrateToFlow(db: DatabaseSync, opts: MigrateOptions, now: numbe
     for (const table of ['flow_boards', 'flow_cards', 'flow_steps', 'flow_projects', 'flow_notes', 'flow_docs'])
       if (rowsOf(db, table).length) throw new Error(`O quadro novo já tem dados (${table}): a migração só entra num quadro vazio.`)
 
-    const old = readOld(db)
+    const was = readOld(db)
+    const { old, team, checkers, admins, out, from } = chooseTeam(was, opts, report)
     const admin = opts.admin ?? old.people.find((p) => p.role === 'owner' && !p.removed)?.id
     if (!admin) throw new Error('Sem pessoa dona para administrar o quadro.')
     report.admin = admin
-    const { team, checkers } = theTeam(old, opts, report)
     const staying = new Set(old.people.filter((p) => !p.removed).map((p) => p.id))
     const editors = [...new Set(old.tasks.filter(isOpen).flatMap((t) => [t.owner, ...(t.personId ? [t.personId] : [])]))].filter((id) => staying.has(id) && id !== admin).sort()
-    const board = newBoard(old, { admin, editors, checkers, ...(team.publisher ? { publisher: team.publisher } : {}) }, opts.setup ?? {}, now)
+    const board = newBoard(old, { admin, editors, checkers, admins, out, ...(team.publisher ? { publisher: team.publisher } : {}) }, opts.setup ?? {}, now)
+    report.stages = board.stages.filter((s) => !s.done).map((s) => ({ name: s.name, people: s.people.map((id) => team.agents.get(id)?.name ?? id), from: from[s.id] ?? '' }))
 
     const projects = projectsOf(old, team, report)
     const who = [...old.agents.filter((a) => a.active), ...old.people.filter((p) => !p.removed && p.name)]
@@ -207,8 +204,8 @@ export function migrateToFlow(db: DatabaseSync, opts: MigrateOptions, now: numbe
 
     report.access = Object.entries(board.access.people).map(([id, role]) => ({ name: old.people.find((p) => p.id === id)?.name || (id === admin ? 'Você' : id.slice(0, 8)), role }))
     report.goals = old.goals
-    facts(all, team, old, report)
-    verify(db, old, { reviewNotes: reviewNotes.length, folded, stopped: stopped.length, updates: updates.length, summaries: sessions.summaries.length, works: sessions.works.length, events: all.length }, report)
+    facts(all, team, board, old, report)
+    verify(db, old, { reviewNotes: reviewNotes.length, folded, stopped: stopped.length, updates: updates.length, summaries: sessions.summaries.length, works: sessions.works.length, events: all.length, out }, report)
 
     if (!report.confere) {
       db.exec('ROLLBACK')
@@ -217,6 +214,7 @@ export function migrateToFlow(db: DatabaseSync, opts: MigrateOptions, now: numbe
     const meta = db.prepare('INSERT OR REPLACE INTO flow_meta (key, value) VALUES (?, ?)')
     meta.run('migrated_at', String(now))
     meta.run('board_id', BOARD_ID)
+    meta.run('options', optionsSaid(opts))
     db.exec('COMMIT')
     return report
   } catch (e) {

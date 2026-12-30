@@ -27,7 +27,7 @@ export interface BoardSetup {
   stages?: Partial<Record<keyof typeof STAGE, { guide?: string; exit?: string }>>
 }
 
-export function newBoard(old: OldBoard, who: { admin: string; editors: string[]; checkers: string[]; publisher?: string }, setup: BoardSetup, now: number): FlowBoard {
+export function newBoard(old: OldBoard, who: { admin: string; editors: string[]; checkers: string[]; publisher?: string; admins: string[]; out: string[] }, setup: BoardSetup, now: number): FlowBoard {
   const words = (k: keyof typeof STAGE): Partial<FlowStage> => ({ guide: setup.stages?.[k]?.guide ?? '', exit: setup.stages?.[k]?.exit ?? '' })
   const s = old.settings
   return {
@@ -51,7 +51,7 @@ export function newBoard(old: OldBoard, who: { admin: string; editors: string[];
     types: TYPES,
     categories: [],
     fields: [],
-    access: { base: 'none', people: Object.fromEntries([...who.editors.map((id) => [id, 'edit' as const]), [who.admin, 'admin' as const]]), agentBase: 'edit', agents: {} },
+    access: { base: 'none', people: Object.fromEntries([...who.editors.map((id) => [id, 'edit' as const]), [who.admin, 'admin' as const]]), agentBase: 'edit', agents: Object.fromEntries([...who.admins.map((id) => [id, 'admin' as const]), ...who.out.map((id) => [id, 'none' as const])]) },
     pace: { rhythm: s.rhythm ?? 'stop', plan: s.boardPlan ?? DEFAULT_PLAN, hold: s.boardHold ?? null },
     position: 0,
     createdAt: now,

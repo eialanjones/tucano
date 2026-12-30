@@ -43,8 +43,10 @@ export interface OldEpic {
 export interface OldAgent {
   id: string
   name: string
+  handle?: string // unset: a copy with no such column
   role: string
-  active: boolean // on the team now: not archived nor deleted, and not Tuca
+  active: boolean // takes work on the new board: not archived, deleted nor Tuca, and not left out of it
+  out?: true // on the team, with no access to the new board
 }
 export interface OldPerson {
   id: string
@@ -200,7 +202,7 @@ export function readOld(db: DatabaseSync): OldBoard {
       ...opt('name', r['name'])
     })),
     goals: rowsOf(db, 'goals').map((r) => ({ title: str(r['title']), state: str(r['state']) })),
-    agents: rowsOf(db, 'agents').map((r) => ({ id: str(r['id']), name: str(r['name']), role: str(r['role']), active: !r['archived'] && !r['deleted_at'] && r['kind'] !== 'tuca' })),
+    agents: rowsOf(db, 'agents').map((r) => ({ id: str(r['id']), name: str(r['name']), ...opt('handle', r['handle']), role: str(r['role']), active: !r['archived'] && !r['deleted_at'] && r['kind'] !== 'tuca' })),
     people: rowsOf(db, 'people').map((r) => ({ id: str(r['id']), name: str(r['name']), role: str(r['role']), removed: !!r['removed_at'] })),
     settings: settings as OldBoard['settings']
   }

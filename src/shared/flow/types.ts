@@ -78,7 +78,7 @@ export interface FlowCard {
   categoryId?: string
   projectId?: string
   lead?: string // who took it: the one responsible
-  pinned?: true // the lead was chosen by hand: no colleague takes it from the queue
+  pinned?: true // a person chose the lead: no colleague takes it from the queue. One an agent chose isn't
   people: string[] // who else takes part, the lead left out
   urgent?: true
   dueAt?: number
