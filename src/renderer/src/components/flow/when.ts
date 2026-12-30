@@ -36,9 +36,9 @@ export const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{
 export const inDays = (at: number, now: number): number => Math.round((new Date(at).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / DAY)
 export const isLate = (due: number | undefined, now: number): boolean => due !== undefined && due < now
 
-// "23 dez", with the year when it isn't this one.
+// "23 dez", with the year when it is far enough for it to be in doubt.
 export const dateWords = (at: number, now: number): string =>
-  short(format(at, { day: 'numeric', month: 'short', ...(new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }) }))
+  short(format(at, { day: 'numeric', month: 'short', ...(Math.abs(at - now) < 200 * DAY || new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }) }))
 // "hoje", "amanhã", "ontem", else the date.
 export function dayWords(at: number, now: number): string {
   const n = inDays(at, now)

@@ -13,11 +13,12 @@ export type Tab = 'board' | 'road'
 export type Size = 'wide' | 'tight' | 'small' | 'phone' // of the page, not of the window
 export const sizeOf = (width: number): Size => (width < 760 ? 'phone' : width < 900 ? 'small' : width < 1100 ? 'tight' : 'wide')
 
-export function TopBar({ view, none, name, tab, size, q, finding, filters, filtersOpen, editing, onTab, onQ, onFinding, onFilters, onEditing, onNew, onPick, onNewBoard, onEditBoard, onArchive, onPace }: {
+export function TopBar({ view, none, name, tab, inProject, size, q, finding, filters, filtersOpen, editing, onTab, onQ, onFinding, onFilters, onEditing, onNew, onPick, onNewBoard, onEditBoard, onArchive, onPace }: {
   view: FlowBoardView | null
   none: boolean // no board for this person: nothing to search, filter or make
   name: string // of the board being opened, while it isn't here yet
   tab: Tab
+  inProject: boolean // a project's page is open: what is made there is a card of it
   size: Size
   q: string
   finding: number // the search was asked for: goes up each time, 0 when it is put away
@@ -49,7 +50,7 @@ export function TopBar({ view, none, name, tab, size, q, finding, filters, filte
   }, [finding])
   const filterWords = filters ? L('ui.flow.board.filtersOn', { n: filters }) : L('ui.flow.board.filter')
 
-  const newWords = road ? L('ui.flow.board.newProject') : L('ui.flow.board.newCard')
+  const newWords = road && !inProject ? L('ui.flow.board.newProject') : L('ui.flow.board.newCard')
 
   const field = (
     <label className="fl-find fl-top-find">

@@ -135,7 +135,7 @@ export function FlowPage(): ReactNode {
   return (
     <div className="fl fl-page" ref={page} data-size={size}>
       <TopBar
-        view={view} none={at.none} name={boards?.boards.find((b) => b.id === boardId)?.name ?? L('ui.flow.board.board')} tab={at.tab} size={size}
+        view={view} none={at.none} name={boards?.boards.find((b) => b.id === boardId)?.name ?? L('ui.flow.board.board')} tab={at.tab} inProject={!!project} size={size}
         q={filters.q} finding={finding} onFinding={(on) => setFinding((n) => (on ? n + 1 : 0))} filters={filtersOn(filters)} filtersOpen={filtersOpen} editing={editing}
         onTab={(t) => go({ board: boardId, ...(t === 'road' ? { tab: 'epics' } : {}) })} onQ={(q) => setFilters({ ...filters, q })}
         onFilters={() => setFiltersOpen(!filtersOpen)} onEditing={() => (setEditing(!editing), setStageId(undefined))} onNew={make}
