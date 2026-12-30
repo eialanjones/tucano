@@ -1,0 +1,210 @@
+// Sending an agent to a card: one message with the whole of it, in one thread per agent and card. What was asked is saved
+// before it goes, so a restart in between loses nothing and sends nothing twice.
+import { randomUUID } from 'node:crypto'
+import type { NoticeInput } from '../../shared/attention'
+import { isFull, leadOf, nextStage, openHere, stepsFor, stepWaits, whyNotMove, workStage, type FlowWorld } from '../../shared/flow/rules'
+import type { FlowCard, FlowMark, FlowSeen, FlowSent, FlowWork } from '../../shared/flow/types'
+import { L } from '../../shared/lang'
+import type { CoreEvent } from '../../shared/rpc'
+import type { Db } from '../db'
+import type { DeliveryDeps } from '../delivery'
+import type { Docs } from '../docs'
+import { dmOf, dmWith } from '../goals'
+import { startCard } from './ops-card'
+import { liveRepliesOf } from './engine-live'
+import { rulesUpdate } from './words-board'
+import { moveLines, startText } from './words-card'
+import { cardLabel, fence, one } from './words-sight'
+import { loadWorld, type Actor, type FlowDeps } from './world'
+
+export const BROKEN_REST = 30 * 60_000 // after a reply that broke, or a message that never showed up
+export const MAX_BACKS = 3 // turns in a row that ended with nothing done
+export const MAX_ASKS = 4 // asks in a row with no progress, however they ended
+
+export interface EngineDeps extends FlowDeps {
+  send: DeliveryDeps['send']
+  // Cancel these replies of the work's agent, and close the question it left open on them.
+  stop: (work: FlowWork, replyIds: string[]) => void
+  notice?: ((n: NoticeInput) => void) | undefined
+  docs?: Docs | undefined
+}
+
+// Who the agent is when the app writes to it about a card: its own session, in the DM of who asked.
+export const actorFor = (card: FlowCard, agentId: string): Actor => ({ id: agentId, kind: 'agent', for: card.askedBy, session: card.id, readers: [card.askedBy] })
+
+export function stopWorks(deps: EngineDeps, works: FlowWork[]): void {
+  for (const work of works) {
+    try {
+      const replies = liveRepliesOf(deps.db, work)
+      if (replies.length) deps.stop(work, replies)
+    } catch (e) {
+      console.error('[flow] stop', work.id, e)
+    }
+  }
+}
+
+// ---------- what changed on a card ----------
+
+export function markOf(db: Db, card: FlowCard): FlowMark {
+  const steps = db.flow.steps(card.id)
+  return {
+    stage: card.stageId,
+    done: steps.filter((s) => s.doneAt).map((s) => s.id),
+    waits: steps.filter((s) => !s.doneAt && s.wait).map((s) => `${s.id}:${s.wait!.kind}:${s.wait!.about ?? ''}:${s.wait!.until ?? ''}`),
+    // "All that is left is yours" is worked out from the steps: not a question anyone asked.
+    you: card.you && card.you.for !== 'steps' ? `${card.you.who}:${card.you.at}` : ''
+  }
+}
+export const progressed = (before: FlowMark, after: FlowMark): boolean =>
+  before.stage !== after.stage || after.done.some((id) => !before.done.includes(id)) || after.waits.some((x) => !before.waits.includes(x)) || (!!after.you && after.you !== before.you)
+
+export function seenOf(w: FlowWorld, c: FlowCard, agentId: string): FlowSeen {
+  const next = nextStage(w.board, c.stageId)
+  return {
+    stage: c.stageId,
+    ready: stepsFor(w, c, agentId).filter((s) => !stepWaits(w, s)).map((s) => s.id),
+    open: openHere(w, c).length,
+    you: !!c.you && c.you.for !== 'steps',
+    full: !!next?.hold && isFull(w, next)
+  }
+}
+// Something new for this agent: another stage, a step that became ready, nothing left, an answer, or room ahead.
+export const changed = (seen: FlowSeen, now: FlowSeen): boolean =>
+  seen.stage !== now.stage || now.ready.some((id) => !seen.ready.includes(id)) || (!now.open && seen.open > 0) || (seen.you && !now.you) || (seen.full && !now.full)
+
+// Nothing here for this agent to do: what it has waits, someone else's holds the card, or it can't be moved on.
+export function holds(w: FlowWorld, c: FlowCard, agentId: string): boolean {
+  if (c.you || c.suggestedBy) return true
+  if (stepsFor(w, c, agentId).some((s) => !stepWaits(w, s))) return false
+  if (openHere(w, c).length || leadOf(w, c) !== agentId) return true
+  const next = nextStage(w.board, c.stageId)
+  const block = next && whyNotMove(w, c, next.id, agentId)
+  return !next || ['full', 'others', 'not_yours', 'did_it', 'skips', 'role'].includes(block?.why ?? '')
+}
+
+// ---------- the message ----------
+
+function words(deps: EngineDeps, w: FlowWorld, c: FlowCard, agentId: string, kind: FlowSent['kind'], again: boolean): string {
+  const { db, docs } = deps
+  const who = actorFor(c, agentId)
+  if (kind === 'nudge' && again)
+    return [L('core.flow.engine.nudge', { card: cardLabel(db, who, w, c) }), moveLines(db, who, w, c).join('\n'), rulesUpdate(db, who, w, c)].filter(Boolean).join('\n\n')
+  const due = kind === 'wait' ? stepsFor(w, c, agentId).filter((s) => s.wait && !stepWaits(w, s)) : []
+  const lead = due.length
+    ? `${L('core.flow.engine.waitOver')}\n${fence(due.map((s) => `- ${one(s.title, 100)}: ${one(s.wait!.text, 200)}`))}`
+    : kind === 'answer'
+      ? L('core.flow.engine.answered')
+      : ''
+  return [lead, startText(db, who, w, c, { again, docs })].filter(Boolean).join('\n\n')
+}
+
+const latest = (db: Db, cardId: string, agentId: string): FlowWork | undefined => db.flow.works(cardId).filter((x) => x.agentId === agentId).at(-1)
+
+// The other sessions this agent still has open on the card.
+function endOthers(db: Db, cardId: string, agentId: string, keep: string, now: number): void {
+  for (const x of db.flow.works(cardId)) if (x.agentId === agentId && x.state !== 'ended' && x.id !== keep) db.flow.saveWork({ ...x, state: 'ended', endedAt: now })
+}
+
+const before = (c: FlowCard): NonNullable<FlowSent['was']> => ({ stageId: c.stageId, lead: c.lead, did: c.did, maker: c.maker, position: c.position, stageAt: c.stageAt, pinned: c.pinned })
+
+// Puts the agent to work on the card and tells it. The caller asked whyNot; startCard asks again when it changes the card.
+export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind: FlowSent['kind'], now: number, opts: { colleague?: boolean } = {}): boolean {
+  const { db } = deps
+  const card = db.flow.card(cardId)!
+  // Outside the tx: it says the new conversation on the app's events.
+  const conversationId = dmWith({ db, emit: deps.emit } as Parameters<typeof dmWith>[0], agentId, card.askedBy)
+  const events: CoreEvent[] = []
+  const quiet: FlowDeps = { db, settings: deps.settings, emit: (e) => void events.push(e) }
+  const stopped: FlowWork[] = []
+  const id = randomUUID()
+  let thread: string | undefined
+  let text = ''
+  let work: FlowWork | undefined
+  db.tx(() => {
+    const prev = latest(db, cardId, agentId)
+    const reuse = !!prev && db.messageConversation(prev.messageId) === conversationId
+    const open = !!prev && prev.state !== 'ended'
+    const was = before(card)
+    // Read before the start moves the card: what changed since it was last asked.
+    const moved = !!prev?.sent && progressed(prev.sent.mark, markOf(db, card))
+    const board = db.flow.board(card.boardId)!
+    if (!open || !card.lead || workStage(board, card)!.id !== card.stageId) stopped.push(...startCard(quiet, agentId, cardId, opts, now).stopped)
+    const started = db.flow.card(cardId)!
+    const w = loadWorld(db, board, deps.settings(), now)
+    // Built before the new version is saved: the text says the rules again when they changed.
+    text = words(deps, w, started, agentId, kind, reuse && open)
+    // A wait on a card or step that is done ends here, once it was said.
+    for (const s of stepsFor(w, started, agentId)) {
+      if (s.wait?.kind !== 'task' || stepWaits(w, s)) continue
+      const { wait: _w, ...step } = s
+      db.flow.saveStep(step)
+    }
+    const mark = markOf(db, started)
+    const { endedAt: _e, asked: _a, restUntil: _r, stuck: _s, seen: _n, cut: _c, ...kept } = (reuse ? prev : undefined) ?? { id: randomUUID(), cardId, agentId, messageId: id, startedAt: now, turnAt: prev?.turnAt }
+    work = {
+      ...(kept as Pick<FlowWork, 'id' | 'cardId' | 'agentId' | 'messageId' | 'startedAt'>),
+      stageId: started.stageId,
+      state: 'going',
+      backs: moved ? 0 : (prev?.backs ?? 0),
+      asks: moved ? 1 : (prev?.asks ?? 0) + 1,
+      sent: { id, at: now, kind, mark, was, left: { stageId: started.stageId, lead: started.lead } },
+      version: board.version
+    }
+    thread = reuse ? work.messageId : undefined
+    endOthers(db, cardId, agentId, work.id, now)
+    db.flow.saveWork(work)
+  })
+  for (const e of events) deps.emit(e)
+  deps.emit({ type: 'flow', boardId: card.boardId })
+  stopWorks(deps, stopped)
+  try {
+    deps.send(conversationId, text, thread, card.askedBy, { id, fresh: true, origin: 'board', board: { kind: kind === 'nudge' ? 'nudge' : kind === 'start' ? 'start' : 'again', cardId, title: card.title, by: 'board' } })
+  } catch (e) {
+    console.error('[flow] send', cardId, e)
+    lost(deps, work!, now)
+    return false
+  }
+  return true
+}
+
+// The message never got there: the work ends, and the card goes back as it was unless someone changed it since.
+export function lost(deps: EngineDeps, work: FlowWork, now: number): void {
+  const { db } = deps
+  const card = db.flow.card(work.cardId)
+  db.tx(() => {
+    const { was, left, ...sent } = work.sent!
+    if (card && was && left && card.stageId === left.stageId && card.lead === left.lead) db.flow.saveCard({ ...card, ...was } as FlowCard)
+    // Putting the card back is not progress.
+    db.flow.saveWork({ ...work, state: 'ended', endedAt: now, restUntil: now + BROKEN_REST, sent: card ? { ...sent, mark: markOf(db, db.flow.card(card.id)!) } : sent })
+  })
+  if (card) deps.emit({ type: 'flow', boardId: card.boardId })
+}
+
+// ---------- a session begun inside a reply ----------
+
+// Whether a card taken in this conversation may be worked on right in this reply: the agent's DM with who asked, and no
+// one else changed what is asked. Anywhere else the engine starts it in that DM.
+export const canStartHere = (db: Db, card: FlowCard, conversationId: string, agentId: string): boolean => !card.shared && dmOf(db, agentId, card.askedBy) === conversationId
+
+// The work of a card taken in a reply (assumir_cartao, criar_cartao comecar): `messageId` is the thread's first message.
+export function openSession(deps: FlowDeps, at: { cardId: string; agentId: string; messageId: string }, now = Date.now()): FlowWork | undefined {
+  const { db } = deps
+  const card = db.flow.card(at.cardId)
+  if (!card) return undefined
+  let work: FlowWork | undefined
+  db.tx(() => {
+    const prev = latest(db, at.cardId, at.agentId)
+    const same = prev?.messageId === at.messageId
+    const mark = markOf(db, card)
+    work = {
+      id: same ? prev.id : randomUUID(), cardId: at.cardId, agentId: at.agentId, stageId: card.stageId, messageId: at.messageId,
+      state: 'going', startedAt: same ? prev.startedAt : now, backs: 0, asks: 1,
+      sent: { id: at.messageId, at: now, kind: 'start', mark, heard: true },
+      version: db.flow.board(card.boardId)?.version
+    }
+    endOthers(db, at.cardId, at.agentId, work.id, now)
+    db.flow.saveWork(work)
+  })
+  deps.emit({ type: 'flow', boardId: card.boardId })
+  return work
+}

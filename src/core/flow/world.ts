@@ -4,6 +4,7 @@ import { canEdit, roleOn, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowBoard, FlowRole } from '../../shared/flow/types'
 import { isTeam, type Person, type Settings } from '../../shared/types'
 import type { CoreEvent } from '../../shared/rpc'
+import { agentsFor } from '../access-policy'
 import type { Db } from '../db'
 
 export interface FlowDeps {
@@ -39,6 +40,17 @@ export function loadWorld(db: Db, board: FlowBoard, settings: Settings, now = Da
     if (known === undefined) worker.set(id, (known = (agents.has(id) || people.has(id)) && canEdit(roleOn(board, { id, agent: agents.has(id), isOwner: id === ownerId }))))
     return known
   }
+  const reach = new Map<string, boolean>()
+  const reaches = (personId: string, agentId: string): boolean => {
+    const key = `${personId} ${agentId}`
+    let known = reach.get(key)
+    if (known === undefined) {
+      const person = db.person(personId)
+      const agent = agents.get(agentId)
+      reach.set(key, (known = !person || !agent || agentsFor(db, person, [agent]).length > 0))
+    }
+    return known
+  }
   const pace: NowSettings = { ...settings, rhythm: board.pace.rhythm, boardPlan: board.pace.plan, boardHold: board.pace.hold ?? undefined }
   return {
     board, cards, at: now,
@@ -51,7 +63,10 @@ export function loadWorld(db: Db, board: FlowBoard, settings: Settings, now = Da
     canWork,
     jobOf: (id) => (agents.get(id)?.role ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim(),
     agents: [...agents.keys()],
-    ownerId
+    ownerId,
+    reaches,
+    // The longest one wins (the map keeps the last).
+    rests: new Map(db.flow.resting(now).sort((a, b) => a.restUntil! - b.restUntil!).map((x) => [x.agentId, x.restUntil!]))
   }
 }
 

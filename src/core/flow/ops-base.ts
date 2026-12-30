@@ -182,7 +182,7 @@ export function markShared(op: Op, c: FlowCard): void {
 
 export const openWorksOf = (op: Op, cardId: string): FlowWork[] => op.deps.db.flow.works(cardId).filter((x) => x.state !== 'ended')
 export function endWork(op: Op, work: FlowWork): void {
-  op.deps.db.flow.saveWork({ ...work, state: 'ended', endedAt: op.now })
+  op.deps.db.flow.saveWork({ ...work, state: 'ended', endedAt: op.now, ...(work.agentId !== op.actor.id ? { cut: op.now } : {}) })
   if (work.agentId !== op.actor.id) op.out.stopped.push(work)
   op.touch()
 }

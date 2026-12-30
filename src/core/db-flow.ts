@@ -127,9 +127,53 @@ export function flowStore(db: DatabaseSync) {
     // ---------- an agent's sessions on a card ----------
     works: (cardId: string): FlowWork[] => all('SELECT data FROM flow_works WHERE card_id = ? ORDER BY started_at', whole<FlowWork>, cardId),
     openWorks: (): FlowWork[] => all("SELECT data FROM flow_works WHERE state <> 'ended' ORDER BY started_at", whole<FlowWork>),
+    // Ended ones too: a message that was lost rests a card with no session left open.
+    resting: (now: number): FlowWork[] => all("SELECT data FROM flow_works WHERE json_extract(data, '$.restUntil') > ?", whole<FlowWork>, now),
+    // When each agent's last turn ended.
+    turns: (): Map<string, number> =>
+      new Map(all("SELECT agent_id, max(coalesce(json_extract(data, '$.turnAt'), json_extract(data, '$.endedAt'), 0)) AS at FROM flow_works GROUP BY agent_id", (r) => [String(r['agent_id']), Number(r['at'])] as const)),
     workByMessage: (messageId: string): FlowWork | undefined => one('SELECT data FROM flow_works WHERE message_id = ? ORDER BY started_at DESC LIMIT 1', whole<FlowWork>, messageId),
     saveWork: (w: FlowWork): void =>
       run('INSERT OR REPLACE INTO flow_works (id, card_id, agent_id, message_id, state, started_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)', w.id, w.cardId, w.agentId, w.messageId, w.state, w.startedAt, JSON.stringify(w)),
+
+    // ---------- a person who leaves ----------
+    // Like their tasks (Db.removePerson): what they asked for goes with them, what they held for others is let go.
+    dropPerson(id: string, ownerId: string): void {
+      for (const c of all('SELECT data FROM flow_cards', whole<FlowCard>)) {
+        if (c.askedBy === id) {
+          this.dropCard(c.id)
+          continue
+        }
+        const next: FlowCard = { ...c, people: c.people.filter((x) => x !== id) }
+        if (next.lead === id) (delete next.lead, delete next.pinned)
+        if (next.maker === id) delete next.maker
+        if (next.you?.who === id) delete next.you
+        if (JSON.stringify(next) !== JSON.stringify(c)) this.saveCard(next)
+      }
+      // Cards gone don't hold the ones that waited for them.
+      const cards = all('SELECT data FROM flow_cards', whole<FlowCard>)
+      const here = new Set(cards.map((c) => c.id))
+      for (const c of cards) if (c.after.some((x) => !here.has(x))) this.saveCard({ ...c, after: c.after.filter((x) => here.has(x)) })
+      for (const s of all('SELECT data FROM flow_steps', whole<FlowStep>)) {
+        const next = { ...s }
+        if (next.who === id) delete next.who
+        if (next.wait?.kind === 'person' && next.wait.about === id) next.wait = { ...next.wait, about: this.card(s.cardId)?.askedBy }
+        if (JSON.stringify(next) !== JSON.stringify(s)) this.saveStep(next)
+      }
+      for (const b of all('SELECT data FROM flow_boards', whole<FlowBoard>)) {
+        const listed = id in b.access.people || b.stages.some((s) => s.people.includes(id))
+        if (!listed) continue
+        delete b.access.people[id]
+        // A stage with nobody listed is open to anyone: one that was theirs alone goes to the owner instead.
+        for (const s of b.stages) if (s.people.includes(id)) s.people = s.people.length > 1 ? s.people.filter((x) => x !== id) : [ownerId]
+        this.saveBoard({ ...b, version: b.version + 1 })
+      }
+      for (const p of all('SELECT data FROM flow_projects', whole<FlowProject>)) {
+        if (p.lead !== id) continue
+        const { lead: _l, ...rest } = p
+        this.saveProject(rest)
+      }
+    },
 
     // ---------- projects ----------
     projects: (boardId: string): FlowProject[] => all('SELECT data FROM flow_projects WHERE board_id = ? ORDER BY position', whole<FlowProject>, boardId),

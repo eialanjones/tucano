@@ -5,6 +5,7 @@ import type { FlowCard, FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { endWork, GAP, lastPosition, MAX_REASON, moveBlockText, openWorksOf, pick, runOp, settle, text, type Op, type OpResult } from './ops-base'
 import { writeNote } from './ops-talk'
+import { setLead } from './ops-card'
 import { personRole, type Actor, type FlowDeps } from './world'
 
 export interface Place { above?: string; below?: string } // the neighbours it is dropped between
@@ -42,7 +43,7 @@ export function moveInner(op: Op, cardId: string, to: FlowStage, place?: Place):
   const a = arrival(w, card, to)
   const next = a.lead
   const position = positionIn(op, card, to.id, place)
-  const { you, doneAt: _doneAt, lead: _lead, maker: _maker, pinned, ...kept } = op.card(cardId)
+  const { you, doneAt: _doneAt, lead: _lead, maker: _maker, pinned, reseat: _reseat, noLead: _noLead, ...kept } = op.card(cardId)
   // An ok or "all that is left is yours" is about where it was; a question asked of someone goes with it.
   const moved: FlowCard = {
     ...kept, stageId: to.id, did: a.did, position, stageAt: op.now,
@@ -53,8 +54,10 @@ export function moveInner(op: Op, cardId: string, to: FlowStage, place?: Place):
     ...(you && !you.for && !to.done ? { you } : {}),
     ...(to.done ? { doneAt: op.now } : {})
   }
-  op.saveCard(moved)
-  if (a.nobody || (back && !next && (card.lead || card.maker))) op.out.noLead = cardId
+  // Marked on the card too, so the admins hear of it even if the app restarts first.
+  const adrift = a.nobody || (back && !next && !!(card.lead || card.maker))
+  op.saveCard(adrift ? { ...moved, noLead: 'new' } : moved)
+  if (adrift) op.out.noLead = cardId
   if (to.done) {
     for (const s of stepsOf(op.world(), cardId)) if (s.wait) {
       const { wait: _w, ...rest } = s
@@ -68,7 +71,8 @@ export function moveInner(op: Op, cardId: string, to: FlowStage, place?: Place):
   settle(op, cardId)
 }
 
-// Who works in a stage, or whether it is a check, changed: its cards are seated again. A session going stays as it is.
+// Who works in a stage, or whether it is a check, changed: its cards are seated again. A lead at work keeps the card
+// until its session ends (`reseat` on the card: the engine calls seatOwed).
 export function reseat(op: Op, was: FlowStage, to: FlowStage): string[] {
   const noLeads: string[] = []
   // Who did the work is told by the stage as it was: in one that now is a check, the steps done there would not count.
@@ -77,16 +81,40 @@ export function reseat(op: Op, was: FlowStage, to: FlowStage): string[] {
   for (const { id } of op.world().cards.filter((c) => c.stageId === to.id && !c.suggestedBy)) {
     const card = op.card(id)
     const a = arrival(op.world(), { ...card, did: did.get(id)! }, to, was)
-    const { lead: _lead, maker: _maker, pinned, ...kept } = card
+    const { lead: _lead, maker: _maker, pinned, reseat: _reseat, ...kept } = card
+    // Who did the work is written now: the stage as it was is gone later.
+    const busy = !!card.lead && a.lead !== card.lead && openWorksOf(op, id).some((x) => x.agentId === card.lead && x.state === 'going')
+    const lead = busy ? card.lead : a.lead
     op.saveCard({
       ...kept, did: a.did,
-      ...(a.lead ? { lead: a.lead, people: kept.people.filter((x) => x !== a.lead) } : {}),
+      ...(lead ? { lead, people: kept.people.filter((x) => x !== lead), noLead: undefined } : {}),
       ...(a.maker ? { maker: a.maker } : {}),
-      ...(pinned && a.lead === card.lead ? { pinned: true as const } : {})
+      ...(pinned && lead === card.lead ? { pinned: true as const } : {}),
+      ...(busy ? { reseat: true as const } : {}),
+      ...(card.lead && !lead ? { noLead: 'new' as const } : {})
     })
-    if (card.lead && !a.lead) noLeads.push(id)
+    if (card.lead && !lead) noLeads.push(id)
   }
   return noLeads
+}
+
+// The session that kept a lead on a card it no longer fits has ended.
+export function seatOwed(deps: FlowDeps, cardId: string, now = Date.now()): OpResult {
+  return runOp(deps, { id: deps.db.ownerId(), kind: 'person' }, { cardId }, now, (op) => {
+    const { reseat, ...c } = op.card(cardId)
+    if (!reseat) return
+    const stage = stageOf(op.board, c.stageId)!
+    const a = arrival(op.world(), c, stage, stage)
+    if (c.lead && a.lead !== c.lead) {
+      setLead(op, c, a.lead, false, true)
+      if (!a.lead) {
+        op.saveCard({ ...op.card(cardId), noLead: 'new' })
+        op.out.noLead = cardId
+      }
+    } else op.saveCard(c)
+    op.out.card = c
+    op.event = { what: 'reseated', cardId }
+  }, { role: 'none' })
 }
 
 export function moveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; to: string; reason?: string } & Place, now = Date.now()): OpResult {

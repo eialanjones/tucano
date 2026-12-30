@@ -230,6 +230,8 @@ export function setLead(op: Op, c: FlowCard, lead: string | undefined, pinned: b
     for (const work of openWorksOf(op, c.id)) if (work.agentId === old) endWork(op, work)
   }
   c.lead = lead
+  if (lead) delete c.noLead
+  delete c.reseat
   c.pinned = pinned && lead ? true : undefined
   c.people = c.people.filter((id) => id !== lead)
   if (!quiet) markShared(op, c)

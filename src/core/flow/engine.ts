@@ -1,0 +1,206 @@
+// The new board's engine: once a minute, and right after a change asks for it, it settles what each session did and hands
+// whole cards to the agents that are free. One message per agent per tick, in this order: sent back or answered, a wait
+// that ended, a reminder, a new card. Whether anything may be sent is whyNot's alone to say (shared/flow/rules.ts).
+import { paceFor } from '../../shared/board-now'
+import { WAIT_MAX_ROUNDS } from '../../shared/board-work'
+import { stageIndex, startable, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
+import type { FlowCard, FlowSent, FlowWork } from '../../shared/flow/types'
+import { flowOn } from '../../shared/types'
+import { boardRuns, workOfMessage } from './engine-live'
+import { changed, markOf, MAX_ASKS, MAX_BACKS, progressed, seenOf, sendCard, stopWorks, type EngineDeps } from './engine-send'
+import { giveUp, keep, settleWork, tellStuck, tidyBoard } from './engine-settle'
+import type { OpResult } from './ops-base'
+import { loadWorld } from './world'
+
+export { flowState } from './engine-state'
+export { canStartHere, openSession, type EngineDeps } from './engine-send'
+
+const MIN = 60_000
+
+// ---------- what is due ----------
+
+type Due = { rank: 0 | 1 | 2; kind: FlowSent['kind'] }
+const ANSWERS = ['ok_given', 'ok_refused', 'step_ok_given', 'step_ok_refused', 'steps_done', 'sent_back']
+const answered = (deps: EngineDeps, cardId: string): boolean => ANSWERS.includes(deps.db.flow.events({ cardId }).at(-1)?.what ?? '')
+
+// What an open session is owed, if anything; whether it may be sent now is whyNot's.
+export function dueOf(deps: EngineDeps, w: FlowWorld, c: FlowCard, work: FlowWork): Due | undefined {
+  if (work.state === 'going' || work.stuck || work.asked) return undefined
+  const { sent, seen } = work
+  // Its turn isn't settled yet: it waits on a colleague or on a command.
+  if (sent && (work.turnAt ?? 0) < sent.at) return undefined
+  const news = seenOf(w, c, work.agentId)
+  if (seen && changed(seen, news)) {
+    const waited = stepsOf(w, c.id).some((s) => news.ready.includes(s.id) && !seen.ready.includes(s.id) && s.wait)
+    return waited ? { rank: 1, kind: 'wait' } : { rank: 0, kind: answered(deps, c.id) ? 'answer' : 'again' }
+  }
+  if (work.state !== 'back') return undefined
+  if (!sent) return { rank: 2, kind: 'again' }
+  if (w.at - (work.turnAt ?? 0) < paceFor(w.now, work.agentId).speed.nudge * MIN) return undefined
+  // Moved on since it was last told: it gets the whole of it again, with that stage's rules.
+  return { rank: 2, kind: work.stageId === c.stageId ? 'nudge' : 'again' }
+}
+
+interface Pick {
+  w: FlowWorld
+  card: FlowCard
+  rank: number
+  kind: FlowSent['kind']
+  colleague?: boolean
+}
+const better = (a: Pick, b: Pick): number =>
+  a.rank - b.rank || Number(!!b.card.urgent) - Number(!!a.card.urgent) || stageIndex(b.w.board, b.card.stageId) - stageIndex(a.w.board, a.card.stageId) || a.card.position - b.card.position
+
+// The agent's next card on every board. `rested`: the pace's gap since its last turn has passed.
+function ownPick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTurn: number): { pick?: Pick; has: boolean } {
+  const all: Pick[] = []
+  let has = false
+  for (const w of worlds) {
+    const open = new Set<string>()
+    for (const work of w.works) {
+      if (work.agentId !== agentId) continue
+      open.add(work.cardId)
+      const card = w.cards.find((c) => c.id === work.cardId)
+      const due = card && dueOf(deps, w, card, work)
+      if (due && !whyNot(w, card, agentId)) all.push({ w, card, ...due })
+    }
+    const rested = w.at - lastTurn >= paceFor(w.now, agentId).speed.next * MIN
+    let fresh = false
+    for (const card of startable(w, agentId)) {
+      if (open.has(card.id)) continue
+      has = true
+      // A card it already worked on that came back or was answered goes first, with no gap.
+      const again = deps.db.flow.works(card.id).some((x) => x.agentId === agentId) && answered(deps, card.id)
+      if (again) all.push({ w, card, rank: 0, kind: 'back' })
+      else if (rested && !fresh) {
+        all.push({ w, card, rank: 3, kind: 'start' })
+        fresh = true // startable is already best first
+      }
+    }
+  }
+  return { pick: all.sort(better)[0], has }
+}
+
+// With nothing of its own: a card a colleague of the same job hasn't begun, from the one with the most waiting.
+function colleaguePick(worlds: FlowWorld[], agentId: string, lastTurn: number): Pick | undefined {
+  let best: { n: number; pick: Pick } | undefined
+  for (const w of worlds) {
+    if (w.at - lastTurn < paceFor(w.now, agentId).speed.next * MIN) continue
+    const queues = new Map<string, FlowCard[]>()
+    const queue = (lead: string): FlowCard[] => queues.get(lead) ?? (queues.set(lead, startable(w, lead)), queues.get(lead)!)
+    for (const card of w.cards) {
+      if (!upForGrabs(w, card, agentId) || whyNot(w, card, agentId, { colleague: true })) continue
+      const theirs = queue(card.lead!)
+      // The one they'd reach last.
+      const n = theirs.length * 1000 + theirs.findIndex((c) => c.id === card.id)
+      if (!best || n > best.n) best = { n, pick: { w, card, rank: 3, kind: 'start', colleague: true } }
+    }
+  }
+  return best?.pick
+}
+
+// True when a message went out.
+function deliver(deps: EngineDeps, pick: Pick, agentId: string, now: number): boolean {
+  const { db } = deps
+  const { w, card, kind, colleague } = pick
+  const prev = db.flow.works(card.id).filter((x) => x.agentId === agentId).at(-1)
+  if (prev) {
+    // A wait that came back too often isn't sent again, and neither is a card asked about too often.
+    const came = kind === 'wait' && stepsOf(w, card.id).some((s) => s.wait?.until !== undefined && s.wait.until <= now && !stepWaits(w, s) && (s.wait.rounds ?? 0) + 1 >= WAIT_MAX_ROUNDS)
+    const spent = ((prev.asks ?? 0) >= MAX_ASKS || prev.backs >= MAX_BACKS) && !(prev.sent && progressed(prev.sent.mark, markOf(db, card)))
+    if (came || spent) {
+      const { endedAt: _e, ...open } = prev
+      keep(deps, prev, giveUp(deps, { ...open, state: 'waiting', turnAt: now, seen: seenOf(w, card, agentId) }, card, came ? 'rounds' : 'asks', now), w.board.id)
+      return false
+    }
+  }
+  return sendCard(deps, card.id, agentId, kind === 'start' && prev ? 'again' : kind, now, { colleague })
+}
+
+// ---------- the tick ----------
+
+export function flowTick(deps: EngineDeps, now = Date.now()): void {
+  const { db } = deps
+  const settings = deps.settings()
+  if (!flowOn(settings) || settings.paused) return
+  const attempt = (what: string, fn: () => void): void => {
+    try {
+      fn()
+    } catch (e) {
+      console.error('[flow]', what, e)
+    }
+  }
+  // A reply of a session someone else ended must not run again, however it came back.
+  attempt('cut', () => stopWorks(deps, boardRuns(db, now).filter((r) => r.work.cut !== undefined && r.message.author.kind === 'agent' && r.message.at <= r.work.cut).map((r) => r.work)))
+  const read = new Map<string, FlowWorld>()
+  for (const work of db.flow.openWorks()) attempt(work.id, () => settleWork(deps, work, now, read))
+  const boards = db.flow.boards()
+  for (const board of boards) attempt(board.id, () => tidyBoard(deps, board.id, now))
+
+  const worlds = new Map(boards.map((b) => [b.id, loadWorld(db, b, settings, now)]))
+  const team = [...new Set([...worlds.values()].flatMap((w) => w.agents))]
+  // Busy: a reply to board work running or in line, or a message of ours not yet settled.
+  const busy = new Set([...boardRuns(db, now).map((r) => r.work.agentId), ...db.flow.openWorks().filter((x) => x.state === 'going').map((x) => x.agentId)])
+  const turns = db.flow.turns()
+  // Heads of cards the app stopped asking about first: it takes their turn in this tick.
+  attempt('tell', () => tellStuck(deps, worlds, busy))
+  // Longest idle first, so a free place under a limit goes to who has waited.
+  const free = team.filter((id) => !busy.has(id)).sort((a, b) => (turns.get(a) ?? 0) - (turns.get(b) ?? 0))
+  const send = (pick: Pick, agentId: string): boolean => {
+    let sent = false
+    attempt(`${agentId} ${pick.card.id}`, () => void (sent = deliver(deps, pick, agentId, now)))
+    // Read again after a start, or after one that didn't go.
+    worlds.set(pick.w.board.id, loadWorld(db, pick.w.board, settings, now))
+    return sent
+  }
+  // Everyone's own cards first: a colleague's is only taken when its lead could not start it just now.
+  const idle: string[] = []
+  for (const agentId of free) {
+    attempt(agentId, () => {
+      const { pick, has } = ownPick(deps, [...worlds.values()], agentId, turns.get(agentId) ?? 0)
+      if (pick) send(pick, agentId)
+      else if (!has) idle.push(agentId)
+    })
+  }
+  for (const agentId of idle)
+    attempt(agentId, () => {
+      const pick = colleaguePick([...worlds.values()], agentId, turns.get(agentId) ?? 0)
+      if (pick) send(pick, agentId)
+    })
+  // What gave up in this pass.
+  attempt('tell', () => tellStuck(deps, worlds, busy))
+}
+
+// ---------- what the rest of the app calls ----------
+
+const timers = new WeakMap<EngineDeps, ReturnType<typeof setTimeout>>()
+export function scheduleTick(deps: EngineDeps): void {
+  if (timers.has(deps)) return
+  const timer = setTimeout(() => {
+    timers.delete(deps)
+    flowTick(deps)
+  }, 500)
+  timer.unref?.()
+  timers.set(deps, timer)
+}
+
+// Effects only speed things up: the tick reaches the same result from the database. Stopping is the one that can't wait.
+export function applyEffects(deps: EngineDeps, effects: OpResult | OpResult[]): void {
+  if (!flowOn(deps.settings())) return
+  stopWorks(deps, [effects].flat().flatMap((r) => r.stopped))
+  scheduleTick(deps)
+}
+
+// A reply began: when it is work on a card, the session is going (it counts against the limits).
+export function noteTurnStart(deps: EngineDeps, messageId: string): void {
+  if (!flowOn(deps.settings())) return
+  const message = deps.db.message(messageId)
+  const work = message && workOfMessage(deps.db, message)
+  if (!work || work.state === 'ended') return
+  const { asked: _a, ...rest } = work
+  keep(deps, work, { ...rest, state: 'going', ...(rest.sent ? { sent: { ...rest.sent, heard: true } } : {}) }, deps.db.flow.card(work.cardId)?.boardId)
+}
+
+export function noteTurnEnd(deps: EngineDeps): void {
+  if (flowOn(deps.settings())) scheduleTick(deps)
+}

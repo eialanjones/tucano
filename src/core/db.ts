@@ -4415,6 +4415,7 @@ export class Db {
       this.db.prepare('DELETE FROM routine_watchers WHERE routine_id IN (SELECT id FROM routines WHERE task_id IN (SELECT id FROM tasks WHERE owner = ?))').run(id)
       this.db.prepare('DELETE FROM routines WHERE task_id IN (SELECT id FROM tasks WHERE owner = ?)').run(id)
       this.db.prepare('DELETE FROM harness_keys WHERE person_id = ?').run(id) // their harnesses stop at once too
+      if (id !== this.ownerId()) this.flow.dropPerson(id, this.ownerId()) // the new board's, the same way
       this.board.dropOwner(id) // their cards, before the tasks and projects their documents hang on
       this.db.prepare('DELETE FROM tasks WHERE owner = ?').run(id) // their to-dos: never started, only theirs
       // The routines that take their goals' readings go too: nothing else would remove them.

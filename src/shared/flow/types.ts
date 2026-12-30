@@ -93,6 +93,8 @@ export interface FlowCard {
   createdAt: number
   createdBy?: string // the agent that made it
   stageAt: number // since when it is in this stage
+  reseat?: true // its stage changed hands while the lead was at work: seated again when that session ends
+  noLead?: 'new' | 'told' // came back or arrived with nobody to have it, and whether the board's admins heard
   doneAt?: number
   archivedAt?: number
 }
@@ -139,7 +141,50 @@ export interface FlowWork {
   backs: number // turns in a row that ended with nothing done
   prs?: TrainPr[]
   version?: number // the board's version it was told
+
+  // The engine's (src/core/flow/engine*.ts), saved here so a restart forgets nothing.
+  sent?: FlowSent // the last thing the app asked of it
+  asks?: number // times in a row it was asked with no progress
+  turnAt?: number // when its last turn ended
+  seen?: FlowSeen // the card as that turn left it: what has to change for it to be told again
+  asked?: true // a question or an approval of its is open with a person
+  restUntil?: number // its last reply broke, or the message was lost: nothing is sent before this
+  stuck?: { at: number; told: string; why: 'backs' | 'asks' | 'rounds' | 'stopped' } // nothing more until the card changes
+  cut?: number // someone else ended it then: a reply of before that must not run again
 }
+
+// What counts as progress on a card: a note alone doesn't.
+export interface FlowMark { stage: string; done: string[]; waits: string[]; you: string }
+export interface FlowSent {
+  id: string // the message
+  at: number
+  kind: 'start' | 'again' | 'nudge' | 'back' | 'wait' | 'answer'
+  mark: FlowMark
+  heard?: true // a reply to it showed up
+  // A start: the card before it and as it left it, to put it back if the message never showed up.
+  was?: Pick<FlowCard, 'stageId' | 'lead' | 'did' | 'maker' | 'position' | 'stageAt' | 'pinned'>
+  left?: { stageId: string; lead?: string }
+}
+export interface FlowSeen { stage: string; ready: string[]; open: number; you: boolean; full: boolean }
+
+// ---------- what a screen shows of the engine ----------
+
+export type FlowRunState = 'working' | 'asked' | 'resting' | 'stuck' | 'waiting' | 'next' | 'held'
+export interface FlowCardState {
+  cardId: string
+  agentId: string
+  state: FlowRunState
+  why?: string // 'held': the Block's reason (rules.ts)
+  at?: number // 'next': the earliest it is sent; 'resting': when it is tried again
+}
+export interface FlowAgentState {
+  agentId: string
+  state: 'working' | 'waiting' | 'resting' | 'stuck' | 'free'
+  cardId?: string // the card that state is about
+  nextCardId?: string
+  nextAt?: number // the pace's gap between cards
+}
+export interface FlowState { cards: FlowCardState[]; agents: FlowAgentState[] }
 
 // ---------- the roadmap ----------
 

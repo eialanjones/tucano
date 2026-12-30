@@ -18,6 +18,8 @@ export interface FlowWorld {
   jobOf: (agentId: string) => string // its job, to know a colleague by; '' when it has none
   agents: string[] // the team
   ownerId: string // the app's owner
+  reaches?: (personId: string, agentId: string) => boolean // the person may call the agent; unset: all may
+  rests?: Map<string, number> // by agent: until when nothing is sent to it, after a reply that broke
 }
 
 // The world by card and by stage, made once: the board asks about every card for every agent.
@@ -179,6 +181,11 @@ export type Block =
   | { why: 'busy_here'; has: number } // at its limit of cards in this stage
   | { why: 'team_full'; max: number }
   | { why: 'running' } // already on it
+  | { why: 'awaiting_answer' } // told, and it hasn't begun to answer
+  | { why: 'asked' } // it asked a person and waits for the answer
+  | { why: 'resting'; until: number } // its last try broke
+  | { why: 'stuck' } // the app stopped asking: someone has to change the card
+  | { why: 'no_reach' } // who asked for the card can't call this agent
 
 // Its session at work on the card right now. One that only waits doesn't count: the agent may go on with what is ready.
 export const goingWork = (w: FlowWorld, cardId: string, agentId?: string): FlowWork | undefined =>
@@ -216,7 +223,14 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   if (c.you) return { why: 'person', who: c.you.who }
   const role = agentRole(w, agentId)
   if (!canEdit(role)) return { why: 'role', role }
-  if (goingWork(w, c.id, agentId)) return { why: 'running' }
+  if (w.reaches && !w.reaches(c.askedBy, agentId)) return { why: 'no_reach' }
+  const mine = sessionOf(w, c.id, agentId)
+  if (mine?.stuck) return { why: 'stuck' }
+  if (mine?.asked) return { why: 'asked' }
+  const rest = w.rests?.get(agentId) ?? mine?.restUntil
+  if (rest !== undefined && rest > at) return { why: 'resting', until: rest }
+  const busyHere = goingWork(w, c.id, agentId)
+  if (busyHere) return { why: busyHere.sent && !busyHere.sent.heard ? 'awaiting_answer' : 'running' }
   // A step with this agent's name on it is theirs whoever leads the card.
   const open = openHere(w, c)
   const named = open.some((s) => s.who === agentId)
@@ -230,9 +244,9 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   if (stage.other && workedOn(w, c).has(agentId)) return { why: 'did_it' }
   if (stage.id !== from.id && stage.hold && isFull(w, stage)) return { why: 'full', stage: stage.id }
   if (open.length) {
-    const mine = stepsFor(w, takes ? { ...c, lead: agentId } : c, agentId)
-    if (!mine.length) return { why: 'no_steps' }
-    if (mine.every((s) => stepWaits(w, s))) return { why: 'waits' }
+    const todo = stepsFor(w, takes ? { ...c, lead: agentId } : c, agentId)
+    if (!todo.length) return { why: 'no_steps' }
+    if (todo.every((s) => stepWaits(w, s))) return { why: 'waits' }
   }
   const going = w.works.filter((x) => x.state === 'going' && x.cardId !== c.id)
   const has = going.filter((x) => x.agentId === agentId && index(w).card.get(x.cardId)?.stageId === stage.id).length
