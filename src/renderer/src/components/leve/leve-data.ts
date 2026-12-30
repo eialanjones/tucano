@@ -105,6 +105,9 @@ export interface Need {
   highRisk?: boolean
 }
 
+// A card they took while it had nobody. On screen it is the same one going on: one key for both.
+export const isTook = (i: AttentionItem): boolean => i.id.includes(':took:')
+
 // Replies that stopped and want the person: failed, cut at the limit, cut when the app closed.
 // The last day's only, and only while nothing newer from that agent in that conversation went well.
 const STOPPED: readonly RunStatus[] = ['failed', 'limit_reached', 'interrupted']
@@ -160,7 +163,7 @@ export function needsOf(input: {
   // Tasks an agent asked of me that say how to do them. Leve has no board, so this is where they are done.
   for (const t of tasks)
     if (isGuided(t, you)) out.push({ key: `t:${t.id}`, kind: 'task', ...(t.createdBy ? { agentId: t.createdBy } : {}), at: t.assignedAt ?? t.createdAt, task: t, text: '' })
-  for (const c of cards) out.push({ key: c.id, kind: 'card', ...(c.agentId ? { agentId: c.agentId } : {}), at: c.at, card: c, text: '' })
+  for (const c of cards) out.push({ key: c.card?.id && (c.card.mine === 'no_lead' || isTook(c)) ? `flow:${c.card.id}:lead` : c.id, kind: 'card', ...(c.agentId ? { agentId: c.agentId } : {}), at: c.at, card: c, text: '' })
   // What stops the whole team goes first: a service to sign in to again, the AI at its limit.
   const top = [...services.map((c): Need => ({ key: `c:${c.id}:${c.status}`, kind: 'service', at: now, service: c, text: '' })), ...ai.filter((a) => a.resetsAt > now).map((a): Need => ({ key: `ai:${a.who}`, kind: 'ai', at: now, ai: a, text: '' }))]
   return [...top, ...out.sort((a, b) => b.at - a.at)]

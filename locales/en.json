@@ -8960,7 +8960,6 @@
   "ui.leve.card.ok": "OK",
   "ui.leve.card.onBoard": "Board",
   "ui.leve.card.onCard": "On the card {card}",
-  "ui.leve.card.othersTurn": "Your part is done for now. The others go on.",
   "ui.leve.card.seeAll": "See the whole card",
   "ui.leve.card.sent": "Sent.",
   "ui.leve.card.sentTo": "Sent. {agent} will make the changes.",

@@ -15,9 +15,9 @@ import { atWords } from '../flow/when'
 import { moveWords, whyWords } from '../flow/words'
 import { Icon } from '../ui'
 import { Face } from './Home'
-import { ago } from './leve-data'
+import { ago, isTook } from './leve-data'
 import { PersonFace } from './team/bits'
-import { disown, forgetWhy, keep, leave, letGo, own, refused, release, takeUnseen, useAnswer, wentThrough } from './card-answers'
+import { forgetWhy, holdPlace, keep, LATE_MS, leave, letGo, refused, release, takeUnseen, useAnswer, wentThrough } from './card-answers'
 import { Everything, Go, MySteps, No, Plain, restOf, Unsent, useCut, Words, YesNo } from './CardParts'
 
 type CardOf = Extract<FlowNeed, { id: string }>
@@ -29,7 +29,7 @@ const said = (e: unknown): string => (e instanceof Error && e.message) || L('ui.
 async function answer<R extends FlowDone>(item: AttentionItem, job: () => Promise<R>, o: Act<R> = {}): Promise<R | undefined> {
   leave(item.id)
   const out = await act(job, { board: item.card!.boardId, quiet: true, onFail: (why) => refused(item.id, why), ...o })
-  if (out) (letGo(item.id), disown(item), wentThrough(item.id))
+  if (out) (letGo(item.id), wentThrough(item.id))
   return out
 }
 
@@ -38,7 +38,6 @@ async function dismiss(item: AttentionItem, words: string): Promise<void> {
   leave(item.id)
   try {
     const took = await callWithTimeout(READ_MS, 'dismissNeed', { key: item.id })
-    disown(item)
     wentThrough(item.id)
     const undo = (): void => void call('restoreDismissed', { keys: [item.id] }).then(() => release(item.id), (e: unknown) => toast(said(e)))
     if (took) toast(words, { label: L('ui.flow.common.undo'), run: undo }, true)
@@ -65,10 +64,11 @@ function Notice({ item, now, title, text }: { item: AttentionItem; now: number; 
 
 function Waiting({ item, need, now, asked }: { item: AttentionItem; need: CardOf; now: number; asked?: View }): ReactNode {
   const { card, failed, gone, retry } = useCard(need.id)
-  const { why, text, over, owned } = useAnswer(item.id)
+  const { why, text, over } = useAnswer(item.id)
   const you = useStore((s) => s.you)
   const [open, setOpen] = useState(!!asked)
   const [busy, setBusy] = useState(false)
+  const [taking, setTaking] = useState<string>() // the item it was when they pressed
   useEffect(() => void (asked && setOpen(true)), [asked])
   const about = useRef<HTMLParagraphElement>(null)
   const who = useWho(card?.names ?? NO_NAMES)
@@ -77,13 +77,14 @@ function Waiting({ item, need, now, asked }: { item: AttentionItem; need: CardOf
   const asksOk = need.mine === 'ok' || need.mine === 'step_ok'
   // Whose words these are: whoever handed it in, or suggested it.
   const free = need.mine === 'no_lead'
-  const by = free ? undefined : (need.mine === 'step_ok' ? (step?.doneBy ?? step?.who) : undefined) ?? (need.mine === 'suggested' ? card?.tile.suggestedBy : undefined) ?? item.agentId ?? [lead, card?.tile.askedBy].find((id) => id && id !== you)
+  const took = isTook(item)
+  const by = free || took ? undefined : (need.mine === 'step_ok' ? (step?.doneBy ?? step?.who) : undefined) ?? (need.mine === 'suggested' ? card?.tile.suggestedBy : undefined) ?? item.agentId ?? [lead, card?.tile.askedBy].find((id) => id && id !== you)
   const name = by ? who(by).name : L('ui.flow.common.someone')
   const ready = !!card || gone // `gone`: they may answer without being let into the board; the list says whether it still waits
   const suggested = need.mine === 'suggested'
   // One brought from the old board may be work that stopped halfway: nobody finished it, and the wait says what is asked.
   const halfway = need.mine === 'step_ok' && !!step && !step.doneBy && !step.result
-  const kicker = free ? L('ui.leve.card.noLead') : owned ? L('ui.leve.card.withYou') : halfway ? L('ui.leve.card.waitsOk') : asksOk ? L('ui.leve.card.finished', { agent: name }) : suggested ? L('ui.leve.card.suggests', { agent: name }) : need.mine === 'stuck' ? (text ? name : L('ui.leve.card.stopped')) : (item.why ?? '')
+  const kicker = free ? L('ui.leve.card.noLead') : took ? L('ui.leve.card.withYou') : halfway ? L('ui.leve.card.waitsOk') : asksOk ? L('ui.leve.card.finished', { agent: name }) : suggested ? L('ui.leve.card.suggests', { agent: name }) : need.mine === 'stuck' ? (text ? name : L('ui.leve.card.stopped')) : (item.why ?? '')
   const title = need.mine === 'step_ok' ? (need.stepTitle ?? step?.title ?? item.title) : need.title
 
   // ---------- the answers ----------
@@ -123,7 +124,7 @@ function Waiting({ item, need, now, asked }: { item: AttentionItem; need: CardOf
   const cut = useCut(about, tells)
   const done = (s: FlowStepView): void => {
     const others = card!.steps.some((x) => x.id !== s.id && isHere(x))
-    const last = mine.length === 1 && !owned && (others || lead !== you)
+    const last = mine.length === 1 && (others || lead !== you)
     ticked.current = true
     const tick = (c: FlowCardView): FlowCardView => ({ ...c, steps: c.steps.map((x) => (x.id === s.id ? { ...x, doneAt: flowNow(), doneBy: you, mine: undefined } as unknown as FlowStepView : x)) })
     forgetWhy(item.id)
@@ -145,7 +146,7 @@ function Waiting({ item, need, now, asked }: { item: AttentionItem; need: CardOf
       if (!next) throw new Error(L('ui.flow.common.didntWork'))
       await answer(item, () => call('flowMoveCard', { cardId: need.id, to: next.id }), {
         say: (r) => moveWords(r, { view, to: next.id }),
-        undo: (r) => (r.eventId ? () => call('flowUndoMove', { cardId: need.id, eventId: r.eventId! }).then((x) => (owned && own(item), release(item.id), x)) : undefined)
+        undo: (r) => (r.eventId ? () => call('flowUndoMove', { cardId: need.id, eventId: r.eventId! }).then((x) => (release(item.id), x)) : undefined)
       })
     } catch (e) {
       refused(item.id, said(e))
@@ -153,22 +154,23 @@ function Waiting({ item, need, now, asked }: { item: AttentionItem; need: CardOf
       setBusy(false)
     }
   }
-  // Theirs from now on, in the same place. The core tells no one of a card they took themself, so it is remembered here.
+  // It stays as it is, busy, until the list has it as theirs: then this same card turns into that one. If all that is open
+  // on it is for others, the list has none and it leaves.
   const take = async (): Promise<void> => {
-    const theirs: AttentionItem = { ...item, id: `own:${need.id}`, type: 'task_for_me', card: { mine: 'steps', boardId: need.boardId, id: need.id, title: need.title } }
-    const out = await answer(item, () => call('flowTakeCard', { cardId: need.id }), {
-      say: L('ui.flow.card.taken'),
-      undo: () => () => call('flowDropLead', { cardId: need.id }).then((r) => (disown(theirs), own(item), release(item.id), r))
+    setTaking(item.id)
+    forgetWhy(item.id)
+    holdPlace(item)
+    const out = await act(() => call('flowTakeCard', { cardId: need.id }), {
+      board: need.boardId, quiet: true, onFail: (no) => refused(item.id, no), say: L('ui.flow.card.taken'),
+      undo: () => () => (setTaking(undefined), call('flowDropLead', { cardId: need.id }))
     })
-    if (out) own(theirs)
+    if (!out) setTaking(undefined)
   }
-  // Someone else has it now, or it ended: it is no longer theirs to see. Not at once: what is read may be from just before.
-  const stale = owned && (gone || (!!card && (!!card.away || !!card.tile.doneAt || (free ? !!lead : lead !== you))))
   useEffect(() => {
-    if (!stale) return
-    const t = setTimeout(() => disown(item), 3_000)
+    if (!taking) return
+    const t = setTimeout(() => setTaking(undefined), LATE_MS)
     return () => clearTimeout(t)
-  }, [stale, item])
+  }, [taking])
   const again = async (): Promise<void> => {
     setBusy(true)
     forgetWhy(item.id)
@@ -201,7 +203,7 @@ function Waiting({ item, need, now, asked }: { item: AttentionItem; need: CardOf
       <>
         {need.mine === 'step_ok' && <p className="lv-need__text">{L('ui.leve.card.onCard', { card: need.title })}</p>}
         {need.mine === 'stuck' && item.why && <p className="lv-need__text">{item.why}</p>}
-        {(!ready || (stale && !free)) && <div className="lv-cn__wait" role="status" aria-label={L('ui.flow.common.loading')}><i /><i /></div>}
+        {(!ready || (took && !!card && lead !== you)) && <div className="lv-cn__wait" role="status" aria-label={L('ui.flow.common.loading')}><i /><i /></div>}
         {tells && <p ref={about} className={`lv-need__text lv-cn__about ${open ? '' : 'is-cut'}`}>{tells}</p>}
         {(words || !!step?.files?.length) && <div className="fl lv-fl lv-cn__said">{words && <Words text={words} />}<Files files={step?.files} /></div>}
         {ticks && <MySteps steps={mine} now={now} why={why} onDone={done} />}
@@ -209,8 +211,7 @@ function Waiting({ item, need, now, asked }: { item: AttentionItem; need: CardOf
         {suggested && <div className="lv-need__actions"><Go disabled={!ready} run={() => suggestion(true)}>{L('ui.leve.card.want')}</Go><Plain disabled={!ready} run={() => suggestion(false)}>{L('ui.leve.home.notNow')}</Plain></div>}
         {whole && <p className="lv-need__text">{L('ui.flow.card.youHaveIt')}</p>}
         {whole && <div className="lv-need__actions" ref={goes}><Go busy={busy} run={() => void passOn()}>{L('ui.flow.common.done')}</Go></div>}
-        {owned && ready && !stale && !ticks && !whole && !free && <p className="lv-need__text">{L('ui.leve.card.othersTurn')}</p>}
-        {free && <div className="lv-need__actions"><Go disabled={!ready} run={() => void take()}>{L('ui.leve.card.takeIt')}</Go><Plain disabled={!ready} run={() => void dismiss(item, L('ui.leve.card.noticeGone'))}>{L('ui.leve.home.notNow')}</Plain></div>}
+        {free && <div className="lv-need__actions"><Go disabled={!ready} busy={taking === item.id} run={() => void take()}>{L('ui.leve.card.takeIt')}</Go><Plain disabled={!ready || taking === item.id} run={() => void dismiss(item, L('ui.leve.card.noticeGone'))}>{L('ui.leve.home.notNow')}</Plain></div>}
         {need.mine === 'stuck' && <div className="lv-need__actions"><Go disabled={!ready} busy={busy} run={() => void again()}>{L('ui.flow.common.tryAgain')}</Go><Plain disabled={busy} run={() => void dismiss(item, L('ui.leve.card.leftStopped'))}>{L('ui.leve.card.leaveIt')}</Plain></div>}
         {!ticks && <No why={why} />}
         {(rest || cut) && <button type="button" className="lv-link lv-cn__more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? L('ui.flow.card.showLess') : L('ui.leve.card.seeAll')}</button>}
@@ -251,12 +252,19 @@ function Frame({ id, at, now, who, kicker, title, asked, children }: { id: strin
     box.current?.scrollIntoView({ block: 'start' })
     box.current?.focus({ preventScroll: true })
   }, [asked])
-  // Back with a no, or just taken: whoever pressed it is brought to it, unless they are writing something else by now.
+  // Back with a no: whoever pressed it is brought to it, unless they are writing something else by now.
   useEffect(() => {
     if (!takeUnseen(id) || document.activeElement?.matches(TYPING) || box.current?.contains(document.activeElement)) return
     box.current?.scrollIntoView({ block: 'nearest' })
     box.current?.focus({ preventScroll: true })
   }, [id, why])
+  // It turned into another item in place, and the button that was pressed is gone.
+  const was = useRef(id)
+  useEffect(() => {
+    if (was.current === id) return
+    was.current = id
+    if (document.activeElement === document.body) box.current?.focus({ preventScroll: true })
+  }, [id])
   // It leaves with the focus in it: the next card takes it, or the head of the section.
   useLayoutEffect(() => {
     const el = box.current!

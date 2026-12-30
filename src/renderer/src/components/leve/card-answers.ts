@@ -5,17 +5,16 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { AttentionItem } from '../../../../shared/attention'
 import { flowOn } from '../../../../shared/types'
 import { getState, useStore, type View } from '../../store'
-import type { Need } from './leve-data'
+import { isTook, type Need } from './leve-data'
 
-const LATE_MS = 10_000 // after this the list is right: what it still has goes back on screen
+export const LATE_MS = 10_000 // after this the list is right: what it still has goes back on screen
 
 interface Answers {
   gone: ReadonlySet<string> // answered here: off the screen
   why: ReadonlyMap<string, string> // the core said no, in its words
   kept: ReadonlyMap<string, { item: AttentionItem; text?: string }> // stays after the list let it go: words not sent yet, or `text` still to be read
-  own: ReadonlyMap<string, AttentionItem> // by card: taken from here. The core tells no one what they took themself, and this view has no board to find it on
 }
-let now: Answers = { gone: new Set(), why: new Map(), kept: new Map(), own: new Map() }
+let now: Answers = { gone: new Set(), why: new Map(), kept: new Map() }
 const ears = new Set<() => void>()
 const set = (next: Partial<Answers>): void => {
   now = { ...now, ...next }
@@ -44,7 +43,7 @@ export function wentThrough(id: string): void {
   clearTimeout(timers.get(id))
   timers.set(id, setTimeout(() => release(id), LATE_MS))
 }
-const unseen = new Set<string>() // a no, or a card just taken, nobody was brought to yet: once is enough, not each time the page opens
+const unseen = new Set<string>() // a no nobody was brought to yet: once is enough, not each time the page opens
 export const takeUnseen = (id: string): boolean => unseen.delete(id)
 export function refused(id: string, why: string): void {
   release(id)
@@ -55,59 +54,40 @@ export const forgetWhy = (id: string): void => void (now.why.has(id) && set({ wh
 export const keep = (item: AttentionItem, text?: string): void => set({ kept: new Map([...now.kept, [item.id, { item, ...(text ? { text } : {}) }]]) })
 export const letGo = (id: string): void => void (now.kept.has(id) && set({ kept: without(now.kept, id) }))
 
-// Kept on this device, so a reload doesn't lose it.
-const ownKey = (): string => `tucano.leve.own:${getState().you}`
-let ownOf: string | undefined // whose is loaded
-function saveOwn(own: Answers['own']): void {
-  set({ own })
-  try {
-    localStorage.setItem(ownKey(), JSON.stringify([...own.values()]))
-  } catch { /* no storage: it stays while the page is open */ }
+// A card with nobody goes on in the same place once it is theirs. Its new row counts from now, which would send it to the
+// top, away from whoever just pressed its button.
+const places = new Map<string, number>() // by card: the time it had
+export const holdPlace = (item: AttentionItem): void => void (item.card?.id && places.set(item.card.id, item.at))
+const placed = (n: AttentionItem): AttentionItem => {
+  const at = isTook(n) ? places.get(n.card!.id!) : undefined
+  return at === undefined ? n : { ...n, at }
 }
-function loadOwn(): void {
-  if (ownOf === ownKey()) return
-  ownOf = ownKey()
-  let all: AttentionItem[] = []
-  try {
-    all = (JSON.parse(localStorage.getItem(ownOf) ?? '[]') as AttentionItem[]).filter((i) => i?.card?.id)
-  } catch { /* nothing readable */ }
-  set({ own: new Map(all.map((i) => [i.card!.id!, i])) })
-}
-export function own(item: AttentionItem): void {
-  unseen.add(item.id)
-  saveOwn(new Map([...now.own, [item.card!.id!, item]]))
-}
-export const disown = (item: AttentionItem): void => void (now.own.get(item.card?.id ?? '')?.id === item.id && saveOwn(without(now.own, item.card!.id!)))
 
 // `over`: nothing to answer any more, only something to read or to take away.
-export function useAnswer(id: string): { why?: string; text?: string; over: boolean; owned: boolean } {
-  const { why, kept, own } = useAnswers()
+export function useAnswer(id: string): { why?: string; text?: string; over: boolean } {
+  const { why, kept } = useAnswers()
   const listed = useStore((s) => !!s.inbox.needs?.some((n) => n.id === id))
   const mine = kept.get(id)
-  return { why: why.get(id), text: mine?.text, over: !!mine && (!!mine.text || !listed), owned: [...own.values()].some((i) => i.id === id) }
+  return { why: why.get(id), text: mine?.text, over: !!mine && (!!mine.text || !listed) }
 }
 
 const NONE: AttentionItem[] = []
 export function useCardItems(): AttentionItem[] {
   const needs = useStore((s) => (flowOn(s.settings) ? s.inbox.needs : undefined))
   const on = useStore((s) => flowOn(s.settings))
-  const you = useStore((s) => s.you)
-  const { gone, kept, own } = useAnswers()
-  useEffect(() => void (on && you && loadOwn()), [on, you])
+  const { gone, kept } = useAnswers()
   // The list without it has come: from here the same key is another matter.
   useEffect(() => {
     for (const id of timers.keys()) if (!isListed(id)) release(id)
-    for (const id of now.why.keys()) if (!isListed(id) && !now.kept.has(id) && ![...now.own.values()].some((i) => i.id === id)) forgetWhy(id)
+    for (const id of now.why.keys()) if (!isListed(id) && !now.kept.has(id)) forgetWhy(id)
   }, [needs])
   return useMemo(() => {
     if (!on) return NONE
     const listed = (needs ?? NONE).filter((n) => n.card)
     const rest = [...kept.values()].flatMap(({ item }) => (listed.some((n) => n.id === item.id) ? [] : [item]))
-    const seen = [...listed, ...rest].filter((n) => !gone.has(n.id))
-    // What the core says of a card goes before what is remembered here.
-    const all = [...seen, ...[...own.values()].filter((n) => !gone.has(n.id) && !seen.some((x) => x.card?.id === n.card?.id))]
+    const all = [...listed, ...rest].filter((n) => !gone.has(n.id)).map(placed)
     return all.length ? all : NONE
-  }, [on, needs, gone, kept, own])
+  }, [on, needs, gone, kept])
 }
 
 // A notice, or a link, that opened a card while Leve is on: this view has no board, so the card is shown on Início.
