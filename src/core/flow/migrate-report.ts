@@ -26,7 +26,8 @@ export function migrationReport(r: Report): string {
   const waiting = open.filter((c) => c.waiting)
   const mine = open.filter((c) => c.you)
   const urgent = open.filter((c) => c.urgent)
-  const noLead = open.filter((c) => !c.lead)
+  // At a check or a publish a card with no lead is how it works: whoever works there takes it.
+  const noLead = open.filter((c) => !c.lead && (c.stage === STAGE.queue || c.stage === STAGE.doing))
   const inStage = (cards: CardFact[], id: string): number => cards.filter((c) => c.stage === id && !c.archived).length
 
   const out: string[] = ['# Relatório da troca de quadro', '']
@@ -56,6 +57,12 @@ export function migrationReport(r: Report): string {
     out.push(`### ${title} (${cards.length})`, '')
     for (const [owner, group] of byOwner(cards, r)) out.push(`**Quadro de ${owner}**`, '', list(group.map((c) => `${short(c.title)} — ${stageName(c.stage)}, ${c.lead ?? 'sem responsável'}${c.you ? ` — ${short(c.you, 160)}` : ''}`)), '')
   }
+
+  const share = (all: typeof r.publisherHeavy): string => list(all.map((c) => `${short(c.title)} — ${c.n} de ${c.of}, com ${c.lead ?? 'ninguém'} (quadro de ${r.people[c.owner] ?? c.owner.slice(0, 8)})`))
+  const mixed = r.publisherHeavy.filter((c) => c.n < c.of)
+  const only = r.publisherHeavy.filter((c) => c.n === c.of)
+  out.push(`### Cartões em que quem publica tem mais da metade das tarefas abertas (${r.publisherHeavy.length})`, '')
+  out.push(`**Junto com outros agentes (${mixed.length})**`, '', share(mixed), '', `**Só dele (${only.length})**`, '', share(only), '')
 
   out.push('## Antes e depois', '', table(['O quê', 'Antes', 'Depois'], r.counts.map((c) => [c.label, c.old, c.new])), '')
   out.push('Criados pela troca (não existiam antes):', '', list(r.extra.map((e) => `${e.label}: ${e.n}`)), '')
@@ -95,7 +102,7 @@ export function migrationReport(r: Report): string {
   out.push(`### Passos que continuam com eles porque outro passo depende (${r.kept.length})`, '', table(['Agente', 'Cartão', 'Passo'], r.kept.map((s) => [s.agent, short(s.card, 60), short(s.step, 70)])), '')
   if (r.pulledBack.length) out.push('### Cartões que voltaram uma etapa para esse passo não ser pulado', '', list(r.pulledBack.map((p) => `${short(p.card)} — ${stageName(p.stage)}`)), '')
 
-  out.push('## Dependências', '', `Dentro do mesmo cartão viraram a ordem dos passos: ${r.links.inside}. Ligadas a algo que já terminou ou sumiu (ignoradas): ${r.links.gone}.`, '')
+  out.push('## Dependências', '', `Dentro do mesmo cartão viraram a ordem dos passos: ${r.links.inside}. Ligadas a algo que já terminou ou sumiu (ignoradas): ${r.links.gone}. Anotadas num passo que já espera uma pessoa: ${r.links.appended}.`, '')
   out.push(`### Cartão inteiro espera outro (${r.links.after.length})`, '', table(['Cartão', 'Espera'], r.links.after.map((l) => [short(l.card, 70), short(l.on, 70)])), '')
   out.push(`### Só um passo espera outro cartão (${r.links.waits.length})`, '', table(['Cartão', 'Passo', 'Espera'], r.links.waits.map((l) => [short(l.card, 50), short(l.step, 60), short(l.on, 50)])), '')
   out.push(`### Ficaram de fora porque formavam um círculo (${r.links.left.length})`, '', table(['Cartão', 'Esperaria'], r.links.left.map((l) => [short(l.card, 70), short(l.on, 70)])), '')

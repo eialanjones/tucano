@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { rowsOf, type OldBoard } from './migrate-read'
 import type { Report } from './migrate-types'
 
-export function verify(db: DatabaseSync, old: OldBoard, made: { reviewNotes: number; updates: number; summaries: number; works: number; events: number }, report: Report): void {
+export function verify(db: DatabaseSync, old: OldBoard, made: { reviewNotes: number; folded: number; stopped: number; updates: number; summaries: number; works: number; events: number }, report: Report): void {
   const ids = (table: string): Set<string> => new Set(rowsOf(db, table).map((r) => String(r['id'])))
   const count = (label: string, expected: string[], found: Set<string>): void => {
     const there = expected.filter((id) => found.has(id)).length
@@ -30,6 +30,10 @@ export function verify(db: DatabaseSync, old: OldBoard, made: { reviewNotes: num
   count('Projetos (antes: épicos)', old.epics.map((e) => e.id), ids('flow_projects'))
   const notes = ids('flow_notes')
   count('Anotações de projeto', old.epicNotes.map((n) => n.id), notes)
+  // A note written during a task stays tied to that work.
+  const tied = old.epicNotes.filter((n) => n.taskId && stepIds.has(n.taskId))
+  const inWork = new Map(rowsOf(db, 'flow_notes').map((r) => [String(r['id']), String(r['step_id'] ?? '')]))
+  count('— das quais ligadas à tarefa em que foram escritas', tied.map((n) => n.id), new Set(tied.filter((n) => inWork.get(n.id) === n.taskId).map((n) => n.id)))
   count('Comentários de cartão', old.cardNotes.map((n) => n.id), notes)
   count('Documentos e links', old.cardDocs.map((d) => d.id), ids('flow_docs'))
   // Nothing may hang on a card or project that is not there.
@@ -39,7 +43,9 @@ export function verify(db: DatabaseSync, old: OldBoard, made: { reviewNotes: num
   ).get() as { n: number }
   if (Number(lost.n)) report.problems.push(`${lost.n} anotações ou documentos ficaram sem cartão ou projeto.`)
   report.extra = [
-    { label: 'Observações de quem conferiu, que viraram comentários', n: made.reviewNotes },
+    { label: 'Observações de quem conferiu, que viraram comentários (cartões abertos)', n: made.reviewNotes },
+    { label: 'Observações de quem conferiu, guardadas no resultado do passo (cartões terminados)', n: made.folded },
+    { label: 'Trabalhos que pararam no meio, que viraram comentários', n: made.stopped },
     { label: 'Últimos andamentos de passos abertos, que viraram comentários', n: made.updates },
     { label: 'Comentários-resumo para o responsável', n: made.summaries },
     { label: 'Conversas de trabalho ligadas a cartões', n: made.works },

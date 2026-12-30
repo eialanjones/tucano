@@ -6,6 +6,8 @@ export interface MigrateOptions {
   publisher?: string // unset: the team's release manager
   admin?: string // a person's id; unset: the owner
   setup?: BoardSetup
+  // 'majority': with more than half of a card's open tasks, the publisher leads it like anyone else. Unset: 'never'.
+  publisherLeads?: 'majority' | 'never'
 }
 
 export interface AgentShare {
@@ -46,7 +48,8 @@ export interface Report {
   staged: { agent: string; stage: string; card: string; step: string; doing: boolean }[]
   kept: { agent: string; card: string; step: string }[]
   pulledBack: { card: string; stage: string }[]
-  links: { after: { card: string; on: string }[]; waits: { card: string; step: string; on: string }[]; left: { card: string; on: string }[]; inside: number; gone: number }
+  links: { after: { card: string; on: string }[]; waits: { card: string; step: string; on: string }[]; left: { card: string; on: string }[]; inside: number; gone: number; appended: number }
+  publisherHeavy: { title: string; owner: string; n: number; of: number; lead?: string }[] // the publisher has more than half
   goals: { title: string; state: string }[]
   odd: { kind: string; card: string; owner: string; detail: string }[] // what didn't fit, or has no place on the new board
 }

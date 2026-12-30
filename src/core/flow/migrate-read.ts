@@ -56,7 +56,7 @@ export interface OldBoard {
   tasks: OldTask[]
   cards: OldCard[]
   epics: OldEpic[]
-  epicNotes: { id: string; epicId: string; at: number; text: string; by: string }[]
+  epicNotes: { id: string; epicId: string; taskId?: string; at: number; text: string; by: string }[]
   cardNotes: { id: string; cardId: string; at: number; by: string; text: string }[]
   cardDocs: { id: string; cardId?: string; taskId?: string; epicId?: string; docId?: string; url?: string; name?: string; by: string; at: number }[]
   goals: { title: string; state: string }[]
@@ -123,6 +123,8 @@ function toTask(r: Row): OldTask {
     ...(r['review_stage'] ? { reviewStage: str(r['review_stage']) as 'agent' | 'person' } : {}),
     ...(r['person_ok'] ? { personOk: true } : {}),
     ...(r['auto_start'] === 0 ? { autoStart: false } : {}),
+    ...(r['closed_as'] === 'repeated' ? { closedAs: 'repeated' as const } : {}),
+    ...num('reviewRound', r['review_round']),
     ...(progress ? { progress } : {}),
     ...(delivery ? { delivery } : {}),
     ...(guide ? { guide } : {}),
@@ -184,7 +186,7 @@ export function readOld(db: DatabaseSync): OldBoard {
           ...num('doneAt', r['done_at'])
         }) as OldEpic
     ),
-    epicNotes: rowsOf(db, 'epic_notes').map((r) => ({ id: str(r['id']), epicId: str(r['epic_id']), at: Number(r['at']), text: str(r['text']), by: str(r['by']) })),
+    epicNotes: rowsOf(db, 'epic_notes').map((r) => ({ id: str(r['id']), epicId: str(r['epic_id']), at: Number(r['at']), text: str(r['text']), by: str(r['by']), ...opt('taskId', r['task_id']) })),
     cardNotes: rowsOf(db, 'card_notes').map((r) => ({ id: str(r['id']), cardId: str(r['card_id']), at: Number(r['at']), by: str(r['by']), text: str(r['text']) })),
     cardDocs: rowsOf(db, 'card_docs').map((r) => ({
       id: str(r['id']),

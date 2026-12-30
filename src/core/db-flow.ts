@@ -36,6 +36,7 @@ export const FLOW_TABLES = `
   CREATE INDEX IF NOT EXISTS flow_notes_by_card ON flow_notes (card_id, at) WHERE card_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS flow_notes_by_project ON flow_notes (project_id, at) WHERE project_id IS NOT NULL;
   CREATE TABLE IF NOT EXISTS flow_docs (id TEXT PRIMARY KEY, card_id TEXT, step_id TEXT, project_id TEXT, doc_id TEXT, url TEXT, name TEXT, by TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS flow_docs_by_step ON flow_docs (step_id) WHERE step_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS flow_docs_by_card ON flow_docs (card_id) WHERE card_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS flow_docs_by_project ON flow_docs (project_id) WHERE project_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS flow_docs_by_doc ON flow_docs (doc_id) WHERE doc_id IS NOT NULL;
@@ -52,8 +53,8 @@ type Row = Record<string, unknown>
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
 const whole = <T>(r: Row): T => JSON.parse(String(r['data'])) as T
 const placeOf = (r: Row): FlowPlace =>
-  r['project_id'] ? { projectId: String(r['project_id']) } : { cardId: String(r['card_id']), ...(text(r['step_id']) ? { stepId: text(r['step_id'])! } : {}) }
-const placeCols = (p: FlowPlace): [string | null, string | null, string | null] => ('projectId' in p ? [null, null, p.projectId] : [p.cardId, p.stepId ?? null, null])
+  ({ ...(r['project_id'] ? { projectId: String(r['project_id']) } : { cardId: String(r['card_id']) }), ...(text(r['step_id']) ? { stepId: text(r['step_id'])! } : {}) })
+const placeCols = (p: FlowPlace): [string | null, string | null, string | null] => ('projectId' in p ? [null, p.stepId ?? null, p.projectId] : [p.cardId, p.stepId ?? null, null])
 const toNote = (r: Row): FlowNote => ({ ...placeOf(r), id: String(r['id']), at: Number(r['at']), by: String(r['by']), text: String(r['text']) })
 const toDoc = (r: Row): FlowDocRow => ({
   ...placeOf(r),
@@ -115,7 +116,9 @@ export function flowStore(db: DatabaseSync) {
       ),
     step: (id: string): FlowStep | undefined => one('SELECT data FROM flow_steps WHERE id = ?', whole<FlowStep>, id),
     saveStep: (s: FlowStep): void => run('INSERT OR REPLACE INTO flow_steps (id, card_id, who, done_at, position, data) VALUES (?, ?, ?, ?, ?, ?)', s.id, s.cardId, s.who ?? null, s.doneAt ?? null, s.position, JSON.stringify(s)),
+    // Its documents go with it; what was said about it stays, on the card.
     dropStep(id: string): void {
+      run('UPDATE flow_notes SET step_id = NULL WHERE step_id = ?', id)
       run('DELETE FROM flow_docs WHERE step_id = ?', id)
       run('DELETE FROM flow_steps WHERE id = ?', id)
     },

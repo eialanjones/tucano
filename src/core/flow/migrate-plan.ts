@@ -2,7 +2,7 @@
 // are the approved plan's ("Migração"). Links between cards are in migrate-links.ts, the rest in migrate-rest.ts.
 import { onTrain } from '../../shared/board-work'
 import { byRank, cardPriority, inCard, taskPriority, type Rank } from '../../shared/cards'
-import { leadOnArrival, stageOf as stageOn } from '../../shared/flow/rules'
+import { stageOf as stageOn } from '../../shared/flow/rules'
 import type { FlowBoard, FlowCard, FlowStep, FlowWait } from '../../shared/flow/types'
 import { BOARD_ID, STAGE, STAGE_RANK } from './migrate-board'
 import type { OldAgent, OldBoard, OldCard, OldTask } from './migrate-read'
@@ -23,6 +23,7 @@ export interface Team {
   agents: Map<string, OldAgent>
   reviewers: Set<string>
   publisher?: string
+  publisherLeads: 'majority' | 'never'
 }
 
 export const isOpen = (t: OldTask): boolean => t.state !== 'done'
@@ -81,21 +82,41 @@ export interface Choice {
   orphan?: string // the archived agent whose work needs a colleague
   person?: string // only a person has work left
 }
+export const dedicated = (id: string, team: Team): boolean => team.reviewers.has(id) || id === team.publisher
+
+// The publisher's share of a card's open agent tasks, when it is more than half.
+export function publisherShare(u: Unit, team: Team): { n: number; of: number } | undefined {
+  const work = u.tasks.filter(agentWork)
+  const n = work.filter((t) => t.agentId === team.publisher).length
+  return n * 2 > work.length ? { n, of: work.length } : undefined
+}
+
+// The role that has most of the open work leads, whether its agents are still on the team or not: the lead is its
+// member with most of it, else (`orphan`) a colleague of that role is found later.
 export function pickLead(u: Unit, team: Team): Choice {
-  const dedicated = (id: string): boolean => team.reviewers.has(id) || id === team.publisher
   const active = (t: OldTask): boolean => !!team.agents.get(t.agentId!)?.active
+  const role = (t: OldTask): string => roleKey(team.agents.get(t.agentId!)?.role ?? '') || `id:${t.agentId}`
   const work = u.tasks.filter(agentWork)
   if (work.length) {
-    const others = work.filter((t) => !dedicated(t.agentId!))
+    if (team.publisherLeads === 'majority' && publisherShare(u, team) && team.agents.get(team.publisher!)?.active) return { lead: team.publisher! }
+    const others = work.filter((t) => !dedicated(t.agentId!, team))
     const pool = others.length ? others : work
-    const lead = most(pool.filter(active), (t) => t.agentId!)
-    return lead ? { lead } : { orphan: most(pool, (t) => t.agentId!)! }
+    const roles = new Map<string, OldTask[]>()
+    for (const t of pool) roles.set(role(t), [...(roles.get(role(t)) ?? []), t])
+    const rank = (tasks: OldTask[]): number[] => [tasks.length, Number(tasks.some(active)), Number(tasks.some((t) => t.state === 'doing')), -Math.min(...tasks.map((t) => t.position))]
+    const [, chosen] = [...roles].sort(([a, x], [b, y]) => {
+      const [i, j] = [rank(x), rank(y)]
+      const at = i.findIndex((v, k) => v !== j[k])
+      return at < 0 ? a.localeCompare(b) : j[at]! - i[at]!
+    })[0]!
+    const lead = most(chosen.filter(active), (t) => t.agentId!)
+    return lead ? { lead } : { orphan: most(chosen, (t) => t.agentId!)! }
   }
   const open = u.tasks.filter(isOpen)
   if (open.length) return open.every((t) => t.personId) ? { person: most(open, (t) => t.personId!)! } : {}
   // All done: whoever did most of it, for the card's history.
   const did = u.tasks.filter((t) => t.agentId && active(t))
-  const lead = most(did.filter((t) => !dedicated(t.agentId!)), (t) => t.agentId!) ?? most(did, (t) => t.agentId!)
+  const lead = most(did.filter((t) => !dedicated(t.agentId!, team)), (t) => t.agentId!) ?? most(did, (t) => t.agentId!)
   return lead ? { lead } : {}
 }
 
@@ -106,9 +127,10 @@ export function deferred(u: Unit, lead: string | undefined, team: Team): { stage
   const kept = new Set<string>()
   if (!lead || !team.agents.has(lead)) return { stages, kept }
   for (const t of u.tasks) {
-    if (!agentWork(t) || t.agentId === lead) continue
-    if (team.reviewers.has(t.agentId!)) stages.set(t.id, STAGE.check)
-    else if (t.agentId === team.publisher) stages.set(t.id, STAGE.publish)
+    if (!t.agentId || t.personId || t.agentId === lead) continue
+    // A finished check is marked as one too: without the stage, its reviewer would count as having made the card.
+    if (team.reviewers.has(t.agentId)) stages.set(t.id, STAGE.check)
+    else if (isOpen(t) && t.agentId === team.publisher) stages.set(t.id, STAGE.publish)
   }
   const rank = (id: string): number => STAGE_RANK[stages.get(id) ?? STAGE.queue]!
   const earlierWaits = (id: string, mine: number, seen: Set<string>): boolean =>
@@ -116,7 +138,7 @@ export function deferred(u: Unit, lead: string | undefined, team: Team): { stage
   for (let changed = true; changed; ) {
     changed = false
     for (const id of [...stages.keys()]) {
-      if (!earlierWaits(id, rank(id), new Set([id]))) continue
+      if (!u.tasks.some((t) => t.id === id && isOpen(t)) || !earlierWaits(id, rank(id), new Set([id]))) continue
       stages.delete(id)
       kept.add(id)
       changed = true
@@ -178,13 +200,15 @@ export function buildCard(u: Unit, pick: Choice, d: { stages: Map<string, string
 
   const places = spread(u.tasks.map((t) => t.position))
   u.tasks.forEach((t, i) => {
-    // What was handed in and what was said on finishing are often two different texts: both stay.
-    const handed = t.delivery?.text || undefined
+    // What was handed in and what was said on finishing are often two different texts: both stay. A text sent only
+    // because the agent stopped moving is not a hand-in (migrate-rest.ts keeps it as a note).
+    const stopped = !!t.delivery?.unfinished
+    const handed = stopped ? undefined : t.delivery?.text || undefined
     const result = t.result && handed && !t.result.includes(handed) ? `${t.result}\n\nEntrega: ${handed}` : (t.result ?? handed)
     // Handed in and waiting for its owner's ok: only this step stops for it.
     const wait: FlowWait | undefined =
       t.state === 'review' && t.reviewStage === 'person'
-        ? { kind: 'person', about: u.owner, text: 'Espera o seu OK na entrega', since: t.delivery?.at ?? t.createdAt }
+        ? { kind: 'person', about: u.owner, text: stopped ? 'Parou no meio: espera você decidir como seguir' : 'Espera o seu OK na entrega', since: t.delivery?.at ?? t.createdAt }
         : waitOf(t, now, c.resolve)
     const who = t.personId ?? (d.kept.has(t.id) ? t.agentId : undefined)
     const stageId = d.stages.get(t.id)
@@ -199,6 +223,8 @@ export function buildCard(u: Unit, pick: Choice, d: { stages: Map<string, string
       ...(wait ? { wait } : {}),
       ...(isOpen(t) ? {} : { doneAt: t.doneAt ?? t.createdAt, doneBy: t.personId ?? t.agentId ?? t.owner }),
       ...(result ? { result } : {}),
+      ...(t.personOk && isOpen(t) ? { ok: true as const } : {}),
+      ...(t.closedAs === 'repeated' ? { repeated: true as const } : {}),
       ...(t.delivery?.artifactIds?.length ? { artifactIds: t.delivery.artifactIds } : {}),
       position: places[i]!,
       createdAt: t.createdAt,
@@ -209,7 +235,7 @@ export function buildCard(u: Unit, pick: Choice, d: { stages: Map<string, string
 
   let stageId = stageOf(u, d.stages)
   // Nothing may be left for a stage the card is already past.
-  const earliest = [...d.stages.values()].sort((a, b) => STAGE_RANK[a]! - STAGE_RANK[b]!)[0]
+  const earliest = open.flatMap((t) => d.stages.get(t.id) ?? []).sort((a, b) => STAGE_RANK[a]! - STAGE_RANK[b]!)[0]
   if (earliest && STAGE_RANK[stageId]! > STAGE_RANK[earliest]!) {
     stageId = earliest
     report.pulledBack.push({ card: u.card?.title ?? loose!.title, stage: earliest })
@@ -223,7 +249,7 @@ export function buildCard(u: Unit, pick: Choice, d: { stages: Map<string, string
   const first = open.length && personal.length === open.length ? personal[0]! : undefined
   const you: FlowCard['you'] = first && {
     who: first.personId ?? u.owner,
-    what: first.personId ? first.title : `Conferir a entrega: ${first.title}`,
+    what: first.personId ? first.title : `${first.delivery?.unfinished ? 'Decidir como seguir' : 'Conferir a entrega'}: ${first.title}`,
     at: first.assignedAt ?? first.delivery?.at ?? first.createdAt
   }
 
@@ -232,7 +258,8 @@ export function buildCard(u: Unit, pick: Choice, d: { stages: Map<string, string
   const due = open.flatMap((t) => (t.dueAt !== undefined ? [t.dueAt] : []))
   const people = [...new Set(open.flatMap((t) => (t.personId ? [t.personId] : t.agentId && team.agents.get(t.agentId)?.active ? [t.agentId] : [])))].filter((id) => id !== lead)
   const past = STAGE_RANK[stageId]! > 0
-  const did = past ? [...new Set(u.tasks.flatMap((t) => (t.agentId && (!isOpen(t) || t.state === 'review' || onTrain(t)) ? [t.agentId] : [])))] : []
+  // Who only checked or published is not among those who made it.
+  const did = past ? [...new Set(u.tasks.flatMap((t) => (t.agentId && !d.stages.has(t.id) && (!isOpen(t) || t.state === 'review' || onTrain(t)) ? [t.agentId] : [])))] : []
   const moved = open.flatMap((t) => [t.progress?.at, t.delivery?.at, t.startedAt]).filter((n): n is number => n !== undefined)
   const createdBy = u.card ? u.card.createdBy : loose!.createdBy
   const urgent = u.card?.priority === 0 || cardPriority(u.card, u.tasks) === 0 || open.some((t) => taskPriority(t) === 0)
@@ -262,10 +289,16 @@ export function buildCard(u: Unit, pick: Choice, d: { stages: Map<string, string
     ...(doneAt !== undefined ? { doneAt } : {}),
     ...(archivedAt !== undefined ? { archivedAt } : {})
   }
-  // As if it had just got there: no one checks what they did themselves.
+  // At a check or a publish the card is as if it had just arrived: who made it is remembered, and leads there only if
+  // they work in that stage and, at a check, are not checking their own work. No one leaves the card.
   const here = stageOn(c.board, stageId)
-  const stays = here && past ? leadOnArrival(c.board, u.out, here, (id) => team.agents.has(id)) : lead
-  if (lead && !stays) {
+  if (!here || here.done || !past || !lead || !team.agents.has(lead)) return
+  const made = u.tasks.filter((t) => t.agentId && !dedicated(t.agentId, team) && team.agents.get(t.agentId)?.active)
+  const maker = !dedicated(lead, team) ? lead : (most(made, (t) => t.agentId!) ?? lead)
+  u.out.maker = maker
+  u.out.did = [...new Set([...did, maker])]
+  const stays = (!here.people.length || here.people.includes(lead)) && !(here.other && u.out.did.includes(lead))
+  if (!stays) {
     delete u.out.lead
     u.out.people = [lead, ...people]
   }

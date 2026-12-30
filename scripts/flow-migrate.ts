@@ -6,6 +6,7 @@
 //   node <out>/flow-migrate.mjs reverse <db>   brings what was done on the new board back to the old tables
 //
 // Options: --report file.md  --reviewers "A,B"  --publisher "C"  --setup board.json (BoardSetup: name, guide, stages)  --admin <person id>
+//          --publisher-leads majority|never (never: the publisher leads only cards where all the open work is theirs)
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -19,16 +20,22 @@ import { flowToOld, reverseReport } from '../src/core/flow/reverse'
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { report: { type: 'string' }, reviewers: { type: 'string' }, publisher: { type: 'string' }, admin: { type: 'string' }, setup: { type: 'string' } }
+  options: { report: { type: 'string' }, reviewers: { type: 'string' }, publisher: { type: 'string' }, admin: { type: 'string' }, setup: { type: 'string' }, 'publisher-leads': { type: 'string' } }
 })
 const [command, path] = positionals
+const leads = values['publisher-leads']
+if (leads && leads !== 'majority' && leads !== 'never') {
+  console.error('--publisher-leads: majority ou never')
+  process.exit(2)
+}
 if (!['check', 'run', 'reverse'].includes(command ?? '') || !path || !existsSync(path)) {
-  console.error('Use: flow-migrate <check|run|reverse> <db> [--report file.md] [--reviewers "A,B"] [--publisher C] [--admin id]')
+  console.error('Use: flow-migrate <check|run|reverse> <db> [--report file.md] [--reviewers "A,B"] [--publisher C] [--publisher-leads majority|never] [--setup file.json] [--admin id]')
   process.exit(2)
 }
 const opts: MigrateOptions = {
   ...(values.reviewers ? { reviewers: values.reviewers.split(',').map((s) => s.trim()).filter(Boolean) } : {}),
   ...(values.publisher ? { publisher: values.publisher } : {}),
+  ...(leads ? { publisherLeads: leads as 'majority' | 'never' } : {}),
   ...(values.admin ? { admin: values.admin } : {}),
   ...(values.setup ? { setup: JSON.parse(readFileSync(values.setup, 'utf8')) as BoardSetup } : {})
 }

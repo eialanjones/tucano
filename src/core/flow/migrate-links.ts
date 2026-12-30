@@ -46,9 +46,15 @@ export function link(all: Unit[], report: Report): void {
       continue
     }
     for (const [id, on] of cross) {
-      if (!add(u, on)) continue
       const t = task.get(id)!
       const step = u.steps.get(id)!
+      // What waits on a person goes on waiting on them: the other card is only said.
+      if (step.wait?.kind === 'person') {
+        step.wait = { ...step.wait, text: `${step.wait.text} (também: espera “${on.out.title}”)` }
+        report.links.appended++
+        continue
+      }
+      if (!add(u, on)) continue
       const also = step.wait ? ` (também: ${step.wait.text})` : '' // the wait it had on the clock or on someone
       step.wait = { kind: 'task', about: on.id, text: `Espera “${on.out.title}”${also}`, since: t.progress?.since ?? t.progress?.at ?? t.createdAt }
       report.links.waits.push({ card: u.out.title, step: t.title, on: on.out.title })

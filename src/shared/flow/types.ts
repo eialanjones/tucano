@@ -28,7 +28,7 @@ export interface FlowStage {
   need: string[] // field ids to fill before it leaves
   ok?: true // waits for the ok of the person who asked for the card
   assign?: true // on arrival the card goes to who works here
-  other?: true // whoever did the card can't be the one to work on it here
+  other?: true // a check: whoever did the card can't be the one here, and no agent takes a card past it
   limit: number // cards that fit; 0: no limit
   hold: boolean // full: agents wait for room (false: only a warning)
   each: number // cards one agent works on here at a time; 0: no limit
@@ -84,6 +84,7 @@ export interface FlowCard {
   you?: { who: string; what: string; at: number } // the whole card waits on a person: an ok, or all that is left is theirs
   suggestedBy?: string // an agent's suggestion: nothing starts until a person says yes
   did: string[] // agents that worked on it in earlier stages (FlowStage.other)
+  maker?: string // who led it when it left the work for a check: it goes back to them
   shared?: true // someone other than askedBy changed what is asked: the agent works with the team's access only
   after: string[] // cards of the same board that come first
   position: number
@@ -112,7 +113,10 @@ export interface FlowStep {
   wait?: FlowWait
   doneAt?: number
   doneBy?: string
+  doneIn?: string // the stage the card was in then: a step finished during a check is not work on the card
   result?: string
+  ok?: true // when its agent finishes, the person who asked for the card has to say ok
+  repeated?: true // closed because it repeated another one
   artifactIds?: string[] // what was handed in with it
   position: number
   createdAt: number
@@ -158,8 +162,8 @@ export interface FlowProject {
 
 // ---------- what hangs on them ----------
 
-// Unset stepId: about the whole card. A project's notes are its news and what was learned.
-export type FlowPlace = { cardId: string; stepId?: string } | { projectId: string }
+// Unset stepId: about the whole card. A project's notes are its news and what was learned; stepId there: in which work.
+export type FlowPlace = ({ cardId: string } | { projectId: string }) & { stepId?: string }
 export type FlowNote = FlowPlace & { id: string; at: number; by: string; text: string }
 export type FlowDocRow = FlowPlace & { id: string; docId?: string; url?: string; name?: string; by: string; at: number }
 // What happened, for the card's history and the roadmap's news. `what` is a key the screen puts in words.

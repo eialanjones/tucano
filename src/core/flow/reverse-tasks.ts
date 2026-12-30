@@ -1,38 +1,10 @@
 // Steps back into tasks. What happened to a step (done, another hand, another stage of its card) becomes the task's
 // state; what did not change is not written.
-import type { FlowCard, FlowStep, FlowWait } from '../../shared/flow/types'
-import { STAGE } from './migrate-board'
-import { same, type Cols, type Writer } from './reverse-rows'
+import type { FlowCard, FlowStep } from '../../shared/flow/types'
+import { same, type Cols } from './reverse-rows'
+import { accepted, assignee, deliveryOf, finished, holder, IDLE, placeOf, UNDONE, waitCols, type Back } from './reverse-state'
 
-export interface Back {
-  w: Writer
-  now: number
-  agents: Set<string>
-  cards: Map<string, FlowCard>
-  cardsBefore: Map<string, FlowCard>
-  steps: FlowStep[]
-  stepsBefore: Map<string, FlowStep>
-  worked: Set<string> // cards an agent worked on after the switch
-  inCard: (cardId: string) => string | null // the old card its tasks point at; null: a loose task
-}
-
-// Nothing running: the old board hands it out again.
-const IDLE: Cols = { state: null, work_message_id: null, started_at: null, started_by: null, review_stage: null, progress: null }
-
-const holder = (id: string | undefined, b: Back): Cols => ({
-  agent_id: id && b.agents.has(id) ? id : null,
-  person_id: id && !b.agents.has(id) ? id : null,
-  assigned_at: id && !b.agents.has(id) ? b.now : null
-})
-
-// A wait as the old task keeps it. One on another card waits on that card's first open task.
-function waitCols(wait: FlowWait, b: Back, linked = false): Cols {
-  const blocker = wait.kind === 'task' && !linked ? b.steps.find((s) => s.cardId === wait.about && !s.doneAt)?.id : undefined
-  return {
-    ...(blocker ? { blocked_by: blocker } : {}),
-    progress: JSON.stringify({ text: wait.text, waitingOn: wait.text.slice(0, 120), at: wait.since, since: wait.since, kind: wait.kind, ...(wait.until !== undefined ? { until: wait.until } : {}) })
-  }
-}
+const json = (v: unknown): string | null => (v === undefined ? null : JSON.stringify(v))
 
 function changed(s: FlowStep, was: FlowStep, card: FlowCard, cardWas: FlowCard, row: Record<string, unknown>, b: Back): Cols {
   const c: Cols = {}
@@ -41,28 +13,65 @@ function changed(s: FlowStep, was: FlowStep, card: FlowCard, cardWas: FlowCard, 
   if (s.dueAt !== was.dueAt) c['due_at'] = s.dueAt ?? null
   if (s.position !== was.position) c['position'] = s.position
   if (s.result !== was.result) c['result'] = s.result ?? null
+  if (!!s.ok !== !!was.ok) c['person_ok'] = s.ok ? 1 : null
+  if (!!s.repeated !== !!was.repeated) c['closed_as'] = s.repeated ? 'repeated' : null
+  if (!same(s.guide, was.guide)) c['guide'] = json(s.guide)
+  if (!same(s.guideFrom, was.guideFrom)) c['guide_from'] = json(s.guideFrom)
 
   const moved = card.stageId !== cardWas.stageId
-  const handed = s.who !== was.who || (!s.who && !s.stageId && card.lead !== cardWas.lead)
-  if (!s.doneAt && handed) {
-    const next = holder(s.who ?? card.lead, b)
-    if (next['agent_id'] !== (row['agent_id'] ?? null) || next['person_id'] !== (row['person_id'] ?? null)) Object.assign(c, IDLE, next)
+  const done = !!s.doneAt && !was.doneAt
+  if (!s.doneAt) {
+    const to = assignee(b, card)
+    if (s.who !== was.who || (!s.who && !s.stageId && to !== undefined && to !== assignee(b, cardWas))) {
+      const next = holder(s.who ?? to, b)
+      if (next['agent_id'] !== (row['agent_id'] ?? null) || next['person_id'] !== (row['person_id'] ?? null)) Object.assign(c, IDLE, next)
+    }
+    // One still waiting for the same ok stays handed in, wherever its card went.
+    const asking = s.wait?.kind === 'person' && same(s.wait, was.wait)
+    if (was.doneAt) Object.assign(c, IDLE, UNDONE, { closed_as: null })
+    else if (moved && !asking) Object.assign(c, IDLE)
+    // What was running comes back as to do once the new board's agents took the card over.
+    else if (b.worked.has(card.id) && row['state'] === 'doing' && !s.wait) Object.assign(c, IDLE)
+    // The ok was answered and the step is still open: it is no longer waiting in review.
+    if (was.wait?.kind === 'person' && !s.wait && row['state'] === 'review') Object.assign(c, IDLE)
   }
-  if (!s.doneAt && (moved || was.doneAt)) Object.assign(c, IDLE, was.doneAt ? { done_at: null, accepted_at: null, accepted_by: null, closed_as: null } : {})
-  // What was running comes back as to do once the new board's agents took the card over.
-  else if (!s.doneAt && b.worked.has(card.id) && row['state'] === 'doing' && !s.wait) Object.assign(c, IDLE)
-
-  if (s.doneAt && !was.doneAt) {
-    Object.assign(c, { state: 'done', done_at: s.doneAt, review_stage: null, accepted_at: s.doneAt }, s.doneBy && b.agents.has(s.doneBy) && s.doneBy !== row['agent_id'] ? holder(s.doneBy, b) : {})
-  } else if (s.doneAt && s.doneAt !== was.doneAt) c['done_at'] = s.doneAt
-  else if (!s.doneAt && moved && card.stageId === STAGE.done) Object.assign(c, { state: 'done', done_at: card.doneAt ?? b.now, accepted_at: card.doneAt ?? b.now })
 
   // The same wait keeps the very task it was waiting for, while that one is open.
   const linked = same(s.wait, was.wait) && !!row['blocked_by'] && b.steps.some((x) => x.id === row['blocked_by'] && !x.doneAt)
-  if (!s.doneAt && s.wait && (!same(s.wait, was.wait) || c['progress'] === null)) Object.assign(c, waitCols(s.wait, b, linked))
-  if (!s.wait && was.wait) Object.assign(c, { progress: null }, was.wait.kind === 'task' ? { blocked_by: null } : {})
+  if (!s.doneAt && s.wait && s.wait.kind !== 'person' && (!same(s.wait, was.wait) || c['progress'] === null)) Object.assign(c, waitCols(s.wait, b, linked))
+  if (!s.doneAt && s.wait?.kind === 'person' && !same(s.wait, was.wait)) b.w.left('Passo que passou a esperar uma pessoa', `${s.title}: ${s.wait.text}`)
+  if (!s.wait && was.wait && was.wait.kind !== 'person') Object.assign(c, { progress: null }, was.wait.kind === 'task' ? { blocked_by: null } : {})
+
+  if (done) {
+    const by = s.doneBy && s.doneBy === assignee(b, card) && s.doneBy !== row['agent_id'] && b.agents.has(s.doneBy) ? holder(s.doneBy, b) : {}
+    Object.assign(c, finished(b, card, s, was, row, s.doneAt!), by)
+  } else if (s.doneAt && s.doneAt !== was.doneAt) c['done_at'] = s.doneAt
+  else if (!s.doneAt && moved && placeOf(b, card) === 'done') Object.assign(c, accepted(card.doneAt ?? b.now))
+
+  if (!same(s.artifactIds, was.artifactIds)) {
+    const had = deliveryOf(c['delivery'] ?? row['delivery']) ?? { text: s.result ?? '', artifactIds: [], at: s.doneAt ?? b.now }
+    c['delivery'] = JSON.stringify({ ...had, artifactIds: s.artifactIds ?? [] })
+  }
   if (s.stageId !== was.stageId) b.w.left('Etapa de um passo', `${s.title}: o quadro antigo não tem etapa por tarefa`)
   return c
+}
+
+// A finished card that was sent back with nothing left to do would read as done on the old board: the last things its
+// maker did are to do again.
+function reopen(b: Back): void {
+  for (const card of b.cards.values()) {
+    const was = b.cardsBefore.get(card.id)
+    if (!was || placeOf(b, was) !== 'done' || placeOf(b, card) === 'done') continue
+    const mine = b.steps.filter((s) => s.cardId === card.id)
+    if (!mine.length || !mine.every((s) => s.doneAt && b.stepsBefore.get(s.id)?.doneAt)) continue
+    const maker = card.maker ?? card.lead ?? was.lead
+    const his = mine.filter((s) => s.doneBy === maker || s.who === maker)
+    const pool = his.length ? his : mine
+    const last = Math.max(...pool.map((s) => s.doneAt!))
+    const back = pool.filter((s) => s.doneAt === last)
+    for (const s of back) b.w.update('tasks', s.id, { ...IDLE, ...UNDONE, closed_as: null }, 'Tarefas reabertas')
+    b.w.left('Cartão terminado que voltou: os últimos passos ficaram A fazer', `${card.title} (${back.map((s) => s.title).join('; ')})`)
+  }
 }
 
 export function tasksBack(b: Back): void {
@@ -84,19 +93,18 @@ export function tasksBack(b: Back): void {
       continue
     }
     if (row) continue
-    const who = s.who ?? card.lead
-    b.w.insert(
-      'tasks',
-      {
-        id: s.id, owner: card.askedBy, title: s.title, notes: s.notes ?? null, position: s.position, created_at: s.createdAt, due_at: s.dueAt ?? null,
-        card_id: cardId, epic_id: card.projectId ?? null, result: s.result ?? null, suggested_by: card.suggestedBy ?? null,
-        ...holder(who, b),
-        ...(s.doneAt || card.stageId === STAGE.done ? { state: 'done', done_at: s.doneAt ?? card.doneAt ?? b.now, accepted_at: s.doneAt ?? card.doneAt ?? b.now } : {}),
-        ...(!s.doneAt && s.wait ? waitCols(s.wait, b) : {})
-      },
-      'Tarefas novas'
-    )
+    const made: Cols = {
+      id: s.id, owner: card.askedBy, title: s.title, notes: s.notes ?? null, position: s.position, created_at: s.createdAt, due_at: s.dueAt ?? null,
+      card_id: cardId, epic_id: card.projectId && b.w.row('epics', card.projectId) ? card.projectId : null, result: s.result ?? null, suggested_by: card.suggestedBy ?? null,
+      person_ok: s.ok ? 1 : null, closed_as: s.repeated ? 'repeated' : null, guide: json(s.guide), guide_from: json(s.guideFrom),
+      ...(s.artifactIds ? { delivery: JSON.stringify({ text: s.result ?? '', artifactIds: s.artifactIds, at: s.doneAt ?? b.now }) } : {}),
+      ...holder(s.who ?? assignee(b, card), b)
+    }
+    const at = s.doneAt ?? (placeOf(b, card) === 'done' ? (card.doneAt ?? b.now) : undefined)
+    Object.assign(made, at !== undefined ? finished(b, card, s, undefined, made, at) : s.wait && s.wait.kind !== 'person' ? waitCols(s.wait, b) : {})
+    b.w.insert('tasks', made, 'Tarefas novas')
   }
+  reopen(b)
   const there = new Set(b.steps.map((s) => s.id))
   for (const [id, s] of b.stepsBefore) if (!there.has(id) && b.w.row('tasks', id)) b.w.left('Passo apagado no quadro novo (a tarefa antiga ficou)', s.title)
 }

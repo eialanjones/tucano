@@ -7,9 +7,9 @@ import type { FlowNote, FlowProject } from '../../shared/flow/types'
 import { FLOW_TABLES, flowStore } from '../db-flow'
 import { BOARD_ID, newBoard, STAGE, STAGE_RANK } from './migrate-board'
 import { link } from './migrate-links'
-import { buildCard, deferred, isOpen, leadLoad, pickLead, roleKey, units, type CardContext, type Team, type Unit } from './migrate-plan'
+import { buildCard, deferred, isOpen, leadLoad, pickLead, publisherShare, roleKey, units, type CardContext, type Team, type Unit } from './migrate-plan'
 import { readOld, rowsOf, type OldBoard } from './migrate-read'
-import { events, hung, progressNotes, works } from './migrate-rest'
+import { events, hung, progressNotes, works, worldOf } from './migrate-rest'
 import type { CardFact, MigrateOptions, Report } from './migrate-types'
 import { verify } from './migrate-verify'
 
@@ -21,7 +21,7 @@ export const migratedAt = (db: DatabaseSync): number | undefined => {
 function emptyReport(now: number): Report {
   return {
     at: now, confere: true, problems: [], counts: [], extra: [], people: {}, admin: '', access: [], reviewers: [], checkers: [], cards: [],
-    redistributed: [], staged: [], kept: [], pulledBack: [], links: { after: [], waits: [], left: [], inside: 0, gone: 0 }, goals: [], odd: []
+    redistributed: [], staged: [], kept: [], pulledBack: [], links: { after: [], waits: [], left: [], inside: 0, gone: 0, appended: 0 }, publisherHeavy: [], goals: [], odd: []
   }
 }
 
@@ -38,7 +38,7 @@ function theTeam(old: OldBoard, opts: MigrateOptions, report: Report): { team: T
     : [s.rhythmReviewer, s.rhythmSiteReviewer].filter((id): id is string => !!id && !!agents.get(id)?.active)
   const publisher = opts.publisher ? named(opts.publisher) : old.agents.find((a) => a.active && /release/i.test(a.role))?.id
   const saved = (s.boardCheckers ?? []).map((c) => c.id).filter((id) => agents.get(id)?.active)
-  const team: Team = { agents, reviewers: new Set(reviewers), ...(publisher ? { publisher } : {}) }
+  const team: Team = { agents, reviewers: new Set(reviewers), publisherLeads: opts.publisherLeads ?? 'never', ...(publisher ? { publisher } : {}) }
   const names = (ids: string[]): string[] => ids.map((id) => agents.get(id)?.name ?? id)
   const checkers = saved.length ? saved : reviewers
   report.reviewers = names([...team.reviewers])
@@ -84,7 +84,7 @@ function cards(all: Unit[], c: CardContext): void {
     buildCard(u, pick, d, c)
     const name = (id: string): string => team.agents.get(id)?.name ?? id
     for (const t of u.tasks) {
-      const stage = d.stages.get(t.id)
+      const stage = isOpen(t) ? d.stages.get(t.id) : undefined
       if (stage) report.staged.push({ agent: name(t.agentId!), stage, card: u.out.title, step: t.title, doing: t.state === 'doing' })
       if (d.kept.has(t.id)) report.kept.push({ agent: name(t.agentId!), card: u.out.title, step: t.title })
     }
@@ -115,6 +115,11 @@ function facts(all: Unit[], team: Team, old: OldBoard, report: Report): void {
   const person = new Map(old.people.map((p) => [p.id, p]))
   const name = (id: string): string => team.agents.get(id)?.name ?? (person.get(id)?.name || id.slice(0, 8))
   for (const p of old.people) report.people[p.id] = p.name || (p.role === 'owner' ? 'Você' : p.id.slice(0, 8))
+  for (const u of all) {
+    const share = publisherShare(u, team)
+    const lead = u.out.lead ?? u.out.maker
+    if (share) report.publisherHeavy.push({ title: u.out.title, owner: u.owner, ...share, ...(lead ? { lead: name(lead) } : {}) })
+  }
   report.cards = all.map((u): CardFact => {
     const open = u.tasks.filter(isOpen)
     const agents = new Map<string, number>()
@@ -180,11 +185,10 @@ export function migrateToFlow(db: DatabaseSync, opts: MigrateOptions, now: numbe
     const all = units(old)
     cards(all, { board, old, team, now, projects: new Set(projects.map((p) => p.id)), report, resolve })
     link(all, report)
-    const sessions = works(all, team)
-    sessions.now(now)
-    const { notes, reviewNotes, docs } = hung(old, all)
+    const sessions = works(all, team, worldOf(board, all, team, staying, now), now)
+    const { notes, reviewNotes, stopped, folded, docs } = hung(old, all)
     const updates = progressNotes(all, sessions.works)
-    const allNotes: FlowNote[] = [...notes, ...reviewNotes, ...updates, ...sessions.summaries]
+    const allNotes: FlowNote[] = [...notes, ...reviewNotes, ...stopped, ...updates, ...sessions.summaries]
 
     const flow = flowStore(db)
     const keep = db.prepare('INSERT INTO flow_before (kind, id, data) VALUES (?, ?, ?)')
@@ -196,7 +200,7 @@ export function migrateToFlow(db: DatabaseSync, opts: MigrateOptions, now: numbe
       snapshot('card', u.out)
       for (const step of u.steps.values()) (flow.saveStep(step), snapshot('step', step))
     }
-    for (const w of sessions.works) flow.saveWork(w)
+    for (const w of sessions.works) (flow.saveWork(w), snapshot('work', w))
     for (const n of allNotes) (flow.saveNote(n), snapshot('note', n))
     for (const d of docs) (flow.saveDoc(d), snapshot('doc', d))
     for (const e of events(all, now)) flow.saveEvent(e)
@@ -204,7 +208,7 @@ export function migrateToFlow(db: DatabaseSync, opts: MigrateOptions, now: numbe
     report.access = Object.entries(board.access.people).map(([id, role]) => ({ name: old.people.find((p) => p.id === id)?.name || (id === admin ? 'Você' : id.slice(0, 8)), role }))
     report.goals = old.goals
     facts(all, team, old, report)
-    verify(db, old, { reviewNotes: reviewNotes.length, updates: updates.length, summaries: sessions.summaries.length, works: sessions.works.length, events: all.length }, report)
+    verify(db, old, { reviewNotes: reviewNotes.length, folded, stopped: stopped.length, updates: updates.length, summaries: sessions.summaries.length, works: sessions.works.length, events: all.length }, report)
 
     if (!report.confere) {
       db.exec('ROLLBACK')
