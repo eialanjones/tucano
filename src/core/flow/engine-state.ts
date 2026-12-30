@@ -3,7 +3,7 @@
 import { paceFor } from '../../shared/board-now'
 import { isSettled, startable, whyNot } from '../../shared/flow/rules'
 import type { FlowAgentState, FlowCardState, FlowState } from '../../shared/flow/types'
-import type { Settings } from '../../shared/types'
+import { inQuietHours, type Settings } from '../../shared/types'
 import type { Db } from '../db'
 import { loadWorld } from './world'
 
@@ -14,6 +14,7 @@ export function flowState(db: Db, settings: Settings, boardId: string, now = Dat
   if (!board || board.archivedAt) return { cards: [], agents: [] }
   const w = loadWorld(db, board, settings, now)
   const turns = db.flow.turns()
+  const quiet = inQuietHours(settings.quietHours, new Date(now))
   const nextAt = (agentId: string): number => Math.max(now, (turns.get(agentId) ?? 0) + paceFor(w.now, agentId).speed.next * MIN)
   const cards: FlowCardState[] = []
   for (const c of w.cards) {
@@ -31,6 +32,7 @@ export function flowState(db: Db, settings: Settings, boardId: string, now = Dat
       else {
         const block = whyNot(w, c, agentId)
         if (block) row(work ? 'waiting' : 'held', { why: block.why })
+        else if (quiet && (!work || work.state === 'back')) row('held', { why: 'quiet' })
         else if (!work) row('next', { at: nextAt(agentId) })
         else if (work.state === 'back') row('next', { at: Math.max(now, (work.turnAt ?? now) + paceFor(w.now, agentId).speed.nudge * MIN) })
         else row('waiting')
@@ -45,7 +47,7 @@ export function flowState(db: Db, settings: Settings, boardId: string, now = Dat
       agentId,
       state: !at ? 'free' : at === 'asked' ? 'waiting' : at,
       ...(at ? { cardId: mine.find((x) => x.state === at)!.cardId } : {}),
-      ...(next ? { nextCardId: next.id, nextAt: nextAt(agentId) } : {})
+      ...(next ? { nextCardId: next.id, ...(quiet ? {} : { nextAt: nextAt(agentId) }) } : {})
     }
   })
   return { cards, agents }

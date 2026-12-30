@@ -5,12 +5,12 @@ import { paceFor } from '../../shared/board-now'
 import { WAIT_MAX_ROUNDS } from '../../shared/board-work'
 import { stageIndex, startable, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowSent, FlowWork } from '../../shared/flow/types'
-import { flowOn } from '../../shared/types'
+import { flowOn, inQuietHours } from '../../shared/types'
 import { boardRuns, workOfMessage } from './engine-live'
 import { changed, markOf, MAX_ASKS, MAX_BACKS, progressed, seenOf, sendCard, stopWorks, type EngineDeps } from './engine-send'
 import { giveUp, keep, settleWork, tellStuck, tidyBoard } from './engine-settle'
 import type { OpResult } from './ops-base'
-import { loadWorld } from './world'
+import { loadWorld, withSessions } from './world'
 
 export { flowState } from './engine-state'
 export { canStartHere, openSession, type EngineDeps } from './engine-send'
@@ -99,8 +99,8 @@ function colleaguePick(worlds: FlowWorld[], agentId: string, lastTurn: number): 
   return best?.pick
 }
 
-// True when a message went out.
-function deliver(deps: EngineDeps, pick: Pick, agentId: string, now: number): boolean {
+// True when a message went out. `read` leaves with the board as it now stands, or empty to read it again.
+function deliver(deps: EngineDeps, pick: Pick, agentId: string, now: number, read: { world?: FlowWorld | undefined }): boolean {
   const { db } = deps
   const { w, card, kind, colleague } = pick
   const prev = db.flow.works(card.id).filter((x) => x.agentId === agentId).at(-1)
@@ -111,10 +111,11 @@ function deliver(deps: EngineDeps, pick: Pick, agentId: string, now: number): bo
     if (came || spent) {
       const { endedAt: _e, ...open } = prev
       keep(deps, prev, giveUp(deps, { ...open, state: 'waiting', turnAt: now, seen: seenOf(w, card, agentId) }, card, came ? 'rounds' : 'asks', now), w.board.id)
+      read.world = withSessions(db, w)
       return false
     }
   }
-  return sendCard(deps, card.id, agentId, kind === 'start' && prev ? 'again' : kind, now, { colleague })
+  return sendCard(deps, card.id, agentId, kind === 'start' && prev ? 'again' : kind, now, { colleague, read })
 }
 
 // ---------- the tick ----------
@@ -135,9 +136,12 @@ export function flowTick(deps: EngineDeps, now = Date.now()): void {
   const read = new Map<string, FlowWorld>()
   for (const work of db.flow.openWorks()) attempt(work.id, () => settleWork(deps, work, now, read))
   const boards = db.flow.boards()
-  for (const board of boards) attempt(board.id, () => tidyBoard(deps, board.id, now))
+  for (const board of boards) attempt(board.id, () => tidyBoard(deps, board.id, now, read))
+  // Quiet hours: what the sessions did is still settled, and nothing is sent.
+  if (inQuietHours(settings.quietHours, new Date(now))) return
 
-  const worlds = new Map(boards.map((b) => [b.id, loadWorld(db, b, settings, now)]))
+  // One read of each board for the whole tick, patched as messages go out.
+  const worlds = new Map(boards.map((b) => [b.id, read.has(b.id) ? withSessions(db, read.get(b.id)!) : loadWorld(db, b, settings, now)]))
   const team = [...new Set([...worlds.values()].flatMap((w) => w.agents))]
   // Busy: a reply to board work running or in line, or a message of ours not yet settled.
   const busy = new Set([...boardRuns(db, now).map((r) => r.work.agentId), ...db.flow.openWorks().filter((x) => x.state === 'going').map((x) => x.agentId)])
@@ -148,9 +152,10 @@ export function flowTick(deps: EngineDeps, now = Date.now()): void {
   const free = team.filter((id) => !busy.has(id)).sort((a, b) => (turns.get(a) ?? 0) - (turns.get(b) ?? 0))
   const send = (pick: Pick, agentId: string): boolean => {
     let sent = false
-    attempt(`${agentId} ${pick.card.id}`, () => void (sent = deliver(deps, pick, agentId, now)))
-    // Read again after a start, or after one that didn't go.
-    worlds.set(pick.w.board.id, loadWorld(db, pick.w.board, settings, now))
+    const box: { world?: FlowWorld | undefined } = { world: worlds.get(pick.w.board.id) }
+    attempt(`${agentId} ${pick.card.id}`, () => void (sent = deliver(deps, pick, agentId, now, box)))
+    // Read again only when the send didn't leave it whole.
+    worlds.set(pick.w.board.id, box.world ?? loadWorld(db, pick.w.board, settings, now))
     return sent
   }
   // Everyone's own cards first: a colleague's is only taken when its lead could not start it just now.

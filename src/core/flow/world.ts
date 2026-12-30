@@ -11,6 +11,8 @@ export interface FlowDeps {
   db: Db
   emit: (e: CoreEvent) => void
   settings: () => Settings
+  // A board read by the caller and kept: the op works on it and leaves it patched; unset after it: read again.
+  read?: { world?: FlowWorld | undefined }
 }
 
 export interface Actor {
@@ -34,6 +36,7 @@ export function loadWorld(db: Db, board: FlowBoard, settings: Settings, now = Da
   const people = new Set(db.people().map((p) => p.id))
   const ownerId = db.ownerId()
   // Asked for every card and agent: worked out once each.
+  const jobs = new Map([...agents.values()].map((a) => [a.id, (a.role ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()]))
   const worker = new Map<string, boolean>()
   const canWork = (id: string): boolean => {
     let known = worker.get(id)
@@ -55,20 +58,29 @@ export function loadWorld(db: Db, board: FlowBoard, settings: Settings, now = Da
   return {
     board, cards, at: now,
     steps: db.flow.stepsOf(board.id, now),
-    works: db.flow.openWorks().filter((x) => here.has(x.cardId)),
+    ...sessions(db, here, now),
     now: boardNow(pace, now),
     isAgent: (id) => agents.has(id),
     isPerson: (id) => people.has(id),
     anAgent: (id) => everyAgent.has(id),
     canWork,
-    jobOf: (id) => (agents.get(id)?.role ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim(),
+    jobOf: (id) => jobs.get(id) ?? '',
     agents: [...agents.keys()],
     ownerId,
-    reaches,
+    reaches
+  }
+}
+
+// The part of a world that changes with every message sent: the open sessions and who is resting.
+function sessions(db: Db, here: Set<string>, now: number): Pick<FlowWorld, 'works' | 'rests'> {
+  return {
+    works: db.flow.openWorks().filter((x) => here.has(x.cardId)),
     // The longest one wins (the map keeps the last).
     rests: new Map(db.flow.resting(now).sort((a, b) => a.restUntil! - b.restUntil!).map((x) => [x.agentId, x.restUntil!]))
   }
 }
+// A new object, so the rules index it anew.
+export const withSessions = (db: Db, w: FlowWorld): FlowWorld => ({ ...w, ...sessions(db, new Set(w.cards.map((c) => c.id)), w.at) })
 
 const RANK: Record<FlowRole, number> = { none: 0, view: 1, edit: 2, admin: 3 }
 export const lower = (a: FlowRole, b: FlowRole): FlowRole => (RANK[a] <= RANK[b] ? a : b)

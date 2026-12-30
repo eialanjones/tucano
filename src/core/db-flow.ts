@@ -137,23 +137,30 @@ export function flowStore(db: DatabaseSync) {
       run('INSERT OR REPLACE INTO flow_works (id, card_id, agent_id, message_id, state, started_at, data) VALUES (?, ?, ?, ?, ?, ?, ?)', w.id, w.cardId, w.agentId, w.messageId, w.state, w.startedAt, JSON.stringify(w)),
 
     // ---------- a person who leaves ----------
-    // Like their tasks (Db.removePerson): what they asked for goes with them, what they held for others is let go.
-    dropPerson(id: string, ownerId: string): void {
+    // The board is the team's: what they asked for stays, now asked by the owner and marked shared (someone else wrote
+    // it, so the owner's own accounts and documents are not for it). What they held for others is let go.
+    dropPerson(id: string, ownerId: string, now = Date.now()): void {
       for (const c of all('SELECT data FROM flow_cards', whole<FlowCard>)) {
-        if (c.askedBy === id) {
-          this.dropCard(c.id)
-          continue
-        }
         const next: FlowCard = { ...c, people: c.people.filter((x) => x !== id) }
+        if (c.askedBy === id) {
+          next.askedBy = ownerId
+          next.shared = true
+          // Their threads are in the DM that leaves with them: the engine opens others in the owner's.
+          for (const w of this.works(c.id)) {
+            if (w.state === 'ended') continue
+            const { stuck: _s, asked: _a, ...rest } = w
+            this.saveWork({ ...rest, state: 'ended', endedAt: now, cut: now, backs: 0, asks: 0 })
+          }
+        }
         if (next.lead === id) (delete next.lead, delete next.pinned)
         if (next.maker === id) delete next.maker
-        if (next.you?.who === id) delete next.you
+        // What was asked of them is asked of the owner; "it is with you" just goes.
+        if (next.you?.who === id) {
+          if (next.you.for === 'steps') delete next.you
+          else next.you = { ...next.you, who: ownerId }
+        }
         if (JSON.stringify(next) !== JSON.stringify(c)) this.saveCard(next)
       }
-      // Cards gone don't hold the ones that waited for them.
-      const cards = all('SELECT data FROM flow_cards', whole<FlowCard>)
-      const here = new Set(cards.map((c) => c.id))
-      for (const c of cards) if (c.after.some((x) => !here.has(x))) this.saveCard({ ...c, after: c.after.filter((x) => here.has(x)) })
       for (const s of all('SELECT data FROM flow_steps', whole<FlowStep>)) {
         const next = { ...s }
         if (next.who === id) delete next.who
@@ -197,6 +204,8 @@ export function flowStore(db: DatabaseSync) {
     saveDoc: (d: FlowDocRow): void =>
       run('INSERT OR REPLACE INTO flow_docs (id, card_id, step_id, project_id, doc_id, url, name, by, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', d.id, ...placeCols(d), d.docId ?? null, d.url ?? null, d.name ?? null, d.by, d.at),
     dropDoc: (id: string): void => run('DELETE FROM flow_docs WHERE id = ?', id),
+    // Documents that are going away with their owner leave every card and project.
+    unlinkDocs: (docIds: string[]): void => docIds.forEach((id) => run('DELETE FROM flow_docs WHERE doc_id = ?', id)),
     // How many notes and documents each card of a board has: what its front shows.
     counts: (boardId: string): { cardId: string; notes: number; docs: number }[] =>
       all(

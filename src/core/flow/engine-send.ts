@@ -15,7 +15,7 @@ import { liveRepliesOf } from './engine-live'
 import { rulesUpdate } from './words-board'
 import { moveLines, startText } from './words-card'
 import { cardLabel, fence, one } from './words-sight'
-import { loadWorld, type Actor, type FlowDeps } from './world'
+import { loadWorld, withSessions, type Actor, type FlowDeps } from './world'
 
 export const BROKEN_REST = 30 * 60_000 // after a reply that broke, or a message that never showed up
 export const MAX_BACKS = 3 // turns in a row that ended with nothing done
@@ -108,13 +108,15 @@ function endOthers(db: Db, cardId: string, agentId: string, keep: string, now: n
 const before = (c: FlowCard): NonNullable<FlowSent['was']> => ({ stageId: c.stageId, lead: c.lead, did: c.did, maker: c.maker, position: c.position, stageAt: c.stageAt, pinned: c.pinned })
 
 // Puts the agent to work on the card and tells it. The caller asked whyNot; startCard asks again when it changes the card.
-export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind: FlowSent['kind'], now: number, opts: { colleague?: boolean } = {}): boolean {
+// `read`: the board as the caller has it, taken and given back patched, so a send reads it from the database only once.
+export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind: FlowSent['kind'], now: number, opts: { colleague?: boolean; read?: { world?: FlowWorld | undefined } } = {}): boolean {
   const { db } = deps
   const card = db.flow.card(cardId)!
   // Outside the tx: it says the new conversation on the app's events.
   const conversationId = dmWith({ db, emit: deps.emit } as Parameters<typeof dmWith>[0], agentId, card.askedBy)
   const events: CoreEvent[] = []
-  const quiet: FlowDeps = { db, settings: deps.settings, emit: (e) => void events.push(e) }
+  const read = opts.read ?? {}
+  const quiet: FlowDeps = { db, settings: deps.settings, emit: (e) => void events.push(e), read }
   const stopped: FlowWork[] = []
   const id = randomUUID()
   let thread: string | undefined
@@ -130,7 +132,8 @@ export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind
     const board = db.flow.board(card.boardId)!
     if (!open || !card.lead || workStage(board, card)!.id !== card.stageId) stopped.push(...startCard(quiet, agentId, cardId, opts, now).stopped)
     const started = db.flow.card(cardId)!
-    const w = loadWorld(db, board, deps.settings(), now)
+    const w = read.world ?? loadWorld(db, board, deps.settings(), now)
+    read.world = undefined // until all of it is saved
     // Built before the new version is saved: the text says the rules again when they changed.
     text = words(deps, w, started, agentId, kind, reuse && open)
     // A wait on a card or step that is done ends here, once it was said.
@@ -138,6 +141,7 @@ export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind
       if (s.wait?.kind !== 'task' || stepWaits(w, s)) continue
       const { wait: _w, ...step } = s
       db.flow.saveStep(step)
+      w.steps = w.steps.map((x) => (x.id === step.id ? step : x))
     }
     const mark = markOf(db, started)
     const { endedAt: _e, asked: _a, restUntil: _r, stuck: _s, seen: _n, cut: _c, ...kept } = (reuse ? prev : undefined) ?? { id: randomUUID(), cardId, agentId, messageId: id, startedAt: now, turnAt: prev?.turnAt }
@@ -153,6 +157,7 @@ export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind
     thread = reuse ? work.messageId : undefined
     endOthers(db, cardId, agentId, work.id, now)
     db.flow.saveWork(work)
+    read.world = withSessions(db, w)
   })
   for (const e of events) deps.emit(e)
   deps.emit({ type: 'flow', boardId: card.boardId })
@@ -162,6 +167,7 @@ export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind
   } catch (e) {
     console.error('[flow] send', cardId, e)
     lost(deps, work!, now)
+    read.world = undefined
     return false
   }
   return true

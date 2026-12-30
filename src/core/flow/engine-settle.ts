@@ -12,7 +12,7 @@ import { look } from './engine-live'
 import { freeLostLead } from './ops-board'
 import { seatOwed } from './ops-move'
 import { cardLabel } from './words-sight'
-import { agentRole, loadWorld } from './world'
+import { agentRole, loadWorld, withSessions } from './world'
 
 const MIN = 60_000
 export const ANSWER_WAIT = 15 * MIN // how long the answer to a person is waited for before the turn is judged
@@ -153,24 +153,30 @@ function tellAdmins(deps: EngineDeps, card: FlowCard): void {
 }
 
 // What the rules left for later: a seat owed, a lead that lost access, a card nobody has.
-export function tidyBoard(deps: EngineDeps, boardId: string, now: number): void {
+export function tidyBoard(deps: EngineDeps, boardId: string, now: number, worlds: Map<string, FlowWorld>): void {
   const { db } = deps
   const board = db.flow.board(boardId)!
-  const w = loadWorld(db, board, deps.settings(), now)
+  // Settling may have ended and rested sessions; the cards it read are still right.
+  const had = worlds.get(boardId)
+  const w = had ? withSessions(db, had) : loadWorld(db, board, deps.settings(), now)
+  worlds.set(boardId, w)
+  const moved = (): void => void worlds.delete(boardId)
   for (const c of w.cards) {
     try {
-      if (c.reseat && !goingWork(w, c.id, c.lead)) stopWorks(deps, seatOwed(deps, c.id, now).stopped)
-      else if (c.lead && !isSettled(board, c) && !w.canWork(c.lead)) stopWorks(deps, freeLostLead(deps, c.id, now).stopped)
+      if (c.reseat && !goingWork(w, c.id, c.lead)) (moved(), stopWorks(deps, seatOwed(deps, c.id, now).stopped))
+      else if (c.lead && !isSettled(board, c) && !w.canWork(c.lead)) (moved(), stopWorks(deps, freeLostLead(deps, c.id, now).stopped))
       const card = db.flow.card(c.id)!
       if (card.noLead === 'new') {
         const { noLead: _n, ...rest } = card
         if (!card.lead) tellAdmins(deps, card)
         db.flow.saveCard(card.lead ? rest : { ...rest, noLead: 'told' })
+        moved()
       }
     } catch (e) {
       console.error('[flow] tidy', c.id, e)
     }
   }
   // An agent taken off the board keeps no session there once its reply is over.
-  for (const x of w.works) if (x.state !== 'going' && !canEdit(agentRole(db, board, x.agentId))) keep(deps, x, { ...x, state: 'ended', endedAt: now }, boardId)
+  for (const x of w.works)
+    if (x.state !== 'going' && !canEdit(agentRole(db, board, x.agentId))) (moved(), keep(deps, x, { ...x, state: 'ended', endedAt: now }, boardId))
 }

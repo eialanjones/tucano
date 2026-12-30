@@ -75,7 +75,10 @@ export function runOp(deps: FlowDeps, actor: Actor, at: Who, now: number, fn: (o
     if (need === 'admin' ? role !== 'admin' : !canEdit(role)) throw denied(role, actor)
   }
 
-  let world: FlowWorld | undefined
+  const kept = deps.read?.world
+  let world: FlowWorld | undefined = kept?.board.id === board.id && kept.at === now ? kept : undefined
+  // Given back only if the whole op goes through.
+  if (deps.read) deps.read.world = undefined
   const out: OpResult = { stopped: [], freed: [] }
   const op: Op = {
     deps, actor, now, board, out,
@@ -112,6 +115,7 @@ export function runOp(deps: FlowDeps, actor: Actor, at: Who, now: number, fn: (o
     out.freed = w.cards.filter((c) => before.has(c.id) && !after.has(c.id) && !isSettled(w.board, c))
     db.flow.saveEvent({ id: randomUUID(), boardId: board.id, at: now, by: actor.id, ...op.event })
   })
+  if (deps.read) deps.read.world = world
   if (!op.event) return out
   deps.emit({ type: 'flow', boardId: board.id })
   if (out.card) out.card = db.flow.card(out.card.id)
