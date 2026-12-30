@@ -88,11 +88,12 @@ import { requesterDecides } from '../../shared/actions'
 import { call, callWithTimeout, connect, disconnect } from './rpc'
 import { loadRest, pendingParts, type Later } from './opening-rest'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
-import { hashToView, viewToHash } from './address'
+import { hashToView as viewIn, viewToHash as hashOf } from './address'
 
 import type { MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
 import { FELT_LOOK } from '../../shared/felt'
+import { flowOn } from '../../shared/types'
 export * from '../../shared/types'
 
 export type View =
@@ -111,7 +112,7 @@ export type View =
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
-  | { kind: 'board'; tab?: 'epics'; epic?: string; task?: string; card?: string } // card: opens that card on its conversation. task: opens that task's panel on arrival; every agent's work as cards (components/Board.tsx); the Épicos tab, or one epic's page (components/epics)
+  | { kind: 'board'; board?: string; tab?: 'epics'; epic?: string; task?: string; card?: string } // board: which one, in the new board (components/flow), where `card` is the card open on it. card: opens that card on its conversation. task: opens that task's panel on arrival; every agent's work as cards (components/Board.tsx); the Épicos tab, or one epic's page (components/epics)
   | { kind: 'settings' }
   | { kind: 'missions' } // what to try next, each bringing a part of the sidebar on a new install
   | { kind: 'store'; item?: string; tab?: 'agents' | 'teams' | 'mine' } // the Loja (components/store): its home on one kind (agents when unset), the person's own publications, or an item's page
@@ -337,7 +338,7 @@ export const subscribe = (l: () => void): (() => void) => {
   return () => listeners.delete(l)
 }
 
-function shallowEqual(a: unknown, b: unknown): boolean {
+export function shallowEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
   if (Array.isArray(a) !== Array.isArray(b)) return false
@@ -363,6 +364,10 @@ export function useStore<T>(select: (s: State) => T): T {
 }
 
 export const getState = (): State => state
+
+// The addresses of the new board exist only while it is on.
+const viewToHash = (view: View): string | undefined => hashOf(view, flowOn(state.settings))
+const hashToView = (hash: string, s: Pick<State, 'settings'> = state): View | undefined => viewIn(hash, flowOn(s.settings))
 
 const upsert = <T extends { id: string }>(list: T[], item: T): T[] =>
   list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item]
@@ -864,7 +869,7 @@ function apply(e: CoreEvent): void {
   }
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
-  if (e.type === 'flow') return // the board's own screens listen to it
+  if (e.type === 'flow') return void flowListeners.forEach((fn) => fn(e.boardId)) // a signal: the board's own screens read again (store/flow.ts)
   set((s) => {
     switch (e.type) {
       case 'node':
@@ -1056,7 +1061,7 @@ export async function start(): Promise<void> {
   const snap = await call('snapshot', { light: web })
   setStore((snap.storeCatalog ?? []).map(fromData))
   scopeSession(workspace ? await workspace : undefined, snap.you)
-  const resume = !web && !state.view && stillThere(hashToView(readSession('route')), snap)
+  const resume = !web && !state.view && stillThere(hashToView(readSession('route'), snap), snap)
   let route = ''
   let thread = readSession('thread')
   if (!web) subscribe(() => {
@@ -1072,7 +1077,7 @@ export async function start(): Promise<void> {
   const arrival = state.view ? undefined : arrivalView(snap)
   set((s) => {
     const first = snap.conversations.find((c) => c.kind === 'channel') ?? snap.conversations[0]
-    const there = web ? stillThere(hashToView(location.hash), snap) : resume || undefined
+    const there = web ? stillThere(hashToView(location.hash, snap), snap) : resume || undefined
     const view: View = s.view ?? arrival ?? there ?? (snap.settings.viewMode === 'leve' ? { kind: 'home' } : first ? { kind: 'conversation', id: first.id } : { kind: 'new-agent' })
     return {
       ...withSettings({ ...s, you: snap.you, people: snap.people }, snap.settings),
@@ -1329,7 +1334,7 @@ const NAV_STEPS = 50 // how far back the history goes
 
 // A view as it goes into the history: without the "scroll to this message" cue, so going
 // back lands on the conversation itself, not on some old message.
-const cleanView = (v: View): View => (v.kind === 'conversation' ? { kind: 'conversation', id: v.id } : v.kind === 'board' && v.card ? { kind: 'board' } : v)
+const cleanView = (v: View): View => (v.kind === 'conversation' ? { kind: 'conversation', id: v.id } : v.kind === 'board' && v.card && !flowOn(state.settings) ? { kind: 'board' } : v)
 
 // Every navigation goes here: the current screen steps into the back stack, and the forward
 // stack (a branch we went back from) clears — the same screen again keeps both, like Slack.
@@ -1375,6 +1380,9 @@ export const goBack = (): void =>
         prev.kind === 'conversation' ? s.conversations.map((c) => (c.id === prev.id ? { ...c, unread: 0 } : c)) : s.conversations
     }
   })
+
+// The same screen said better (the address named a card, and its board is known by now): not a step.
+export const replaceView = (view: View): void => set((s) => ({ ...s, view }))
 
 // The → button: forward again, this one going onto the back stack.
 export const goForward = (): void =>
@@ -1722,6 +1730,12 @@ const miniAppDataListeners = new Set<(appId: string, change: MiniAppDataChange) 
 export const onMiniAppData = (fn: (appId: string, change: MiniAppDataChange) => void): (() => void) => {
   miniAppDataListeners.add(fn)
   return () => void miniAppDataListeners.delete(fn)
+}
+
+const flowListeners = new Set<(boardId: string) => void>()
+export const onFlow = (fn: (boardId: string) => void): (() => void) => {
+  flowListeners.add(fn)
+  return () => void flowListeners.delete(fn)
 }
 
 export const pinMiniApp = (id: string, pinned: boolean): void => {

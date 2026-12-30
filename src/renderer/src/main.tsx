@@ -33,6 +33,13 @@ import './cards-stats.css'
 import './completo.css'
 import './work.css'
 import './panels.css'
+import './flow.css'
+import './flow-board.css'
+import './flow-card.css'
+import './flow-rules.css'
+import './flow-pace.css'
+import './flow-roadmap.css'
+import './flow-project.css'
 
 paintOmarchyEarly()
 void start()
