@@ -92,14 +92,14 @@ export function runWords(r: FlowRun, x: { who: WhoOf; now: number; view?: FlowBo
   }
 }
 
-// What a subtask waits for, in one line.
+// What a subtask waits for, in one line. A card of another board comes without its name: it is "something".
 export function waitWords(w: NonNullable<FlowStepView['wait']>, x: { who: WhoOf; now: number }): string {
   const what =
     w.kind === 'task' && w.label
       ? L('ui.flow.wait.card', { card: w.label })
       : w.kind === 'person' && w.about
         ? x.who(w.about).me ? L('ui.flow.wait.you') : L('ui.flow.wait.person', { who: x.who(w.about).name })
-        : L('ui.flow.wait.text', { text: w.text || (w.about ? x.who(w.about).name : L('ui.flow.wait.something')) })
+        : L('ui.flow.wait.text', { text: w.text || (w.about && w.kind !== 'task' ? x.who(w.about).name : L('ui.flow.wait.something')) })
   if (w.over) return L('ui.flow.wait.over', { what })
   return w.until ? L('ui.flow.wait.until', { what, when: clockWords(w.until, x.now) }) : what
 }

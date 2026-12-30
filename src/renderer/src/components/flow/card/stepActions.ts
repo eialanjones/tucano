@@ -126,3 +126,4 @@ export function frees(t: FlowTile, other: FlowCardRef, on: boolean): Done {
     card: { id: t.id, to: (c) => ({ ...c, next: [...c.next.filter((x) => x.id !== other.id), ...(on ? [other] : [])] }) }
   })
 }
+
