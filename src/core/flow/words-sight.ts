@@ -17,6 +17,13 @@ const short = (id: string): string => id.replace(/-/g, '').slice(0, 8)
 export const cardRef = (c: Pick<FlowCard, 'id'>): string => (c.id.startsWith('t-') ? `t-${short(c.id.slice(2))}` : short(c.id))
 export const stepRef = (s: Pick<FlowStep, 'id'>): string => short(s.id)
 
+// ---------- days and times ----------
+
+// A time that is no date (written by another version, or by hand) says so: it doesn't take the whole text with it.
+const isTime = (at: number): boolean => !Number.isNaN(new Date(at).getTime())
+export const dayWords = (at: number): string => (isTime(at) ? new Date(at).toISOString().slice(0, 10) : '?')
+export const timeWords = (at: number): string => (isTime(at) ? clockWords(at) : '?')
+
 // ---------- text written by others ----------
 
 // `fenced` takes the markers out in one pass, and what is left around them can make a new one.
@@ -141,7 +148,7 @@ export function blockWords(db: Db, who: Actor, w: FlowWorld, b: Block, c: FlowCa
     case 'waits':
       return L('core.flow.words.blockWaits')
     case 'stage_paused':
-      return b.until === null ? L('core.flow.words.blockStagePaused', { stage }) : L('core.flow.words.blockStagePausedUntil', { stage, until: clockWords(b.until) })
+      return b.until === null ? L('core.flow.words.blockStagePaused', { stage }) : L('core.flow.words.blockStagePausedUntil', { stage, until: timeWords(b.until) })
     case 'after': {
       const cards = b.cards.map((id) => {
         const other = cardById(db, w, id)
@@ -174,9 +181,9 @@ export function blockWords(db: Db, who: Actor, w: FlowWorld, b: Block, c: FlowCa
     case 'asked':
       return L('core.flow.engine.blockAsked')
     case 'resting':
-      return L('core.flow.engine.blockResting', { until: clockWords(b.until) })
+      return L('core.flow.engine.blockResting', { until: timeWords(b.until) })
     case 'stuck':
-      return L('core.flow.engine.blockStuck')
+      return L(b.how === 'stopped' ? 'core.flow.engine.blockHalted' : 'core.flow.engine.blockStuck')
     case 'asker_out':
       return L('core.flow.engine.blockAskerOut')
     case 'no_reach':

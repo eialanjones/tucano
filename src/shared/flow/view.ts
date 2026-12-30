@@ -136,7 +136,8 @@ export interface FlowProjectView {
   role: Exclude<FlowRole, 'none'>
   project: FlowProject
   sum: FlowProjectSum
-  tiles: FlowTile[] // every card it ever had, the archived too
+  tiles: FlowTile[] // every open card, and the 100 that finished or were archived last
+  more?: number // how many finished or archived ones are not here; `sum` counts them
   talk: FlowTalkRow[]
   docs: FlowDocView[]
   events: FlowEvent[] // the last 60, newest first

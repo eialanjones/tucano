@@ -7,13 +7,11 @@ import type { Docs } from '../docs'
 import type { Actor } from './world'
 import { cardLine } from './words-board'
 import { documents } from './words-card'
-import { block, fence, labelIn, nameOf, one, sightOf, stepRef } from './words-sight'
+import { block, dayWords, fence, labelIn, nameOf, one, sightOf, stepRef } from './words-sight'
 
 const MOST = 25_000 // the whole answer: the oldest notes are left out first
 const MAX_OPEN = 80
 const MAX_DONE = 30
-
-const day = (at: number): string => new Date(at).toISOString().slice(0, 10)
 
 // Only for who may see the board: the caller checks.
 export function projectBrief(db: Db, who: Actor, w: FlowWorld, p: FlowProject, docs?: Docs): string {
@@ -24,7 +22,7 @@ export function projectBrief(db: Db, who: Actor, w: FlowWorld, p: FlowProject, d
   const out = [
     L('core.flow.project.stands', { name: one(p.name, 200), dates: `${p.start ?? '?'} → ${p.end ?? '?'}` }),
     [
-      p.doneAt ? L('core.flow.words.doneOn', { date: day(p.doneAt) }) : '',
+      p.doneAt ? L('core.flow.words.doneOn', { date: dayWords(p.doneAt) }) : '',
       p.lead ? L('core.flow.words.leadIs', { who: nameOf(db, who, p.lead) }) : L('core.flow.words.noLead'),
       category ? L('core.flow.words.categoryIs', { name: one(category.name, 60) }) : ''
     ].filter(Boolean).join(' · ')
@@ -51,12 +49,12 @@ export function projectBrief(db: Db, who: Actor, w: FlowWorld, p: FlowProject, d
   const over = cards.filter((c) => isSettled(b, c)).sort((x, y) => (y.doneAt ?? y.archivedAt!) - (x.doneAt ?? x.archivedAt!))
   const sight = sightOf(db, who, w)
   section(L('core.flow.project.cardsOver', { n: over.length }), [
-    ...over.slice(0, MAX_DONE).map((c) => `- ${labelIn(sight, c)} · ${stageOf(b, c.stageId)?.done ? L('core.flow.words.doneOn', { date: day(c.doneAt ?? c.stageAt) }) : L('core.flow.words.archivedOn', { date: day(c.archivedAt!) })}`),
+    ...over.slice(0, MAX_DONE).map((c) => `- ${labelIn(sight, c)} · ${stageOf(b, c.stageId)?.done ? L('core.flow.words.doneOn', { date: dayWords(c.doneAt ?? c.stageAt) }) : L('core.flow.words.archivedOn', { date: dayWords(c.archivedAt!) })}`),
     ...(over.length > MAX_DONE ? [L('core.flow.words.leftOut', { n: over.length - MAX_DONE })] : [])
   ])
   section(L('core.flow.words.documentsTitle'), documents(db, who, db.flow.docs({ projectId: p.id }), docs))
 
-  const notes = db.flow.notes({ projectId: p.id }).map((n) => `- ${day(n.at)} ${nameOf(db, who, n.by)}${n.stepId ? ` [${stepRef({ id: n.stepId })}]` : ''}:\n${block(n.text, Infinity)}`)
+  const notes = db.flow.notes({ projectId: p.id }).map((n) => `- ${dayWords(n.at)} ${nameOf(db, who, n.by)}${n.stepId ? ` [${stepRef({ id: n.stepId })}]` : ''}:\n${block(n.text, Infinity)}`)
   let from = notes.length
   for (let left = MOST - out.join('\n').length; from > 0 && ((left -= notes[from - 1]!.length + 1) > 0 || notes.length - from < 10); from--);
   section(L('core.flow.project.notesTitle', { n: notes.length }), [...(from ? [L('core.flow.words.leftOut', { n: from })] : []), ...notes.slice(from)])

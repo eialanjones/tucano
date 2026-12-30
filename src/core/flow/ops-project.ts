@@ -7,7 +7,7 @@ import { addDays, dayMs, daysTo, moveMilestones, push } from '../../shared/flow/
 import { leadsTo } from '../../shared/flow/rules'
 import type { FlowMilestone, FlowProject } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
-import { assertWorker, need, oneLine, pick, runOp, text, type Op, type OpResult } from './ops-base'
+import { assertBase, assertWorker, assertYear, need, oneLine, pick, runOp, text, type Op, type OpResult } from './ops-base'
 import type { Actor, FlowDeps } from './world'
 
 export interface ProjectResult extends OpResult {
@@ -24,6 +24,8 @@ export interface ProjectFields {
   doneWhen?: string | null
   outOfScope?: string | null
 }
+// Each text as it was when its edit began.
+export type ProjectBase = Partial<Record<'why' | 'doneWhen' | 'outOfScope', string>>
 export interface ProjectDates { start?: string | null; end?: string | null } // yyyy-mm-dd
 
 const projectGone = (): UserError => new UserError(L('core.flow.project.gone'))
@@ -32,7 +34,13 @@ function dayOf(v: unknown): string | undefined {
   if (v === null || v === undefined || v === '') return undefined
   const s = typeof v === 'string' ? v.trim() : ''
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(dayMs(s)) || addDays(s, 0) !== s) throw new UserError(L('core.flow.project.badDay'))
+  assertYear(Number(s.slice(0, 4)))
   return s
+}
+
+// Moved along with another, one could end up past the years a date may have.
+function assertDays(all: FlowProject[]): void {
+  for (const p of all) for (const d of [p.start, p.end, ...p.milestones.map((m) => m.date)]) if (d) assertYear(Number.parseInt(d, 10))
 }
 
 // ---------- the one way a project changes ----------
@@ -51,6 +59,7 @@ function onProject(deps: FlowDeps, actor: Actor, projectId: string, now: number,
     change = { project, all, pushed: [] }
     const more = fn(op, change)
     if (JSON.stringify(project) === before && !change.pushed.length) return
+    assertDays(change.pushed)
     for (const p of [project, ...change.pushed]) deps.db.flow.saveProject(p)
     const data = { ...more, ...(change.pushed.length ? { pushed: change.pushed.map((p) => p.id) } : {}) }
     op.event = { what, projectId, ...(Object.keys(data).length ? { data } : {}) }
@@ -77,6 +86,7 @@ function dates(p: FlowProject, input: ProjectDates): boolean {
   if (start && end && p.start && p.end && daysTo(p.start, p.end) === daysTo(start, end)) p.milestones = moveMilestones(p, daysTo(p.start, start))
   p.start = start
   p.end = end
+  assertDays([p])
   return true
 }
 
@@ -101,6 +111,7 @@ export function createProject(deps: FlowDeps, actor: Actor, input: { boardId: st
     all.push(p)
     for (const id of input.after ?? []) comeAfter(all, p, id)
     for (const id of p.after) moved.push(...push(all, id))
+    assertDays([p, ...moved])
     for (const x of new Set([p, ...moved])) deps.db.flow.saveProject(x)
     made = p
     late = p.start !== asked
@@ -110,8 +121,12 @@ export function createProject(deps: FlowDeps, actor: Actor, input: { boardId: st
   return { ...out, project: made, ...(moved.length ? { pushed: moved } : {}), ...(late ? { moved: true } : {}) }
 }
 
-export function editProject(deps: FlowDeps, actor: Actor, input: { projectId: string } & ProjectFields & ProjectDates, now = Date.now()): ProjectResult {
+export function editProject(deps: FlowDeps, actor: Actor, input: { projectId: string; base?: ProjectBase } & ProjectFields & ProjectDates, now = Date.now()): ProjectResult {
   return onProject(deps, actor, input.projectId, now, 'project_edited', (op, c) => {
+    for (const k of ['why', 'doneWhen', 'outOfScope'] as const) {
+      const next = input[k]
+      if (next !== undefined) assertBase(input.base?.[k], c.project[k], next)
+    }
     apply(op, c.project, input)
     if (dates(c.project, input)) c.pushed = push(c.all, c.project.id)
   })

@@ -1,7 +1,7 @@
 // What the engine is doing, per card and per agent, for a screen: who is at work, waiting, resting or stuck, and what
 // comes next. Read-only.
 import { paceFor } from '../../shared/board-now'
-import { isSettled, startable, whyNot, type FlowWorld } from '../../shared/flow/rules'
+import { isHalted, isSettled, leadOf, openHere, startable, whyNot, workStage, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowAgentState, FlowCard, FlowCardState, FlowState, FlowWork } from '../../shared/flow/types'
 import { inQuietHours, type Settings } from '../../shared/types'
 import type { Db } from '../db'
@@ -17,6 +17,18 @@ export interface BoardState extends FlowState {
   nextAt: (agentId: string) => number
 }
 
+// The agents a stopped card names: whoever would be on it, so the screen says who is held and has whom to tell to go on.
+function heldOn(w: FlowWorld, c: FlowCard, there: Set<string>): string[] {
+  if (!c.halt) return []
+  const named = openHere(w, c).flatMap((s) => (s.who && w.isAgent(s.who) && w.canWork(s.who) && isHalted(c, s.who) ? [s.who] : []))
+  if (named.length || there.size || !c.halt.all || leadOf(w, c)) return named
+  // With no one on it any more, the first that could go on if told.
+  const stage = workStage(w.board, c)
+  const could = [...c.halt.agents, ...(stage?.people.length ? stage.people : stage?.other ? w.agents : [])].filter((id) => w.isAgent(id) && w.canWork(id))
+  const first = could.find((id) => !whyNot(w, c, id, { byHand: true })) ?? could[0]
+  return first ? [first] : []
+}
+
 export function stateOf(db: Db, settings: Settings, w: FlowWorld): BoardState {
   const now = w.at
   const turns = db.flow.turns()
@@ -29,11 +41,13 @@ export function stateOf(db: Db, settings: Settings, w: FlowWorld): BoardState {
     if (isSettled(w.board, c)) continue
     const works = sessions.get(c.id) ?? []
     const agents = new Set([...works.map((x) => x.agentId), ...(c.lead && w.isAgent(c.lead) ? [c.lead] : [])])
+    for (const id of heldOn(w, c, agents)) agents.add(id)
     for (const agentId of agents) {
       const work = works.filter((x) => x.agentId === agentId).at(-1)
       const row = (state: FlowCardState['state'], more: Partial<FlowCardState> = {}): void => void cards.push({ cardId: c.id, agentId, state, ...more })
       const rest = Math.max(w.rests?.get(agentId) ?? 0, work?.restUntil ?? 0)
       if (work?.stuck) row('stuck', { stuck: work.stuck.why, at: work.stuck.at })
+      else if (isHalted(c, agentId) && work?.state !== 'going') row('stuck', { stuck: 'stopped', at: c.halt!.at })
       else if (work?.asked) row('asked')
       else if (work?.state === 'going') row('working', { at: work.sent?.at ?? work.startedAt })
       else if (rest > now) row('resting', { at: rest })
@@ -58,12 +72,14 @@ export function stateOf(db: Db, settings: Settings, w: FlowWorld): BoardState {
   for (const x of cards) byAgent.set(x.agentId, [...(byAgent.get(x.agentId) ?? []), x])
   const agents = [...can].map(([agentId, open]): FlowAgentState => {
     const mine = byAgent.get(agentId) ?? []
-    const at = (['working', 'stuck', 'resting', 'asked', 'waiting'] as const).find((s) => mine.some((x) => x.state === s))
+    // A stopped card it never began on doesn't hold the agent itself.
+    const said = mine.filter((x) => x.state !== 'stuck' || sessions.get(x.cardId)?.some((q) => q.agentId === agentId))
+    const at = (['working', 'stuck', 'resting', 'asked', 'waiting'] as const).find((s) => said.some((x) => x.state === s))
     const next = open.find((c) => !mine.some((x) => x.cardId === c.id && x.state !== 'next'))
     return {
       agentId,
       state: !at ? 'free' : at === 'asked' ? 'waiting' : at,
-      ...(at ? { cardId: mine.find((x) => x.state === at)!.cardId } : {}),
+      ...(at ? { cardId: said.find((x) => x.state === at)!.cardId } : {}),
       ...(next ? { nextCardId: next.id, ...(quiet ? {} : { nextAt: nextAt(agentId) }) } : {})
     }
   })

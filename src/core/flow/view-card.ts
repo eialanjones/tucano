@@ -11,6 +11,7 @@ import { boardSeen, readBoard, sumsOf, tileOf, type FlowApp, type Seen } from '.
 
 const EVENTS = 60
 const WORKS = 10
+const OVER = 100 // of a project's finished or archived cards
 
 // ---------- what hangs on both ----------
 
@@ -152,10 +153,15 @@ export function projectView(app: FlowApp, person: Person, projectId: string, now
   if (!project) throw new UserError(gone)
   const s = readBoard(app, person, at, now)
   s.names.add(project.lead)
+  const cards = db.flow.cardsOfProject(project.id)
+  const left = (c: FlowCard): number => c.archivedAt ?? c.doneAt ?? 0
+  const over = cards.filter((c) => isSettled(s.board, c)).sort((a, b) => left(b) - left(a)).slice(OVER)
+  const out = new Set(over.map((c) => c.id))
   return {
     at: now, boardId: s.board.id, role: s.role, project,
     sum: sumsOf(s)(project.id),
-    tiles: db.flow.cardsOfProject(project.id).map((c) => tileOf(s, c)),
+    tiles: cards.filter((c) => !out.has(c.id)).map((c) => tileOf(s, c)),
+    ...(over.length ? { more: over.length } : {}),
     talk: talkOf(s, db.flow.notes({ projectId: project.id })),
     docs: docsOf(s, db.flow.docs({ projectId: project.id })),
     events: eventsOf(s, db.flow.events({ projectId: project.id })),

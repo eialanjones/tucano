@@ -147,7 +147,17 @@ export function need(v: string, message: string): string {
 export function timeOf(v: unknown): number | undefined {
   if (v === null || v === undefined) return undefined
   if (typeof v !== 'number' || !Number.isFinite(v)) throw new UserError(L('core.flow.ops.badDate'))
+  assertYear(new Date(v).getFullYear())
   return v
+}
+// Further than this no one means it, and far enough it is no date at all: every text that says it would break.
+export function assertYear(year: number): void {
+  if (!(year >= 2000 && year <= 2100)) throw new UserError(L('core.flow.ops.dateRange'))
+}
+// Two people on one text: the later one doesn't write over what it never saw. `base`: the text when the edit began; unset:
+// not checked. The same words twice are no quarrel.
+export function assertBase(base: string | undefined, saved: string | undefined, next: string | null): void {
+  if (base !== undefined && base !== (saved ?? '') && cleanTaskText(next, Infinity) !== (saved ?? '')) throw new UserError(L('core.flow.ops.textChanged'))
 }
 
 export const listOf = (names: string[]): string => new Intl.ListFormat(locale(), { type: 'conjunction' }).format(names)

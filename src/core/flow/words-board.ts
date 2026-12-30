@@ -2,12 +2,11 @@
 // runs the board: they are rules to follow, so they stay outside the data fence. Read-only.
 import { canSee, cardWaits, doneStage, inStage, isPaused, isSettled, leadOf, nextStage, openBefore, roleOn, sessionOf, stageOf, stepsOf, type FlowWorld } from '../../shared/flow/rules'
 import type { FieldKind, FlowCard, FlowStage } from '../../shared/flow/types'
-import { clockWords } from '../../shared/board-work'
 import { L } from '../../shared/lang'
 import { isTeam } from '../../shared/types'
 import type { Db } from '../db'
 import type { Actor } from './world'
-import { cardById, cardRef, fence, labelIn, nameOf, one, sightOf } from './words-sight'
+import { cardById, cardRef, dayWords, fence, labelIn, nameOf, one, sightOf, timeWords } from './words-sight'
 
 // A field's kind by the word configurar_quadro takes for it: arguments are Portuguese in every language.
 export const FIELD_WORDS: Record<FieldKind, string> = { text: 'texto', choice: 'escolha', yesno: 'sim_nao', number: 'numero', money: 'dinheiro', date: 'data', link: 'link', person: 'pessoa' }
@@ -20,7 +19,7 @@ const MAX_LISTED = 80
 export const some = (names: string[], max: number): string => (names.length > max ? `${names.slice(0, max).join(', ')} +${names.length - max}` : names.join(', '))
 const fieldName = (w: FlowWorld, id: string): string => one(w.board.fields.find((f) => f.id === id)?.name ?? id, 60)
 const paused = (w: FlowWorld, s: FlowStage): string =>
-  !isPaused(s, w.at) ? '' : s.paused!.until === null ? L('core.flow.words.pausedNow') : L('core.flow.words.pausedUntil', { until: clockWords(s.paused!.until) })
+  !isPaused(s, w.at) ? '' : s.paused!.until === null ? L('core.flow.words.pausedNow') : L('core.flow.words.pausedUntil', { until: timeWords(s.paused!.until) })
 
 // The rules of the whole board; empty when they may not be said here.
 export function boardRules(db: Db, who: Actor, w: FlowWorld): string {
@@ -117,10 +116,11 @@ export function cardLine(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string 
     lead ? L('core.flow.words.leadIs', { who: nameOf(db, who, lead) }) : L('core.flow.words.noLead'),
     steps.length ? L('core.flow.words.stepCount', { done: steps.filter((s) => s.doneAt).length, total: steps.length }) : '',
     c.urgent ? L('core.flow.words.urgent') : '',
-    c.dueAt ? L('core.flow.words.due', { date: new Date(c.dueAt).toISOString().slice(0, 10) }) : '',
+    c.dueAt ? L('core.flow.words.due', { date: dayWords(c.dueAt) }) : '',
     c.suggestedBy ? L('core.flow.words.suggestion') : '',
     c.you ? L('core.flow.words.withPersonNow', { who: nameOf(db, who, c.you.who) }) : '',
     cardWaits(w, c) ? L('core.flow.words.allWaiting') : '',
+    c.halt?.all && !isSettled(w.board, c) ? L('core.flow.words.halted') : '',
     before.length ? L('core.flow.words.after', { cards: before.map((x) => `[${cardRef(x)}]`).join(' ') }) : ''
   ].filter(Boolean)
   return `- ${labelIn(sightOf(db, who, w), c)} · ${bits.join(' · ')}`

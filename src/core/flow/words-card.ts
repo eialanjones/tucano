@@ -1,6 +1,6 @@
 // One card as an agent reads it, and the message that starts its work: everything of the card and all its steps at once,
 // so no prompt has to teach the board. Read-only.
-import { cardBefore, doerOf, goesTo, isFor, leadOf, missingFields, isFull, openHere, roleOn, sessionOf, stageIndex, stageOf, stepsFor, stepsOf, stepWaits, waitingFor, worksIn, type FlowWorld } from '../../shared/flow/rules'
+import { cardBefore, doerOf, goesTo, isFor, isSettled, leadOf, missingFields, isFull, openHere, roleOn, sessionOf, stageIndex, stageOf, stepsFor, stepsOf, stepWaits, waitingFor, worksIn, type FlowWorld } from '../../shared/flow/rules'
 import type { FieldValue, FlowCard, FlowDocRow, FlowField, FlowStep } from '../../shared/flow/types'
 import { clockWords } from '../../shared/board-work'
 import type { Requester } from '../../shared/doc-access'
@@ -10,7 +10,7 @@ import type { Db } from '../db'
 import type { Docs } from '../docs'
 import { readersOf, standing, type Actor } from './world'
 import { boardRules, linked, stageRules } from './words-board'
-import { block, blockWords, cardRef, fence, nameOf, one, sightOf, stepRef } from './words-sight'
+import { block, blockWords, cardRef, dayWords, fence, nameOf, one, sightOf, stepRef, timeWords } from './words-sight'
 
 // Generous: cut only what would drown the rest. `ver_cartao` (full) goes much further.
 const NOTES = { all: 30000, each: 8000, least: 1500 } // the steps' notes share one budget: few steps, whole notes
@@ -33,8 +33,6 @@ export interface BriefOptions {
   full?: boolean
   since?: number // a session that goes on: only what was said after this, and notes kept short
 }
-
-const day = (at: number): string => new Date(at).toISOString().slice(0, 10)
 
 function fieldValue(db: Db, who: Actor, f: FlowField, v: FieldValue, max: number): string {
   if (f.kind === 'person') return nameOf(db, who, String(v))
@@ -63,7 +61,7 @@ function waitWords(db: Db, who: Actor, w: FlowWorld, s: FlowStep): string {
     train: L('core.flow.words.waitTrain'),
     person: L('core.flow.words.waitPerson')
   }[wait.kind]
-  return [kind, about, one(wait.text, 200), wait.until ? L('core.flow.words.comesBack', { at: clockWords(wait.until) }) : ''].filter(Boolean).join(' · ')
+  return [kind, about, one(wait.text, 200), wait.until ? L('core.flow.words.comesBack', { at: timeWords(wait.until) }) : ''].filter(Boolean).join(' · ')
 }
 
 // Where the card goes once this agent is done (rules.ts, goesTo). Where the rules may not be said, no later stage is named.
@@ -143,9 +141,10 @@ function written(db: Db, who: Actor, w: FlowWorld, c: FlowCard, opts: BriefOptio
     L('core.flow.words.askedBy', { who: nameOf(db, who, c.askedBy) }),
     c.createdBy ? L('core.flow.words.createdBy', { who: nameOf(db, who, c.createdBy) }) : '',
     c.urgent ? L('core.flow.words.urgent') : '',
-    c.dueAt ? L('core.flow.words.due', { date: day(c.dueAt) }) : '',
-    c.doneAt ? L('core.flow.words.doneOn', { date: day(c.doneAt) }) : '',
-    c.archivedAt ? L('core.flow.words.archivedOn', { date: day(c.archivedAt) }) : ''
+    c.halt?.all && !isSettled(b, c) ? L('core.flow.words.halted') : '',
+    c.dueAt ? L('core.flow.words.due', { date: dayWords(c.dueAt) }) : '',
+    c.doneAt ? L('core.flow.words.doneOn', { date: dayWords(c.doneAt) }) : '',
+    c.archivedAt ? L('core.flow.words.archivedOn', { date: dayWords(c.archivedAt) }) : ''
   ].filter(Boolean)
   out.push(facts.join(' · '))
   if (c.people.length) out.push(L('core.flow.words.alsoTakePart', { who: c.people.map((id) => nameOf(db, who, id)).join(', ') }))
@@ -179,7 +178,7 @@ function written(db: Db, who: Actor, w: FlowWorld, c: FlowCard, opts: BriefOptio
     const tags = [
       ...extra,
       s.ok && !s.doneAt ? L('core.flow.words.stepNeedsOk') : '',
-      s.dueAt && !s.doneAt ? L('core.flow.words.due', { date: day(s.dueAt) }) : ''
+      s.dueAt && !s.doneAt ? L('core.flow.words.due', { date: dayWords(s.dueAt) }) : ''
     ].filter(Boolean)
     const head = `- [${stepRef(s)}] ${one(s.title, max.title)}${tags.length ? ` (${tags.join('; ')})` : ''}`
     const more = notes && s.notes ? [block(s.notes, notesMax, inStep(s))] : []
@@ -214,7 +213,7 @@ function written(db: Db, who: Actor, w: FlowWorld, c: FlowCard, opts: BriefOptio
   const shown = notes.slice(-max.comments)
   section(L(again ? 'core.flow.words.newComments' : 'core.flow.words.comments'), [
     ...(notes.length > shown.length ? [leftOut(notes.length - shown.length)] : []),
-    ...shown.flatMap((n) => [`- ${day(n.at)} ${nameOf(db, who, n.by)}${n.stepId ? ` [${stepRef({ id: n.stepId })}]` : ''}:`, block(n.text, max.comment, rest)])
+    ...shown.flatMap((n) => [`- ${dayWords(n.at)} ${nameOf(db, who, n.by)}${n.stepId ? ` [${stepRef({ id: n.stepId })}]` : ''}:`, block(n.text, max.comment, rest)])
   ])
   return fence(out)
 }
@@ -224,10 +223,10 @@ export function stepBrief(db: Db, who: Actor, w: FlowWorld, c: FlowCard, s: Flow
   if (!sightOf(db, who, w).card(c)) return `[${cardRef(c)}]\n${L('core.flow.words.hiddenFromReaders')}`
   const doer = s.doneAt ? s.doneBy : doerOf(w, c, s)
   const facts = [
-    s.doneAt ? L('core.flow.words.stepDoneOn', { date: day(s.doneAt) }) : '',
+    s.doneAt ? L('core.flow.words.stepDoneOn', { date: dayWords(s.doneAt) }) : '',
     doer ? nameOf(db, who, doer) : '',
     s.ok && !s.doneAt ? L('core.flow.words.stepNeedsOk') : '',
-    s.dueAt && !s.doneAt ? L('core.flow.words.due', { date: day(s.dueAt) }) : '',
+    s.dueAt && !s.doneAt ? L('core.flow.words.due', { date: dayWords(s.dueAt) }) : '',
     s.wait && !s.doneAt ? waitWords(db, who, w, s) : ''
   ].filter(Boolean)
   const out = [`[${stepRef(s)}] ${one(s.title, 300)}${facts.length ? ` (${facts.join('; ')})` : ''}`]
@@ -238,7 +237,7 @@ export function stepBrief(db: Db, who: Actor, w: FlowWorld, c: FlowCard, s: Flow
   const shown = notes.slice(-10)
   if (notes.length) out.push(L('core.flow.words.comments'))
   if (notes.length > shown.length) out.push(L('core.flow.words.leftOut', { n: notes.length - shown.length }))
-  for (const n of shown) out.push(`- ${day(n.at)} ${nameOf(db, who, n.by)}:`, block(n.text, 2000, L('core.flow.words.cutHere')))
+  for (const n of shown) out.push(`- ${dayWords(n.at)} ${nameOf(db, who, n.by)}:`, block(n.text, 2000, L('core.flow.words.cutHere')))
   return fence(out)
 }
 

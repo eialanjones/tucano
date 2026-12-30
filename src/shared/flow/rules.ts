@@ -207,7 +207,7 @@ export type Block =
   | { why: 'awaiting_answer' } // told, and it hasn't begun to answer
   | { why: 'asked' } // it asked a person and waits for the answer
   | { why: 'resting'; until: number } // its last try broke
-  | { why: 'stuck' } // the app stopped asking: someone has to change the card
+  | { why: 'stuck'; how?: 'stopped' } // the app stopped asking: someone has to change the card; 'stopped': a person did, and has to say go on
   | { why: 'asker_out' } // who asked for the card can't see this board any more
   | { why: 'no_reach' } // who asked for the card can't call this agent
 
@@ -226,8 +226,11 @@ export function upForGrabs(w: FlowWorld, c: FlowCard, agentId: string): boolean 
   return !!w.jobOf(lead) && w.jobOf(lead) === w.jobOf(agentId) && !worksOn(w, c.id).length && !stepsOf(w, c.id).some((s) => s.doneAt)
 }
 
+// Whether a person's stop on the card holds this agent.
+export const isHalted = (c: Pick<FlowCard, 'halt'>, agentId: string): boolean => !!c.halt && (!!c.halt.all || c.halt.agents.includes(agentId))
+
 // Why this agent can't start this card now; undefined: it can. `byHand`: a person said to start it, which goes over the
-// pace and the hours (never over the pause of the whole app, a stage's, or who works where).
+// pace, the hours and a person's stop (never over the pause of the whole app, a stage's, or who works where).
 // `colleague`: it would take a card whose lead hasn't started, from someone who does the same job.
 export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHand?: boolean; colleague?: boolean } = {}): Block | undefined {
   const { board: b, at } = w
@@ -251,7 +254,9 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   if (!seesBoard(w, c.askedBy)) return { why: 'asker_out' }
   if (w.reaches && !w.reaches(c.askedBy, agentId)) return { why: 'no_reach' }
   const mine = sessionOf(w, c.id, agentId)
-  if (mine?.stuck) return { why: 'stuck' }
+  const halted = isHalted(c, agentId) || mine?.stuck?.why === 'stopped'
+  if (halted && !opts.byHand) return { why: 'stuck', how: 'stopped' }
+  if (mine?.stuck && !halted) return { why: 'stuck' }
   if (mine?.asked) return { why: 'asked' }
   const rest = Math.max(w.rests?.get(agentId) ?? 0, mine?.restUntil ?? 0)
   if (rest > at) return { why: 'resting', until: rest }

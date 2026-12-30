@@ -1,8 +1,8 @@
 // The tick's bookkeeping: what became of each session's turn, what the board's rules left for later, and who hears when
 // the app stops asking. Everything is read from the database, so a restart changes nothing.
 import { randomUUID } from 'node:crypto'
-import { canEdit, goingWork, isSettled, seesBoard, stageOf, type FlowWorld } from '../../shared/flow/rules'
-import type { FlowCard, FlowWork } from '../../shared/flow/types'
+import { canEdit, goingWork, isHalted, isSettled, seesBoard, stageOf, type FlowWorld } from '../../shared/flow/rules'
+import type { FlowCard, FlowEvent, FlowWork } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { isNextSteps, questionsOf } from '../../shared/questions'
 import { isTeam, type Task } from '../../shared/types'
@@ -10,6 +10,7 @@ import { areaHead } from '../delivery'
 import { dmWith } from '../goals'
 import { actorFor, BROKEN_RESTS, holds, lost, markOf, MAX_ASKS, MAX_BACKS, MAX_BROKE, progressed, seenOf, stopWorks, type EngineDeps } from './engine-send'
 import { look } from './engine-live'
+import { goOn, haltCard } from './halt'
 import { freeLostLead } from './ops-board'
 import { seatOwed } from './ops-move'
 import { cardLabel, sightOf } from './words-sight'
@@ -88,31 +89,31 @@ export function tellStuck(deps: EngineDeps, boards: Map<string, FlowWorld>, busy
 }
 
 // Whether someone did something about a card the app had stopped asking about. An agent's comment doesn't count: two of
-// them would keep waking each other. Stopped by a person, only being told to go on counts, by giving it to someone or
-// writing to the agent too: who stopped it to fix the text doesn't want it running halfway through.
-const GOES_ON = ['resumed', 'given', 'taken']
+// them would keep waking each other. Stopped by a person, only being told to go on counts: who stopped it to fix the text
+// doesn't want it running halfway through. Pressing it or giving it the card lifts the stop right there (halt.ts), so
+// what is left to look for is a word written to it.
+const meant = (e: FlowEvent, agentId: string): boolean => (e.what === 'resumed' ? e.data?.['agentId'] === agentId : e.what === 'given' ? e.data?.['to'] === agentId : e.what !== 'taken')
 function movedOn(deps: EngineDeps, work: FlowWork, card: FlowCard): boolean {
   const { db } = deps
   const since = work.stuck!.at
   const stopped = work.stuck!.why === 'stopped'
   if (!stopped && work.sent && progressed(work.sent.mark, markOf(db, card))) return true
-  if (db.flow.events({ cardId: card.id }).some((e) => e.at > since && !db.agent(e.by) && (!stopped || GOES_ON.includes(e.what)))) return true
+  if (!stopped && db.flow.events({ cardId: card.id }).some((e) => e.at > since && !db.agent(e.by) && meant(e, work.agentId))) return true
   const conversationId = db.messageConversation(work.messageId)
   return !!conversationId && db.lastWordOfPerson(conversationId, work.messageId) > since
 }
 
-// Stopped on the card and told to go on before that reply had ended: the stop is over.
-function wentOn(db: EngineDeps['db'], card: FlowCard, since: number): boolean {
-  const said = db.flow.events({ cardId: card.id }).filter((e) => e.at >= since && !db.agent(e.by) && [...GOES_ON, 'stopped'].includes(e.what))
-  return said.some((e) => e.what === 'stopped') && said.at(-1)!.what !== 'stopped'
-}
+// Stopped on the card and told to go on before that reply had ended: the stop is over for this agent. `since`: the reply's
+// start or, when it was tried again after that stop, that moment: another stop of it is a new one.
+const wentOn = (db: EngineDeps['db'], card: FlowCard, agentId: string, since: number): boolean =>
+  !isHalted(card, agentId) && db.flow.events({ cardId: card.id }).some((e) => e.at >= since && e.what === 'stopped' && (e.data?.['agents'] as string[] | undefined)?.includes(agentId))
 
 // ---------- one session ----------
 
-// `worlds`: boards already read in this pass; settling moves no card, except to undo a lost send.
+// `worlds`: boards already read in this pass; settling changes no card, except to undo a lost send or for a person's stop.
 export function settleWork(deps: EngineDeps, saved: FlowWork, now: number, worlds: Map<string, FlowWorld>): void {
   const { db } = deps
-  const card = db.flow.card(saved.cardId)
+  let card = db.flow.card(saved.cardId)
   const board = card && db.flow.board(card.boardId)
   const agent = db.agent(saved.agentId)
   if (!card || !board || !agent || !isTeam(agent) || agent.archived || card.archivedAt || board.archivedAt || stageOf(board, card.stageId)?.done) {
@@ -121,6 +122,11 @@ export function settleWork(deps: EngineDeps, saved: FlowWork, now: number, world
   }
   let work = saved
   if (work.stuck && movedOn(deps, work, card)) {
+    if (work.stuck.why === 'stopped') {
+      goOn(db, card.id, work.agentId)
+      card = db.flow.card(card.id)!
+      worlds.delete(board.id)
+    }
     const { stuck: _s, broke: _b, restUntil: _r, ...free } = work
     work = { ...free, state: 'back', backs: 0, asks: 0 }
   }
@@ -167,8 +173,13 @@ export function settleWork(deps: EngineDeps, saved: FlowWork, now: number, world
   // for lack of an answer isn't that: the agent is called again there.
   const asked = questionsOf(reply.run)
   const dismissed = status === 'done' && reply.run!.cancelled && !reply.run!.staleClosed && (asked.length ? !asked.every(isNextSteps) : work.asked)
-  if (status === 'stopped' && wentOn(db, card, reply.at)) return put({ ...turn, state: 'back' })
-  if (dismissed || (status === 'stopped' && !reply.run!.cancelled)) return put(giveUp(deps, turn, card, 'stopped', now))
+  if (status === 'stopped' && wentOn(db, card, work.agentId, Math.max(reply.at, work.turnAt ?? 0))) return put({ ...turn, state: 'back' })
+  if (dismissed || (status === 'stopped' && !reply.run!.cancelled)) {
+    // As the card's own Stop, unless another agent is at work on it: only this one was stopped then.
+    haltCard(db, card.id, [work.agentId], now, !db.flow.works(card.id).some((x) => x.agentId !== work.agentId && x.state === 'going'))
+    worlds.delete(board.id)
+    return put(giveUp(deps, turn, card, 'stopped', now))
+  }
   // Broken, out of quota or budget, or ended by the app itself.
   if (status !== 'done') return put(broken(deps, turn, card, now))
   delete turn.broke

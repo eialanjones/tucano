@@ -1,12 +1,13 @@
 // A person puts an agent to work on a card now, or stops the work on it. Both act on its sessions at once; the rest is
 // the engine's (engine.ts), which reaches the same result from what is saved here.
 import { UserError } from '../../shared/errors'
-import { leadOf, whyNot, workStage, type Block, type FlowWorld } from '../../shared/flow/rules'
+import { isHalted, leadOf, whyNot, workStage, type Block, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowWork } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { liveRepliesOf } from './engine-live'
 import { sendCard, type EngineDeps } from './engine-send'
 import { giveUp } from './engine-settle'
+import { goOn, haltCard } from './halt'
 import { assertWorker, openWorksOf, runOp, type OpResult } from './ops-base'
 import { loadWorld, type Actor } from './world'
 
@@ -24,6 +25,8 @@ export function starterOf(w: FlowWorld, c: FlowCard): string | undefined {
 // What the app held against it is over: it rested, was asked too often or was stopped. An open question of its isn't.
 const freed = ({ stuck: _s, restUntil: _r, broke: _b, ...work }: FlowWork): FlowWork => ({ ...work, asks: 0, backs: 0, ...(work.state === 'waiting' && !work.asked ? { state: 'back' as const } : {}) })
 const isHeld = (x: FlowWork): boolean => !!x.stuck || !!x.restUntil || !!x.broke
+// The card isn't this agent's to do: telling it to go on says nothing about the card.
+const NOT_ITS: StartBlock['why'][] = ['done', 'suggested', 'person', 'lead', 'role', 'not_here', 'did_it', 'no_steps', 'asker_out', 'no_reach']
 
 // Why it couldn't start by hand once that is cleared: what the button says, and what pressing it finds. `works`: every
 // session the card had.
@@ -55,8 +58,14 @@ export function startByHand(deps: EngineDeps, actor: Actor, input: { cardId: str
     for (const work of held) db.flow.saveWork(freed(work))
     if (held.length) op.touch()
     block = whyNot(op.world(), c, agentId, { byHand: true })
+    const its = !block || !NOT_ITS.includes(block.why)
+    const stopped = (its || !!c.halt?.agents.includes(agentId)) && isHalted(c, agentId)
+    if (stopped) {
+      goOn(db, c.id, agentId, its)
+      op.touch()
+    }
     // Told to go on and it can't yet: from here the app starts it by itself once it can.
-    if (held.length || !block) op.event = { what: 'resumed', cardId: c.id, data: { agentId } }
+    if (held.length || stopped || !block) op.event = { what: 'resumed', cardId: c.id, data: { agentId } }
   })
   if (!block && !sendCard(deps, input.cardId, agentId, db.flow.works(input.cardId).some((x) => x.agentId === agentId) ? 'again' : 'start', now, { byHand: true })) {
     const card = db.flow.card(input.cardId)!
@@ -79,6 +88,7 @@ export function stopCard(deps: EngineDeps & { halt: (replyIds: string[]) => void
     works.push(...stoppable(openWorksOf(op, card.id)))
     if (!works.length) throw new UserError(L('core.flow.ops.notWorking'))
     for (const { asked: _a, ...work } of works) db.flow.saveWork(giveUp(deps, { ...work, state: 'waiting' }, card, 'stopped', now))
+    haltCard(db, card.id, works.map((x) => x.agentId), now, true)
     op.touch()
     op.out.card = card
     op.event = { what: 'stopped', cardId: card.id, data: { agents: works.map((x) => x.agentId) } }

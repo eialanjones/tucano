@@ -97,6 +97,7 @@ export interface FlowCard {
   stageAt: number // since when it is in this stage
   reseat?: true // its stage changed hands while the lead was at work: seated again when that session ends
   askerOut?: true // who asked for it can't see the board any more, and the board's admins heard
+  halt?: { at: number; agents: string[]; all?: true } // a person stopped the work here: these agents wait to be told to go on; `all`: no other begins either
   noLead?: 'new' | 'told' // came back or arrived with nobody to have it, and whether the board's admins heard
   doneAt?: number
   archivedAt?: number

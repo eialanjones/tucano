@@ -5,17 +5,18 @@ import { randomUUID } from 'node:crypto'
 import { MAX_CARD_TEXT } from '../../shared/cards'
 import { DEFAULT_PLAN } from '../../shared/board-now'
 import { UserError } from '../../shared/errors'
+import { canSee } from '../../shared/flow/rules'
 import { FIELD_KINDS, type FieldKind, type FlowBoard, type FlowCategory, type FlowField, type FlowIcon, type FlowStage, type FlowType } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { isAdmin } from '../policy-people'
 import { setAccess, type AccessPatch } from './ops-access'
-import { assertWorker, credit, denied, endWork, oneLine, pick, text, type Op } from './ops-base'
+import { assertWorker, credit, denied, endWork, oneLine, pick, text, timeOf, type Op } from './ops-base'
 import { fieldValue } from './ops-card'
 import { moveInner, reseat } from './ops-move'
 import { changeRules, colorGiven, count, iconGiven, MAX_BOARD_NAME, nameGiven, sameName, settleAll, type BoardResult, type OnBoard } from './ops-rules'
 import { dropLateWaits } from './ops-step'
 import { settled } from './with-you'
-import { loadWorld, openToReaders, personRole, type Actor, type FlowDeps } from './world'
+import { loadWorld, openToReaders, personRole, roleOf, type Actor, type FlowDeps } from './world'
 
 export * from './ops-access'
 export { MAX_BOARD_NAME, sameName, type BoardResult, type OnBoard } from './ops-rules'
@@ -28,6 +29,8 @@ const MAX_EXIT = 400
 const COLORS = ['#5d6470', '#3f6fd8', '#8a5cd6', '#c2651d', '#1f8a8a', '#b8447a', '#8a7a1f'] // the start's first, then around
 const DONE_COLOR = '#2f8f4e'
 const MAX_STAGES = 20
+// The boards whose names are taken for this person: a name on one they can't see is nothing they may hear of.
+const seenBy = (deps: FlowDeps, actor: Actor): FlowBoard[] => deps.db.flow.boards().filter((b) => canSee(roleOf(deps.db, b, actor)))
 
 // `stages`: the names before the end, the first being where new work comes in; unset: a queue and one to work in.
 // `access`: who else gets in, so a board is never half made.
@@ -46,7 +49,7 @@ export function createBoard(deps: FlowDeps, actor: Actor, input: { name: string;
     add(L('core.flow.board.stageDone'), DONE_COLOR, { done: true })
     const made: FlowBoard = {
       id: randomUUID(),
-      name: nameGiven(input.name, boards),
+      name: nameGiven(input.name, seenBy(deps, actor)),
       ...(input.icon ? { icon: iconGiven(input.icon) } : {}),
       guide: '', stages, types: [], categories: [], fields: [],
       access: { base: 'none', people: { [actor.id]: 'admin' }, agentBase: 'edit', agents: {} },
@@ -80,7 +83,7 @@ export function restoreBoard(deps: FlowDeps, actor: Actor, input: { boardId: str
   const back: FlowBoard = { ...rest, version: board.version + 1 }
   db.tx(() => {
     const others = db.flow.boards()
-    nameGiven(back.name, others)
+    nameGiven(back.name, seenBy(deps, actor))
     back.position = Math.max(-1, ...others.map((b) => b.position)) + 1
     db.flow.saveBoard(back)
     db.flow.saveEvent({ id: randomUUID(), boardId: back.id, at: now, by: actor.id, what: 'board_restored' })
@@ -98,7 +101,8 @@ export function restoreBoard(deps: FlowDeps, actor: Actor, input: { boardId: str
 export function editBoard(deps: FlowDeps, actor: Actor, input: OnBoard & { name?: string; icon?: FlowIcon | null; guide?: string; multi?: boolean }, now = Date.now()): BoardResult {
   return changeRules(deps, actor, input, now, 'board_edited', (op) => {
     const b = op.board
-    if (input.name !== undefined) b.name = nameGiven(input.name, deps.db.flow.boards(), b.id)
+    // Its own name again is no news, even where a board this person couldn't see has it too.
+    if (input.name !== undefined && input.name !== b.name) b.name = nameGiven(input.name, seenBy(deps, actor), b.id)
     if (input.icon !== undefined) b.icon = input.icon ? iconGiven(input.icon) : undefined
     if (input.guide !== undefined) b.guide = text(input.guide, MAX_CARD_TEXT)
     if (input.multi !== undefined) b.multi = input.multi ? true : undefined
@@ -264,8 +268,8 @@ export function pauseStage(deps: FlowDeps, actor: Actor, input: OnBoard & { stag
   return changeRules(deps, actor, input, now, 'stage_paused', (op) => {
     const s = stageIn(op, input.stageId)
     if (s.done) throw new UserError(L('core.flow.board.doneStageFixed'))
-    const until = input.until ?? null
-    if (until !== null && !(Number.isFinite(until) && until > op.now)) throw new UserError(L('core.flow.board.pauseInPast'))
+    const until = timeOf(input.until) ?? null
+    if (until !== null && until <= op.now) throw new UserError(L('core.flow.board.pauseInPast'))
     if (s.paused && s.paused.until === until) return
     s.paused = { at: op.now, until }
     return { stageId: s.id }

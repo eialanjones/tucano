@@ -131,6 +131,8 @@ function still(s: Seen, c: FlowCard): { run: FlowRun } | { why: FlowWhy; whyAgen
   const could = (here.length ? here : stage?.other ? w.agents : []).filter((id) => w.isAgent(id))
   const agentId = could.find((id) => w.canWork(id) && !did?.has(id)) ?? could[0]
   const block = agentId && whyNot(w, c, agentId)
+  // Said as a stop, with the agent to tell to go on.
+  if (block && c.halt && block.why === 'stuck' && block.how) return { run: { agentId, state: 'stuck', stuck: block.how, at: c.halt.at } }
   if (block) return { why: block, whyAgent: agentId }
   return { why: { why: here.length ? 'no_agent' : 'no_lead' } }
 }

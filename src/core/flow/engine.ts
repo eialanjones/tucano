@@ -3,14 +3,15 @@
 // that ended, a reminder, a new card. Whether anything may be sent is whyNot's alone to say (shared/flow/rules.ts).
 import { paceFor } from '../../shared/board-now'
 import { WAIT_MAX_ROUNDS } from '../../shared/board-work'
-import { stageIndex, startable, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
+import { isHalted, stageIndex, startable, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowSent, FlowWork } from '../../shared/flow/types'
 import { flowOn, inQuietHours } from '../../shared/types'
 import { boardRuns, workOfMessage, stillWanted } from './engine-live'
 import { answersSince, changed, markOf, MAX_ASKS, MAX_BACKS, MAX_BROKE, progressed, seenOf, sendCard, stopWorks, type EngineDeps } from './engine-send'
 import { giveUp, keep, settleWork, tellStuck, tidyBoard } from './engine-settle'
+import { goOn } from './halt'
 import type { OpResult } from './ops-base'
-import { loadWorld, withSessions } from './world'
+import { BROKEN_REST, loadWorld, withSessions } from './world'
 
 export { flowState } from './engine-state'
 export { canStartHere, openSession, type EngineDeps } from './engine-send'
@@ -50,6 +51,19 @@ interface Pick {
 const better = (a: Pick, b: Pick): number =>
   a.rank - b.rank || Number(!!b.card.urgent) - Number(!!a.card.urgent) || stageIndex(b.w.board, b.card.stageId) - stageIndex(a.w.board, a.card.stageId) || a.card.position - b.card.position
 
+// Cards whose message to an agent couldn't be written: left alone until something happens on them, or for a while, so one
+// bad card doesn't take that agent's turn every time. Only in memory: a restart tries each once more.
+const failed = new WeakMap<EngineDeps, Map<string, { at: number; last?: string | undefined }>>()
+const lastEvent = (deps: EngineDeps, cardId: string): string | undefined => deps.db.flow.events({ cardId }).at(-1)?.id
+function skip(deps: EngineDeps, agentId: string, cardId: string, now: number): void {
+  const all = failed.get(deps) ?? new Map<string, { at: number; last?: string | undefined }>()
+  failed.set(deps, all.set(`${agentId} ${cardId}`, { at: now, last: lastEvent(deps, cardId) }))
+}
+function skipped(deps: EngineDeps, agentId: string, cardId: string, now: number): boolean {
+  const f = failed.get(deps)?.get(`${agentId} ${cardId}`)
+  return !!f && now - f.at < BROKEN_REST && f.last === lastEvent(deps, cardId)
+}
+
 // The agent's next card on every board. `rested`: the pace's gap since its last turn has passed.
 function ownPick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTurn: number): { pick?: Pick; has: boolean } {
   const all: Pick[] = []
@@ -61,12 +75,12 @@ function ownPick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTur
       open.add(work.cardId)
       const card = w.cards.find((c) => c.id === work.cardId)
       const due = card && dueOf(deps, w, card, work)
-      if (due && !whyNot(w, card, agentId)) all.push({ w, card, ...due })
+      if (due && !skipped(deps, agentId, card.id, w.at) && !whyNot(w, card, agentId)) all.push({ w, card, ...due })
     }
     const rested = w.at - lastTurn >= paceFor(w.now, agentId).speed.next * MIN
     let fresh = false
     for (const card of startable(w, agentId)) {
-      if (open.has(card.id)) continue
+      if (open.has(card.id) || skipped(deps, agentId, card.id, w.at)) continue
       has = true
       // A card it already worked on that came back or was answered goes first, with no gap.
       const last = deps.db.flow.works(card.id).filter((x) => x.agentId === agentId).at(-1)
@@ -81,14 +95,14 @@ function ownPick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTur
 }
 
 // With nothing of its own: a card a colleague of the same job hasn't begun, from the one with the most waiting.
-function colleaguePick(worlds: FlowWorld[], agentId: string, lastTurn: number): Pick | undefined {
+function colleaguePick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTurn: number): Pick | undefined {
   let best: { n: number; pick: Pick } | undefined
   for (const w of worlds) {
     if (w.at - lastTurn < paceFor(w.now, agentId).speed.next * MIN) continue
     const queues = new Map<string, FlowCard[]>()
     const queue = (lead: string): FlowCard[] => queues.get(lead) ?? (queues.set(lead, startable(w, lead)), queues.get(lead)!)
     for (const card of w.cards) {
-      if (!upForGrabs(w, card, agentId) || whyNot(w, card, agentId, { colleague: true })) continue
+      if (!upForGrabs(w, card, agentId) || skipped(deps, agentId, card.id, w.at) || whyNot(w, card, agentId, { colleague: true })) continue
       const theirs = queue(card.lead!)
       // The one they'd reach last.
       const n = theirs.length * 1000 + theirs.findIndex((c) => c.id === card.id)
@@ -151,27 +165,39 @@ export function flowTick(deps: EngineDeps, now = Date.now()): void {
   attempt('tell', () => tellStuck(deps, worlds, busy))
   // Longest idle first, so a free place under a limit goes to who has waited.
   const free = team.filter((id) => !busy.has(id)).sort((a, b) => (turns.get(a) ?? 0) - (turns.get(b) ?? 0))
+  // False: it couldn't even be written, and the agent's next card is tried. A message that was lost isn't that.
   const send = (pick: Pick, agentId: string): boolean => {
-    let sent = false
+    let written = false
     const box: { world?: FlowWorld | undefined } = { world: worlds.get(pick.w.board.id) }
-    attempt(`${agentId} ${pick.card.id}`, () => void (sent = deliver(deps, pick, agentId, now, box)))
+    attempt(`${agentId} ${pick.card.id}`, () => {
+      deliver(deps, pick, agentId, now, box)
+      written = true
+    })
+    if (!written) {
+      skip(deps, agentId, pick.card.id, now)
+      delete box.world
+    }
     // Read again only when the send didn't leave it whole.
     worlds.set(pick.w.board.id, box.world ?? loadWorld(db, pick.w.board, settings, now))
-    return sent
+    return written
   }
   // Everyone's own cards first: a colleague's is only taken when its lead could not start it just now.
   const idle: string[] = []
   for (const agentId of free) {
     attempt(agentId, () => {
-      const { pick, has } = ownPick(deps, [...worlds.values()], agentId, turns.get(agentId) ?? 0)
-      if (pick) send(pick, agentId)
-      else if (!has) idle.push(agentId)
+      for (;;) {
+        const { pick, has } = ownPick(deps, [...worlds.values()], agentId, turns.get(agentId) ?? 0)
+        if (!pick && !has) idle.push(agentId)
+        if (!pick || send(pick, agentId)) return
+      }
     })
   }
   for (const agentId of idle)
     attempt(agentId, () => {
-      const pick = colleaguePick([...worlds.values()], agentId, turns.get(agentId) ?? 0)
-      if (pick) send(pick, agentId)
+      for (;;) {
+        const pick = colleaguePick(deps, [...worlds.values()], agentId, turns.get(agentId) ?? 0)
+        if (!pick || send(pick, agentId)) return
+      }
     })
   // What gave up in this pass.
   attempt('tell', () => tellStuck(deps, worlds, busy))
@@ -204,11 +230,17 @@ export function noteTurnStart(deps: EngineDeps, messageId: string): boolean {
   const message = deps.db.message(messageId)
   if (!message) return true
   if (!stillWanted(deps.db, { agentId: message.author.kind === 'agent' ? message.author.id : '', threadId: message.threadId, asked: message.run?.replyTo })) return false
-  const work = workOfMessage(deps.db, message)
+  let work = workOfMessage(deps.db, message)
+  const card = work && deps.db.flow.card(work.cardId)
+  const asked = deps.db.message(message.run?.replyTo ?? '')
+  // Answering what someone wrote after it was stopped: the stop is over for it, its session ended meanwhile or not.
+  const stop = work?.stuck?.why === 'stopped' ? work.stuck.at : card && work && isHalted(card, work.agentId) ? card.halt!.at : undefined
+  if (work && card && stop !== undefined && asked?.author.kind === 'person' && asked.origin !== 'board' && asked.at > stop && goOn(deps.db, card.id, work.agentId)) {
+    work = deps.db.flow.works(card.id).find((x) => x.id === work!.id)
+    deps.emit({ type: 'flow', boardId: card.boardId })
+  }
   if (!work || work.state === 'ended') return true
   const { asked: _a, ...rest } = work
-  // Answering what someone wrote after stopping it: the stop is over.
-  if (rest.stuck?.why === 'stopped' && (deps.db.message(message.run?.replyTo ?? '')?.at ?? 0) > rest.stuck.at) delete rest.stuck
   keep(deps, work, { ...rest, state: 'going', ...(rest.sent ? { sent: { ...rest.sent, heard: true } } : {}) }, deps.db.flow.card(work.cardId)?.boardId)
   return true
 }
@@ -217,9 +249,13 @@ export function noteTurnStart(deps: EngineDeps, messageId: string): boolean {
 export function noteGoOn(deps: EngineDeps, messageId: string): void {
   const message = flowOn(deps.settings()) ? deps.db.message(messageId) : undefined
   const work = message && workOfMessage(deps.db, message)
-  if (!work || work.state === 'ended' || work.stuck?.why !== 'stopped') return
-  const { stuck: _s, ...rest } = work
-  keep(deps, work, { ...rest, state: 'back', backs: 0, asks: 0, turnAt: Date.now() }, deps.db.flow.card(work.cardId)?.boardId)
+  const card = work && deps.db.flow.card(work.cardId)
+  if (!work || !card || !goOn(deps.db, card.id, work.agentId)) return
+  deps.emit({ type: 'flow', boardId: card.boardId })
+  const now = deps.db.flow.works(card.id).find((x) => x.id === work.id)!
+  // With its session over that reply doesn't run again: the app starts it on the card.
+  if (now.state === 'ended') scheduleTick(deps)
+  else if (work.stuck?.why === 'stopped') deps.db.flow.saveWork({ ...now, turnAt: Date.now() })
 }
 
 export function noteTurnEnd(deps: EngineDeps): void {

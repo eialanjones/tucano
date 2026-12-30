@@ -7,6 +7,7 @@ import { checked, type FlowMethod, type Has } from './rpc'
 type RuleMethod = Extract<FlowMethod, `flow${'CreateBoard' | 'EditBoard' | 'ArchiveBoard' | 'AddStage' | 'EditStage' | 'RemoveStage' | 'OrderStages' | 'PauseStage' | 'SaveType' | 'RemoveType' | 'SaveCategory' | 'RemoveCategory' | 'SaveField' | 'RemoveField' | 'SetAccess' | 'SetPace' | 'CreateProject' | 'EditProject' | 'LinkProjects' | 'SaveMilestone' | 'RemoveMilestone' | 'FinishProject' | 'DeleteProject'}`>
 
 const MILESTONE = { name: 's', date: 's' }
+const BASE = { why: 's?', doneWhen: 's?', outOfScope: 's?' }
 const accessGiven = (a: FlowAccessInput): FlowAccessInput => checked(a, { base: 's?', people: 'o?', agentBase: 's?', agents: 'o?' })
 // Every value of a map is words.
 function wordsOnly(all: Record<string, string>): Record<string, string> {
@@ -24,7 +25,7 @@ export const ruleMethods: Has<RuleMethod> = {
   flowEditStage: (p, x) => x.ran(editStage(x.deps, x.me, p), 'stageId'),
   flowRemoveStage: (p, x) => x.ran(removeStage(x.deps, x.me, p), 'stageId'),
   flowOrderStages: (p, x) => x.ran(reorderStages(x.deps, x.me, p)),
-  flowPauseStage: ({ paused, until, ...p }, x) => x.ran(paused ? pauseStage(x.deps, x.me, { ...p, ...(until ? { until } : {}) }) : resumeStage(x.deps, x.me, p)),
+  flowPauseStage: ({ paused, until, ...p }, x) => x.ran(paused ? pauseStage(x.deps, x.me, { ...p, ...(until === undefined ? {} : { until }) }) : resumeStage(x.deps, x.me, p)),
 
   // ---------- types, categories, fields ----------
   flowSaveType: (p, x) => x.ran(saveType(x.deps, x.me, p), 'typeId'),
@@ -40,7 +41,7 @@ export const ruleMethods: Has<RuleMethod> = {
 
   // ---------- the roadmap ----------
   flowCreateProject: ({ milestones, ...p }, x) => x.ran(createProject(x.deps, x.me, { ...p, ...(milestones ? { milestones: milestones.map((m) => checked(m, MILESTONE)) } : {}) })),
-  flowEditProject: (p, x) => x.ran(editProject(x.deps, x.me, p)),
+  flowEditProject: ({ base, ...p }, x) => x.ran(editProject(x.deps, x.me, { ...p, ...(base ? { base: checked(base, BASE) } : {}) })),
   flowLinkProjects: (p, x) => x.ran(setProjectAfter(x.deps, x.me, p)),
   flowSaveMilestone: (p, x) => x.ran(saveMilestone(x.deps, x.me, p), 'milestoneId'),
   flowRemoveMilestone: (p, x) => x.ran(removeMilestone(x.deps, x.me, p)),

@@ -571,7 +571,7 @@ export interface Api {
   flowSearch(p: { boardId: string; q: string }): FlowHits
   flowFind(p: { id: string }): FlowFound // where an id leads, one of the old board too; null: nowhere this person sees
   flowCreateCard(p: { boardId: string; title: string; stageId?: string; description?: string; typeId?: string; categoryId?: string; projectId?: string; lead?: string; people?: string[]; urgent?: boolean; dueAt?: number; fields?: Record<string, FieldValue | null>; steps?: FlowStepInput[]; after?: string[]; docs?: FlowDocInput[] }): FlowDone
-  flowEditCard(p: { cardId: string; title?: string; description?: string; typeId?: string | null; categoryId?: string | null; projectId?: string | null; urgent?: boolean; dueAt?: number | null; fields?: Record<string, FieldValue | null>; people?: string[]; askedBy?: string }): FlowDone // left out: as it is; null: cleared
+  flowEditCard(p: { cardId: string; title?: string; description?: string; typeId?: string | null; categoryId?: string | null; projectId?: string | null; urgent?: boolean; dueAt?: number | null; fields?: Record<string, FieldValue | null>; people?: string[]; askedBy?: string; base?: string }): FlowDone // left out: as it is; null: cleared. base: the description when the edit began ('': none); refused, with nothing saved, when it is another by now
   flowMoveCard(p: { cardId: string; to: string; reason?: string; above?: string; below?: string }): FlowDone
   flowUndoMove(p: { cardId: string; eventId: string }): FlowDone
   flowAnswerCard(p: { cardId: string; ok: boolean; reason?: string }): FlowDone
@@ -614,7 +614,7 @@ export interface Api {
   flowSetAccess(p: { boardId: string; version?: number; base?: FlowAccess['base']; people?: Record<string, FlowRole | null>; agentBase?: FlowAccess['agentBase']; agents?: Record<string, FlowRole | null> }): FlowDone // null: back to the base
   flowSetPace(p: { boardId: string; version?: number; rhythm?: Rhythm; plan?: BoardPlan; hold?: BoardHold | null }): FlowDone
   flowCreateProject(p: { boardId: string; name: string; categoryId?: string; lead?: string; why?: string; doneWhen?: string; outOfScope?: string; start?: string; end?: string; after?: string[]; milestones?: FlowMilestoneInput[] }): FlowDone
-  flowEditProject(p: { projectId: string; name?: string; categoryId?: string | null; lead?: string | null; why?: string | null; doneWhen?: string | null; outOfScope?: string | null; start?: string | null; end?: string | null }): FlowDone
+  flowEditProject(p: { projectId: string; name?: string; categoryId?: string | null; lead?: string | null; why?: string | null; doneWhen?: string | null; outOfScope?: string | null; start?: string | null; end?: string | null; base?: { why?: string; doneWhen?: string; outOfScope?: string } }): FlowDone // base: as in flowEditCard, for each text sent
   flowLinkProjects(p: { projectId: string; afterId: string; linked: boolean }): FlowDone
   flowSaveMilestone(p: { projectId: string; milestoneId?: string; name?: string; date?: string; done?: boolean }): FlowDone
   flowRemoveMilestone(p: { projectId: string; milestoneId: string }): FlowDone

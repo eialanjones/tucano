@@ -1,4 +1,5 @@
 // What is running for the new board, read from the messages: nothing here is remembered between ticks.
+import { isHalted } from '../../shared/flow/rules'
 import type { FlowWork } from '../../shared/flow/types'
 import type { Message } from '../../shared/types'
 import type { Db } from '../db'
@@ -80,7 +81,9 @@ export function stillWanted(db: Db, at: { agentId: string; threadId?: string | u
   if (!work || work.agentId !== at.agentId) return true
   const asked = at.asked ? db.message(at.asked) : undefined
   // Stopped by a person: not what was in line, nor a colleague's answer or a command that ended. Only someone's words.
-  if (work.state !== 'ended' && work.stuck?.why === 'stopped' && (asked?.author.kind !== 'person' || asked.origin === 'board')) return false
+  // The session may have ended since, with the card moved or put away and back.
+  const card = db.flow.card(work.cardId)
+  if (((work.state !== 'ended' && work.stuck?.why === 'stopped') || (card && isHalted(card, at.agentId))) && (asked?.author.kind !== 'person' || asked.origin === 'board')) return false
   if (asked && asked.origin !== 'board') return true // a person's words are always answered
   if (work.state === 'ended' && work.cut !== undefined) return !!asked && asked.at > work.cut
   // The board wrote again since: that message has the whole of it, and has its own turn.

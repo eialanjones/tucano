@@ -5,7 +5,7 @@ import type { FlowRole } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { isTeam, type Rhythm } from '../../shared/types'
 import { readHold, readPlan } from '../board-pace'
-import { openWorksOf, runOp, type Op, type OpResult } from './ops-base'
+import { openWorksOf, runOp, timeOf, type Op, type OpResult } from './ops-base'
 import { setLead } from './ops-card'
 import { changeRules, settleAll, type BoardResult, type OnBoard } from './ops-rules'
 import { agentRole, personRole, type Actor, type FlowDeps } from './world'
@@ -108,6 +108,6 @@ export function setPace(deps: FlowDeps, actor: Actor, input: OnBoard & { rhythm?
     }
     if (input.plan !== undefined) p.plan = readPlan(input.plan) ?? bad()
     if (input.hold !== undefined) p.hold = input.hold === null ? null : (readHold(input.hold) ?? bad())
-    if (input.hold && p.hold!.until !== null && p.hold!.until <= op.now) throw new UserError(L('core.flow.board.pauseInPast'))
+    if (input.hold && (timeOf(p.hold!.until) ?? Infinity) <= op.now) throw new UserError(L('core.flow.board.pauseInPast'))
   })
 }

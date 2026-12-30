@@ -6,7 +6,8 @@ import { canEdit, isSettled, leadOf, leadsTo, stageOf, openHere, startStage, sta
 import type { FieldValue, FlowCard, FlowField, FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
-import { assertNotAsked, assertWorker, behind, blockText, cardName, denied, endWork, fits, isAgentId, lastPosition, markShared, mayName, need, nameOf, oneLine, openCircles, openWorksOf, pick, runOp, settle, text, timeOf, listOf, waitGraph, type Op, type OpResult } from './ops-base'
+import { goOn } from './halt'
+import { assertBase, assertNotAsked, assertWorker, behind, blockText, cardName, denied, endWork, fits, isAgentId, lastPosition, markShared, mayName, need, nameOf, oneLine, openCircles, openWorksOf, pick, runOp, settle, text, timeOf, listOf, waitGraph, type Op, type OpResult } from './ops-base'
 import { moveInner } from './ops-move'
 import { addStepsInner, type StepInput } from './ops-step'
 import { hang, MAX_LINK, type DocInput } from './ops-talk'
@@ -191,11 +192,12 @@ export function createCard(deps: FlowDeps, actor: Actor, input: NewCard, docs?: 
   }, { role: 'none', outside: true })
 }
 
-// Nothing changed: nothing is written nor told.
+// Nothing changed: nothing is written nor told. `base`: the description as it was when the edit began.
 const EDITED = ['title', 'description', 'typeId', 'categoryId', 'projectId', 'urgent', 'dueAt', 'vals', 'people', 'askedBy'] as const
-export function editCard(deps: FlowDeps, actor: Actor, input: { cardId: string; askedBy?: string } & CardFields, now = Date.now()): OpResult {
+export function editCard(deps: FlowDeps, actor: Actor, input: { cardId: string; askedBy?: string; base?: string } & CardFields, now = Date.now()): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
     const c = op.card(input.cardId)
+    if (input.description !== undefined) assertBase(input.base, c.description, input.description)
     const was = { ...c }
     if (apply(op, c, input)) markShared(op, c)
     if (input.askedBy !== undefined && input.askedBy !== c.askedBy) {
@@ -256,6 +258,11 @@ export function setLead(op: Op, c: FlowCard, lead: string | undefined, pinned: b
   settle(op, c.id)
 }
 
+// Someone told this agent to go on with the card: a person's stop on it is over.
+function tellOn(op: Op, cardId: string, agentId: string): void {
+  if (goOn(op.deps.db, cardId, agentId)) op.touch()
+}
+
 export function takeCard(deps: FlowDeps, actor: Actor, input: { cardId: string }, now = Date.now()): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
     const c = op.card(input.cardId)
@@ -275,6 +282,7 @@ export function takeCard(deps: FlowDeps, actor: Actor, input: { cardId: string }
     op.out.card = c
     if (leads && lead !== actor.id) setLead(op, c, actor.id, actor.kind === 'person' || !!actor.asked)
     if (leads && op.out.started) begin(op, c.id)
+    if (actor.asked) tellOn(op, c.id, actor.id)
     op.event = { what: 'taken', cardId: c.id }
   })
 }
@@ -326,6 +334,8 @@ export function giveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     }
     op.out.card = c
     setLead(op, c, to, true)
+    // Given to a person, no agent was told anything: it stays still for them.
+    if ((actor.kind === 'person' || actor.asked) && isAgentId(op, to)) tellOn(op, c.id, to)
     op.event = { what: 'given', cardId: c.id, data: { to } }
   })
 }
@@ -336,6 +346,8 @@ export function archiveCard(deps: FlowDeps, actor: Actor, input: { cardId: strin
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
     personOnly(actor)
     const c = op.card(input.cardId)
+    // There already: nothing is done nor written.
+    if (input.archived ? !!c.archivedAt : op.world().cards.some((x) => x.id === c.id)) return void (op.out.card = c)
     if (input.archived) {
       for (const work of openWorksOf(op, c.id)) endWork(op, work)
       op.saveCard({ ...c, archivedAt: c.archivedAt ?? op.now })

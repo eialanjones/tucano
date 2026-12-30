@@ -65,7 +65,10 @@ export function boardsFor(ctx: ToolCtx): FlowBoard[] {
 export function boardFor(ctx: ToolCtx, named?: unknown): FlowBoard {
   const all = boardsFor(ctx)
   if (typeof named === 'string' && named.trim()) {
-    const found = all.find((b) => b.id === named || same(b.name) === same(named))
+    const byName = all.filter((b) => same(b.name) === same(named))
+    // Two may have one name, made by people who don't see each other's: picking one would write on the wrong board.
+    if (byName.length > 1) return all.find((b) => b.id === named) ?? fail(L('core.flow.board.severalNamed', { what: 'quadro', name: one(named, 60) }))
+    const found = byName[0] ?? all.find((b) => b.id === named)
     if (found) return found
     const names = all.filter((b) => openToReaders(ctx.deps.db, b, ctx.actor)).map((b) => one(b.name, 60))
     return fail(L('core.flow.tools.noSuchBoard', { name: one(named, 60), names: names.join(', ') || L('core.flow.tools.notListed') }))
