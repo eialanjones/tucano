@@ -572,6 +572,7 @@ export type CoreEvent =
   | { type: 'voice' } // dictation's model: downloading, done, removed
   | { type: 'tasks'; for: string } // someone's to-dos changed: they read them again
   | { type: 'card-draft'; for: string; draft: CardDraftState | null } // a card being put together changed; only to that person
+  | { type: 'flow'; boardId: string } // something on this board changed: who has it open reads it again
   | { type: 'goals'; for: string } // someone's goals, epics or readings changed: they read them again
   | { type: 'follow_offer'; for: string; conversationId: string; messageId: string; agentId: string } // a message of theirs may go on with an agent: only they hear it, and choose
   | { type: 'node'; info: NodeInfo } // this computer's lines to the servers it's lent to, as they change
@@ -612,7 +613,7 @@ export type CoreEvent =
   | { type: 'invites' } // an invite was made, taken back, renewed or used: admins read listInvites() again
 
 // Every kind of event, so a test can go through them all (people.ts's eventFor decides each one's audience).
-export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'card-draft', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves', 'whatsapp', 'invites', 'store_catalog'] as const satisfies readonly CoreEvent['type'][]
+export const CORE_EVENT_TYPES = ['voice', 'node', 'tasks', 'flow', 'card-draft', 'follow_offer', 'goals', 'message', 'delta', 'thinking', 'agent', 'agent_removed', 'conversation', 'settings', 'connector', 'connector_removed', 'approval', 'memory', 'memory_removed', 'computer', 'browser', 'browser_frame', 'browser_sessions', 'artifact', 'mini_app', 'mini_app_data', 'routine', 'routine_removed', 'conversation_removed', 'messages_removed', 'skill', 'skill_removed', 'wiki', 'docs', 'people', 'inbox', 'attention', 'delegations', 'leaves', 'whatsapp', 'invites', 'store_catalog'] as const satisfies readonly CoreEvent['type'][]
 // …and none left out: a new kind of event fails to compile here until it's listed.
 type _AllListed = Exclude<CoreEvent['type'], (typeof CORE_EVENT_TYPES)[number]> extends never ? true : never
 export const _allEventsListed: _AllListed = true

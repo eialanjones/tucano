@@ -1,0 +1,72 @@
+// The board as the rules read it (src/shared/flow/rules.ts), who is asking, and how far they go.
+import { boardNow, type NowSettings } from '../../shared/board-now'
+import { roleOn, type FlowWorld } from '../../shared/flow/rules'
+import type { FlowBoard, FlowRole } from '../../shared/flow/types'
+import { isTeam, type Person, type Settings } from '../../shared/types'
+import type { CoreEvent } from '../../shared/rpc'
+import type { Db } from '../db'
+
+export interface FlowDeps {
+  db: Db
+  emit: (e: CoreEvent) => void
+  settings: () => Settings
+}
+
+export interface Actor {
+  id: string
+  kind: 'person' | 'agent'
+  // The rest is an agent's.
+  for?: string // the person it works for; unset: a routine of the team's, which works for the app's owner
+  session?: string // the card this conversation is the work of
+  readers?: string[] // who reads this conversation; unset: only the person it works for
+  outside?: boolean // woken by someone out of the team (a customer, a webhook)
+  asked?: boolean // a person asked in this very conversation: not a routine, not a message the board sent
+}
+
+// Made again after every write: the rules index a world once.
+export function loadWorld(db: Db, board: FlowBoard, settings: Settings, now = Date.now()): FlowWorld {
+  const cards = db.flow.cards(board.id, now)
+  const here = new Set(cards.map((c) => c.id))
+  const agents = new Set(db.agents().filter(isTeam).map((a) => a.id))
+  const people = new Set(db.people().map((p) => p.id))
+  const pace: NowSettings = { ...settings, rhythm: board.pace.rhythm, boardPlan: board.pace.plan, boardHold: board.pace.hold ?? undefined }
+  return {
+    board, cards, at: now,
+    steps: db.flow.stepsOf(board.id, now),
+    works: db.flow.openWorks().filter((x) => here.has(x.cardId)),
+    now: boardNow(pace, now),
+    isAgent: (id) => agents.has(id),
+    isPerson: (id) => people.has(id)
+  }
+}
+
+const RANK: Record<FlowRole, number> = { none: 0, view: 1, edit: 2, admin: 3 }
+export const lower = (a: FlowRole, b: FlowRole): FlowRole => (RANK[a] <= RANK[b] ? a : b)
+
+export function personRole(db: Db, b: FlowBoard, id: string): FlowRole {
+  const p: Person | undefined = db.person(id)
+  return p ? roleOn(b, { id, agent: false, isOwner: p.id === db.ownerId() }) : 'none'
+}
+export function agentRole(db: Db, b: FlowBoard, id: string): FlowRole {
+  const a = db.agent(id)
+  return a && isTeam(a) ? roleOn(b, { id, agent: true }) : 'none'
+}
+
+// How far this actor goes on the board, about this card when there is one. An agent at work on a card has its own role
+// there. Anywhere else it goes no further than the person who asks: they can't have it do what they can't.
+export function roleOf(db: Db, b: FlowBoard, who: Actor, cardId?: string): FlowRole {
+  if (who.kind === 'person') return personRole(db, b, who.id)
+  const own = agentRole(db, b, who.id)
+  // The rules of the board are never an agent's to change in a card's session, nor for someone out of the team.
+  if (cardId && who.session === cardId) return lower(own, 'edit')
+  if (who.outside) return 'none'
+  return lower(own, personRole(db, b, who.for ?? db.ownerId()))
+}
+
+// Whether everyone who reads this conversation may see the board: what an agent writes there reaches all of them.
+export function openToReaders(db: Db, b: FlowBoard, who: Actor): boolean {
+  if (who.kind === 'person') return true
+  if (who.outside) return false
+  const readers = who.readers?.length ? who.readers : [who.for ?? db.ownerId()]
+  return readers.every((id) => personRole(db, b, id) !== 'none')
+}

@@ -864,6 +864,7 @@ function apply(e: CoreEvent): void {
   }
   // A change to an app's own data goes to its open pages, not into the state.
   if (e.type === 'mini_app_data') return void miniAppDataListeners.forEach((fn) => fn(e.appId, e.change))
+  if (e.type === 'flow') return // the board's own screens listen to it
   set((s) => {
     switch (e.type) {
       case 'node':

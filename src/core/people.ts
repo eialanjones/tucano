@@ -521,6 +521,7 @@ export class People {
       case 'skill_removed':
       case 'wiki':
       case 'docs': // a signal only: each page reads docs() again and gets what it may see
+      case 'flow': // the same, for a board: who just lost it hears of it too
         return event
       // A number's state (its link code among it) is the admins' to read.
       case 'whatsapp':

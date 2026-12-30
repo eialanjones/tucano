@@ -250,7 +250,8 @@ export function buildCard(u: Unit, pick: Choice, d: { stages: Map<string, string
   const you: FlowCard['you'] = first && {
     who: first.personId ?? u.owner,
     what: first.personId ? first.title : `${first.delivery?.unfinished ? 'Decidir como seguir' : 'Conferir a entrega'}: ${first.title}`,
-    at: first.assignedAt ?? first.delivery?.at ?? first.createdAt
+    at: first.assignedAt ?? first.delivery?.at ?? first.createdAt,
+    for: 'steps'
   }
 
   const epics = new Set(u.tasks.flatMap((t) => (t.epicId ? [t.epicId] : [])))
