@@ -53,6 +53,10 @@ contextBridge.exposeInMainWorld('tucano', {
   onNavigatePage: (cb: (page: 'skills' | 'servers') => void): void => {
     ipcRenderer.on('navigate-page', (_e, page: unknown) => (page === 'skills' || page === 'servers') && cb(page))
   },
+  // …or a card of the board.
+  onNavigateCard: (cb: (cardId: string) => void): void => {
+    ipcRenderer.on('navigate-card', (_e, id: unknown) => typeof id === 'string' && !!id && cb(id))
+  },
   // The core's process ended: the page says so and offers to reload, which starts a new one.
   onCoreDown: (cb: () => void): void => {
     ipcRenderer.on('core:down', () => cb())

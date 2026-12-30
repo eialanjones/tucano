@@ -2,7 +2,7 @@
 // open says only that it is there, or nothing.
 import { UserError } from '../../shared/errors'
 import { canEdit, doerOf, isSettled, openHere, stepsOf, stepWaits, type FlowWorld } from '../../shared/flow/rules'
-import type { FlowCard, FlowDocRow, FlowEvent, FlowNote, FlowStep, FlowWork } from '../../shared/flow/types'
+import type { FlowCard, FlowDocRow, FlowEvent, FlowNote, FlowStep, FlowWait, FlowWork } from '../../shared/flow/types'
 import type { FlowCardRef, FlowCardView, FlowDocView, FlowProjectView, FlowStepView, FlowTalkRow, FlowWorkView } from '../../shared/flow/view'
 import { L } from '../../shared/lang'
 import type { Person } from '../../shared/types'
@@ -36,10 +36,10 @@ function docsOf(s: Seen, rows: FlowDocRow[]): FlowDocView[] {
 const talkOf = (s: Seen, notes: FlowNote[]): FlowTalkRow[] =>
   notes.map((n) => (s.names.add(n.by), { id: n.id, at: n.at, by: n.by, text: n.text, ...(n.stepId ? { stepId: n.stepId } : {}), ...(n.by === s.person.id ? { own: true as const } : {}) }))
 
-// Newest first. `was` is the core's own, to undo a move.
+// Newest first. `was` is the core's own, to undo a move, and `prs` is for agents.
 function eventsOf(s: Seen, all: FlowEvent[]): FlowEvent[] {
   return all.slice(-EVENTS).reverse().map(({ data, ...e }) => {
-    const { was: _w, ...rest } = data ?? {}
+    const { was: _w, prs: _p, ...rest } = data ?? {}
     s.names.add(e.by)
     for (const v of Object.values(rest)) s.names.maybe(...(Array.isArray(v) ? v : [v]))
     return { ...e, ...(Object.keys(rest).length ? { data: rest } : {}) }
@@ -55,6 +55,7 @@ function stepView(s: Seen, w: FlowWorld, c: FlowCard, x: FlowStep): FlowStepView
   names.maybe(x.wait?.about)
   const open = !x.doneAt && !isSettled(w.board, c) && !c.suggestedBy
   const waiting = stepWaits(w, x)
+  const { prs: _p, ...wait } = x.wait ?? ({} as Partial<FlowWait>) // which changes: for agents
   const named = x.wait?.kind === 'task' && x.wait.about ? (db.flow.card(x.wait.about) ?? db.flow.step(x.wait.about)) : undefined
   // Only one of this board: the reader may not see the others.
   const about = named && ('cardId' in named ? db.flow.card(named.cardId)?.boardId : named.boardId) === c.boardId ? named : undefined
@@ -70,7 +71,7 @@ function stepView(s: Seen, w: FlowWorld, c: FlowCard, x: FlowStep): FlowStepView
     ...(x.stageId ? { stageId: x.stageId } : {}),
     ...(x.dueAt ? { dueAt: x.dueAt } : {}),
     ...(x.ok ? { ok: true as const } : {}),
-    ...(x.wait && !x.doneAt ? { wait: { ...x.wait, ...(waiting ? {} : { over: true as const }), ...(about ? { label: about.title } : {}) } } : {}),
+    ...(x.wait && !x.doneAt ? { wait: { ...(wait as FlowWait), ...(waiting ? {} : { over: true as const }), ...(about ? { label: about.title } : {}) } } : {}),
     ...(mine ? { mine } : {}),
     ...(x.doneAt ? { doneAt: x.doneAt } : {}),
     ...(x.doneBy ? { doneBy: x.doneBy } : {}),

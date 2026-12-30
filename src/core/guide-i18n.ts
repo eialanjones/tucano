@@ -6,6 +6,12 @@
 // One entry per page in src/core/guide/. A page with no entry here is a page the English prompt would
 // still show in Portuguese, so test/model-facing-language.test.ts fails on a slug that exists in one and not the
 // other, in either direction.
+// The new board's page: served as `quadro` in the old one's place while that board is on (guide.ts, guidePages).
+export const NEW_BOARD_EN = {
+  title: 'Board',
+  summary: "The team's work in cards, from the request to the end. How to ask for a card, what a stage, a subtask and a project are, what to do when something is with you, and the agents' hours and pace."
+}
+
 export const GUIDE_EN: Record<string, { title: string; summary: string }> = {
   agentes: {
     title: 'Agents',

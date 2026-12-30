@@ -4,7 +4,10 @@ import { UserError } from '../../shared/errors'
 import { canEdit, leadOf, sessionOf, stageIndex, stageOf, stepsNow, stepWaits, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowStage, FlowStep, FlowWait } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
+import type { TrainPr } from '../../shared/types'
 import type { ToolDef } from '../gateway'
+import { parsePrs } from '../train-prs'
+import { changeLines } from './changes'
 import { MAX_REASON, runOp, text } from './ops-base'
 import { takeCard } from './ops-card'
 import { moveCard } from './ops-move'
@@ -96,7 +99,7 @@ function take(ctx: ToolCtx, args: Args): ToolReply {
 
 // ---------- andamento_cartao ----------
 
-const WAIT_KINDS: Record<string, FlowWait['kind']> = { colega: 'teammate', fora: 'outside', evento: 'event', decisao: 'decision', cartao: 'task' }
+const WAIT_KINDS: Record<string, FlowWait['kind']> = { colega: 'teammate', fora: 'outside', evento: 'event', decisao: 'decision', cartao: 'task', publicacao: 'train' }
 const bare = (ref: string): string => ref.trim().replace(/^[#[]+|\]$/g, '').toLowerCase()
 const codes = (steps: FlowStep[]): string => steps.map((s) => `[${stepRef(s)}]`).join(' ')
 
@@ -124,10 +127,14 @@ function waitInput(ctx: ToolCtx, found: Found, v: unknown, steps: FlowStep[], le
   return { stepIds: held.map((s) => s.id), kind, about, until: textArg(o, 'ate'), text: said }
 }
 
-// The last word on where it stands: on the agent's session, and in the card's history.
-function progress(ctx: ToolCtx, deps: ToolCtx['deps'], cardId: string, said: string) {
+// The last word on where it stands: on the agent's session, and in the card's history. The changes it gave go on its
+// session too, or on the card's latest.
+function progress(ctx: ToolCtx, deps: ToolCtx['deps'], cardId: string, said: string, prs: TrainPr[]) {
   return runOp(deps, ctx.actor, { cardId }, ctx.now, (op) => {
     for (const work of deps.db.flow.works(cardId)) if (work.agentId === ctx.actor.id && work.state !== 'ended') deps.db.flow.saveWork({ ...work, said: { text: said, at: ctx.now } })
+    const works = prs.length ? deps.db.flow.works(cardId) : []
+    const work = works.filter((x) => x.agentId === ctx.actor.id && x.state !== 'ended').at(-1) ?? works.at(-1)
+    if (work) deps.db.flow.saveWork({ ...work, prs: [...(work.prs ?? []), ...prs.filter((p) => !work.prs?.some((q) => q.repo === p.repo && q.n === p.n))] })
     op.out.card = op.card(cardId)
     op.event = { what: 'progress', cardId, data: { text: said } }
   }, { outside: true })
@@ -143,13 +150,15 @@ function whatNext(ctx: ToolCtx, w: FlowWorld, c: FlowCard): string[] {
 }
 
 function report(ctx: ToolCtx, args: Args): ToolReply {
-  onlyArgs(args, ['cartao', 'texto', 'feitos', 'resultado', 'espera', 'volta'])
+  onlyArgs(args, ['cartao', 'texto', 'feitos', 'resultado', 'espera', 'volta', 'prs'])
   return runTool(ctx, (deps, did) => {
     const { db } = deps
     const found = cardFor(ctx, args['cartao'])
     const cardId = found.card.id
     const said = text(needText(args, 'texto'), MAX_REASON)
     const result = textArg(args, 'resultado')?.trim()
+    const { prs, bad } = parsePrs(args['prs'])
+    if (bad.length) fail(L('core.trainPrs.badPrs', { bad: bad.map((x) => one(x, 60)).join(', ') }))
     const steps = db.flow.steps(cardId)
     const done = stepsNamed(steps, textList(args, 'feitos'))
     const again = stepsNamed(steps, textList(args, 'volta'))
@@ -165,8 +174,8 @@ function report(ctx: ToolCtx, args: Args): ToolReply {
     const resume = again.filter((s) => !s.doneAt)
     if (reopen.length) did(undoneSteps(deps, ctx.actor, { stepIds: ids(reopen) }, ctx.now))
     if (resume.length) did(unwaitSteps(deps, ctx.actor, { stepIds: ids(resume) }, ctx.now))
-    if (wait) did(waitSteps(deps, ctx.actor, wait, ctx.now))
-    did(progress(ctx, deps, cardId, said))
+    if (wait) did(waitSteps(deps, ctx.actor, { ...wait, prs }, ctx.now))
+    did(progress(ctx, deps, cardId, said, prs))
     // A result with no step to carry it stays as a comment, or the next one on the card wouldn't see it.
     if (result && !done.length) did(addComment(deps, ctx.actor, { cardId, text: result }, ctx.now))
 
@@ -181,6 +190,11 @@ function report(ctx: ToolCtx, args: Args): ToolReply {
     if (asked.length) out.push(L('core.flow.tools.stepsAsked', { steps: codes(asked), who: see ? nameOf(db, ctx.actor, card.askedBy) : L('core.flow.words.someone') }))
     if (wait) out.push(L('core.flow.tools.stepsWaiting', { steps: codes(now.filter((s) => wait.stepIds.includes(s.id))) }))
     if (again.length) out.push(L('core.flow.tools.stepsOpen', { steps: codes(again) }))
+    if (prs.length) {
+      const kept = now.some((s) => !s.doneAt && s.wait?.prs?.length) || db.flow.works(cardId).length > 0
+      const lines = see ? changeLines(db, found.board, card, ctx.now) : []
+      out.push(kept ? [L('core.flow.tools.prsKept'), ...lines].join('\n') : L('core.flow.tools.prsNotKept'))
+    }
     out.push(...whatNext(ctx, world, card))
     return withRules(rulesAgain(ctx, { ...found, world, card }), out.join('\n'))
   })

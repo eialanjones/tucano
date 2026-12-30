@@ -117,6 +117,9 @@ export function flowStore(db: DatabaseSync) {
     everyCard: (boardId: string): FlowCard[] => all('SELECT data FROM flow_cards WHERE board_id = ? ORDER BY position', whole<FlowCard>, boardId),
     // By the start of its id, dashes left out, whether the board still shows it or not.
     cardsByCode: (boardId: string, code: string): FlowCard[] => all("SELECT data FROM flow_cards WHERE board_id = ? AND substr(replace(id, '-', ''), 1, ?) = ?", whole<FlowCard>, boardId, code.length, code),
+    // The cards with a subtask whose id starts like this.
+    cardsByStepCode: (boardId: string, code: string): FlowCard[] =>
+      all("SELECT c.data FROM flow_cards c JOIN flow_steps s ON s.card_id = c.id WHERE c.board_id = ? AND substr(replace(s.id, '-', ''), 1, ?) = ?", whole<FlowCard>, boardId, code.length, code),
     cardsOfProject: (projectId: string): FlowCard[] => all('SELECT data FROM flow_cards WHERE project_id = ? ORDER BY position', whole<FlowCard>, projectId),
     // What a project's progress takes of each of its cards, the ones the board no longer shows too.
     projectCards: (boardId: string): { id: string; projectId: string; done: boolean; archived: boolean; steps: [number, number] }[] =>
@@ -189,6 +192,7 @@ export function flowStore(db: DatabaseSync) {
         if (c.askedBy === id) {
           next.askedBy = ownerId
           next.shared = true
+          next.fell = { to: ownerId, at: now, from: id }
           // Their threads are in the DM that leaves with them: the engine opens others in the owner's.
           for (const w of this.works(c.id)) {
             if (w.state === 'ended') continue
@@ -199,6 +203,7 @@ export function flowStore(db: DatabaseSync) {
         if (next.lead === id) {
           delete next.lead
           delete next.pinned
+          delete next.given
           if (!next.doneAt && !next.archivedAt) next.noLead = 'new' // the board's admins hear of it
         }
         if (next.maker === id) delete next.maker
@@ -213,7 +218,10 @@ export function flowStore(db: DatabaseSync) {
         const next = { ...s }
         const asker = this.card(s.cardId)?.askedBy ?? ownerId // the owner by now, if it was them
         // With no name it would be the lead's, an agent's: what a person had to do stays with a person.
-        if (next.who === id) next.who = asker
+        if (next.who === id) {
+          next.who = asker
+          next.given = { by: 'app', at: now, from: id } // no one gave it: they hear of it, once
+        }
         if (next.wait?.kind === 'person' && next.wait.about === id) next.wait = { ...next.wait, about: asker }
         if (JSON.stringify(next) !== JSON.stringify(s)) this.saveStep(next)
       }
@@ -230,6 +238,37 @@ export function flowStore(db: DatabaseSync) {
         const { lead: _l, ...rest } = p
         this.saveProject(rest)
       }
+    },
+
+    // ---------- an agent deleted for good ----------
+    // What it was to do is free for others; what it did, and who led what is finished, keeps its name. "It is with you"
+    // is the caller's to work out again, as above.
+    dropAgent(id: string, ownerId: string, now = Date.now()): void {
+      for (const w of all("SELECT data FROM flow_works WHERE agent_id = ? AND state <> 'ended'", whole<FlowWork>, id)) this.saveWork({ ...w, state: 'ended', endedAt: now, cut: now })
+      for (const c of all('SELECT data FROM flow_cards WHERE done_at IS NULL', whole<FlowCard>)) {
+        const next: FlowCard = { ...c, people: c.people.filter((x) => x !== id) }
+        if (next.lead === id) {
+          delete next.lead
+          delete next.pinned
+          delete next.reseat
+          if (!next.archivedAt && !next.suggestedBy) next.noLead = 'new' // the board's admins hear of it
+        }
+        if (next.maker === id) delete next.maker
+        if (JSON.stringify(next) !== JSON.stringify(c)) this.saveCard(next)
+      }
+      // With no name, a step is the lead's; a person who leads it hears that it is theirs now.
+      for (const { who: _w, ...s } of all('SELECT data FROM flow_steps WHERE who = ? AND done_at IS NULL', whole<FlowStep>, id)) {
+        const lead = this.card(s.cardId)?.lead
+        this.saveStep({ ...s, ...(lead ? { fell: { to: lead, at: now, from: id } } : {}) })
+      }
+      for (const b of all('SELECT data FROM flow_boards', toBoard)) {
+        if (!(id in b.access.agents) && !b.stages.some((s) => s.people.includes(id))) continue
+        delete b.access.agents[id]
+        // A stage with nobody listed is open to anyone: one that was its alone goes to the owner instead.
+        for (const s of b.stages) if (s.people.includes(id)) s.people = s.people.length > 1 ? s.people.filter((x) => x !== id) : [ownerId]
+        this.saveBoard({ ...b, version: b.version + 1 })
+      }
+      for (const { lead, ...p } of all('SELECT data FROM flow_projects WHERE done_at IS NULL', whole<FlowProject>)) if (lead === id) this.saveProject(p)
     },
 
     // ---------- projects ----------

@@ -166,6 +166,9 @@ import { boardNote } from './board-message'
 import { afterAccept, askDelivery, decideDelivery, deliverTask, nudgeWork, releaseDependents, sweepClocks, wakeTask, type DeliveryDeps } from './delivery'
 import { startWaiting, unblocked } from './board-order'
 import { flowApi } from './flow/rpc'
+import { watchBoard } from './flow/watch-door'
+import { changesReader, sweepChanges } from './flow/changes'
+import { flowNeedsCache, onFlowEvent } from './flow/needs'
 import { flowTick, noteGoOn, oldBoardCall, type EngineDeps } from './flow/runs-hook'
 import { extendWait, handOver } from './board-wait'
 import { CardDrafts } from './card-drafts'
@@ -182,7 +185,7 @@ import { connectionUp, Runner } from './runs'
 import { AppChannel } from './app-channel/channel'
 import { agentFromDraft, availableModels, freeHandle, tucaAgent, tucaHello, tucaUpToDate, tucaWelcome } from './tuca'
 import { freeChannelName as freeName } from '../shared/free-names'
-import { guideIndex, readGuide } from './guide'
+import { guideIndex, guidePages, readGuide } from './guide'
 import { McpDoor, type McpCaller, type McpHttpOut, type RunLine } from './mcp'
 import { startMcpHttp } from './mcp-http'
 import { connectHarness as writeHarnessConfig } from './harness-connect'
@@ -1148,7 +1151,7 @@ type ToMain =
   | { type: 'save_artifact'; path: string } // a copy of an artifact's file, where the person picks
   | { type: 'wiki_dir'; path: string } // the wiki's folder, which the app may open
   | { type: 'restart' } // a server: start again, to restore a backup (src/server)
-  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; messageId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; to?: string[]; level?: Level; noticeType?: NoticeType; noticeId?: string } // messageId: a click goes to it; to: the people it's for (a server delivers it only to them); unset: everyone. level: only 'call' reaches the desktop (attention.ts)
+  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; messageId?: string; cardId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; to?: string[]; level?: Level; noticeType?: NoticeType; noticeId?: string } // messageId, cardId: a click goes to it; to: the people it's for (a server delivers it only to them); unset: everyone. level: only 'call' reaches the desktop (attention.ts)
   | { type: 'watch-warm'; text: string; voiceId?: string; tag: string } // a server: start making this clip of speech, the watch asks for it next
   | { type: 'auth-result'; id: string; person?: Person; removed?: true } // removed: a key of someone removed since
   | { type: 'join-result'; id: string; data: { key?: string; person?: Person; error?: string } }
@@ -2738,6 +2741,8 @@ void ready.then(async () => {
   // A card waiting for pull requests wakes its agent as they move, ahead of its clock. Not at boot.
   // All it does is wake and move tasks of the old board.
   setInterval(() => void (!flowOn(settings()) && watchPrs(deliveryDeps, (id, tool, args) => connectors.call(id, tool, args), settings).catch((e: unknown) => console.error('[pr-watch]', e))), 60_000).unref()
+  // The new board's: news of a card's changes, in its history and to the agent waiting on them.
+  setInterval(() => void (flowOn(settings()) && sweepChanges(flowDeps, changesReader(db, (id, tool, args) => connectors.call(id, tool, args)), settings).catch((e: unknown) => console.error('[flow] changes', e))), 60_000).unref()
   // A task given to a person: one reminder after a day, and the one who asked is told after three.
   setInterval(() => {
     try {
@@ -3783,12 +3788,16 @@ function assertOldBoard(): void {
 // The new board's engine (src/core/flow/): one object for the whole app, its debounce is kept on it.
 const flowDeps: EngineDeps = {
   db,
-  emit,
+  emit: onFlowEvent(emit), // what waits on each person is worked out from the boards: it changes with them
   docs,
   settings: () => settings(),
   notice: (n) => attention.notice(n),
   send: (conversationId, text, threadId, by, opts) => bg(runner.send(conversationId, text, [], threadId, by, { ...(opts?.id ? { id: opts.id } : {}), ...(opts?.fresh ? { fresh: true } : {}), ...(opts?.origin ? { origin: opts.origin } : {}), ...(opts?.board ? { board: opts.board } : {}) }), 'flow'),
   stop: (_work, replyIds) => runner.cutReplies(replyIds)
+}
+// Someone left: their places on every board changed in the database, with no op to say so.
+function flowChanged(): void {
+  for (const b of db.flow.boards()) flowDeps.emit({ type: 'flow', boardId: b.id })
 }
 const cardDrafts: CardDrafts = new CardDrafts({ db, docs, dataDir, emit, delivery: deliveryDeps, settings: () => settings(), ready: backgroundReady, llm: (system, prompt, images) => backgroundLlm(system, prompt, 'card', 90_000, false, images),
   helper: {
@@ -4420,6 +4429,7 @@ const api: Handlers = {
     const channels = db.conversations().filter((c) => c.kind === 'channel' && c.members.includes(id)).map((c) => c.id)
     const reports = db.agents().filter((a) => a.reportsTo === id).map((a) => a.id)
     db.retireAgent(id)
+    if (flowOn(settings())) flowChanged()
     refreshRestricted()
     for (const a of [id, ...reports]) emit({ type: 'agent', agent: db.agent(a)! })
     emitConversations(channels)
@@ -4633,6 +4643,7 @@ const api: Handlers = {
     for (const index of applyOrder(list)) {
       if (proposalsOf(db.message(messageId)?.run)[index]?.state) continue
       if (list[index]?.kind === 'board') continue // its items are checked one by one, on its own card
+      if (flowOn(settings()) && ['goal', 'epic'].includes(list[index]?.kind ?? '')) continue // the old board's: they only stay to be read
       try {
         out.applied.push({ index, id: applyOne(ctx, messageId, index, true).id })
       } catch (e) {
@@ -4677,6 +4688,7 @@ const api: Handlers = {
     for (const index of applyOrder(list).reverse()) {
       const p = proposalsOf(db.message(messageId)?.run)[index]
       if (p?.state !== 'applied' || !p.undo) continue
+      if (flowOn(settings()) && ['goal', 'epic', 'board'].includes(p.kind)) continue
       try {
         undoOne(ctx, messageId, index)
         out.applied.push({ index, id: p.appliedId ?? '' })
@@ -5571,6 +5583,11 @@ const api: Handlers = {
     if (patch.telemetry !== undefined || patch.onboarding !== undefined) usageData.settle()
     if (patch.telemetry) usageComputer()
     emit({ type: 'settings', settings: settings() })
+    // The other board's things wait on people now: the lists are read again.
+    if (patch.flow !== undefined) {
+      flowNeedsCache.drop()
+      emit({ type: 'inbox' })
+    }
     if (patch.accountUse === 'balance') checkLogins()
   },
 
@@ -6379,10 +6396,7 @@ const api: Handlers = {
     const voiceId = agentVoices.voice(a.id)?.voiceId
     return { text: L('core.index.hiNameImName2ThisIsHowIRead', { name: ctx.person.name, name2: a.name }), ...(voiceId ? { voiceId } : {}) }
   },
-  // Nothing calls it yet: watch-api.ts still goes to the old handlers.
-  watchBoard: () => {
-    throw flowOn(settings()) ? new UserError(L('core.flow.ops.cardGone')) : taskGone()
-  },
+  watchBoard: (p, ctx) => watchBoard({ db, settings, old: api, flow: api }, p, ctx),
   // This watch's APNs token (Apple's own, hex), kept on its device key. The token goes into a path: only hex gets in.
   // Its time zone and language (tz, locale) have no place on the key yet: they are taken and left aside.
   watchPush: ({ token, env }, ctx) => {
@@ -6494,8 +6508,11 @@ const api: Handlers = {
     const gone = db.formerPeople().find((p) => p.id === id)?.name ?? db.person(id)?.name ?? ''
     const held = db.assignedTo(id)
     const { agents, routines: given, channels, released } = people.remove(ctx.person, id)
-    closeLeaverNotices(db, id, held)
-    notifyReleased(deliveryDeps, released) // what others had given them goes back to its owner, told
+    if (flowOn(settings())) flowChanged()
+    else {
+      closeLeaverNotices(db, id, held)
+      notifyReleased(deliveryDeps, released) // what others had given them goes back to its owner, told
+    }
     // The accounts they connected went with their access (Db.removePerson); what was open of them closes now.
     bg(connectors.forgetPerson(id), 'forgetPerson')
     bg(browser.forgetPerson(id), 'forgetPerson') // and their own profile of every agent's browser, with what they signed in to
@@ -6547,8 +6564,11 @@ const api: Handlers = {
     const id = ctx.person.id
     const held = db.assignedTo(id)
     const { agents, routines: given, channels, purged: gone, released } = people.leave(ctx.person)
-    closeLeaverNotices(db, id, held)
-    notifyReleased(deliveryDeps, released)
+    if (flowOn(settings())) flowChanged()
+    else {
+      closeLeaverNotices(db, id, held)
+      notifyReleased(deliveryDeps, released)
+    }
     bg(connectors.forgetPerson(id), 'forgetPerson') // the accounts they connected, with their credentials
     bg(browser.forgetPerson(id), 'forgetPerson') // their own profile of every agent's browser
     purged([gone])
@@ -6868,8 +6888,8 @@ const mcpDoor = new McpDoor({
   freeHandle,
   creation: (keyId, idem) => db.mcpCreation(keyId, idem),
   saveCreation: (keyId, idem, result) => db.saveMcpCreation(keyId, idem, result),
-  guideIndex: () => guideIndex(),
-  readGuide: (topic) => readGuide(topic),
+  guideIndex: () => guideIndex(guidePages(flowOn(settings()))),
+  readGuide: (topic) => readGuide(topic, guidePages(flowOn(settings()))),
   version: appVersion
 })
 

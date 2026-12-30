@@ -205,7 +205,7 @@ type CoreRequest =
   | { type: 'save_artifact'; path: string }
   | { type: 'wiki_dir'; path: string }
   | { type: 'doc-file-result'; id: string; data: { path: string } | null }
-  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; messageId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; level?: 'call' | 'quiet' | 'off'; to?: string[] }
+  | { type: 'notify'; title: string; body: string; conversationId?: string; threadId?: string; messageId?: string; cardId?: string; kind?: 'approval' | 'question' | 'done'; page?: 'skills'; sound?: boolean; level?: 'call' | 'quiet' | 'off'; to?: string[] }
   | { type: 'login_item'; open: boolean }
   | { type: 'dock'; hide: boolean }
   | { type: 'holiday'; on: boolean }
@@ -483,7 +483,7 @@ function handleCore(child: UtilityProcess, msg: CoreRequest, workspace: Workspac
       if (launch.qa || !Notification.isSupported()) return
       const body = count > 1 ? L('main.index.batch', { count }) + ' · ' + msg.body : msg.body
       const n = new Notification({ title: msg.title, body, silent: true, ...noteIcon() })
-      n.on('click', () => { void switchWorkspace(workspace.id).then(() => showWindow(msg.conversationId, msg.page, msg.threadId, msg.messageId)).catch(console.error) })
+      n.on('click', () => { void switchWorkspace(workspace.id).then(() => showWindow(msg.conversationId, msg.page, msg.threadId, msg.messageId, msg.cardId)).catch(console.error) })
       n.show()
     }
     // Questions and approvals are time-sensitive. Only batch ordinary completions.
@@ -830,19 +830,19 @@ ipcMain.handle('workspaces:delete', async (event, id: unknown) => {
 })
 
 // Brings the window back (closing it keeps the app and its routines running),
-// optionally opening a conversation (and a thread in it).
+// optionally opening a conversation (and a thread in it), a screen or a card of the board.
 // The app's own window; agents' browsers are windows too, hidden, and never count as it.
 let mainWindow: BrowserWindow | null = null
 
-function showWindow(conversationId?: string, page?: 'skills' | 'servers', threadId?: string, messageId?: string): void {
+function showWindow(conversationId?: string, page?: 'skills' | 'servers', threadId?: string, messageId?: string, cardId?: string): void {
   if (launch.qa) return
   const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : createWindow()
   if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
-  if (!conversationId && !page) return
+  if (!conversationId && !page && !cardId) return
   servers.showLocal() // a conversation of this computer's: its Tucano on screen
-  const go = (): void => (page ? win.webContents.send('navigate-page', page) : win.webContents.send('navigate', conversationId, threadId, messageId))
+  const go = (): void => (page ? win.webContents.send('navigate-page', page) : !conversationId ? win.webContents.send('navigate-card', cardId) : win.webContents.send('navigate', conversationId, threadId, messageId))
   if (win.webContents.isLoading()) win.webContents.once('did-finish-load', go)
   else go()
 }

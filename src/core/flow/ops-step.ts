@@ -6,8 +6,10 @@ import { UserError } from '../../shared/errors'
 import { doerOf, isSettled, leadOf, leadsTo, openHere, stageIndex, stepsNow, stepsOf } from '../../shared/flow/rules'
 import type { FlowCard, FlowStep, FlowWait } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
+import type { TrainPr } from '../../shared/types'
 import { MAX_ABOUT, normAbout } from '../board-wait'
 import { assertNotAsked, assertWorker, credit, isAgentId, markShared, MAX_REASON, MAX_RESULT, need, oneLine, pick, runOp, settle, text, timeOf, waitGraph, type Op, type OpResult } from './ops-base'
+import { citedIn, endsWithRelease, stillForRelease, unique } from './changes'
 import { writeNote } from './ops-talk'
 import { personRole, type Actor, type FlowDeps } from './world'
 
@@ -191,6 +193,11 @@ const closed = (op: Op, card: FlowCard, s: FlowStep, result: string): FlowStep =
   return { ...rest, doneAt: op.now, doneBy: by, doneIn: s.doneIn && wait?.kind === 'person' ? s.doneIn : card.stageId, ...(result ? { result } : {}) }
 }
 
+// The card is finished: what only waited for its release is done with it, by who took it there.
+export function closeReleased(op: Op, card: FlowCard, by: string): void {
+  for (const s of stepsOf(op.world(), card.id).filter(endsWithRelease)) op.saveStep({ ...closed(op, card, s, ''), doneBy: by })
+}
+
 export function doneSteps(deps: FlowDeps, actor: Actor, input: { stepIds: string[]; result?: string }, now = Date.now()): OpResult {
   return onSteps(deps, actor, input.stepIds, now, 'steps_done', (op, card, steps) => {
     const open = steps.filter((s) => !s.doneAt)
@@ -234,6 +241,7 @@ export interface WaitInput {
   about?: string // the card or step waited for; else who or what, in a few words
   until?: string // date and time, as parseClock reads it
   text?: string
+  prs?: TrainPr[] // the changes it is about, when the agent says which
 }
 
 // Whether `other` is only done in a stage the card reaches after the one where `waiting` has to be done.
@@ -285,7 +293,7 @@ export function waitSteps(deps: FlowDeps, actor: Actor, input: WaitInput, now = 
   return onSteps(deps, actor, input.stepIds, now, 'steps_waiting', (op, card, steps) => {
     const { kind } = input
     if (kind === 'person') throw new UserError(L('core.flow.ops.askThePerson'))
-    if (!['task', 'event', 'teammate', 'outside', 'decision'].includes(kind)) throw new UserError(L('core.flow.ops.waitKinds'))
+    if (!['task', 'event', 'teammate', 'outside', 'decision', 'train'].includes(kind)) throw new UserError(L('core.flow.ops.waitKinds'))
     if (steps.some((s) => s.doneAt)) throw new UserError(L('core.flow.ops.alreadyDone'))
     assertMine(op, card, steps, true)
     if (actor.kind === 'agent' && steps.some((s) => s.wait?.kind === 'person')) throw new UserError(L('core.flow.ops.waitsForPerson'))
@@ -293,7 +301,9 @@ export function waitSteps(deps: FlowDeps, actor: Actor, input: WaitInput, now = 
     let until: number | undefined
     if (kind === 'task') about = waitTarget(op, card, steps, input.about)
     else {
-      about = need(oneLine(input.about, MAX_ABOUT), L('core.flow.ops.waitOnWhom'))
+      // The release says itself what it waits for.
+      about = oneLine(input.about, MAX_ABOUT)
+      if (!about && !(kind === 'train' && oneLine(input.text, MAX_REASON))) throw new UserError(L('core.flow.ops.waitOnWhom'))
       if (actor.kind === 'agent' && (kind === 'teammate' || kind === 'outside') && namesAsker(op, card, about)) throw new UserError(L('core.flow.ops.askThePerson'))
       if (kind === 'teammate') {
         const said = normAbout(about.replace(/^@/, ''))
@@ -303,19 +313,25 @@ export function waitSteps(deps: FlowDeps, actor: Actor, input: WaitInput, now = 
       }
       const clock = parseClock(input.until, op.now)
       if (clock.error) throw new UserError(clock.error)
-      if (clock.until === undefined) throw new UserError(L('core.flow.ops.waitUntilWhen'))
+      // Nobody knows when it leaves: with no time, the sweep of the changes gives one.
+      if (clock.until === undefined && kind !== 'train') throw new UserError(L('core.flow.ops.waitUntilWhen'))
       until = clock.until
     }
     const said = oneLine(input.text, MAX_REASON)
     for (const s of steps) {
       const prev = s.wait
-      const same = prev?.kind === kind && normAbout(prev.about) === normAbout(about)
+      const words = said || (kind === 'task' ? L('core.flow.ops.waitsCard') : kind === 'teammate' ? (deps.db.agent(about)?.name ?? deps.db.person(about)?.name ?? about) : about)
+      // Which changes it is about: the ones given, or the ones its words name on top of those of the same wait before.
+      const cited = citedIn(deps.db, op.board, { kind, about, text: words })
+      const named = input.prs?.length ? input.prs : cited.unresolved ? [] : cited.prs
+      const release = kind === 'event' ? stillForRelease(deps.db, op.board, s, named) : undefined
+      const same = !!release || (prev?.kind === kind && (kind === 'train' || normAbout(prev.about) === normAbout(about)))
+      const prs = kind === 'task' ? [] : input.prs?.length ? input.prs : unique([...(release ?? (same ? (prev!.prs ?? []) : [])), ...named])
       // A round is one time it came back and went on waiting; changing the time before it comes is not one.
       const came = same && prev!.until !== undefined && prev!.until <= op.now
       const rounds = same ? (prev!.rounds ?? 0) + (came ? 1 : 0) : 0
       if (actor.kind === 'agent' && came && rounds >= WAIT_MAX_ROUNDS) throw new UserError(L('core.flow.ops.waitedTooLong', { rounds }))
-      const words = said || (kind === 'task' ? L('core.flow.ops.waitsCard') : kind === 'teammate' ? (deps.db.agent(about)?.name ?? deps.db.person(about)?.name ?? about) : about)
-      op.saveStep({ ...s, wait: { kind, text: words, about, since: same ? prev!.since : op.now, ...(until !== undefined ? { until } : {}), ...(rounds ? { rounds } : {}) } })
+      op.saveStep({ ...s, wait: { kind: release ? 'train' : kind, text: words, ...(about ? { about } : {}), since: same ? prev!.since : op.now, ...(until !== undefined ? { until } : {}), ...(rounds ? { rounds } : {}), ...(prs.length ? { prs } : {}) } })
     }
   }, true)
 }

@@ -155,7 +155,7 @@ import { searchSettings, settingsGroups, settingsGroupLabel, settingsStructure, 
 import { workspaceLabel } from '../../../shared/workspaces'
 import exportSkill from '../assets/tucano-export-skill.md?raw'
 import { dayLabel, daySummary, exceptionCount, groupHistory, type HistoryGroup, type HistoryStatus } from '../approval-history'
-import { ACCESS_REQUEST, CONNECT_ACCOUNT, MAX_RESERVES, REACH_PER_DAY, lastFollower, reservesOf, skillAgentsFor, type Approval, type AvatarFinish, type ConnectorScope, type Reserve } from '../../../shared/types'
+import { ACCESS_REQUEST, CONNECT_ACCOUNT, flowOn, MAX_RESERVES, REACH_PER_DAY, lastFollower, reservesOf, skillAgentsFor, type Approval, type AvatarFinish, type ConnectorScope, type Reserve } from '../../../shared/types'
 
 // Every page's head, the same on all of them: the title big, inside the content and at the same
 // place; the actions on its line, at the right; one line under it. Tabs, when a page has them,
@@ -551,6 +551,7 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
   const [specOpen, setSpecOpen] = useState(false)
   const [studyOpen, setStudyOpen] = useState(false)
   const isNew = !existing
+  const flow = useStore((s) => flowOn(s.settings))
 
   // Saving by itself: what changed waits in `pending` and goes out merged over the stored agent,
   // so a change made elsewhere meanwhile (a rule from an approval, the month's usage) isn't undone.
@@ -944,12 +945,19 @@ export function AgentPage({ id, draft: proposed, fromMessage }: { id?: string; d
                 <Toggle label={L('ui.pages.oneReplyAtATime')} on={draft.oneAtATime === true} onChange={(v) => patch({ oneAtATime: v ? true : undefined }, true)} />
               </Row>
               {/* On: it also has criar_tarefa and puts tasks straight in "A fazer" (src/core/task-tools.ts), and writes goals and epics, edits tasks and deletes what is empty by itself (src/core/goal-manage.ts); stored only when on. The Tuca has none of it. */}
-              {draft.kind !== 'tuca' && (
+              {draft.kind !== 'tuca' && flow && (
+                <Row label={L('ui.flow.app.agentOnBoards')}>
+                  <button type="button" className="btn btn--sm" onClick={() => navigate({ kind: 'board' })}>
+                    {L('ui.flow.app.openTheBoard')}
+                  </button>
+                </Row>
+              )}
+              {draft.kind !== 'tuca' && !flow && (
                 <Row label={L('ui.pages.createsAndOrganizesStraight')} sub={L('ui.pages.onItCreatesAndAdjustsTasks')}>
                   <Toggle label={L('ui.pages.createsAndOrganizesStraight')} on={draft.createsTasks === true} onChange={(v) => patch({ createsTasks: v ? true : undefined }, true)} />
                 </Row>
               )}
-              {draft.kind !== 'tuca' && (
+              {draft.kind !== 'tuca' && !flow && (
                 <Row label={L('ui.pages.startsItsOwnBoardTasks')} sub={L('ui.pages.picksUpWhatIsInToDoUnder')}>
                   <Toggle label={L('ui.pages.startsItsOwnBoardTasks')} on={draft.pullsTasks === true} onChange={(v) => patch({ pullsTasks: v ? true : undefined }, true)} />
                 </Row>

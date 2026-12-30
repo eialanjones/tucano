@@ -8,6 +8,7 @@ import { L } from '../../shared/lang'
 import type { Person } from '../../shared/types'
 import type { Db } from '../db'
 import type { Docs } from '../docs'
+import { changeLines, endsWithRelease } from './changes'
 import { readersOf, standing, type Actor } from './world'
 import { boardRules, linked, stageRules } from './words-board'
 import { block, blockWords, cardRef, dayWords, fence, nameOf, one, sightOf, stepRef, timeWords } from './words-sight'
@@ -209,6 +210,8 @@ function written(db: Db, who: Actor, w: FlowWorld, c: FlowCard, opts: BriefOptio
   section(L('core.flow.words.waitsForThis'), waitingFor(w, c.id).map((x) => `- ${linked(db, who, w, x.id)}`))
   section(L('core.flow.words.documentsTitle'), documents(db, who, db.flow.docs({ cardId: c.id }), opts.docs, c))
 
+  section(L('core.flow.changes.title'), changeLines(db, b, c, w.at))
+
   const notes = db.flow.notes({ cardId: c.id }).filter((n) => !again || n.at > opts.since!)
   const shown = notes.slice(-max.comments)
   section(L(again ? 'core.flow.words.newComments' : 'core.flow.words.comments'), [
@@ -293,21 +296,25 @@ export function moveLines(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string
   const from = stageIndex(b, c.stageId)
   const to = destination(w, c, who.id, sight.rules)
   const reach = cardBefore(w, c, to)
-  const { ready, waiting, others } = split(w, reach, who.id)
+  const { ready, waiting: allWaiting, others } = split(w, reach, who.id)
+  const next = b.stages[to]
+  // Finishing the card closes these: they don't hold it.
+  const released = next?.done ? [...allWaiting, ...others].filter(endsWithRelease) : []
+  const waiting = allWaiting.filter((s) => !released.includes(s))
   const lead = leadOf(w, c)
   const asksOk = ready.some((s) => s.ok)
   const out: string[] = []
   const say = (id: string, values: Record<string, string | number> = {}): void => void out.push(`- ${L(id, values)}`)
   // Steps of others that have to be done before the card goes on.
-  const holding = openHere(w, reach).filter((s) => others.some((o) => o.id === s.id))
+  const holding = openHere(w, reach).filter((s) => others.some((o) => o.id === s.id) && !released.some((r) => r.id === s.id))
   const refs = (steps: FlowStep[]): string => steps.map((s) => `[${stepRef(s)}]`).join(' ')
-  const next = b.stages[to]
   const fields = sight.rules ? [...new Set(b.stages.slice(from, to).flatMap((s) => missingFields(b, c, s)))].map((id) => one(b.fields.find((f) => f.id === id)!.name, 60)) : []
   const fill = (): void => void (fields.length && say('core.flow.words.fillFields', { card, fields: fields.join(', '), values: fields.map((f) => `"${f}": "…"`).join(', ') }))
   const after = (): void => {
     if (stage.ok) say('core.flow.words.moveAsksOk', { who: nameOf(db, who, c.askedBy) })
     else if (next?.hold && isFull(w, next)) say('core.flow.words.nextIsFull')
     if (next?.done) say('core.flow.words.nextIsDone')
+    if (released.length) say('core.flow.words.endsWithRelease', { steps: refs(released) })
   }
   // Named for a step in a stage of others: its part is the step, the card is theirs to move.
   if (!worksIn(stage, who.id) && roleOn(b, { id: who.id, agent: true }) !== 'admin') say('core.flow.words.dontMoveStage')

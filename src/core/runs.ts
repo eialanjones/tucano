@@ -82,7 +82,7 @@ import { DELIVERY_TOOL_NAMES, deliverWork, ENTREGAR_TAREFA, REVISAR_ENTREGA, rev
 import { READ_SKILL, PROPOSE_SKILL, SKILL_TOOL_NAMES, withSkillChange, type Skills } from './skills'
 import { availableModels, builderGuide, builderSection, draftFrom, helperSection, PROPOSE_AGENT, PROPOSE_TEAM, teamFrom } from './tuca'
 import { appliesNow, decidedCards, keepDecided, UNDO_MS } from './tuca-apply'
-import { READ_GUIDE, readGuide } from './guide'
+import { guidePages, READ_GUIDE, readGuide } from './guide'
 import { feedbackFrom, READ_AGENT, READ_ROUTINES, pendingAgents, PROPOSE_FEEDBACK, proposalFrom, PROPOSAL_TOOLS, readAgent, readRoutines, READ_TOOLS, TUCA_PROPOSAL_TOOLS, WORKSPACE_STATE, workspaceState, type Machine, type ReadCtx } from './tuca-help'
 import { covering, DO_IT_MYSELF, forRole, freeAsk, freeLeave, kindKey, leaveChoice, leaveDecision, leaveFrom, leaveSection, leavesFor, leaveTask, leaveTools, newLeave, shouldSuggest, suggestNote, timesDone, tucaReach, withLeaves, type LeaveChoice } from './tuca-leave'
 import type { Db } from './db'
@@ -4740,7 +4740,7 @@ ${note}`,
         }
 
         if (name === READ_GUIDE.name && helps) {
-          const page = readGuide(args['page'])
+          const page = readGuide(args['page'], guidePages(flowing))
           if (!page.error) addSteps({ id: randomUUID(), label: L('core.runs.readTheGuide'), detail: String(args['page']), status: 'done', work: 'look' })
           return textResult(page.text, page.error)
         }
@@ -6350,7 +6350,7 @@ ${note}`,
       builder: proposes
         ? [builderSection(settings, { models: this.deps.models?.() ?? availableModels(settings), connectors: this.deps.connectors?.list() ?? [], team: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && a.kind !== 'tuca'), own: agent.modelId }), leaveAsks && leaveSection(leaves, { me: settings.workspaceName, conversationId: conv.id, connectors: this.deps.connectors?.list() ?? [] })].filter(Boolean).join('\n\n')
         : undefined,
-      builderGuide: proposes ? [builderGuide({ tuca: helps, me: settings.workspaceName, applyNow: helps && !!this.deps.applyNow && appliesNow(settings), admin: isAdmin(requester), goals: helps && !flowing && !!this.deliveryDeps() && conv.kind === 'dm' }), helps && helperSection((requester.role === 'owner' ? settings.viewMode : db.prefs(requester.id).viewMode) === 'leve')].filter(Boolean).join('\n\n') : undefined
+      builderGuide: proposes ? [builderGuide({ tuca: helps, me: settings.workspaceName, applyNow: helps && !!this.deps.applyNow && appliesNow(settings), admin: isAdmin(requester), goals: helps && !flowing && !!this.deliveryDeps() && conv.kind === 'dm' }), helps && helperSection((requester.role === 'owner' ? settings.viewMode : db.prefs(requester.id).viewMode) === 'leve', flowing)].filter(Boolean).join('\n\n') : undefined
     })
     const promptOpts = putting ? puttingPrompt(offeredPrompt) : offeredPrompt
     const system = systemPrompt(promptOpts)

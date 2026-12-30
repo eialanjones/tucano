@@ -3,8 +3,8 @@ import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { L } from '../../../shared/lang'
 import { onHold, onTrain } from '../../../shared/board-work'
-import { saidAt, type BoardNote, type Message, type Task } from '../../../shared/types'
-import { agentById, attachedTo, getState, isLeve, isMine, loadTasks, messagesIn, navigate, openThread, personName, useStore, type State } from '../store'
+import { flowOn, saidAt, type BoardNote, type Message, type Task } from '../../../shared/types'
+import { agentById, attachedTo, getState, isLeve, isMine, loadTasks, messagesIn, navigate, openCard, openThread, personName, useStore, type State } from '../store'
 import { safeUrl } from '../links'
 import { isAsked, isQuadro, saidText } from '../../../shared/said'
 import { Face, freshReplies, threadLabel } from './RequestRows'
@@ -44,6 +44,8 @@ function ensureTasks(): void {
 }
 
 // What a person reads of a message sent before notes carried it: the agent-only instructions come off.
+// A card of the new board says only which card it is: the rest of its text is for the agent.
+const cardOnly = (note: BoardNote | undefined): boolean => !!note?.cardId && note.kind !== 'question' && !note.body?.trim()
 const FENCE = /<<<TAREFA\n([\s\S]*?)\nTAREFA>>>/
 const TASK_HEAD = /^## (A tarefa|The task)\s*$/m
 export function readableBody(message: Message): string {
@@ -51,6 +53,7 @@ export function readableBody(message: Message): string {
   const note = message.board?.body?.trim()
   if (note) return note
   if (!message.board) return message.text
+  if (cardOnly(message.board) && message.board.title) return message.board.title
   const fenced = FENCE.exec(message.text)?.[1]
   if (fenced) return fenced.trim()
   const at = TASK_HEAD.exec(message.text)
@@ -132,6 +135,8 @@ function headWords(message: Message, agent: string, person: string, mine: boolea
     return mine ? L('ui.boardRows.youAskedOnCard', { title }) : L('ui.boardRows.personAskedOnCard', { person, title })
   }
   if (note.kind === 'start' && note.by === 'person') return mine ? L('ui.boardRows.youPassedATaskToAgent', { agent }) : L('ui.boardRows.personPassedATaskToAgent', { person, agent })
+  if (note.cardId && note.kind === 'start') return L('ui.flow.app.passedCard', { agent })
+  if (note.cardId && note.kind === 'again') return L('ui.flow.app.resumedCard', { agent })
   if (note.kind === 'start') return L('ui.boardRows.boardPassedATaskToAgent', { agent })
   if (note.kind === 'again') return L('ui.boardRows.boardResumedATaskWithAgent', { agent })
   if (note.kind === 'review') return L('ui.boardRows.boardAskedAgentForAReview', { agent })
@@ -155,6 +160,7 @@ export const BoardRow = memo(function BoardRow({ message, replies = NO_REPLIES, 
   const person = useStore((s) => (message.author.kind === 'person' ? personName(s, message.author.id).split(' ')[0] ?? '' : ''))
   const you = useStore((s) => s.you)
   const leve = useStore(isLeve)
+  const flow = useStore((s) => flowOn(s.settings))
   const threadOpen = useStore((s) => s.panel?.kind === 'thread' && s.panel.id === message.id)
   const seen = useStore((s) => s.threadSeen[message.id] ?? 0)
   const attached = useStore((s) => attachedTo(s, message.id))
@@ -191,7 +197,7 @@ export const BoardRow = memo(function BoardRow({ message, replies = NO_REPLIES, 
     </div>
   )
   const files = attached.length === 0 ? '' : attached.length === 1 ? L('ui.boardRows.oneAttachment') : L('ui.boardRows.manyAttachments', { count: attached.length })
-  const ref = note?.taskId?.replace(/-/g, '').slice(0, 8).toLowerCase()
+  const ref = flow ? undefined : note?.taskId?.replace(/-/g, '').slice(0, 8).toLowerCase()
 
   if (plain)
     return (
@@ -248,7 +254,8 @@ export const BoardRow = memo(function BoardRow({ message, replies = NO_REPLIES, 
               </span>
             )}
           </span>
-          <span className="request-row__sum">{files ? `${sum} ${files}` : sum}</span>
+          {/* Open, the same words are right below, whole. */}
+          {!(open && (flow || cardOnly(note)) && sum === body) && <span className="request-row__sum">{files ? `${sum} ${files}` : sum}</span>}
         </span>
         <span className="request-row__side">
           {fresh > 0 && <span className="request-row__new">{fresh === 1 ? L('ui.requestRows.n1New') : L('ui.requestRows.freshNew', { fresh })}</span>}
@@ -276,8 +283,14 @@ export const BoardRow = memo(function BoardRow({ message, replies = NO_REPLIES, 
               </button>
             )}
             {/* Leve has no board to open it on. */}
-            {note?.kind === 'question' && note.cardId && mine && !leve && (
+            {note?.kind === 'question' && note.cardId && mine && !leve && !flow && (
               <button className="btn btn--sm" onClick={() => navigate({ kind: 'board', card: note.cardId! })}>
+                {L('ui.cards.openTheCard')}
+              </button>
+            )}
+            {/* On the new board any card opens, and a task of the old one leads to the card it became. */}
+            {flow && !leve && (note?.cardId || note?.taskId) && (
+              <button className="btn btn--sm" onClick={() => (note.cardId ? openCard(note.cardId) : navigate({ kind: 'board', task: note.taskId }))}>
                 {L('ui.cards.openTheCard')}
               </button>
             )}
@@ -309,13 +322,16 @@ export const BoardEvent = memo(function BoardEvent({ message }: { message: Messa
   // The agent the task went to, or whose review was asked: the task's own, for a note that names none.
   const toName = useStore((s) => {
     const task = note.taskId ? s.tasks?.find((t) => t.id === note.taskId) : undefined
-    const id = note.kind === 'review' ? task?.reviewerAgentId : task?.agentId
+    const dm = flowOn(s.settings) ? s.conversations.find((c) => c.id === message.conversationId && c.kind === 'dm')?.members[0] : undefined // the new board keeps no task here: whose conversation it is
+    const id = (note.kind === 'review' ? task?.reviewerAgentId : task?.agentId) ?? dm
     return id ? agentById(s, id)?.name : undefined
   })
   const links = useMemo(() => ({ a: localLinkFor(message.id) }), [message.id])
   const warn = note.kind === 'adjust'
   const words =
-    note.kind === 'start' || note.kind === 'again' || note.kind === 'passed'
+    note.cardId && (note.kind === 'start' || note.kind === 'again')
+      ? L(note.kind === 'start' ? 'ui.flow.app.eventPassed' : 'ui.flow.app.eventResumed', { agent: toName ?? L('ui.requestRows.agent') })
+      : note.kind === 'start' || note.kind === 'again' || note.kind === 'passed'
       ? L('ui.boardRows.theBoardPassedTheTaskTo', { agent: toName ?? L('ui.requestRows.agent') })
       : note.kind === 'review'
         ? L('ui.boardRows.theBoardAskedAReviewOf', { agent: toName ?? L('ui.requestRows.agent') })

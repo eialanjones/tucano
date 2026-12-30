@@ -20,6 +20,7 @@ export interface FlowDeps {
 export interface Actor {
   id: string
   kind: 'person' | 'agent'
+  app?: true // the app itself, in the name of its owner: what it gives them is no doing of theirs
   // The rest is an agent's.
   for?: string // the person it works for; unset: a routine of the team's, which works for the app's owner
   session?: string // the card this conversation is the work of

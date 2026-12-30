@@ -99,12 +99,16 @@ export interface FlowCard {
   askerOut?: true // who asked for it can't see the board any more, and the board's admins heard
   halt?: { at: number; agents: string[]; all?: true } // a person stopped the work here: these agents wait to be told to go on; `all`: no other begins either
   given?: FlowGiven // who gave it to the person who leads it
+  fell?: FlowFell // who asked for it left the team: what waited for them then is with who asks now
   noLead?: 'new' | 'told' // came back or arrived with nobody to have it, and whether the board's admins heard
   doneAt?: number
   archivedAt?: number
 }
 // Someone else put it with a person: only then are they told. Unset: they took it themselves, or an agent has it.
-export interface FlowGiven { by: string; at: number }
+// `by` 'app': it came to them by itself (who had it left the team, a stage changed hands); `from`: who had it, when they left.
+export interface FlowGiven { by: string; at: number; from?: string }
+// What is with someone although no one put their name on it: who had it left, or can't work here any more.
+export interface FlowFell { to: string; at: number; from: string }
 export interface FlowWait {
   kind: WaitKind | 'person' // person: an answer or an ok from `about`; only this step stops for it
   text: string
@@ -121,6 +125,7 @@ export interface FlowStep {
   notes?: string
   who?: string // unset: the card's lead
   given?: FlowGiven // who gave it to the person in `who`
+  fell?: FlowFell // who does it while the one in `who` can't, or since that one was deleted
   stageId?: string // done when the card gets to this stage, by who works there; unset: before the first check
   dueAt?: number
   wait?: FlowWait
@@ -172,7 +177,7 @@ export interface FlowSent {
   mark: FlowMark
   heard?: true // a reply to it showed up
   // A start: the card before it and as it left it, to put it back if the message never showed up.
-  was?: Pick<FlowCard, 'stageId' | 'lead' | 'did' | 'maker' | 'position' | 'stageAt' | 'pinned'>
+  was?: Pick<FlowCard, 'stageId' | 'lead' | 'did' | 'maker' | 'position' | 'stageAt' | 'pinned' | 'given'>
   left?: { stageId: string; lead?: string }
 }
 export interface FlowSeen { stage: string; ready: string[]; open: number; you: boolean; full: boolean }

@@ -70,7 +70,8 @@ export const FLOW_CARD_TOOLS: ToolDef[] = [
     feitos: list(L('core.flow.tools.argDone')),
     resultado: str(L('core.flow.tools.argResult')),
     espera: object(L('core.flow.tools.argWait')),
-    volta: list(L('core.flow.tools.argReopen'))
+    volta: list(L('core.flow.tools.argReopen')),
+    prs: list(L('core.flow.tools.argPrs'))
   }), ['cartao', 'texto']),
   tool('mover_cartao', () => L('core.flow.tools.moverCartao'), () => ({
     cartoes: list(L('core.flow.tools.argCards')),

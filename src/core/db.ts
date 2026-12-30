@@ -1696,12 +1696,17 @@ export class Db {
           DELETE FROM board_targets;
           DELETE FROM epics;
           DELETE FROM goals;
+          DELETE FROM notice_log;
           DELETE FROM activity;
           DELETE FROM kept_sessions;
           DELETE FROM telemetry_people;
           DELETE FROM meta WHERE key LIKE 'telemetry.%';
           DELETE FROM meta WHERE key LIKE 'accountSession:%' OR key = 'accountInstall' OR key LIKE 'storeSubmission:%';
         `)
+        // The new board's cards, comments and history too, whatever its tables are by then; the ones a way back put
+        // aside (flow_old_*) go whole.
+        for (const { name: t } of target.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'flow\\_%' ESCAPE '\\'").all() as { name: string }[])
+          target.db.exec(t.startsWith('flow_old_') ? `DROP TABLE "${t}"` : `DELETE FROM "${t}"`)
         target.keepOnly(parts)
         if (!parts.wiki) target.db.prepare("DELETE FROM settings WHERE key = 'wikiDir'").run() // its own, empty
         else if (wikiDir) target.setSettings({ wikiDir })
@@ -2378,11 +2383,12 @@ export class Db {
     return !!this.db.prepare('SELECT 1 FROM messages WHERE conversation_id = ? LIMIT 1').get(conversationId)
   }
 
-  // Whether an agent left any trace of work: a message it wrote, a to-do on someone's board, a memory or note.
+  // Whether an agent left any trace of work: a message it wrote, a to-do on someone's board, a card or subtask of the
+  // new one, a memory or note.
   agentUsed(agentId: string): boolean {
     return !!this.db
-      .prepare("SELECT 1 WHERE EXISTS (SELECT 1 FROM messages WHERE author_kind = 'agent' AND author_id = ?) OR EXISTS (SELECT 1 FROM tasks WHERE agent_id = ?) OR EXISTS (SELECT 1 FROM memories WHERE agent_id = ? OR scope = ?)")
-      .get(agentId, agentId, agentId, agentId)
+      .prepare("SELECT 1 WHERE EXISTS (SELECT 1 FROM messages WHERE author_kind = 'agent' AND author_id = ?) OR EXISTS (SELECT 1 FROM tasks WHERE agent_id = ?) OR EXISTS (SELECT 1 FROM memories WHERE agent_id = ? OR scope = ?) OR EXISTS (SELECT 1 FROM flow_cards WHERE lead = ?) OR EXISTS (SELECT 1 FROM flow_steps WHERE who = ?) OR EXISTS (SELECT 1 FROM flow_works WHERE agent_id = ?)")
+      .get(agentId, agentId, agentId, agentId, agentId, agentId, agentId)
   }
 
   // An agent gone for good, with its places in channels: only for one taken back before it did anything
@@ -2421,6 +2427,8 @@ export class Db {
              auto_approve = '[]', action_rules = '{}', folders = '[]', reports_to = NULL, sector_name = NULL, sector_does = NULL, entry = NULL, specialty = NULL WHERE id = ?`
         )
         .run(Date.now(), `~${id}`, id)
+      this.flow.dropAgent(id, this.ownerId()) // its places on the new board
+      settleBoards(this)
     })
   }
 

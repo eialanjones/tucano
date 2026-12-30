@@ -89,7 +89,7 @@ import { call, callWithTimeout, connect, disconnect } from './rpc'
 import { loadRest, pendingParts, type Later } from './opening-rest'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
 import { addressBar } from './address-bar'
-import { hashToView as viewIn, viewToHash as hashOf } from './address'
+import { boardAt, hashToView as viewIn, viewToHash as hashOf } from './address'
 
 import type { MiniApp } from '../../shared/types'
 import type { ExecutionPage, ExecutionQuery, ExecutionStep, HookCheck, HookService, Routine as RoutineRow, RoutineCalls, TracesTest, TracesView } from '../../shared/types'
@@ -599,6 +599,8 @@ let wantCards = false
 let taskRead = 0
 export async function loadTasks(): Promise<void> {
   const read = ++taskRead
+  // The new board is on: none of this is anyone's work any more. Emptied here, everything drawn from it goes.
+  if (flowOn(state.settings)) return void set((s) => ({ ...s, tasks: [], forMe: [], forMeError: false, cards: s.cards && { cards: [], docs: [], notes: [], targets: [] }, cardsError: false }))
   const [all, cards] = await Promise.all([call('tasks').catch(() => null), wantCards ? call('cards').catch(() => null) : null])
   if (read !== taskRead) return // a later read is on its way, with newer rows
   if (!all) return void set((s) => ({ ...s, forMeError: true, cardsError: wantCards }))
@@ -637,7 +639,9 @@ export function dropForMe(id: string): void {
 
 // My goals read again (same moments as the to-dos, plus when a delivery changes them). false: it couldn't, so a screen can say so.
 export async function loadGoals(): Promise<boolean> {
-  const goals = await call('goals').catch(() => null)
+  const off = (): boolean => flowOn(state.settings) // asked again after the read: it may have changed meanwhile
+  const read = off() ? null : await call('goals').catch(() => null)
+  const goals = off() ? { goals: [], epics: [], notes: [], readings: [] } : read
   if (goals) set((s) => ({ ...s, goals }))
   return !!goals
 }
@@ -1027,9 +1031,22 @@ export async function start(): Promise<void> {
     if (page === 'servers') setTab('settings', 'servidores')
     navigate({ kind: page === 'servers' ? 'settings' : page })
   })
+  // The window may have been opened by the click: until the first state is here, neither the board nor the view is known.
+  window.tucano.onNavigateCard?.((id) => {
+    if (state.ready) return openCard(id)
+    const off = subscribe(() => state.ready && (off(), queueMicrotask(() => openCard(id)))) // after the first screen, which Back returns to
+  })
   window.tucano.onCoreDown?.(() => {
     disconnect()
     set((s) => ({ ...s, coreDown: true }))
+  })
+  // The board changed for the new one, or back: what was read of the old one is read again.
+  let flow = flowOn(state.settings)
+  subscribe(() => {
+    if (flowOn(state.settings) === flow) return
+    flow = !flow
+    if (state.tasks) void loadTasks()
+    if (state.goals) void loadGoals()
   })
   let viewing: string | null = null
   subscribe(() => {
@@ -1365,6 +1382,15 @@ export const navigate = (view: View): void =>
         view.kind === 'conversation' ? s.conversations.map((c) => (c.id === view.id ? { ...c, unread: 0 } : c)) : s.conversations
     }
   })
+
+// A card of the new board, from outside it (what needs me, a message, a notification): on its board, or in Leve, which has
+// none, on Início. Already on screen it stays as it is.
+export function openCard(id: string, board?: string): void {
+  const { view, settings } = state
+  if (!flowOn(settings)) return navigate({ kind: 'board' })
+  if (isLeve(state)) return navigate({ kind: 'home', card: id })
+  if (view?.kind !== 'board' || view.card !== id) navigate(boardAt({ board, card: id }))
+}
 
 // The ← button: back to the last screen, this one going onto the forward stack. Not a
 // navigation, so nothing is registered (no loop, and no history lost).

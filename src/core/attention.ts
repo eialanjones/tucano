@@ -224,6 +224,7 @@ export class Attention {
         ...(n.threadId ? { threadId: n.threadId } : {}),
         ...(kind ? { kind } : {}),
         ...(n.page ? { page: n.page } : {}),
+        ...(n.meta?.cardId ? { cardId: n.meta.cardId } : {}),
         to: g.ids,
         sound: g.sound,
         level: g.level,

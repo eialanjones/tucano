@@ -1,5 +1,6 @@
 // What every part of the card's window is given: the card, the board it is on, and what this person may do with it.
 import { useSyncExternalStore } from 'react'
+import type { FlowEvent } from '../../../../../shared/flow/types'
 import type { FlowBoardView, FlowCardView, FlowTile } from '../../../../../shared/flow/view'
 import type { Who } from '../Face'
 
@@ -25,8 +26,10 @@ const onNarrow = (l: () => void): (() => void) => {
 }
 export const useNarrow = (): boolean => useSyncExternalStore(onNarrow, () => matchMedia(NARROW).matches)
 
+// The last thing someone did to the card: what the app saw of its changes edits nothing.
+export const lastEdit = (x: Cx): FlowEvent | undefined => x.card?.events.find((e) => !e.what.startsWith('change_'))
 // Who changed the card last, when it wasn't the reader: said beside a text that changed while they were writing.
 export const lastBy = (x: Cx): string | undefined => {
-  const by = x.card?.events[0]?.by
+  const by = lastEdit(x)?.by
   return by && !x.who(by).me ? x.who(by).name : undefined
 }

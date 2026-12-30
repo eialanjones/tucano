@@ -3,10 +3,12 @@ import { UserError } from '../../shared/errors'
 import { arrival, isFull, leadOf, missingFields, openHere, stageIndex, stageOf, stepsOf, whyNotMove, workedOn, worksIn, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowStage, FlowWait } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
+import { rememberLive } from '../prs-live'
+import { endsWithRelease, releasedWith } from './changes'
 import { endWork, GAP, lastPosition, MAX_REASON, moveBlockText, openCircles, openWorksOf, pick, runOp, settle, text, type Op, type OpResult } from './ops-base'
 import { writeNote } from './ops-talk'
 import { setLead } from './ops-card'
-import { dropLateWaits } from './ops-step'
+import { closeReleased, dropLateWaits } from './ops-step'
 import { personRole, type Actor, type FlowDeps } from './world'
 
 const UNDO_MS = 10 * 60_000 // how long a move can be undone; the notice that offers it is gone long before
@@ -111,7 +113,7 @@ export function reseat(op: Op, was: FlowStage, to: FlowStage): string[] {
 
 // The session that kept a lead on a card it no longer fits has ended.
 export function seatOwed(deps: FlowDeps, cardId: string, now = Date.now()): OpResult {
-  return runOp(deps, { id: deps.db.ownerId(), kind: 'person' }, { cardId }, now, (op) => {
+  return runOp(deps, { id: deps.db.ownerId(), kind: 'person', app: true }, { cardId }, now, (op) => {
     const { reseat, ...c } = op.card(cardId)
     if (!reseat) return
     const stage = stageOf(op.board, c.stageId)!
@@ -127,6 +129,17 @@ export function seatOwed(deps: FlowDeps, cardId: string, now = Date.now()): OpRe
     op.event = { what: 'reseated', cardId }
   }, { role: 'none' })
 }
+
+// An agent takes a card to the end. From a stage after the last check that is the release: other cards that wait for the
+// same changes hear they are out. What only waited for it on this one is done.
+function release(op: Op, card: FlowCard, by: string): void {
+  const { stages } = op.board
+  const check = stages.findLastIndex((s) => s.other)
+  if (check >= 0 && stageIndex(op.board, card.stageId) > check) rememberLive(op.deps.db, releasedWith(op.deps.db, op.board, card.id), op.now)
+  closeReleased(op, card, by)
+}
+// The board as it would be then: whether the card may go is asked before anything is closed.
+const released = (w: FlowWorld): FlowWorld => ({ ...w, steps: w.steps.map((s) => (endsWithRelease(s) ? { ...s, doneAt: w.at } : s)) })
 
 export function moveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; to: string; reason?: string } & Place, now = Date.now()): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
@@ -152,7 +165,7 @@ export function moveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     }
     if (actor.kind === 'agent') {
       if (j > i && card.you?.for === 'ok') throw new UserError(L('core.flow.ops.alreadyWaitsOk'))
-      const block = whyNotMove(op.world(), card, to.id, actor.id)
+      const block = whyNotMove(to.done ? released(op.world()) : op.world(), card, to.id, actor.id)
       if (block?.why === 'ok') {
         op.saveCard({ ...card, you: { who: block.who, what: L('core.flow.ops.okToMove', { stage: to.name }), at: op.now, for: 'ok', to: to.id } })
         for (const work of openWorksOf(op, card.id)) endWork(op, work)
@@ -163,6 +176,7 @@ export function moveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
       }
       if (block) throw new UserError(moveBlockText(op, card, block))
       if (j < i && !reason) throw new UserError(L('core.flow.ops.sayWhyBack'))
+      if (to.done) release(op, card, actor.id)
     }
     // A person is held by nothing, only told what the stage asked for.
     const goes = actor.kind === 'person' && i !== j
@@ -181,12 +195,12 @@ export function moveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
 
 // A move back is not a move the other way: arriving changes who has the card, who made it and what waits. So a person's
 // move keeps the card as it was.
-const KEPT = ['stageId', 'position', 'stageAt', 'lead', 'maker', 'did', 'pinned', 'people', 'noLead', 'reseat', 'you', 'doneAt', 'after'] as const
+const KEPT = ['stageId', 'position', 'stageAt', 'lead', 'maker', 'did', 'pinned', 'people', 'noLead', 'reseat', 'you', 'doneAt', 'after', 'given'] as const
 type Was = Pick<FlowCard, (typeof KEPT)[number]> & { waits?: Record<string, FlowWait> }
 const before = (c: FlowCard, waits: (readonly [string, FlowWait])[]): Was => ({ ...(Object.fromEntries(KEPT.map((k) => [k, c[k]])) as unknown as Was), ...(waits.length ? { waits: Object.fromEntries(waits) } : {}) })
 
 // By whoever moved it, while nothing else happened to it. An agent the app set to work there meanwhile doesn't count: it
-// begins half a second after the move.
+// begins half a second after the move. Nor does what the app saw of the card's changes.
 export function undoMove(deps: FlowDeps, actor: Actor, input: { cardId: string; eventId: string }, now = Date.now()): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
     const all = deps.db.flow.events({ cardId: input.cardId })
@@ -195,12 +209,13 @@ export function undoMove(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     const since = all.slice(at + 1)
     const was = event?.data?.['was'] as Was | undefined
     const card = op.card(input.cardId)
-    if (!event || !was || actor.kind !== 'person' || event.by !== actor.id || now - event.at > UNDO_MS || since.some((e) => e.what !== 'started') || (!since.length && card.stageId !== event.data!['to']) || !stageOf(op.board, was.stageId)) throw new UserError(L('core.flow.ops.undoLate'))
+    if (!event || !was || actor.kind !== 'person' || event.by !== actor.id || now - event.at > UNDO_MS || since.some((e) => e.what !== 'started' && !e.what.startsWith('change_')) || (!since.length && card.stageId !== event.data!['to']) || !stageOf(op.board, was.stageId)) throw new UserError(L('core.flow.ops.undoLate'))
     // What it was asked since then is about a place the card never got to. One thread may hold several goes at it.
     for (const work of openWorksOf(op, card.id)) if ((work.sent?.at ?? work.startedAt) >= event.at) endWork(op, work)
     const { waits, ...facts } = was
     const next: FlowCard = { ...op.card(card.id) }
     for (const k of KEPT) delete (next as Partial<FlowCard>)[k]
+    op.asWas = true
     op.saveCard({ ...next, ...facts })
     for (const s of stepsOf(op.world(), card.id)) if (waits?.[s.id] && !s.doneAt && !s.wait) op.saveStep({ ...s, wait: waits[s.id] })
     if (event.data!['to'] !== was.stageId && stageOf(op.board, String(event.data!['to']))?.done) openCircles(op, card.id)
@@ -226,6 +241,7 @@ export function answerCard(deps: FlowDeps, actor: Actor, input: { cardId: string
       const lead = leadOf(op.world(), card) ?? ''
       const to = aim && (op.board.stages.slice(at + 1, stageIndex(op.board, aim.id)).find((s) => s.other || !worksIn(s, lead)) ?? aim)
       op.saveCard(rest)
+      if (to?.done) release(op, card, lead || actor.id)
       if (to) moveInner(op, card.id, to)
       op.event = { what: 'ok_given', cardId: card.id, data: { to: to?.id } }
       return

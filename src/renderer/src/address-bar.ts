@@ -1,6 +1,7 @@
 // The browser's address follows the screen (store.ts). It is written over, never a new entry in the browser's history,
 // with one exception: a card or a project opened on the new board is a step, so the browser's Back closes it. Closing
-// it in the app walks that step back, and leaves nothing behind to step through.
+// it in the app walks that step back, and leaves nothing behind to step through. A card opened from another screen (what
+// needs me, a message, a notification) is one too: Back returns there.
 import type { View } from './store'
 
 interface Bar {
@@ -9,7 +10,11 @@ interface Bar {
   steps: () => boolean // the new board is on
 }
 
-const opens = (was: View | null, v: View): boolean => was?.kind === 'board' && v.kind === 'board' && !was.card && !was.task && !v.task && (!!v.card || (!!v.epic && !was.epic))
+const opens = (was: View | null, v: View): boolean => {
+  if (!was || v.kind !== 'board') return false
+  if (was.kind !== 'board') return !!v.card || !!v.task // task: an old link, whose card the core still has to find
+  return !was.card && !was.task && !v.task && (!!v.card || (!!v.epic && !was.epic))
+}
 
 export function addressBar({ now, hash, steps }: Bar): () => void {
   let was: View | null = null

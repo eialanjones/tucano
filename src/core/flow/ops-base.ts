@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { UserError } from '../../shared/errors'
 import { canEdit, cardWaits, isSettled, leadsTo, openBefore, stepsOf, stepWaits, workerOf, type Block, type FlowWorld, type MoveBlock } from '../../shared/flow/rules'
-import type { FlowBoard, FlowCard, FlowRole, FlowStep, FlowWork } from '../../shared/flow/types'
+import type { FlowBoard, FlowCard, FlowGiven, FlowRole, FlowStep, FlowWork } from '../../shared/flow/types'
 import { L, locale } from '../../shared/lang'
 import { cleanTaskText } from '../task-tools'
 import { askedWords, blockWords, cardLabel, moveBlockWords, nameOf as wordsNameOf, sightOf } from './words-sight'
@@ -47,6 +47,7 @@ export interface Op {
   saveCard: (c: FlowCard) => void
   saveStep: (s: FlowStep) => void
   touch: () => void // after any other write
+  asWas?: true // a card put back as it was (undoMove): who gave it is written as it comes, not worked out
 }
 
 interface Who { boardId?: string; cardId?: string }
@@ -64,6 +65,15 @@ const held = (w: FlowWorld): Set<string> => new Set(w.cards.filter((c) => !isSet
 export function denied(role: FlowRole, actor: Actor): UserError {
   if (actor.kind === 'person') return new UserError(role === 'none' ? L('core.flow.ops.personNoAccess') : role === 'view' ? L('core.flow.ops.personOnlyViews') : L('core.flow.ops.personNotAdmin'))
   return new UserError(role === 'none' ? L('core.flow.ops.agentNoAccess') : role === 'view' ? L('core.flow.ops.agentOnlyViews') : L('core.flow.ops.agentNotAdmin'))
+}
+
+// Who gave a card or a step to the person who has it now: worked out here because one gets it by many roads (given,
+// written, a stage it arrives at). From someone else, they are told (needs.ts); what they take themselves tells nothing.
+// `was`: the row as saved. The one being written may be a copy from before, so its own mark says nothing.
+function handed(op: Op, holder: string | undefined, was: { holder: string | undefined; given?: FlowGiven | undefined }): { given?: FlowGiven } {
+  if (holder === was.holder) return was.given ? { given: was.given } : {}
+  const { id, app } = op.actor
+  return holder && (app || holder !== id) && op.deps.db.person(holder) ? { given: { by: app ? 'app' : id, at: op.now } } : {}
 }
 
 export function runOp(deps: FlowDeps, actor: Actor, at: Who, now: number, fn: (op: Op) => void, opts: Opts = {}): OpResult {
@@ -96,17 +106,21 @@ export function runOp(deps: FlowDeps, actor: Actor, at: Who, now: number, fn: (o
       return c
     },
     // Many are written at once: the world read is patched, not read again. A new object, so the rules index it anew.
-    saveCard: (c) => {
+    saveCard: (card) => {
+      const { given, ...rest } = card
+      const was = db.flow.card(card.id)
+      const c: FlowCard = { ...rest, ...(op.asWas ? (given ? { given } : {}) : handed(op, card.lead, { holder: was?.lead, given: was?.given })) }
       db.flow.saveCard(c)
       const saved = db.flow.card(c.id)!
       const had = world?.cards.some((x) => x.id === c.id)
       // One that comes back to the board brings steps that weren't read.
       world = world && !saved.archivedAt && (had || !saved.doneAt) && (had || !db.flow.steps(c.id).length) ? { ...world, cards: had ? world.cards.map((x) => (x.id === c.id ? saved : x)) : [...world.cards, saved] } : undefined
     },
-    saveStep: (s) => {
-      db.flow.saveStep(s)
+    saveStep: ({ given: _g, fell, ...s }) => {
+      const was = db.flow.step(s.id)
+      const step: FlowStep = { ...s, ...(fell && was?.who === s.who ? { fell } : {}), ...handed(op, s.who, { holder: was?.who, given: was?.given }) }
+      db.flow.saveStep(step)
       const had = world?.steps.some((x) => x.id === s.id)
-      const step = { ...s }
       world = world && world.cards.some((x) => x.id === s.cardId) ? { ...world, steps: had ? world.steps.map((x) => (x.id === s.id ? step : x)) : [...world.steps, step] } : undefined
     },
     touch: () => void (world = undefined)

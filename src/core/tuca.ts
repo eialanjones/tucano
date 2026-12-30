@@ -9,7 +9,7 @@ import { L, locale } from '../shared/lang'
 import { freeHandle } from '../shared/free-names'
 import { channelName, codexValue, ENGINES, MAX_AGENT_ROUTINES, MODELS, routineCap, modelInfo, UNDO_HOURS, type Proposal, type Agent, type AgentColor, type AgentDraft, type Connector, type Effort, type GrantLevel, type Settings } from '../shared/types'
 import type { ToolDef } from './gateway'
-import { guideIndex } from './guide'
+import { guideIndex, guidePages } from './guide'
 import { SCREENS } from '../shared/screens'
 import { FELT_LOOK } from '../shared/felt'
 
@@ -67,7 +67,7 @@ export const tucaRole = (): string => L('core.tuca.takesYourRequestsAndLooks')
 // What the Tuca sees besides the team: the guide's pages and the screens he can link to. Someone on
 // Leve (settings.viewMode) has fewer screens and none of the technical words: he's told which ones,
 // and that Google and Microsoft connect from one button there.
-export function helperSection(leve = false): string {
+export function helperSection(leve = false, flow = false): string {
   const screens = leve
     ? [
         `- [${L('core.tuca.openConnectedServices')}](#abrir/connectors)`,
@@ -78,7 +78,7 @@ export function helperSection(leve = false): string {
       ]
     : Object.entries(SCREENS).map(([slug, s]) => `- [${L('core.tuca.open')} ${s.label()}](#abrir/${slug})`)
   return [
-    `${L('core.tuca.tucanosGuideReadWithLerGuia')}\n${guideIndex()}`,
+    `${L('core.tuca.tucanosGuideReadWithLerGuia')}\n${guideIndex(guidePages(flow))}`,
     leve && leveSection(),
     `${L('core.tuca.screensYouCanOpenWithALink')}\n${screens.join('\n')}\n- [${L('core.tuca.openSomeonesProfile')}](#abrir/agent/<handle>)`
   ]

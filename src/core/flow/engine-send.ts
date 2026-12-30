@@ -141,7 +141,7 @@ function endOthers(db: Db, cardId: string, agentId: string, keep: string, now: n
   for (const x of db.flow.works(cardId)) if (x.agentId === agentId && x.state !== 'ended' && x.id !== keep) db.flow.saveWork({ ...x, state: 'ended', endedAt: now })
 }
 
-const before = (c: FlowCard): NonNullable<FlowSent['was']> => ({ stageId: c.stageId, lead: c.lead, did: c.did, maker: c.maker, position: c.position, stageAt: c.stageAt, pinned: c.pinned })
+const before = (c: FlowCard): NonNullable<FlowSent['was']> => ({ stageId: c.stageId, lead: c.lead, did: c.did, maker: c.maker, position: c.position, stageAt: c.stageAt, pinned: c.pinned, given: c.given })
 
 // Puts the agent to work on the card and tells it. The caller asked whyNot; startCard asks again when it changes the card.
 // `read`: the board as the caller has it, taken and given back patched, so a send reads it from the database only once.
@@ -219,7 +219,11 @@ export function lost(deps: EngineDeps, work: FlowWork, now: number): void {
   const card = db.flow.card(work.cardId)
   db.tx(() => {
     const { was, left, ...sent } = work.sent!
-    if (card && was && left && card.stageId === left.stageId && card.lead === left.lead) db.flow.saveCard({ ...card, ...was } as FlowCard)
+    if (card && was && left && card.stageId === left.stageId && card.lead === left.lead) {
+      // What it didn't have isn't in a session read back from the database: it goes first.
+      const { lead: _l, maker: _m, pinned: _p, given: _g, ...rest } = card
+      db.flow.saveCard({ ...rest, ...was })
+    }
     // Putting the card back is not progress.
     db.flow.saveWork({ ...work, state: 'ended', endedAt: now, broke: (work.broke ?? 0) + 1, restUntil: now + BROKEN_REST, sent: card ? { ...sent, mark: markOf(db, db.flow.card(card.id)!) } : sent })
   })
@@ -246,7 +250,8 @@ export function openSession(deps: FlowDeps, at: { cardId: string; agentId: strin
       id: same ? prev.id : randomUUID(), cardId: at.cardId, agentId: at.agentId, stageId: card.stageId, messageId: at.messageId,
       state: 'going', startedAt: same ? prev.startedAt : now, backs: 0, asks: 1,
       sent: { id: at.messageId, at: now, kind: 'start', mark, heard: true },
-      version: db.flow.board(card.boardId)?.version
+      version: db.flow.board(card.boardId)?.version,
+      ...(same && prev.prs ? { prs: prev.prs } : {}) // the changes it said the card has
     }
     endOthers(db, at.cardId, at.agentId, work.id, now)
     db.flow.saveWork(work)

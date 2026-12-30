@@ -1,7 +1,7 @@
 // The tick's bookkeeping: what became of each session's turn, what the board's rules left for later, and who hears when
 // the app stops asking. Everything is read from the database, so a restart changes nothing.
 import { randomUUID } from 'node:crypto'
-import { canEdit, goingWork, isHalted, isSettled, seesBoard, stageOf, type FlowWorld } from '../../shared/flow/rules'
+import { canEdit, doerOf, goingWork, isHalted, isSettled, seesBoard, stageOf, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowEvent, FlowWork } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { isNextSteps, questionsOf } from '../../shared/questions'
@@ -43,17 +43,15 @@ function broken(deps: EngineDeps, work: FlowWork, card: FlowCard, now: number): 
   return broke >= MAX_BROKE ? giveUp(deps, next, card, 'broke', now) : next
 }
 
-const adminsOf = (db: EngineDeps['db'], boardId: string): string[] => {
-  const board = db.flow.board(boardId)!
-  return db.people().filter((p) => p.id === db.ownerId() || board.access.people[p.id] === 'admin').map((p) => p.id)
-}
-// A card as the person who is told reads it: its title only when they may see the board.
-const labelFor = (deps: EngineDeps, w: FlowWorld, card: FlowCard, personId: string): string => {
-  const who = { id: personId, kind: 'person' as const }
-  return sightOf(deps.db, who, w).card(card) ? card.title : cardLabel(deps.db, who, w, card)
+// Why the app stopped asking, for who is told: a head by message, a person on their list (needs.ts).
+export function stuckReason(db: EngineDeps['db'], work: FlowWork): string {
+  const agent = db.agent(work.agentId)?.name ?? L('core.flow.words.someone')
+  const why = work.stuck?.why
+  return why === 'rounds' ? L('core.flow.engine.whyRounds', { agent }) : why === 'broke' ? L('core.flow.engine.whyBroke', { agent, n: MAX_BROKE }) : L('core.flow.engine.whyNothing', { agent })
 }
 
-// Told once: the head of the agent's area, else the person who asked for the card. A message to a head is one more
+// Left once to someone: the head of the agent's area, else the person who asked for the card, who only gets the mark here:
+// their list and its notice are read off it (needs.ts). A message to a head is one more
 // send: not to one at work, one a tick each, and not while the board is stopped or out of hours.
 export function tellStuck(deps: EngineDeps, boards: Map<string, FlowWorld>, busy: Set<string>): void {
   const { db } = deps
@@ -61,15 +59,14 @@ export function tellStuck(deps: EngineDeps, boards: Map<string, FlowWorld>, busy
     const stuck = work.stuck
     const card = stuck && !stuck.told && stuck.why !== 'stopped' ? db.flow.card(work.cardId) : undefined
     const w = card && boards.get(card.boardId)
-    if (!card || !w || !stuck) continue
+    // One a person stopped stands still because they want it to.
+    if (!card || !w || !stuck || isHalted(card, work.agentId)) continue
     try {
       const asker = card.askedBy
-      const agent = db.agent(work.agentId)?.name ?? L('core.flow.words.someone')
-      const reason = stuck.why === 'rounds' ? L('core.flow.engine.whyRounds', { agent }) : stuck.why === 'broke' ? L('core.flow.engine.whyBroke', { agent, n: MAX_BROKE }) : L('core.flow.engine.whyNothing', { agent })
+      const reason = stuckReason(db, work)
       // Someone who no longer sees the board hears nothing of it, and a head would answer in a conversation of theirs.
       const sees = seesBoard(w, asker)
       const head = sees ? areaHead(db, { agentId: work.agentId, owner: asker } as Task) : undefined
-      const to = sees ? [asker] : adminsOf(db, card.boardId)
       let told = asker
       if (head && head.id !== work.agentId) {
         if (busy.has(head.id) || w.rests?.has(head.id) || ['paused', 'stop', 'off'].includes(w.now.doing)) continue
@@ -80,7 +77,7 @@ export function tellStuck(deps: EngineDeps, boards: Map<string, FlowWorld>, busy
         })
         busy.add(head.id)
         told = head.id
-      } else deps.notice?.({ type: 'task_waiting', origin: 'board', title: L('core.flow.engine.stuckTitle', { card: labelFor(deps, w, card, to[0]!) }), body: reason, to, agentId: work.agentId, key: `flow:${card.id}:${work.agentId}:stuck` })
+      }
       keep(deps, work, { ...work, stuck: { ...stuck, told } }, card.boardId)
     } catch (e) {
       console.error('[flow] tell', card.id, e)
@@ -89,7 +86,8 @@ export function tellStuck(deps: EngineDeps, boards: Map<string, FlowWorld>, busy
 }
 
 // Whether someone did something about a card the app had stopped asking about. An agent's comment doesn't count: two of
-// them would keep waking each other. Stopped by a person, only being told to go on counts: who stopped it to fix the text
+// them would keep waking each other, and what the app writes by itself (news of a change) is no one's act: news that ends
+// a wait is progress on the card already. Stopped by a person, only being told to go on counts: who stopped it to fix the text
 // doesn't want it running halfway through. Pressing it or giving it the card lifts the stop right there (halt.ts), so
 // what is left to look for is a word written to it.
 const meant = (e: FlowEvent, agentId: string): boolean => (e.what === 'resumed' ? e.data?.['agentId'] === agentId : e.what === 'given' ? e.data?.['to'] === agentId : e.what !== 'taken')
@@ -98,7 +96,7 @@ function movedOn(deps: EngineDeps, work: FlowWork, card: FlowCard): boolean {
   const since = work.stuck!.at
   const stopped = work.stuck!.why === 'stopped'
   if (!stopped && work.sent && progressed(work.sent.mark, markOf(db, card))) return true
-  if (!stopped && db.flow.events({ cardId: card.id }).some((e) => e.at > since && !db.agent(e.by) && meant(e, work.agentId))) return true
+  if (!stopped && db.flow.events({ cardId: card.id }).some((e) => e.at > since && e.by !== 'app' && !db.agent(e.by) && meant(e, work.agentId))) return true
   const conversationId = db.messageConversation(work.messageId)
   return !!conversationId && db.lastWordOfPerson(conversationId, work.messageId) > since
 }
@@ -199,18 +197,8 @@ export function settleWork(deps: EngineDeps, saved: FlowWork, now: number, world
 
 // ---------- what a board owes ----------
 
-function tellNoLead(deps: EngineDeps, w: FlowWorld, card: FlowCard): void {
-  const to = adminsOf(deps.db, card.boardId)
-  deps.notice?.({ type: 'task_waiting', origin: 'board', title: L('core.flow.engine.noLeadTitle', { card: labelFor(deps, w, card, to[0]!) }), body: L('core.flow.engine.noLeadBody'), to, key: `flow:${card.id}:nolead` })
-}
-
-// One notice for each person who lost sight of the board, however many cards of theirs stand still.
-function tellAskerOut(deps: EngineDeps, boardId: string, personId: string, n: number, now: number): void {
-  const name = deps.db.person(personId)?.name ?? L('core.flow.words.someone')
-  deps.notice?.({ type: 'task_waiting', origin: 'board', title: L('core.flow.engine.askerOutTitle', { name }), body: L('core.flow.engine.askerOutBody', { n }), to: adminsOf(deps.db, boardId), key: `flow:${boardId}:${personId}:out:${now}` })
-}
-
-// What the rules left for later: a seat owed, a lead that lost access, a card nobody has.
+// What the rules left for later: a seat owed, a lead that lost access. A card nobody has, or whose asker lost the board, is
+// marked here, and the board's admins read it on their list (needs.ts).
 export function tidyBoard(deps: EngineDeps, boardId: string, now: number, worlds: Map<string, FlowWorld>): void {
   const { db } = deps
   const board = db.flow.board(boardId)!
@@ -219,7 +207,7 @@ export function tidyBoard(deps: EngineDeps, boardId: string, now: number, worlds
   const w = had ? withSessions(db, had) : loadWorld(db, board, deps.settings(), now)
   worlds.set(boardId, w)
   const moved = (): void => void worlds.delete(boardId)
-  const out = new Map<string, number>()
+  let marked = false
   for (const c of w.cards) {
     try {
       if (c.reseat && !goingWork(w, c.id, c.lead)) (moved(), stopWorks(deps, seatOwed(deps, c.id, now).stopped))
@@ -227,8 +215,8 @@ export function tidyBoard(deps: EngineDeps, boardId: string, now: number, worlds
       const card = db.flow.card(c.id)!
       if (card.noLead === 'new') {
         const { noLead: _n, ...rest } = card
-        if (!card.lead) tellNoLead(deps, w, card)
         db.flow.saveCard(card.lead ? rest : { ...rest, noLead: 'told' })
+        marked = true
         moved()
       }
       // Who asked can't see the board any more: no agent goes on with it, unlike a card a person does.
@@ -236,14 +224,28 @@ export function tidyBoard(deps: EngineDeps, boardId: string, now: number, worlds
       if (away !== !!card.askerOut) {
         const { askerOut: _o, ...rest } = db.flow.card(c.id)!
         db.flow.saveCard(away ? { ...rest, askerOut: true } : rest)
-        if (away) out.set(card.askedBy, (out.get(card.askedBy) ?? 0) + 1)
+        marked = true
         moved()
       }
     } catch (e) {
       console.error('[flow] tidy', c.id, e)
     }
   }
-  for (const [personId, n] of out) tellAskerOut(deps, boardId, personId, n, now)
+  // A step whose holder can't work here may be a person's meanwhile (rules.ts, doerOf): since when, for them to be told.
+  for (const read of w.steps) {
+    if (read.doneAt || (!read.fell && (!read.who || w.canWork(read.who)))) continue
+    const s = db.flow.step(read.id)
+    const c = db.flow.card(read.cardId)
+    if (!s || !c) continue
+    const id = isSettled(board, c) ? undefined : doerOf(w, c, s)
+    const doer = id && w.isPerson(id) ? id : undefined // an agent is told by its turn
+    if (s.fell?.to === doer) continue
+    const { fell: _f, ...rest } = s
+    db.flow.saveStep(doer && s.who && doer !== s.who ? { ...rest, fell: { to: doer, at: now, from: s.who } } : rest)
+    marked = true
+    moved()
+  }
+  if (marked) deps.emit({ type: 'flow', boardId })
   // An agent taken off the board keeps no session there once its reply is over.
   for (const x of w.works)
     if (x.state !== 'going' && !canEdit(agentRole(db, board, x.agentId))) (moved(), keep(deps, x, { ...x, state: 'ended', endedAt: now }, boardId))

@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { L } from '../../../../../shared/lang'
 import { hasKept } from '../text'
 import { Linked, Text } from '../ui'
-import type { Cx } from './cx'
+import { lastEdit, type Cx } from './cx'
 
 export function Part({ title, count, side, empty, className, children }: { title: string; count?: ReactNode; side?: ReactNode; empty?: boolean; className?: string; children: ReactNode }): ReactNode {
   return (
@@ -118,7 +118,7 @@ export function Prose({ value, label, placeholder, max, keep, by, edits, onSave 
 // A value someone else changed while the card is open lights up for a moment. What the reader changes doesn't: they saw it.
 export function Fresh({ x, of, children }: { x: Cx; of: unknown; children: ReactNode }): ReactNode {
   const el = useRef<HTMLSpanElement>(null)
-  const top = x.card?.events[0]
+  const top = lastEdit(x)
   const now = { of: JSON.stringify(of), event: top?.id }
   const was = useRef(now)
   useEffect(() => {

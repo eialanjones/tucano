@@ -3,7 +3,7 @@
 // his prompt and reads a page with read_guide before explaining it, so he doesn't make things up.
 import type { ToolDef } from './gateway'
 import { L, lang } from '../shared/lang'
-import { GUIDE_EN } from './guide-i18n'
+import { GUIDE_EN, NEW_BOARD_EN } from './guide-i18n'
 
 const files = import.meta.glob<string>('./guide/*.md', { query: '?raw', import: 'default', eager: true })
 
@@ -12,14 +12,24 @@ export interface GuidePage {
   title: string
   summary: string
   body: string
+  en?: { title: string; summary: string } // its English head, when it isn't the one of its slug
 }
 
-export const GUIDE: GuidePage[] = Object.entries(files)
+const ALL: GuidePage[] = Object.entries(files)
   .map(([path, text]) => {
     const [first = '', second = '', ...rest] = text.replace(/\r\n/g, '\n').split('\n')
     return { slug: path.replace(/^.*\//, '').replace(/\.md$/, ''), title: first.replace(/^#\s*/, '').trim(), summary: second.replace(/^>\s*/, '').trim(), body: rest.join('\n').trim() }
   })
   .sort((a, b) => a.slug.localeCompare(b.slug))
+
+// The board has a page for each of the two there are: only one is served, always as `quadro`.
+const NEW_BOARD = 'quadro-novo'
+export const GUIDE: GuidePage[] = ALL.filter((p) => p.slug !== NEW_BOARD)
+const FLOW_GUIDE: GuidePage[] = GUIDE.map((p) => {
+  const page = p.slug === 'quadro' ? ALL.find((x) => x.slug === NEW_BOARD) : undefined
+  return page ? { ...page, slug: 'quadro', en: NEW_BOARD_EN } : p
+})
+export const guidePages = (flow: boolean): GuidePage[] => (flow ? FLOW_GUIDE : GUIDE)
 
 // The guide's bodies are Portuguese only, and in an English workspace a model that reads one copies
 // its labels into the answer ("Configure Aprovações") unless it is told where that Portuguese comes
@@ -32,7 +42,7 @@ const GUIDE_LANGUAGE_NOTE =
 // A page's title and summary in the language the model reads: English in any workspace but a
 // Portuguese one, which reads the page's own Portuguese.
 export const guideHead = (page: GuidePage): { title: string; summary: string } =>
-  lang() === 'pt' ? { title: page.title, summary: page.summary } : (GUIDE_EN[page.slug] ?? { title: page.title, summary: page.summary })
+  lang() === 'pt' ? { title: page.title, summary: page.summary } : (page.en ?? GUIDE_EN[page.slug] ?? { title: page.title, summary: page.summary })
 
 // The list in the Tuca's prompt: what each page covers.
 export const guideIndex = (pages: GuidePage[] = GUIDE): string =>

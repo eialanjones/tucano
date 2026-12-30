@@ -92,6 +92,6 @@ export function waitCols(wait: FlowWait, b: Back, linked = false): Cols {
   const blocker = wait.kind === 'task' && !linked ? b.steps.find((s) => (s.id === wait.about || s.cardId === wait.about) && !s.doneAt)?.id : undefined
   return {
     ...(blocker ? { blocked_by: blocker } : {}),
-    progress: JSON.stringify({ text: wait.text, waitingOn: wait.text.slice(0, 120), at: wait.since, since: wait.since, ...(wait.kind !== 'person' ? { kind: wait.kind } : {}), ...(wait.until !== undefined ? { until: wait.until } : {}) })
+    progress: JSON.stringify({ text: wait.text, waitingOn: wait.text.slice(0, 120), at: wait.since, since: wait.since, ...(wait.kind !== 'person' ? { kind: wait.kind } : {}), ...(wait.until !== undefined ? { until: wait.until } : {}), ...(wait.prs?.length ? { prs: wait.prs } : {}) })
   }
 }
