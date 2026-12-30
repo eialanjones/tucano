@@ -52,7 +52,6 @@
 /* Two depths of one color, and nothing: told apart in the dark and by who sees no color. */
 .fl :is(.fl-mini, .fl-wk-d) b.is-fast, .fl-brush i.is-fast { background: var(--accent); }
 .fl :is(.fl-mini, .fl-wk-d) b.is-normal, .fl-brush i.is-normal { background: color-mix(in srgb, var(--accent) 34%, var(--panel)); }
-.fl-pc-a { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .fl-pc-t { gap: 2px !important; }
 .fl-pc-r { padding: 6px 0; display: flex; gap: 10px; }
 .fl-pc-r .fl-i { flex: none; margin-top: 3px; color: var(--text-3); }

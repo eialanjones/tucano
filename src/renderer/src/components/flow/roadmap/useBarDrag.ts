@@ -30,7 +30,7 @@ const HOLD_MS = 260
 const EDGE = 56
 const NEW_DAYS = 14 // how long a project with no dates is when it is dropped on a day
 
-interface Press { grip: Grip; el: HTMLElement; id?: string; mile?: string; was?: Span; touch: boolean; pointer: number; x: number; y: number; at: number; left: number; top: number; hold?: ReturnType<typeof setTimeout> }
+interface Press { grip: Grip; el: HTMLElement; id?: string; mile?: string; was?: Span; touch: boolean; pointer: number; x: number; y: number; at: number; left: number; top: number; onDays?: boolean; hold?: ReturnType<typeof setTimeout> }
 
 export function useBarDrag(box: RefObject<HTMLElement | null>, on: { edits: boolean; pans: boolean }, board: Board): void {
   const b = useRef(board)
@@ -76,6 +76,7 @@ export function useBarDrag(box: RefObject<HTMLElement | null>, on: { edits: bool
       } else if (p.grip === 'chip') {
         const r = el.getBoundingClientRect()
         const over = x > r.left + b.current.ground().names && x < r.right && y > r.top && y < r.bottom
+        if (over) p.onDays = true
         const start = dayAt(dayUnder())
         held = { ...held, span: over ? { start, end: addDays(start, NEW_DAYS - 1) } : undefined } // let go outside, nothing happens
       } else if (p.grip === 'draw') {
@@ -93,7 +94,8 @@ export function useBarDrag(box: RefObject<HTMLElement | null>, on: { edits: bool
       if (!held || !press) return
       const r = el.getBoundingClientRect()
       const [sx, sy] = [el.scrollLeft, el.scrollTop]
-      el.scrollLeft += pull(x, r.left + b.current.ground().names, r.right) * 14
+      // A project with no dates is picked up over the names, which is past the left edge: time stays still until it gets to the days.
+      if (press.grip !== 'chip' || press.onDays) el.scrollLeft += pull(x, r.left + b.current.ground().names, r.right) * 14
       if (press.grip === 'link' || press.grip === 'chip') el.scrollTop += pull(y, r.top + 40, r.bottom) * 10
       if (el.scrollLeft !== sx || el.scrollTop !== sy) aim()
       frame = requestAnimationFrame(tick)

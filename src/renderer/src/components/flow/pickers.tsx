@@ -22,11 +22,11 @@ const noneItem = (none: string | undefined, value: string | undefined, onPick: (
 
 // ---------- people and agents ----------
 
-export interface WhoOptions { value?: string; only?: 'people' | 'agents'; none?: string; first?: string[]; hide?: string[] }
+export interface WhoOptions { value?: string; only?: 'people' | 'agents'; none?: string; first?: string[]; also?: string[]; hide?: string[] } // also: who is on it already, even without access now
 // Who may hold a card here: `first` on top (who works in the stage), then the reader, people, agents.
 export function whoItems(v: FlowBoardView, who: (id: string) => Who, o: WhoOptions, onPick: (id: string | null) => void): MenuAt['items'] {
   const working = new Set(v.agents.filter((a) => a.state === 'working').map((a) => a.agentId))
-  const ids = [...new Set([...v.workers, ...(o.value ? [o.value] : [])])].filter((id) => !o.hide?.includes(id))
+  const ids = [...new Set([...v.workers, ...(o.value ? [o.value] : []), ...(o.also ?? [])])].filter((id) => !o.hide?.includes(id))
   const all = ids.map(who).filter((w) => (o.only === 'people' ? !w.agent : o.only === 'agents' ? w.agent : true))
   const rank = (w: Who): number => (w.me ? 0 : w.agent ? 2 : 1)
   all.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name))

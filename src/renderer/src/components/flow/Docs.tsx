@@ -14,6 +14,7 @@ import { ACCEPT, refusalFor } from '../docs/upload'
 import { folderOf, kindWords, pathText, useAccessWords, useDocs } from '../docs/useDocs'
 import { Modal } from '../Modal'
 import { Icon, type IconName } from '../ui'
+import { WhoSees } from './DocShare'
 import { useWho } from './Face'
 import { FlIcon } from './symbols'
 import { Btn, Dialog, Skeleton } from './ui'
@@ -78,12 +79,12 @@ const base64 = (f: File): Promise<string> =>
   })
 
 // Files from the computer go in as "Chegada" takes them (someone puts them in a folder later), then hang on the place.
-// `refused`: why the last ones didn't go in, also said in a notice, for who has nothing open to show it.
-export function useAttach(): { sending: string[]; refused: string[]; send: (at: Place, files: File[]) => Promise<void> } {
+// `into`: the ones that already have a folder. send() tells whether all of them did. `refused`: why the last ones didn't go in, also said in a notice, for who has nothing open to show it.
+export function useAttach(): { sending: string[]; refused: string[]; send: (at: Place, files: File[], into?: ReadonlyMap<File, string>) => Promise<boolean> } {
   const [sending, setSending] = useState<string[]>([])
   const [refused, setRefused] = useState<string[]>([])
   const refuse = (why: string): void => (setRefused((r) => [...r, why]), toast(why))
-  const send = async (at: Place, files: File[]): Promise<void> => {
+  const send = async (at: Place, files: File[], into?: ReadonlyMap<File, string>): Promise<boolean> => {
     setRefused([])
     const ok = files.filter((f) => {
       const why = refusalFor(f)
@@ -91,15 +92,19 @@ export function useAttach(): { sending: string[]; refused: string[]; send: (at: 
       return !why
     })
     setSending((s) => [...s, ...ok.map((f) => f.name)])
+    let all = ok.length === files.length
     for (const f of ok) {
       try {
-        const doc = await call('docInboxAdd', { name: f.name, data: await base64(f) })
-        await hang(at, { docId: doc.id, name: doc.name })
+        const [folderId, data] = [into?.get(f), await base64(f)]
+        const doc = folderId ? await call('docAdd', { folderId, name: f.name, data }) : await call('docInboxAdd', { name: f.name, data })
+        if (!(await hang(at, { docId: doc.id, name: doc.name }))) all = false
       } catch (e) {
+        all = false
         refuse(`${f.name}: ${e instanceof Error && e.message ? e.message : L('ui.flow.common.didntWork')}`)
       }
       setSending((s) => s.filter((_, i) => i !== s.indexOf(f.name)))
     }
+    return all
   }
   return { sending, refused, send }
 }
@@ -127,7 +132,9 @@ export function Docs({ at, docs, readOnly, names, compact }: { at: Place; docs: 
                   <b>{d.kind === 'hidden' ? L('ui.flow.doc.restricted') : d.name}</b>
                   {!compact && <small>{d.kind === 'hidden' ? L('ui.flow.doc.noAccess') : d.kind === 'link' ? hostOf(d.url) : d.trashed ? L('ui.flow.doc.inTrash') : d.summary || dateWords(d.updatedAt, flowNow())}</small>}
                 </span>
+                {compact && d.kind === 'doc' && <WhoSees docId={d.docId} name={d.name} folderId={d.folderId} />}
               </button>
+              {!compact && d.kind === 'doc' && <WhoSees docId={d.docId} name={d.name} folderId={d.folderId} opens={!readOnly} />}
             </li>
           ))}
         </ul>
@@ -167,7 +174,7 @@ function AddDoc({ at, docs, onClose }: { at: Place; docs: FlowDocView[]; onClose
   const list = from.filter((d) => !d.trashedAt && !there.has(d.id)).slice(0, 6)
   const add = (what: What): void => (void hang(at, what), onClose())
   // The window stays while they go up, and when one couldn't: what was refused says why right here.
-  const send = (files: File[]): void => void attach.send(at, files).then(() => files.length && files.every((f) => !refusalFor(f)) && onClose())
+  const send = (files: File[]): void => void attach.send(at, files).then((all) => all && onClose())
   return (
     <Dialog usage="flow_document" title={L('ui.flow.doc.add')} onClose={onClose}>
       <div className={`fl-adddoc ${over ? 'is-over' : ''}`}
@@ -251,6 +258,7 @@ function DocSheet({ at, d, names, readOnly, onClose }: { at: Place; d: FlowDocVi
       {d.kind === 'doc' && d.summary && <p>{d.summary}</p>}
       {d.kind === 'doc' && d.trashed && <p className="fl-err">{L('ui.flow.doc.inTrash')}</p>}
       {facts.length > 0 && <dl className="fl-facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
+      {d.kind === 'doc' && <WhoSees docId={d.docId} name={d.name} folderId={d.folderId} opens={!readOnly} />}
       {error && d.kind === 'doc' && <p className="fl-err" role="alert">{L('ui.flow.doc.couldntRead')} <button type="button" className="fl-link" onClick={retry}>{L('ui.flow.common.tryAgain')}</button></p>}
     </Dialog>
   )

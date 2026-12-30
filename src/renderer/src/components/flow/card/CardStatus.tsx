@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import type { FlowRun } from '../../../../../shared/flow/view'
 import { navigate } from '../../../store'
-import { card as act } from '../cardActions'
+import { card as act, isStopped } from '../cardActions'
 import { Face } from '../Face'
 import { FlIcon } from '../symbols'
 import { Btn, Linked } from '../ui'
@@ -33,10 +33,13 @@ export function CardStatus({ x }: { x: Loaded }): ReactNode {
         </div>
       </section>
     )
+  // A stop holds everyone on the card: with several it is said once, over them.
+  const once = runs.length > 1 && runs.every((r) => r.stuck === 'stopped')
   if (runs.length)
     return (
       <section className="fl-cx-work" aria-label={L('ui.flow.card.progress')}>
-        {runs.map((r) => <Run key={r.agentId} r={r} x={x} />)}
+        {once && <p className="fl-hint">{L('ui.flow.why.stuckStopped')}</p>}
+        {runs.map((r) => <Run key={r.agentId} r={r} x={x} bare={once} />)}
       </section>
     )
   const why = t.why
@@ -49,7 +52,7 @@ export function CardStatus({ x }: { x: Loaded }): ReactNode {
       <div className="fl-cx-run">
         <span className="fl-cx-waitmark"><FlIcon name="hourglass" size={15} /></span>
         <div><p>{said ?? L('ui.flow.card.notStarted')}</p></div>
-        {start && <Btn small run={() => act.start(view, t)}>{L('ui.flow.card.start')}</Btn>}
+        {start && <Btn small run={() => act.start(view, t)}>{isStopped(t) ? L('ui.flow.card.carryOn') : L('ui.flow.card.start')}</Btn>}
       </div>
     </section>
   )
@@ -61,7 +64,7 @@ const Word = ({ text }: { text: string }): ReactNode => (
   </div>
 )
 
-function Run({ r, x }: { r: FlowRun; x: Loaded }): ReactNode {
+function Run({ r, x, bare }: { r: FlowRun; x: Loaded; bare: boolean }): ReactNode {
   const { view, card, t, who, now } = x
   const agent = who(r.agentId)
   const work = card.works.find((w) => w.agentId === r.agentId)
@@ -81,7 +84,7 @@ function Run({ r, x }: { r: FlowRun; x: Loaded }): ReactNode {
     <div className={`fl-cx-run is-${r.state}`}>
       <Face who={agent} size={36} busy={r.state === 'working'} />
       <div>
-        <p><b>{agent.name}</b> <span className="fl-cx-state">{runWords(r, { who, now, view, tile: t })}</span></p>
+        <p><b>{agent.name}</b>{!bare && <> <span className="fl-cx-state">{runWords(r, { who, now, view, tile: t })}</span></>}</p>
         {word && <Word text={word} />}
         {(said || open) && <p className="fl-cx-run-f">{said && <small>{agoWords(said.at, now)}</small>}{open && <button type="button" className="fl-link" onClick={() => navigate({ kind: 'conversation', id: open.conversationId, message: open.messageId })}>{L('ui.flow.card.openTalk')}</button>}</p>}
       </div>

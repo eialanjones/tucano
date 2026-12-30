@@ -162,10 +162,10 @@
 .fl-rm-tr small { font-size: 13px; color: var(--text-3); }
 .fl-rm-tr:not(.is-head):hover { background: var(--hover); }
 .fl-rm-tr.is-head { position: sticky; top: 0; z-index: 2; min-height: 46px; padding-block: 0; background: var(--panel); border-top: 0; box-shadow: 0 1px 0 var(--fl-line); }
-.is-head button { min-height: 40px; display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 550; color: var(--text-3); border-radius: 6px; }
-.is-head button:hover { color: var(--text); }
-.is-head span { display: grid; }
-.is-head .is-up { transform: rotate(180deg); }
+.fl-rm-tr.is-head button { min-height: 40px; display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 550; color: var(--text-3); border-radius: 6px; }
+.fl-rm-tr.is-head button:hover { color: var(--text); }
+.fl-rm-tr.is-head span { display: grid; }
+.fl-rm-tr.is-head .is-up { transform: rotate(180deg); }
 .fl-rm-n { display: flex; align-items: center; gap: 11px; font-weight: 600; }
 .fl-rm-n button { min-width: 0; text-align: left; overflow-wrap: anywhere; }
 .fl-rm-n button::after { content: ''; position: absolute; inset: 0; } /* the whole line opens it */

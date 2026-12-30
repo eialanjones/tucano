@@ -111,8 +111,8 @@ function Rest({ x, stepId, sending }: { x: Loaded; stepId?: string; sending: str
     <>
       {(text || x.edits) && (
         <div className="fl-cx-desc">
-          <Prose value={text} label={L('ui.flow.card.description')} placeholder={L('ui.flow.card.addDescription')} max={MAX_CARD_TEXT} by={lastBy(x)} edits={x.edits} onSave={(description) => act.edit(view, t, { description })} />
-          {t.draft && text && <p className="fl-cx-draft"><span>{L('ui.flow.card.draft')}</span>{x.edits && <Btn kind="quiet" small run={() => act.edit(view, t, { description: text })}>{L('ui.flow.card.itsRight')}</Btn>}</p>}
+          <Prose value={text} label={L('ui.flow.card.description')} placeholder={L('ui.flow.card.addDescription')} max={MAX_CARD_TEXT} keep={`card:${t.id}:description`} by={lastBy(x)} edits={x.edits} onSave={(description, base) => act.edit(view, t, { description }, { base })} />
+          {t.draft && text && <p className="fl-cx-draft"><span>{L('ui.flow.card.draft')}</span>{x.edits && <Btn kind="quiet" small run={() => act.edit(view, t, { description: text }, { base: text })}>{L('ui.flow.card.itsRight')}</Btn>}</p>}
         </div>
       )}
       {/* The parts with something in them come first, each with its title; the others are one line of words to press. */}

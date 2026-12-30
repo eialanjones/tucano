@@ -1,6 +1,7 @@
 // A new card. The title comes first and is enough; what else is known about it is one press away, and nothing else asks
 // to be filled. What came from the filters is already chosen.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { L } from '../../../../../shared/lang'
 import { MAX_CARD_TEXT, MAX_CARD_TITLE } from '../../../../../shared/cards'
 import type { FlowDone } from '../../../../../shared/flow/view'
@@ -31,6 +32,8 @@ export function NewCard({ view, from, stageId, projectId, onClose, onDone }: New
   const who = useWho(view.names)
   const [first] = useState(() => firstDraft(view, { filters: from, you, ...(stageId ? { stageId } : {}), ...(projectId ? { projectId } : {}) }))
   const [d, setDraft] = useState(first.draft)
+  const latest = useRef(d) // a field that closes with the window hands over what was typed when nothing is drawn any more
+  latest.current = d
   const [files, setFiles] = useState<File[]>([])
   const [shown, setShown] = useState<Set<Part>>(() => new Set([...(first.draft.description ? ['description' as const] : []), ...(first.draft.steps.length ? ['steps' as const] : []), ...(first.draft.docs.length ? ['docs' as const] : [])]))
   const [menu, setMenu] = useState<{ what: Fact; from: Element } | null>(null)
@@ -38,8 +41,10 @@ export function NewCard({ view, from, stageId, projectId, onClose, onDone }: New
   const [made, setMade] = useState<string>()
   const [failed, setFailed] = useState<string>()
   const title = useRef<HTMLTextAreaElement>(null)
+  const form = useRef<HTMLDivElement>(null)
   const busy = useRef(false)
   const attach = useAttach()
+  const [into, setInto] = useState<ReadonlyMap<File, string>>(new Map()) // the files that go to a folder of the team
   const set = (o: Partial<Draft>): void => (setMade(undefined), setDraft((x) => ({ ...x, ...o })))
   useEffect(() => keep(board.id, d), [board.id, d])
   useEffect(() => fit(title.current), [d.title])
@@ -56,6 +61,9 @@ export function NewCard({ view, from, stageId, projectId, onClose, onDone }: New
 
   const create = async (thenOpen: boolean): Promise<void> => {
     if (busy.current || !d.title.trim()) return void title.current?.focus()
+    // What isn't a number is still written there, with the reason under it: the card isn't made without it.
+    const wrong = form.current?.querySelector('.fl-new-fields .fl-err')
+    if (wrong) return void wrong.parentElement?.querySelector('input')?.focus()
     busy.current = true
     setFailed(undefined)
     const hidden = !matcher(view, from, null, you)(asTile(d, you))
@@ -64,10 +72,10 @@ export function NewCard({ view, from, stageId, projectId, onClose, onDone }: New
     busy.current = false
     if (!out?.id) return // everything stays where it is, with the reason above the buttons
     keep(board.id, null)
-    if (files.length) void attach.send({ cardId: out.id }, files)
+    if (files.length) void attach.send({ cardId: out.id }, files, into)
     if (hidden && !thenOpen) toast(L('ui.flow.new.madeHidden'))
     if (!again || thenOpen) {
-      if (!hidden && !thenOpen) toast(L('ui.flow.new.made'), { label: L('ui.flow.common.open'), run: () => onDone(out.id!, true) })
+      if (!hidden && !thenOpen) toast(L('ui.flow.new.made'), { label: L('ui.flow.common.open'), run: () => onDone(out.id!, true) }, true)
       return onDone(out.id, thenOpen)
     }
     // The next one starts from the same facts: only what was written goes.
@@ -77,6 +85,16 @@ export function NewCard({ view, from, stageId, projectId, onClose, onDone }: New
     setMade(name)
     announce(L('ui.flow.new.madeNamed', { name }))
     title.current?.focus()
+  }
+
+  // The fields hand over what was typed when they are left: from the keyboard they are left first.
+  const now = useRef(create)
+  now.current = create
+  const byKey = async (): Promise<void> => {
+    const at = document.activeElement as HTMLElement | null
+    flushSync(() => at?.blur())
+    await now.current(false)
+    if (document.activeElement === document.body) at?.focus() // refused: back where they were writing
   }
 
   const throwAway = (): void => {
@@ -110,7 +128,7 @@ export function NewCard({ view, from, stageId, projectId, onClose, onDone }: New
         <Btn disabled={!d.title.trim()} run={() => create(true)}>{L('ui.flow.new.createOpen')}</Btn>
         <Btn kind="main" disabled={!d.title.trim()} run={() => create(false)}>{L('ui.flow.new.create')}</Btn>
       </>}>
-      <div className="fl-new" onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (e.preventDefault(), void create(false))}>
+      <div className="fl-new" ref={form} onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (e.preventDefault(), void byKey())}>
         <textarea ref={title} className="fl-new-title" rows={1} value={d.title} maxLength={MAX_CARD_TITLE} placeholder={L('ui.flow.new.title')} aria-label={L('ui.flow.new.titleLabel')} onChange={(e) => set({ title: e.target.value.replace(/\n/g, ' ') })} onKeyDown={(e) => e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing && (e.preventDefault(), void create(false))} />
         {made ? <p className="fl-new-made" role="status"><FlIcon name="check" size={15} />{L('ui.flow.new.madeNamed', { name: made })}</p> : came.length > 0 && <p className="fl-hint">{L('ui.flow.new.startsWith', { what: listWords(came) })}</p>}
         <div className="fl-facts-row">
@@ -126,17 +144,17 @@ export function NewCard({ view, from, stageId, projectId, onClose, onDone }: New
 
         {open('description') && <label className="fl-new-part"><span>{L('ui.flow.new.description')}</span><textarea ref={fit} autoFocus={!first.draft.description} rows={3} value={d.description} maxLength={MAX_CARD_TEXT} placeholder={L('ui.flow.new.descriptionHint')} onChange={(e) => (fit(e.currentTarget), set({ description: e.target.value }))} /></label>}
         {open('steps') && <div className="fl-new-part"><span>{L('ui.flow.new.steps')}</span><NewSteps steps={d.steps} onSteps={(steps) => set({ steps })} /></div>}
-        {open('docs') && <div className="fl-new-part"><span>{L('ui.flow.new.documents')}</span><NewDocs docs={d.docs} files={files} onDocs={(docs) => set({ docs })} onFiles={setFiles} /></div>}
+        {open('docs') && <div className="fl-new-part"><span>{L('ui.flow.new.documents')}</span><NewDocs docs={d.docs} files={files} onDocs={(docs) => set({ docs })} into={into} onFiles={setFiles} onInto={(f, id) => setInto((m) => new Map(m).set(f, id))} /></div>}
         {open('fields') && (
           <div className="fl-new-fields">
             {[...board.fields].sort((a, b) => Number(stage.need.includes(b.id)) - Number(stage.need.includes(a.id))).map((f) => (
               <div key={f.id} className="fl-new-part">
                 <span>{f.name}{stage.need.includes(f.id) && <small>{L('ui.flow.new.needed', { stage: stage.name })}</small>}</span>
                 <FieldInput field={f} value={d.fields[f.id]} view={view} onChange={(v) => {
-                  setDraft((x) => {
-                    const { [f.id]: _, ...rest } = x.fields
-                    return { ...x, fields: v === null ? rest : { ...rest, [f.id]: v } }
-                  })
+                  const { [f.id]: _, ...rest } = latest.current.fields
+                  latest.current = { ...latest.current, fields: v === null ? rest : { ...rest, [f.id]: v } }
+                  setDraft(latest.current)
+                  keep(board.id, latest.current)
                   return true
                 }} />
               </div>

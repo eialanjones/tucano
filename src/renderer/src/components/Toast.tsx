@@ -20,7 +20,7 @@ export function Toasts(): ReactNode {
       }
     >
       {toasts.map((t) => (
-        <div key={t.id} className={`toast ${t.leaving ? "is-leaving" : ""}`}>
+        <div key={t.id} className={`toast ${t.leaving ? "is-leaving" : ""} ${t.calm ? "fl-calm" : ""}`}>
           <span className="toast__text">{t.text}</span>
           {t.action && (
             <button

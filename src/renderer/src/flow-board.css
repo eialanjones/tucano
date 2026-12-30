@@ -18,7 +18,7 @@
 .fl-sh { position: relative; flex: none; margin-bottom: 8px; padding: 8px 8px 8px 12px; border-radius: 16px 16px 0 0; background: color-mix(in srgb, var(--c) 9%, var(--bg-stage)); }
 .fl-sh-1 { min-height: 32px; display: flex; align-items: center; gap: 8px; }
 .fl-sh h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
-.fl-sh-n { flex: none; font-size: 13px; font-weight: 550; font-variant-numeric: tabular-nums; color: var(--text-3); }
+.fl-sh-n { flex: none; font-size: 13px; font-weight: 550; font-variant-numeric: tabular-nums; color: var(--text-2); }
 .fl-sh-n.is-full { padding: 1px 8px; border-radius: 99px; font-weight: 650; color: var(--fl-warn); background: color-mix(in srgb, var(--warn) 14%, var(--panel)); }
 .fl-sh .fl-btn.is-icon { color: var(--text-3); margin-left: calc((32px - var(--fl-tap)) * 0.9 - 6px); }
 .fl-sh .fl-btn.is-icon:is(:hover, [aria-expanded='true']) { color: var(--text); }
@@ -224,12 +224,13 @@
 .fl-new-steps li > i { flex: none; width: 16px; height: 16px; border: 1.5px solid var(--fl-line2); border-radius: 5px; }
 .fl .fl-new-steps input { flex: 1; min-width: 0; min-height: max(36px, var(--fl-tap)); padding: 0; font: inherit; border: 0; background: none; box-shadow: none; outline: none; }
 .fl-new-steps li:focus-within { border-color: var(--accent); }
-:is(.fl-new-steps, .fl-new-docs) li button { flex: none; width: var(--fl-tap); height: var(--fl-tap); display: grid; place-items: center; border-radius: 8px; color: var(--text-3); }
-:is(.fl-new-steps, .fl-new-docs) li button:hover { color: var(--text); background: var(--hover); }
+:is(.fl-new-steps, .fl-new-docs) li > button { flex: none; width: var(--fl-tap); height: var(--fl-tap); display: grid; place-items: center; border-radius: 8px; color: var(--text-3); }
+:is(.fl-new-steps, .fl-new-docs) li > button:hover { color: var(--text); background: var(--hover); }
 .fl-new-docs { display: grid; justify-items: start; gap: 6px; border-radius: 12px; outline: 2px dashed transparent; outline-offset: 5px; }
 .fl-new-docs.is-over { outline-color: var(--accent); }
 .fl-new-docs > :is(ul, .fl-new-doc) { width: 100%; }
-.fl-new-docs li > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-new-docs li > .fl-doc-see { flex: none; }
+.fl-new-docs li > span:not(.fl-doc-see, .fl-shut) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fl-new-docs li > svg { flex: none; color: var(--text-3); }
 .fl-new-docs > .fl-btn { max-width: 100%; }
 .fl-new-docs > .fl-btn span { overflow: hidden; text-overflow: ellipsis; }

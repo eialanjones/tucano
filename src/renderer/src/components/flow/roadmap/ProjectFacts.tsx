@@ -86,7 +86,7 @@ export function ProjectFacts({ view, p, who, now, edits }: { view: FlowBoardView
                 <li key={m.id} className={m.done ? 'is-done' : m.date < today ? 'is-late' : undefined}>
                   <button type="button" role="checkbox" aria-checked={!!m.done} aria-label={L('ui.flow.project.reached', { name: m.name })} disabled={!edits} onClick={() => void saveMilestone(view, p, m, { done: !m.done })}><i>{m.done && <FlIcon name="check" size={11} />}</i></button>
                   <div>
-                    {edits ? <Text multi required value={m.name} label={L('ui.flow.project.milestoneName')} max={MAX_CARD_TITLE} onSave={(name) => saveMilestone(view, p, m, { name: name.replace(/\s+/g, ' ') })} /> : <p>{m.name}</p>}
+                    {edits ? <Text multi required keep={`milestone:${m.id}`} value={m.name} label={L('ui.flow.project.milestoneName')} max={MAX_CARD_TITLE} onSave={(name) => saveMilestone(view, p, m, { name: name.replace(/\s+/g, ' ') })} /> : <p>{m.name}</p>}
                     {edits ? <button type="button" aria-haspopup="dialog" aria-label={L('ui.flow.road.milestone', { name: m.name, day: day(m.date) })} onClick={(e) => setOpen({ what: 'mile', mile: m, from: e.currentTarget })}>{day(m.date)}</button> : <small>{day(m.date)}</small>}
                   </div>
                   {edits && <Btn kind="quiet" small icon={<FlIcon name="x" size={14} />} label={L('ui.flow.new.takeOff', { what: m.name })} run={() => removeMilestone(view, p, m)} />}

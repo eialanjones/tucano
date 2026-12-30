@@ -2,12 +2,13 @@
 // it can be. `v` is the board as it is on screen, `t` the card in it. What each gives back is act()'s answer: undefined
 // when it didn't go through (the person was already told).
 import { L } from '../../../../shared/lang'
+import { MAX_CARD_TITLE } from '../../../../shared/cards'
 import { canEdit, isSettled, nextStage } from '../../../../shared/flow/rules'
 import type { FieldValue, FlowBoard, FlowStage } from '../../../../shared/flow/types'
 import type { FlowBoardView, FlowCardView, FlowDone, FlowTile } from '../../../../shared/flow/view'
 import { call } from '../../rpc'
 import { getState, toast, windowless } from '../../store'
-import { act, flowNow, type Act } from '../../store/flow'
+import { act, flowNow, flowView, type Act } from '../../store/flow'
 import { viewToHash } from '../../address'
 import { confirmDialog } from '../Dialogs'
 import { whoOf, type Who } from './Face'
@@ -73,20 +74,35 @@ async function mayChange(v: FlowBoardView, t: FlowTile, to?: string): Promise<bo
   return confirmDialog({ title: L('ui.flow.card.agentWorking', { agent }), body: L('ui.flow.card.changeStops', { agent }), confirm: L('ui.flow.card.change') })
 }
 const handed = (t: FlowTile, lead: string | undefined) => tile(t, (now) => ({ lead, people: now.people.filter((x) => x !== lead), why: undefined, runs: now.runs?.filter((r) => r.agentId === lead) }))
-const backTo = (t: FlowTile, was: string | undefined) => () => (was ? () => call('flowGiveCard', { cardId: t.id, to: was }) : () => call('flowDropLead', { cardId: t.id }))
+const backTo = (t: FlowTile, was: string | undefined) => () => (was ? () => (taken.delete(t.id), call('flowGiveCard', { cardId: t.id, to: was })) : () => (taken.delete(t.id), call('flowDropLead', { cardId: t.id })))
 
+// Two people may take the same card at once. The core keeps the last one, and to the other it would only look as if
+// their own name had vanished.
+const taken = new Set<string>()
+const SETTLE_MS = 4_000
+function watch(v: FlowBoardView, id: string, you: string): void {
+  taken.add(id)
+  setTimeout(() => {
+    const lead = flowView(v.board.id)?.tiles.find((x) => x.id === id)?.lead
+    if (taken.delete(id) && lead && lead !== you) toast(L('ui.flow.card.takenToo', { name: whoIn(v)(lead).name }))
+  }, SETTLE_MS)
+}
 async function take(v: FlowBoardView, t: FlowTile): Done {
   const { you } = getState()
   if (!(await mayChange(v, t, you))) return undefined
-  return act(() => call('flowTakeCard', { cardId: t.id }), { board: v.board.id, tile: handed(t, you), say: L('ui.flow.card.taken'), undo: backTo(t, t.lead) })
+  const out = await act(() => call('flowTakeCard', { cardId: t.id }), { board: v.board.id, tile: handed(t, you), say: L('ui.flow.card.taken'), undo: backTo(t, t.lead) })
+  if (out) watch(v, t.id, you)
+  return out
 }
 async function drop(v: FlowBoardView, t: FlowTile): Done {
   if (!(await mayChange(v, t))) return undefined
+  taken.delete(t.id)
   return act(() => call('flowDropLead', { cardId: t.id }), { board: v.board.id, tile: handed(t, undefined), say: L('ui.flow.card.dropped'), ...(t.lead ? { undo: backTo(t, t.lead) } : {}) })
 }
 async function give(v: FlowBoardView, t: FlowTile, to: string): Done {
   if (to === getState().you) return take(v, t)
   if (to === t.lead || !(await mayChange(v, t, to))) return undefined
+  taken.delete(t.id)
   return act(() => call('flowGiveCard', { cardId: t.id, to }), { board: v.board.id, tile: handed(t, to), say: L('ui.flow.card.given', { name: whoIn(v)(to).name }), undo: backTo(t, t.lead) })
 }
 
@@ -129,10 +145,11 @@ function editWords(v: FlowBoardView, c: CardChange): string {
   return L('ui.flow.card.changed')
 }
 // `say`: for a change made away from its field (a menu, a drop), which nobody would see otherwise; it can be undone from
-// the notice. A field that shows its own change says nothing.
-function edit(v: FlowBoardView, t: FlowTile, c: CardChange, o: { say?: boolean } & Pick<Act<FlowDone>, 'quiet' | 'onFail'> = {}): Done {
-  const { say, ...rest } = o
-  return act(() => call('flowEditCard', { cardId: t.id, ...c }), {
+// the notice. A field that shows its own change says nothing. `base`: the description when its writing began, so it isn't
+// saved over someone else's newer one.
+function edit(v: FlowBoardView, t: FlowTile, c: CardChange, o: { say?: boolean; base?: string } & Pick<Act<FlowDone>, 'quiet' | 'onFail'> = {}): Done {
+  const { say, base, ...rest } = o
+  return act(() => call('flowEditCard', { cardId: t.id, ...c, ...(base !== undefined ? { base } : {}) }), {
     ...rest,
     board: v.board.id,
     tile: tile(t, (now) => changed(now, c)),
@@ -173,17 +190,18 @@ async function remove(v: FlowBoardView, t: FlowTile): Done {
 // ---------- agents ----------
 
 // Asked by hand, it goes over the hours and the pace; what still holds it comes back as `block`, said in words.
-function start(v: FlowBoardView, t: FlowTile, agentId?: string): Done {
+async function start(v: FlowBoardView, t: FlowTile, agentId?: string): Done {
   const who = whoIn(v)
   const agent = agentId ?? agentFor(v, t)
-  return act(() => call('flowStart', { cardId: t.id, ...(agentId ? { agentId } : {}) }), {
+  const out = await act(() => call('flowStart', { cardId: t.id, ...(agentId ? { agentId } : {}) }), {
     board: v.board.id,
-    say: (r) => (r.block ? whyWords(r.block, { view: v, tile: t, who, ...(agent ? { run: { agentId: agent, state: 'held' } } : {}) }) : agent ? L('ui.flow.card.starting', { agent: who(agent).name }) : L('ui.flow.card.startingSoon'))
+    say: (r) => (r.block ? undefined : agent ? L('ui.flow.card.starting', { agent: who(agent).name }) : L('ui.flow.card.startingSoon'))
   })
+  if (out?.block) toast(whyWords(out.block, { view: v, tile: t, who, ...(agent ? { run: { agentId: agent, state: 'held' } } : {}) }))
+  return out
 }
 function stop(v: FlowBoardView, t: FlowTile): Done {
-  const names = working(t).map((id) => whoIn(v)(id).name)
-  return act(() => call('flowStop', { cardId: t.id }), { board: v.board.id, say: names.length === 1 ? L('ui.flow.card.stopped', { agent: names[0]! }) : L('ui.flow.card.workStopped') })
+  return act(() => call('flowStop', { cardId: t.id }), { board: v.board.id }) // the card says it is stopped, on its front and in its window
 }
 // The one that would start it: who has it, else who is next, else the only one who works in its stage.
 function agentFor(v: FlowBoardView, t: FlowTile): string | undefined {
@@ -191,40 +209,55 @@ function agentFor(v: FlowBoardView, t: FlowTile): string | undefined {
   if (t.lead) return who(t.lead).agent ? t.lead : undefined
   const at = stageOf(v, t.stageId)
   const here = (at?.start ? nextStage(v.board as FlowBoard, t.stageId) : at)?.people.filter((id) => who(id).agent) ?? []
-  return t.runs?.[0]?.agentId ?? (here.length === 1 ? here[0] : undefined)
+  return t.runs?.[0]?.agentId ?? (isStopped(t) ? t.whyAgent : undefined) ?? (here.length === 1 ? here[0] : undefined)
 }
+
+// A person stopped the work on it: no agent goes on until one is told to.
+export const isStopped = (t: FlowTile): boolean => !!t.runs?.some((r) => r.stuck === 'stopped') || (t.why?.why === 'stuck' && t.why.how === 'stopped')
 
 // ---------- answers ----------
 
-function answer(v: FlowBoardView, t: FlowTile, ok: boolean, reason?: string): Done {
+// Approved, the core may stop it earlier than asked, where someone else has to check: the notice waits for the card to
+// be read again and names the stage it is really in.
+async function answer(v: FlowBoardView, t: FlowTile, ok: boolean, reason?: string): Done {
   const to = t.you?.to ?? nextStage(v.board as FlowBoard, t.stageId)?.id ?? t.stageId
-  return act(() => call('flowAnswerCard', { cardId: t.id, ok, ...(reason ? { reason } : {}) }), {
+  const out = await act(() => call('flowAnswerCard', { cardId: t.id, ok, ...(reason ? { reason } : {}) }), {
     board: v.board.id,
     ...(ok ? { tile: tile(t, () => ({ stageId: to, stageAt: flowNow(), position: placeOf(v, t, to), you: undefined, mine: undefined, why: undefined, doneAt: stageOf(v, to)?.done ? flowNow() : undefined })) } : {}),
-    say: (r) => (ok ? moveWords(r, { view: v, to, ok: true }) : t.lead ? L('ui.flow.card.sentBackTo', { name: whoIn(v)(t.lead).name }) : L('ui.flow.card.sentBack'))
+    ...(ok ? {} : { say: t.lead ? L('ui.flow.card.sentBackTo', { name: whoIn(v)(t.lead).name }) : L('ui.flow.card.sentBack') })
   })
+  if (out && ok) void call('flowCard', { cardId: t.id }).then((c) => c.tile.stageId, () => undefined).then((at) => toast(moveWords(out, { view: v, to: at, ok: true }), undefined, true))
+  return out
 }
 function answerSuggestion(v: FlowBoardView, t: FlowTile, yes: boolean): Done {
   return act(() => call('flowAnswerSuggestion', { cardId: t.id, yes }), {
     board: v.board.id,
     ...(yes ? { tile: tile(t, () => ({ suggestedBy: undefined, why: undefined })) } : { patch: offBoard(t), undo: () => () => call('flowArchiveCard', { cardId: t.id, archived: false }) }),
-    say: yes ? L('ui.flow.card.suggestionYes') : L('ui.flow.card.suggestionNo')
+    ...(yes ? {} : { say: L('ui.flow.card.suggestionNo') })
   })
 }
 
-// The same facts and the subtasks still open, with nobody on it: the new card's id comes in `id`.
+// The same facts and the subtasks still open, with nobody on it: the new card's id comes in `id`. What the board would
+// refuse by now (someone who left it, an option taken out) stays behind instead of holding all of it.
 function duplicate(v: FlowBoardView, t: FlowTile): Done {
   const copy = async (): Promise<FlowDone> => {
     const c = await call('flowCard', { cardId: t.id })
     const { tile: x } = c
-    const steps = c.steps.filter((s) => !s.doneAt).map((s) => ({ title: s.title, ...(s.notes ? { notes: s.notes } : {}), ...(s.who ? { who: s.who } : {}), ...(s.stageId ? { stageId: s.stageId } : {}), ...(s.dueAt ? { dueAt: s.dueAt } : {}), ...(s.ok ? { ok: true } : {}) }))
+    const who = whoOf({ ...v.names, ...c.names }, getState())
+    const fits = (id: string, val: FieldValue): boolean => {
+      const f = v.board.fields.find((y) => y.id === id)
+      return !!f && (f.kind === 'choice' ? f.options.includes(String(val)) : f.kind !== 'person' || (!who(String(val)).gone && !who(String(val)).agent))
+    }
+    const vals = Object.fromEntries(Object.entries(x.vals ?? {}).filter(([id, val]) => fits(id, val)))
+    const room = MAX_CARD_TITLE - L('ui.flow.common.copyOf', { name: '' }).length
+    const steps = c.steps.filter((s) => !s.doneAt).map((s) => ({ title: s.title, ...(s.notes ? { notes: s.notes } : {}), ...(s.who && v.workers.includes(s.who) ? { who: s.who } : {}), ...(s.stageId ? { stageId: s.stageId } : {}), ...(s.dueAt ? { dueAt: s.dueAt } : {}), ...(s.ok ? { ok: true } : {}) }))
     return call('flowCreateCard', {
-      boardId: v.board.id, title: L('ui.flow.common.copyOf', { name: x.title }), stageId: x.stageId,
+      boardId: v.board.id, title: L('ui.flow.common.copyOf', { name: x.title.slice(0, room).trim() }), stageId: x.stageId,
       ...(c.description ? { description: c.description } : {}), ...(x.typeId ? { typeId: x.typeId } : {}), ...(x.categoryId ? { categoryId: x.categoryId } : {}), ...(x.projectId ? { projectId: x.projectId } : {}),
-      ...(x.urgent ? { urgent: true } : {}), ...(x.dueAt ? { dueAt: x.dueAt } : {}), ...(x.vals ? { fields: x.vals } : {}), ...(steps.length ? { steps } : {})
+      ...(x.urgent ? { urgent: true } : {}), ...(x.dueAt ? { dueAt: x.dueAt } : {}), ...(Object.keys(vals).length ? { fields: vals } : {}), ...(steps.length ? { steps } : {})
     })
   }
-  return act(copy, { board: v.board.id, say: L('ui.flow.card.duplicated') })
+  return act(copy, { board: v.board.id }) // the copy opens, with its name
 }
 
 export const card = { move, take, drop, give, edit, archive, remove, start, stop, answer, answerSuggestion, link: (v: FlowBoardView, t: FlowTile, afterId: string) => linking(v, t, afterId, true), unlink: (v: FlowBoardView, t: FlowTile, afterId: string) => linking(v, t, afterId, false), duplicate }
@@ -236,11 +269,12 @@ export const openMove = (v: FlowBoardView, t: FlowTile, at: MenuAt): void =>
   openMenu({ ...at, title: L('ui.flow.card.moveTo'), search: true, items: stageItems(v, t.stageId, (id) => id !== t.stageId && void move(v, t, id)) })
 export function openGive(v: FlowBoardView, t: FlowTile, at: MenuAt): void {
   const s = stageOf(v, t.stageId)
-  openMenu({ ...at, title: L('ui.flow.card.giveTo'), search: true, items: whoItems(v, whoIn(v), { value: t.lead, first: s?.people }, (id) => id && void give(v, t, id)) })
+  const { you } = getState()
+  openMenu({ ...at, title: L('ui.flow.card.giveTo'), search: true, items: whoItems(v, whoIn(v), { value: t.lead, first: s?.people, ...(t.lead === you ? {} : { hide: [you] }) }, (id) => id && void give(v, t, id)) })
 }
 
 export function copyLink(hash: string | undefined): void {
-  void navigator.clipboard.writeText(`${location.origin}${location.pathname}${hash ?? ''}`).then(() => toast(L('ui.flow.common.linkCopied')), () => toast(L('ui.flow.common.didntWork')))
+  void navigator.clipboard.writeText(`${location.origin}${location.pathname}${hash ?? ''}`).then(() => toast(L('ui.flow.common.linkCopied'), undefined, true), () => toast(L('ui.flow.common.didntWork')))
 }
 
 // `open` gets the id to open: this card's, or its copy's. Made when the menu opens, never per card drawn.
@@ -258,7 +292,7 @@ export function cardMenu(t: FlowTile, v: FlowBoardView, o: { open?: (id: string)
     else if (agent) {
       // Only what starting by hand doesn't go over: a pause of the stage, what comes first, whose card it is.
       const holds = run?.state === 'held' && run.why && !['hours', 'stopped', 'team_full', 'quiet'].includes(run.why.why) ? run.why : undefined
-      items.push({ key: 'start', label: run?.state === 'stuck' ? L('ui.flow.card.goOn') : L('ui.flow.card.start'), ...(holds ? { disabled: whyWords(holds, { view: v, tile: t, who: whoIn(v), run }) } : {}), run: () => void start(v, t, agent) })
+      items.push({ key: 'start', label: isStopped(t) ? L('ui.flow.card.carryOn') : run?.state === 'stuck' ? L('ui.flow.card.goOn') : L('ui.flow.card.start'), ...(holds ? { disabled: whyWords(holds, { view: v, tile: t, who: whoIn(v), run }) } : {}), run: () => void start(v, t, agent) })
     }
   }
   if (t.suggestedBy) items.push('line', { key: 'accept', label: L('ui.flow.card.accept'), run: () => void answerSuggestion(v, t, true) }, { key: 'dismiss', label: L('ui.flow.card.dismiss'), run: () => void answerSuggestion(v, t, false) })

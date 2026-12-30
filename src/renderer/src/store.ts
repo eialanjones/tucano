@@ -88,6 +88,7 @@ import { requesterDecides } from '../../shared/actions'
 import { call, callWithTimeout, connect, disconnect } from './rpc'
 import { loadRest, pendingParts, type Later } from './opening-rest'
 import { restoredIds, scopeSession, readSession, writeSession } from './session'
+import { addressBar } from './address-bar'
 import { hashToView as viewIn, viewToHash as hashOf } from './address'
 
 import type { MiniApp } from '../../shared/types'
@@ -206,6 +207,7 @@ export interface Toast {
   text: string
   action?: { label: string; run: () => void } // one thing to do about it, right there ("Desfazer")
   leaving?: boolean // fading out
+  calm?: true // it went well: said in the colors of the text, not of the notice
 }
 
 // 'invite': a new invite (its form, and first the team's name when it has none); 'invite-ready': an invite's
@@ -1041,15 +1043,19 @@ export async function start(): Promise<void> {
   // opens where it was. Desktop sessions are scoped below.
   const web = windowless()
   if (web) {
-    const write = (): void => {
-      const hash = state.view && viewToHash(state.view)
-      if (hash && location.hash !== hash) history.replaceState(history.state, '', `${location.pathname}${location.search}${hash}`)
-    }
+    const steps = (): boolean => flowOn(state.settings)
+    const write = addressBar({ now: () => state.view, hash: viewToHash, steps })
     let last: View | null = null
     subscribe(() => state.view !== last && ((last = state.view), write()))
     // An address typed or pasted while the page is open: there, or back to where it is.
     window.addEventListener('hashchange', () => {
       if (!state.ready) return
+      const is = (v: View | undefined): boolean => !!v && viewToHash(v) === location.hash
+      if (steps() && !is(state.view ?? undefined)) {
+        // The browser's Back and Forward over a card or a project: the app's own, so both keep the same steps.
+        if (is(state.navBack.at(-1))) return goBack()
+        if (is(state.navForward.at(-1))) return goForward()
+      }
       const view = stillThere(hashToView(location.hash), state)
       if (view && viewToHash(view) !== (state.view && viewToHash(state.view))) navigate(view)
       else write()
@@ -1285,9 +1291,9 @@ let toastSeq = 0
 const toastTimers = new Map<number, ReturnType<typeof setTimeout>>()
 let toastsHeld = false
 const toastLater = (id: number): void => void toastTimers.set(id, setTimeout(() => dismissToast(id), TOAST_MS))
-export function toast(text: string, action?: Toast['action']): void {
+export function toast(text: string, action?: Toast['action'], calm?: true): void {
   const id = ++toastSeq
-  set((s) => ({ ...s, toasts: [...s.toasts.slice(-2), { id, text, ...(action ? { action } : {}) }] })) // three at most
+  set((s) => ({ ...s, toasts: [...s.toasts.slice(-2), { id, text, ...(action ? { action } : {}), ...(calm ? { calm } : {}) }] })) // three at most
   if (!toastsHeld) toastLater(id)
 }
 

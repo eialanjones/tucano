@@ -44,7 +44,7 @@ function numberOf(s: string): number | undefined {
 
 const MANY = 6 // more options than this go in a menu
 
-export function FieldInput({ field: f, value, view, readOnly, missing, onChange }: { field: FlowField; value: FieldValue | undefined; view: FlowBoardView; readOnly?: boolean; missing?: boolean; onChange: (v: FieldValue | null) => unknown }): ReactNode {
+export function FieldInput({ keep, field: f, value, view, readOnly, missing, onChange }: { keep?: string; field: FlowField; value: FieldValue | undefined; view: FlowBoardView; readOnly?: boolean; missing?: boolean; onChange: (v: FieldValue | null) => unknown }): ReactNode {
   const who = useWho(view.names)
   const [from, setFrom] = useState<Element | null>(null)
   const [menu, setMenu] = useState<MenuAt | null>(null)
@@ -87,14 +87,14 @@ export function FieldInput({ field: f, value, view, readOnly, missing, onChange 
         button(setFrom)
       ) : (
         <span className="fl-field-t">
-          <Text value={value !== undefined && f.kind === 'link' ? String(value) : said} label={f.name} max={f.kind === 'link' ? 2_000 : 500} placeholder={f.kind === 'link' ? 'https://' : L('ui.flow.common.write')} onSave={write} />
+          <Text keep={keep} value={value !== undefined && f.kind === 'link' ? String(value) : said} label={f.name} max={f.kind === 'link' ? 2_000 : 500} placeholder={f.kind === 'link' ? 'https://' : L('ui.flow.common.write')} onDraft={(v) => v === null && setBad(false)} onSave={write} />
           {go}
         </span>
       )}
       {bad && <p className="fl-err" role="alert">{L('ui.flow.common.wantsNumber')}</p>}
       {menu && <Menu at={menu} onClose={() => setMenu(null)} />}
       {from && f.kind === 'date' && <DateMenu from={from} title={f.name} value={isDay(value) ? value : undefined} clear={L('ui.flow.common.clear')} onPick={onChange} onClose={() => setFrom(null)} />}
-      {from && f.kind === 'person' && <WhoMenu from={from} title={f.name} view={view} value={value === undefined ? undefined : String(value)} none={L('ui.flow.common.nobody')} onPick={onChange} onClose={() => setFrom(null)} />}
+      {from && f.kind === 'person' && <WhoMenu from={from} title={f.name} view={view} only="people" value={value === undefined ? undefined : String(value)} none={L('ui.flow.common.nobody')} onPick={onChange} onClose={() => setFrom(null)} />}
     </div>
   )
 }

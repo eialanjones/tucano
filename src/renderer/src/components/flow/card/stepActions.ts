@@ -109,7 +109,7 @@ function wait(t: FlowTile, s: FlowStepView, w: WaitFor | null): Done {
 function answer(t: FlowTile, s: FlowStepView, ok: boolean, reason?: string): Done {
   return act(() => call('flowAnswerStep', { stepId: s.id, ok, ...(reason ? { reason } : {}) }), {
     ...(ok ? change(t, each([s.id], (now) => ({ ...now, doneAt: flowNow(), wait: undefined, mine: undefined } as unknown as FlowStepView)), { done: 1 }) : {}),
-    say: ok ? L('ui.flow.step.approved') : L('ui.flow.step.sentBack')
+    ...(ok ? {} : { say: L('ui.flow.step.sentBack') }) // approved, it is ticked right there
   })
 }
 

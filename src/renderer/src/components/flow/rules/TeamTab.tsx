@@ -27,7 +27,7 @@ export function TeamTab(): ReactNode {
     <>
       <Access side="people" />
       <Access side="agents" />
-      <Group title={L('ui.flow.rules.sameCard')}>
+      <Group>
         <Toggle on={!!view.board.multi} label={L('ui.flow.rules.multi')} note={view.board.multi ? L('ui.flow.rules.multiOn') : L('ui.flow.rules.multiOff')} onChange={(multi) => void save('multi', (on) => call('flowEditBoard', { ...on, multi }), (b) => ({ ...b, multi: multi || undefined }))} />
         <Err of="multi" />
       </Group>

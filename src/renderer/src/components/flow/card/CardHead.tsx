@@ -63,7 +63,7 @@ export function Heading({ x }: { x: Cx }): ReactNode {
   return (
     <header className="fl-cx-head">
       {x.edits ? (
-        <LineText className="fl-cx-title" value={t.title} label={L('ui.flow.card.title')} max={MAX_CARD_TITLE} by={lastBy(x)} onSave={(title) => act.edit(view, t, { title })} />
+        <LineText className="fl-cx-title" value={t.title} label={L('ui.flow.card.title')} max={MAX_CARD_TITLE} keep={`card:${t.id}:title`} by={lastBy(x)} onSave={(title) => act.edit(view, t, { title })} />
       ) : (
         <h2 className="fl-cx-title">{t.title}</h2>
       )}

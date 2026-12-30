@@ -6,6 +6,7 @@ import type { UsageWindow } from '../../../../shared/usage-actions'
 import { Modal } from '../Modal'
 import { FlIcon } from './symbols'
 
+export { fit, Linked, Text } from './text'
 export { arrowKeys, Menu, menuFrom, MenuHost, openMenu, Pop, Sheet, usePhone, type MenuAt, type MenuItem } from './Pop'
 
 // ---------- buttons ----------
@@ -115,71 +116,6 @@ export function Skeleton({ lines = 3 }: { lines?: number }): ReactNode {
     <div className="fl-skel" role="status" aria-label={L('ui.flow.common.loading')}>
       {Array.from({ length: lines }, (_, i) => <i key={i} />)}
     </div>
-  )
-}
-
-// ---------- text ----------
-
-// A text field as tall as what is written in it.
-export function fit(el: HTMLTextAreaElement | null): void {
-  if (!el) return
-  el.style.height = 'auto'
-  if (el.scrollHeight) el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px` // 0: not on screen
-}
-
-const URLS = /(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]}])/g
-export function Linked({ text }: { text: string }): ReactNode {
-  return text.split(URLS).map((p, i) => (i % 2 ? <a key={i} href={p} target="_blank" rel="noopener noreferrer">{p}</a> : p))
-}
-
-// Written in place, saved on leaving it, on Enter (one line; ⌘Enter in several) and when its window closes. What
-// someone types is never replaced: if the text changes meanwhile it says so (`by`: who did it), and if the save is
-// refused (onSave gives back act()'s answer, undefined) the words stay in the field.
-export function Text({ value, label, max, placeholder, multi, readOnly, required, by, onSave, onDraft }: { value: string; label: string; max: number; placeholder?: string; multi?: boolean; readOnly?: boolean; required?: boolean; by?: string; onSave: (v: string) => unknown; onDraft?: (v: string | null) => void }): ReactNode {
-  const [draft, setDraft] = useState<string | null>(null)
-  const now = useRef({ draft, value, onSave, over: value }) // over: the text it was when the typing began
-  now.current = { ...now.current, value, onSave }
-  const here = useRef(true)
-  const area = useRef<HTMLTextAreaElement>(null)
-  const write = (v: string | null): void => {
-    if (now.current.draft === null) now.current.over = now.current.value
-    now.current.draft = v
-    if (here.current) (setDraft(v), onDraft?.(v))
-  }
-  const save = (): void => {
-    const { draft: d, value: v } = now.current
-    if (d === null) return
-    const words = d.trim()
-    write(null)
-    if (words === v.trim() || (required && !words)) return
-    const job = now.current.onSave(words)
-    if (job instanceof Promise) void job.then((r) => r === undefined && here.current && now.current.draft === null && write(d))
-  }
-  useEffect(() => {
-    here.current = true
-    return () => {
-      here.current = false
-      save() // closing is not giving up what was typed
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-  useEffect(() => fit(area.current), [draft, value, multi])
-  if (readOnly) return value ? <p className="fl-text-ro"><Linked text={value} /></p> : null
-  const common = { value: draft ?? value, maxLength: max, placeholder, 'aria-label': label, onBlur: save, className: 'fl-text' }
-  return (
-    <>
-      {multi ? (
-        <textarea {...common} ref={area} rows={1} onChange={(e) => write(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.metaKey || e.ctrlKey) && (e.preventDefault(), e.currentTarget.blur())} />
-      ) : (
-        <input {...common} type="text" autoComplete="off" onChange={(e) => write(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && (e.preventDefault(), e.currentTarget.blur())} />
-      )}
-      {draft !== null && value !== now.current.over && (
-        <p className="fl-changed" role="status">
-          {by ? L('ui.flow.common.changedBy', { name: by }) : L('ui.flow.common.changedMeanwhile')}{' '}
-          <button type="button" className="fl-link" onPointerDown={(e) => e.preventDefault()} onClick={() => write(null)}>{L('ui.flow.common.seeNew')}</button>
-        </p>
-      )}
-    </>
   )
 }
 

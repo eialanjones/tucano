@@ -25,7 +25,7 @@ export function badgeOf(t: FlowTile, who: (id: string) => Who, first: string | u
   const working = runs('working')
   if (working.length > 1) return { tone: 'work', text: L('ui.flow.tile.manyWorking', { n: working.length }), more: working.map((r) => who(r.agentId).name).join(', ') }
   if (working[0]) return { tone: 'work', text: L('ui.flow.tile.working', { agent: who(working[0].agentId).name }), ...(working[0].at ? { since: working[0].at } : {}) }
-  if (runs('stuck').length) return { tone: 'warn', text: L('ui.flow.tile.stuck') }
+  if (runs('stuck').length || (!t.runs?.length && t.why?.why === 'stuck')) return { tone: 'warn', text: L('ui.flow.tile.stuck') }
   const asked = runs('asked')[0]
   if (asked) return { tone: 'wait', icon: 'hourglass', text: asked.to ? L('ui.flow.tile.asked', { person: who(asked.to).first }) : L('ui.flow.tile.askedOnly') }
   if (t.you) return { tone: 'wait', icon: 'hourglass', text: t.you.for === 'ok' ? L('ui.flow.tile.okOf', { person: who(t.you.who).first }) : L('ui.flow.tile.with', { person: who(t.you.who).first }), ...(t.you.for ? {} : { more: t.you.what }) }

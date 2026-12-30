@@ -5,7 +5,6 @@ import { L } from '../../../../../shared/lang'
 import { MAX_CARD_TITLE } from '../../../../../shared/cards'
 import type { FlowBoardView, FlowDone } from '../../../../../shared/flow/view'
 import { call } from '../../../rpc'
-import { toast } from '../../../store'
 import { act, flowNow } from '../../../store/flow'
 import { Icon } from '../../ui'
 import { Face, useWho } from '../Face'
@@ -62,7 +61,6 @@ export function NewProject({ view, dates, onClose, onDone }: NewProjectProps): R
     busy.current = false
     if (!out?.id) return // what was written stays, with the reason above the buttons
     keep(boardId, null)
-    toast(L('ui.flow.project.made'))
     onDone(out.id)
   }
   const fact = (what: Fact, label: string, value: string | undefined, icon: ReactNode): ReactNode => (

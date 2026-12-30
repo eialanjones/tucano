@@ -47,7 +47,7 @@ export function StepRow({ s, x, open, onOpen }: { s: FlowStepView; x: Loaded; op
       <div className="fl-cx-step-r">
         <button type="button" className="fl-cx-tick" role="checkbox" aria-checked={!!s.doneAt} aria-label={s.doneAt ? L('ui.flow.step.untick', { title: s.title }) : L('ui.flow.step.tick', { title: s.title })} disabled={!x.edits || isNew(s.id) || theirs || (x.settled && !!s.doneAt)} onClick={() => void step.tick(t, s, !s.doneAt)}><i><FlIcon name="check" size={12} /></i></button>
         {open && x.edits && !s.doneAt ? (
-          <LineText className="fl-cx-step-t is-edit" value={s.title} label={L('ui.flow.step.name')} max={MAX_CARD_TITLE} by={lastBy(x)} onSave={(v) => step.edit(t, s, { title: v })} />
+          <LineText className="fl-cx-step-t is-edit" value={s.title} label={L('ui.flow.step.name')} max={MAX_CARD_TITLE} keep={`step:${s.id}:title`} by={lastBy(x)} onSave={(v) => step.edit(t, s, { title: v })} />
         ) : (
           <button ref={title} type="button" className="fl-cx-step-t" aria-expanded={open} disabled={isNew(s.id)} onClick={() => onOpen(!open)}>
             <span>{s.title}</span>
@@ -82,7 +82,7 @@ function Inside({ s, x, onGone }: { s: FlowStepView; x: Loaded; onGone: () => vo
       {s.doneAt && <p className="fl-hint">{L('ui.flow.step.doneBy', { who: s.doneBy ? who(s.doneBy).name : L('ui.flow.common.someone'), ago: agoWords(s.doneAt, now) })}</p>}
       {s.result && <div className="fl-cx-said"><Clamp max={160}><p className="fl-text-ro"><Linked text={s.result} /></p></Clamp></div>}
       <Files files={s.files} />
-      <Prose value={s.notes ?? ''} label={L('ui.flow.step.notes')} placeholder={L('ui.flow.step.addNotes')} max={MAX_CARD_TEXT} by={lastBy(x)} edits={edits} onSave={(notes) => step.edit(t, s, { notes })} />
+      <Prose value={s.notes ?? ''} label={L('ui.flow.step.notes')} placeholder={L('ui.flow.step.addNotes')} max={MAX_CARD_TEXT} keep={`step:${s.id}:notes`} by={lastBy(x)} edits={edits} onSave={(notes) => step.edit(t, s, { notes })} />
       {s.guide && !s.doneAt && s.mine !== 'do' && <HowTo guide={s.guide} />}
       {!s.doneAt && <Facts s={s} x={x} />}
       {edits && !view.board.multi && doer?.agent && doer.id !== t.lead && <p className="fl-hint">{L('ui.flow.step.oneAgent', { agent: doer.name })}</p>}

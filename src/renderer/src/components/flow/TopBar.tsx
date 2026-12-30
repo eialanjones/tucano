@@ -104,7 +104,7 @@ export function TopBar({ view, none, name, tab, inProject, size, q, finding, fil
       {!phone && !none && (
         <div className="fl-top-r">
           {size === 'wide' || finds ? field : <Btn kind="quiet" icon={<Icon name="search" size={19} />} label={L('ui.flow.common.search')} disabled={!view} run={() => onFinding(true)} />}
-          {view && <PaceButton view={view} />}
+          {view && <PaceButton key={view.board.id} view={view} />}
           {!road && <span className="fl-top-f"><Btn kind={filtersOpen ? 'plain' : 'quiet'} icon={<FlIcon name="filter" />} label={filterWords} disabled={!view} run={onFilters}>{size === 'wide' && L('ui.flow.board.filter')}</Btn>{filters > 0 && <b aria-hidden="true">{filters}</b>}</span>}
           {admin && <Btn kind={editing ? 'plain' : 'quiet'} icon={<FlIcon name={editing ? 'check' : 'brush'} />} label={editing ? L('ui.flow.common.done') : L('ui.flow.board.customize')} run={onEditing}>{size === 'wide' && (editing ? L('ui.flow.common.done') : L('ui.flow.board.customize'))}</Btn>}
           {edits && <Btn kind="main" icon={<FlIcon name="plus" />} label={newWords} run={onNew}>{size !== 'small' && newWords}</Btn>}

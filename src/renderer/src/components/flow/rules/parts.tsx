@@ -41,8 +41,8 @@ export const Labelled = ({ label, note, children }: { label: string; note?: stri
 
 // Words that save by themselves. Once they are back to what is saved, the reason they were refused goes too.
 export function Words({ of, ...text }: { of: string } & ComponentProps<typeof Text>): ReactNode {
-  const { forget } = useRules()
-  return <Text {...text} onDraft={(v) => v === null && forget(of)} />
+  const { view, forget } = useRules()
+  return <Text keep={`rules:${view.board.id}:${of}`} {...text} onDraft={(v) => v === null && forget(of)} />
 }
 
 // A number with − and +. Several quick presses are one change: every change of the rules is told to the agents again.

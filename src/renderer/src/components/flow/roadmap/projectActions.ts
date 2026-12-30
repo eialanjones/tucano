@@ -94,8 +94,9 @@ export function link(v: FlowBoardView, p: FlowProjectRow, before: FlowProjectRow
 
 const taken = <P extends object>(p: P, c: ProjectChange): P => Object.fromEntries(Object.entries({ ...p, ...c }).map(([k, x]) => [k, x ?? undefined])) as P
 const short = ({ why: _w, doneWhen: _d, outOfScope: _o, ...row }: ProjectChange): ProjectChange => row // the board doesn't carry the long texts
-export function edit(v: FlowBoardView, p: FlowProjectRow, c: ProjectChange): Done {
-  return act(() => call('flowEditProject', { projectId: p.id, ...c }), inView(v, p.id, (all) => all.map((x) => (x.id === p.id ? taken(x, short(c)) : x)), (x) => taken(x, c)))
+// `base`: each long text as it was when its writing began, so it isn't saved over someone else's newer one.
+export function edit(v: FlowBoardView, p: FlowProjectRow, c: ProjectChange, base?: Partial<Record<'why' | 'doneWhen' | 'outOfScope', string>>): Done {
+  return act(() => call('flowEditProject', { projectId: p.id, ...c, ...(base ? { base } : {}) }), inView(v, p.id, (all) => all.map((x) => (x.id === p.id ? taken(x, short(c)) : x)), (x) => taken(x, c)))
 }
 
 // ---------- milestones ----------
@@ -130,7 +131,7 @@ export function removeMilestone(v: FlowBoardView, p: FlowProjectRow, m: FlowMile
 // ---------- the end ----------
 
 export async function finish(v: FlowBoardView, p: FlowProjectRow, done: boolean): Done {
-  if (done && p.sum.open && !(await confirmDialog({ title: L('ui.flow.project.finishAsk', { n: p.sum.open }), body: L('ui.flow.project.finishStay'), confirm: L('ui.flow.project.finish') }))) return undefined
+  if (done && p.sum.open && !(await confirmDialog({ title: L('ui.flow.project.finishAsk', { n: p.sum.open }), body: L('ui.flow.project.finishStay', { n: p.sum.open }), confirm: L('ui.flow.project.finish') }))) return undefined
   const to = <P extends { doneAt?: number }>(x: P): P => ({ ...x, doneAt: done ? flowNow() : undefined })
   return act(() => call('flowFinishProject', { projectId: p.id, done }), {
     ...inView(v, p.id, (all) => all.map((x) => (x.id === p.id ? to(x) : x)), to),

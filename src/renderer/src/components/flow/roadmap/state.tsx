@@ -25,6 +25,7 @@ export interface Standing {
   label: string // "Pede atenção"
   short: string // the first reason, for one line under the name
   story: string[] // every reason, as sentences
+  told: boolean // the first of them is what the pill says
   done: number // whole percents
   time: number
   days: number // late: since its end
@@ -64,14 +65,14 @@ export function standing(p: FlowProjectRow, all: FlowProjectRow[], now: number):
     s.state === 'late' && L('ui.flow.project.storyLate', { n: s.days ?? 0 }),
     before && L('ui.flow.project.storyBefore', { name: before }),
     s.state !== 'done' && sum.late > 0 && L('ui.flow.project.storyCards', { n: sum.late }),
-    s.behind && L('ui.flow.project.storyBehind', { time, done }),
-    s.state === 'future' && `${label}.`,
+    s.behind && L('ui.flow.project.storyBehind'),
+    (s.state === 'future' || s.state === 'on_track') && `${label}.`,
     s.state === 'on_track' && L('ui.flow.project.storyOn', { n: left }),
     s.state !== 'done' && !sum.cards && L('ui.flow.project.storyEmpty'),
     s.state !== 'done' && sum.mine > 0 && L('ui.flow.project.storyMine', { n: sum.mine }),
     s.state !== 'done' && sum.waiting > 0 && L('ui.flow.project.storyWaiting', { n: sum.waiting })
   ]
-  return { key: s.state, tone: TONE[s.state], label, short: short[s.state](), story: story.filter((x): x is string => !!x), done, time, days: s.days ?? 0 }
+  return { key: s.state, tone: TONE[s.state], label, short: short[s.state](), story: story.filter((x): x is string => !!x), told: ['done', 'late', 'future', 'on_track'].includes(s.state), done, time, days: s.days ?? 0 }
 }
 export const needsSomeone = (s: Standing): boolean => s.key === 'late' || s.key === 'attention'
 // The one late the longest first, then what ends sooner.

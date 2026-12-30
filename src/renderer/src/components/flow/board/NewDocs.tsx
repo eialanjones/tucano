@@ -7,11 +7,12 @@ import { call } from '../../../rpc'
 import { ACCEPT, refusalFor } from '../../docs/upload'
 import { Icon } from '../../ui'
 import { webUrl } from '../Docs'
+import { FileSees, WhoSees } from '../DocShare'
 import { FlIcon } from '../symbols'
 import { Btn } from '../ui'
 import type { NewDoc } from './newDraft'
 
-export function NewDocs({ docs, files, onDocs, onFiles }: { docs: NewDoc[]; files: File[]; onDocs: (d: NewDoc[]) => void; onFiles: (f: File[]) => void }): ReactNode {
+export function NewDocs({ docs, files, into, onDocs, onFiles, onInto }: { docs: NewDoc[]; files: File[]; into: ReadonlyMap<File, string>; onInto: (f: File, folderId: string) => void; onDocs: (d: NewDoc[]) => void; onFiles: (f: File[]) => void }): ReactNode {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<DocHit[] | null>(null)
   const [refused, setRefused] = useState<string[]>([])
@@ -35,8 +36,8 @@ export function NewDocs({ docs, files, onDocs, onFiles }: { docs: NewDoc[]; file
     onFiles([...files, ...all.filter((f) => !refusalFor(f))])
   }
   const found = (hits ?? []).filter((h) => !h.doc.trashedAt && !docs.some((d) => 'docId' in d && d.docId === h.doc.id)).slice(0, 4)
-  const row = (key: string, name: string, icon: 'link' | 'doc', off: () => void): ReactNode => (
-    <li key={key}><Icon name={icon} size={15} /><span>{name}</span><button type="button" aria-label={L('ui.flow.new.takeOff', { what: name })} onClick={off}><FlIcon name="x" size={14} /></button></li>
+  const row = (key: string, name: string, icon: 'link' | 'doc', off: () => void, sees?: ReactNode): ReactNode => (
+    <li key={key}><Icon name={icon} size={15} /><span>{name}</span>{sees}<button type="button" aria-label={L('ui.flow.new.takeOff', { what: name })} onClick={off}><FlIcon name="x" size={14} /></button></li>
   )
   return (
     <div className={`fl-new-docs ${over ? 'is-over' : ''}`}
@@ -45,8 +46,8 @@ export function NewDocs({ docs, files, onDocs, onFiles }: { docs: NewDoc[]; file
       onDrop={(e) => e.dataTransfer.files.length && (e.preventDefault(), setOver(false), take([...e.dataTransfer.files]))}>
       {docs.length + files.length > 0 && (
         <ul>
-          {docs.map((d, i) => row(`d${i}`, d.name, 'url' in d ? 'link' : 'doc', () => onDocs(docs.filter((x) => x !== d))))}
-          {files.map((f, i) => row(`f${i}`, f.name, 'doc', () => onFiles(files.filter((x) => x !== f))))}
+          {docs.map((d, i) => row(`d${i}`, d.name, 'url' in d ? 'link' : 'doc', () => onDocs(docs.filter((x) => x !== d)), 'docId' in d && <WhoSees docId={d.docId} name={d.name} opens />))}
+          {files.map((f, i) => row(`f${i}`, f.name, 'doc', () => onFiles(files.filter((x) => x !== f)), <FileSees name={f.name} into={into.get(f)} onInto={(id) => onInto(f, id)} />))}
         </ul>
       )}
       <div className="fl-new-doc">

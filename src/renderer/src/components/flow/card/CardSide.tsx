@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import type { FieldValue, FlowField } from '../../../../../shared/flow/types'
+import { getState } from '../../../store'
 import { confirmDialog } from '../../Dialogs'
 import { card as act } from '../cardActions'
 import { Face, Faces } from '../Face'
@@ -28,7 +29,8 @@ export function CardSide({ x, brief }: { x: Cx; brief: boolean }): ReactNode {
   const shut = (): void => setPick(null)
   const { board } = view
   const project = view.projects.find((p) => p.id === t.projectId)
-  const projectName = project?.name ?? card?.project?.name
+  // Only the card's answer knows the name of one that isn't on the board, and it is older than what was picked here.
+  const projectName = project?.name ?? (t.projectId && card?.project?.id === t.projectId ? card.project.name : undefined)
   const category = board.categories.find((c) => c.id === t.categoryId)
   const type = board.types.find((y) => y.id === t.typeId)
   const people = t.people.map(who)
@@ -37,9 +39,10 @@ export function CardSide({ x, brief }: { x: Cx; brief: boolean }): ReactNode {
   // They stay open while several are picked: each pick puts the same menu back, with the new ticks.
   const askPeople = (at: MenuAt, on: string[]): void => openMenu({
     ...at, title: L('ui.flow.card.alsoOn'), search: true,
-    items: whoItems(view, who, { hide: t.lead ? [t.lead] : [] }, () => {}).map((i) => (i === 'line' ? i : { ...i, checked: on.includes(i.key), run: (again) => {
+    // Who lost access stays in the list, only to be taken off: the core takes no change that still names them.
+    items: whoItems(view, who, { also: t.people, hide: t.lead ? [t.lead] : [] }, () => {}).map((i) => (i === 'line' ? i : { ...i, checked: on.includes(i.key), run: (again) => {
       const next = on.includes(i.key) ? on.filter((y) => y !== i.key) : [...on, i.key]
-      void act.edit(view, t, { people: next })
+      void act.edit(view, t, { people: next.filter((id) => view.workers.includes(id)) })
       askPeople(again, next)
     } }))
   })
@@ -95,7 +98,7 @@ export function CardSide({ x, brief }: { x: Cx; brief: boolean }): ReactNode {
               <dd>
                 <Fresh x={x} of={t.vals?.[f.id]}>
                   <Asked on={shown.includes(f.id) && t.vals?.[f.id] === undefined}>
-                    <FieldInput field={f} value={t.vals?.[f.id]} view={view} readOnly={!x.edits} missing={missing(f)} onChange={(v) => setField(f, v)} />
+                    <FieldInput keep={`card:${t.id}:${f.id}`} field={f} value={t.vals?.[f.id]} view={view} readOnly={!x.edits} missing={missing(f)} onChange={(v) => setField(f, v)} />
                   </Asked>
                 </Fresh>
                 {missing(f) && <p className="fl-cx-need">{L('ui.flow.card.neededHere')}</p>}
@@ -155,7 +158,8 @@ function Owner({ x }: { x: Cx }): ReactNode {
   const ask = (el: Element): void => openMenu(menuFrom(el, L('ui.flow.card.owner'), [
     ...(lead && !lead.me ? [{ key: 'take', label: L('ui.flow.card.take'), icon: <FlIcon name="check" size={16} />, run: () => void act.take(view, t) }] : []),
     ...(lead ? [{ key: 'drop', label: L('ui.flow.card.letGo'), icon: <FlIcon name="x" size={16} />, run: () => void act.drop(view, t) }, 'line' as const] : []),
-    ...whoItems(view, who, { value: t.lead, first: stage?.people }, (id) => id && void act.give(view, t, id))
+    // "Assumir" is the reader already: not a second time by name.
+    ...whoItems(view, who, { value: t.lead, first: stage?.people, ...(lead && !lead.me ? { hide: [getState().you] } : {}) }, (id) => id && void act.give(view, t, id))
   ], true))
   const inside = (
     <>

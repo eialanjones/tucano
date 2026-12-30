@@ -45,7 +45,7 @@ export function Talk({ at, rows, names, readOnly, label, placeholder, keep = 5 }
     const there = (r: FlowTalkRow): boolean => !!r.own && r.text === words && r.at > row.at - 60_000
     const done = await act(() => call('flowComment', { ...at, text: words }), inPlace(at, (t) => (t.some(there) ? t : [...t, row])))
     if (done) announce(L('ui.flow.talk.sent'))
-    else if (!drafts.get(key)) write(words) // it didn't go: the words come back
+    else write([words, drafts.get(key)].filter(Boolean).join('\n')) // it didn't go: the words come back, before what was begun since
   }
   const save = async (r: FlowTalkRow, words: string): Promise<void> => {
     if (words && words !== r.text && !(await act(() => call('flowEditComment', { noteId: r.id, text: words }), inPlace(at, (t) => t.map((x) => (x.id === r.id ? { ...x, text: words } : x)))))) return

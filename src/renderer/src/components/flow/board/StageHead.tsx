@@ -20,7 +20,7 @@ const MAX_NAME = 60 // the core cuts there
 // A rule changed from the board itself, in line with the ones changed in Personalizar.
 const rename = (v: FlowBoardView, s: FlowStage, name: string): Promise<FlowDone | undefined> => saveRule(v, (on) => call('flowEditStage', { ...on, stageId: s.id, name }), patchStage(s.id, { name }))
 const resume = (v: FlowBoardView, s: FlowStage): Promise<FlowDone | undefined> =>
-  saveRule(v, (on) => call('flowPauseStage', { ...on, stageId: s.id, paused: false }), (b) => ({ ...b, stages: b.stages.map(({ paused, ...x }) => (x.id === s.id || !paused ? x : { ...x, paused })) }), { say: L('ui.flow.board.resumed', { stage: s.name }) })
+  saveRule(v, (on) => call('flowPauseStage', { ...on, stageId: s.id, paused: false }), (b) => ({ ...b, stages: b.stages.map(({ paused, ...x }) => (x.id === s.id || !paused ? x : { ...x, paused })) }))
 
 export interface StageHeadProps {
   view: FlowBoardView
@@ -44,15 +44,22 @@ export function StageHead({ view, stage: s, index, n, who, edits, admin, editing
   const field = useRef<HTMLInputElement>(null)
   const head = useRef<HTMLElement>(null)
   const naming = name !== null
+  const refused = useRef(false) // the name came back by itself: it doesn't take the focus from where the person is now
   useEffect(() => {
-    if (naming) (field.current?.focus({ preventScroll: true }), field.current?.select())
+    if (naming && !refused.current) (field.current?.focus({ preventScroll: true }), field.current?.select())
   }, [naming])
   const endName = (save: boolean, focus: boolean): void => {
     const words = name?.trim()
     setName(null)
-    if (save && words && words !== s.name) void rename(view, s, words)
+    refused.current = false
+    if (save && words && words !== s.name) void rename(view, s, words).then((r) => r === undefined && setName((n) => n ?? ((refused.current = true), words)))
     if (focus) requestAnimationFrame(() => head.current?.querySelector<HTMLElement>('[data-act="stage-menu"]')?.focus({ preventScroll: true }))
   }
+
+  // Its board left the page with the name half written: it is still the name of this stage.
+  const leaving = useRef(() => {})
+  leaving.current = () => void (naming && !refused.current && endName(true, false))
+  useEffect(() => () => leaving.current(), [])
 
   const paused = isPaused(s, now)
   const full = !s.done && s.limit > 0 && n >= s.limit

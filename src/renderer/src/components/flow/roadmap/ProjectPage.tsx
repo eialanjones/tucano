@@ -43,7 +43,7 @@ export function ProjectPage({ projectId, view, onBack, onOpenCard, onNewCard, on
     (long ? edits || long[key] : edits && !failed) && (
       <section className="fl-pj-word">
         <h2>{label}</h2>
-        {long ? <Text multi value={long[key] ?? ''} label={label} placeholder={placeholder} max={MAX_CARD_TEXT} readOnly={!edits} by={by} onSave={(v) => edit(view, p, { [key]: v || null })} /> : <Skeleton lines={1} />}
+        {long ? <Text multi keep={`project:${p.id}:${key}`} value={long[key] ?? ''} label={label} placeholder={placeholder} max={MAX_CARD_TEXT} readOnly={!edits} by={by} onSave={(v, base) => edit(view, p, { [key]: v || null }, { [key]: base })} /> : <Skeleton lines={1} />}
       </section>
     )
   const oneLine = (e: KeyboardEvent): void => {
@@ -63,7 +63,7 @@ export function ProjectPage({ projectId, view, onBack, onOpenCard, onNewCard, on
         <header className="fl-pj-head">
           {back}
           <div onKeyDownCapture={oneLine}>
-            {edits ? <h1><span className="sr-only">{p.name}</span><Text multi required value={p.name} label={L('ui.flow.project.name')} max={MAX_CARD_TITLE} by={by} onSave={(name) => edit(view, p, { name: name.replace(/\s+/g, ' ') })} /></h1> : <h1>{p.name}</h1>}
+            {edits ? <h1><span className="sr-only">{p.name}</span><Text multi required keep={`project:${p.id}:name`} value={p.name} label={L('ui.flow.project.name')} max={MAX_CARD_TITLE} by={by} onSave={(name) => edit(view, p, { name: name.replace(/\s+/g, ' ') })} /></h1> : <h1>{p.name}</h1>}
             <StatePill s={s} />
             <Btn kind="quiet" menu open={!!menu} icon={<FlIcon name="dots" size={20} />} label={L('ui.flow.project.more', { name: p.name })} run={(el) => setMenu(menuFrom(el, p.name, items()))} />
           </div>
@@ -77,7 +77,7 @@ export function ProjectPage({ projectId, view, onBack, onOpenCard, onNewCard, on
               {(more || long?.outOfScope) && words('outOfScope', L('ui.flow.project.out'), L('ui.flow.project.outHint'))}
               {edits && long && !more && !long.outOfScope && <button type="button" className="fl-link" onClick={() => setMore(true)}>{L('ui.flow.project.addOut')}</button>}
             </div>
-            {failed && !seen ? <Failed what={L('ui.flow.project.couldntOpen')} retry={retry} /> : <ProjectCards view={view} p={p} tiles={seen?.tiles} who={who} edits={edits} onOpen={onOpenCard} onNew={() => onNewCard(p.id)} />}
+            {failed && !seen ? <Failed what={L('ui.flow.project.couldntOpen')} retry={retry} /> : <ProjectCards view={view} p={p} tiles={seen?.tiles} more={seen?.more} who={who} edits={edits} onOpen={onOpenCard} onNew={() => onNewCard(p.id)} />}
           </div>
           <ProjectFacts view={view} p={p} who={who} now={now} edits={edits} />
           {seen && (
@@ -108,15 +108,15 @@ function Story({ view, p, s, now, edits }: { view: FlowBoardView; p: FlowProject
   const { sum } = p
   const ready = !p.doneAt && sum.cards > 0 && !sum.open
   const has = !!p.start && !!p.end
-  const [first, ...others] = ready ? [L('ui.flow.project.allDone')] : s.story
+  const [first, ...others] = ready ? [L('ui.flow.project.allDone')] : s.story.slice(s.told ? 1 : 0) // the pill beside the name said it
   const at = { ['--done' as string]: `${p.doneAt ? 100 : s.done}%`, ['--time' as string]: `${s.time}%` } as CSSProperties
   return (
     <section className={`fl-pj-story is-${ready ? 'ok' : s.tone}`} aria-label={L('ui.flow.project.how')}>
-      <div className="fl-pj-says">
+      {first && <div className="fl-pj-says">
         <p><b>{first}</b> {others.join(' ')}</p>
         {edits && ready && <Btn kind="main" icon={<FlIcon name="check" size={16} />} run={() => finish(view, p, true)}>{L('ui.flow.project.finish')}</Btn>}
         {edits && !ready && s.key === 'no_dates' && <Btn kind="main" icon={<Icon name="calendar" size={15} />} run={(el) => setDatesFrom(el)}>{L('ui.flow.project.pickDates')}</Btn>}
-      </div>
+      </div>}
       {(has || sum.cards > 0) && (
         <div className="fl-pj-way" style={at}>
           {has && <span>{dayText(p.start!, now)}</span>}

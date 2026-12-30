@@ -13,7 +13,7 @@ import { BringCards } from './BringCards'
 
 const SHOWN = 6
 
-export function ProjectCards({ view, p, tiles, who, edits, onOpen, onNew }: { view: FlowBoardView; p: FlowProjectRow; tiles?: FlowTile[]; who: (id: string) => Who; edits: boolean; onOpen: (id: string) => void; onNew: () => void }): ReactNode {
+export function ProjectCards({ view, p, tiles, more = 0, who, edits, onOpen, onNew }: { view: FlowBoardView; p: FlowProjectRow; tiles?: FlowTile[]; more?: number; who: (id: string) => Who; edits: boolean; onOpen: (id: string) => void; onNew: () => void }): ReactNode {
   const [all, setAll] = useState<Set<string>>(new Set())
   const [bring, setBring] = useState<Element | null>(null)
   const { stages } = view.board
@@ -54,6 +54,8 @@ export function ProjectCards({ view, p, tiles, who, edits, onOpen, onNew }: { vi
         <span className={`fl-fold ${all.has(`open-${key}`) ? 'is-open' : ''}`}><Icon name="chevron" size={15} /></span>{words}
       </button>
       {all.has(`open-${key}`) && some(key, list)}
+      {/* The core sends only the latest ones. */}
+      {more > 0 && key === (done.length ? 'done' : 'away') && all.has(`open-${key}`) && (all.has(key) || list.length <= SHOWN) && <p className="fl-hint">{L('ui.flow.project.moreDone', { n: more })}</p>}
     </div>
   )
   return (

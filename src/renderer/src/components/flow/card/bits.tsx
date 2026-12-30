@@ -2,6 +2,7 @@
 // field when pressed, and the short light on what someone else just changed.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
+import { hasKept } from '../text'
 import { Linked, Text } from '../ui'
 import type { Cx } from './cx'
 
@@ -54,10 +55,10 @@ const leave = (e: KeyboardEvent): void => {
 }
 
 // One line of meaning in a field that wraps: Enter saves, and a pasted line break becomes a space.
-export function LineText({ value, label, max, by, className, onSave }: { value: string; label: string; max: number; by?: string; className?: string; onSave: (v: string) => unknown }): ReactNode {
+export function LineText({ value, label, max, keep, by, className, onSave }: { value: string; label: string; max: number; keep: string; by?: string; className?: string; onSave: (v: string) => unknown }): ReactNode {
   return (
     <div className={className} data-own-esc onKeyDownCapture={(e) => (e.key === 'Enter' || e.key === 'Escape') && !e.nativeEvent.isComposing && e.target instanceof HTMLTextAreaElement && leave(e)}>
-      <Text multi required value={value} label={label} max={max} by={by} onSave={(v) => {
+      <Text multi required value={value} label={label} max={max} keep={keep} by={by} onSave={(v) => {
         const line = v.replace(/\s+/g, ' ').trim()
         return line === value ? undefined : onSave(line)
       }} />
@@ -65,9 +66,13 @@ export function LineText({ value, label, max, by, className, onSave }: { value: 
   )
 }
 
-// Read as text, with its links; pressed, it becomes a field. It stays a field until what was written is kept.
-export function Prose({ value, label, placeholder, max, by, edits, onSave }: { value: string; label: string; placeholder: string; max: number; by?: string; edits: boolean; onSave: (v: string) => Promise<unknown> }): ReactNode {
-  const [editing, setEditing] = useState(false)
+// Read as text, with its links; pressed, it becomes a field. It stays a field until what was written is kept, and is one
+// from the start when words were left in it.
+export function Prose({ value, label, placeholder, max, keep, by, edits, onSave }: { value: string; label: string; placeholder: string; max: number; keep: string; by?: string; edits: boolean; onSave: (v: string, base: string) => Promise<unknown> }): ReactNode {
+  const [given] = useState(() => edits && hasKept(keep, value))
+  const [editing, setEditing] = useState(given)
+  const open = useRef(given) // there are words in it that aren't saved
+  const pressed = useRef(false)
   const box = useRef<HTMLDivElement>(null)
   const again = useRef<HTMLButtonElement>(null)
   const saving = useRef(false)
@@ -77,31 +82,35 @@ export function Prose({ value, label, placeholder, max, by, edits, onSave }: { v
     if (!editing) return void (wrote.current && !!document.activeElement?.matches('body, .fl-cx') && again.current?.focus({ preventScroll: true }))
     wrote.current = true
     const field = box.current?.querySelector('textarea')
-    if (!field) return
+    if (!field || !pressed.current) return // given back, it doesn't pull the page to it
     field.focus()
     field.setSelectionRange(field.value.length, field.value.length)
   }, [editing])
+  const edit = (): void => {
+    pressed.current = true
+    setEditing(true)
+  }
   if (editing)
     return (
-      <div ref={box} className="fl-cx-prose is-on" data-own-esc onKeyDown={(e) => e.key === 'Escape' && leave(e)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && !saving.current && setEditing(false)}>
-        <Text multi value={value} label={label} max={max} by={by} placeholder={placeholder} onSave={async (v) => {
+      <div ref={box} className="fl-cx-prose is-on" data-own-esc onKeyDown={(e) => e.key === 'Escape' && leave(e)} onBlur={(e) => !e.currentTarget.contains(e.relatedTarget) && !saving.current && !open.current && setEditing(false)}>
+        <Text multi value={value} label={label} max={max} keep={keep} by={by} placeholder={placeholder} onDraft={(v) => void (open.current = v !== null)} onSave={async (v, base) => {
           saving.current = true
-          const done = await onSave(v)
+          const done = await onSave(v, base)
           saving.current = false
           if (done) setEditing(false)
           return done
         }} />
       </div>
     )
-  if (!value) return edits ? <button type="button" className="fl-cx-prose-add" onClick={() => setEditing(true)}>{placeholder}</button> : null
+  if (!value) return edits ? <button type="button" className="fl-cx-prose-add" onClick={edit}>{placeholder}</button> : null
   // Selecting a piece of it, or following a link in it, isn't asking to write.
   const press = (e: MouseEvent): void => {
-    if (edits && !(e.target as Element).closest('a, button') && !getSelection()?.toString()) setEditing(true)
+    if (edits && !(e.target as Element).closest('a, button') && !getSelection()?.toString()) edit()
   }
   return (
     <div ref={box} className={`fl-cx-prose ${edits ? 'is-pressed' : ''}`} onClick={press}>
       <Clamp><p className="fl-text-ro"><Linked text={value} /></p></Clamp>
-      {edits && <button ref={again} type="button" className="fl-cx-pen fl-link" aria-label={L('ui.flow.card.editWhat', { what: label })} onClick={() => setEditing(true)}>{L('ui.flow.common.edit')}</button>}
+      {edits && <button ref={again} type="button" className="fl-cx-pen fl-link" aria-label={L('ui.flow.card.editWhat', { what: label })} onClick={edit}>{L('ui.flow.common.edit')}</button>}
     </div>
   )
 }

@@ -173,7 +173,16 @@ function lose(s: Slot): void {
   s.base = null
   s.held = undefined
   const { [s.id]: _gone, ...views } = ui.views
-  see(s, { value: null, failed: null, gone: true }, s.kind === 'board' ? { views, gone: s.id } : {})
+  see(s, { value: null, failed: null, gone: s.users > 0 || s.kind === 'board' }, s.kind === 'board' ? { views, gone: s.id } : {})
+}
+
+// Gone is said once, to whoever had it open. Opened again it is asked for again: it may be back, or open to this person
+// now. Not for a board: that it is gone is what keeps the page from going back to it.
+function forgetGone(s: Slot): void {
+  const key = keyOf(s.kind, s.id)
+  if (s.kind === 'board' || !ui.seen[key]?.gone) return
+  const { [key]: _gone, ...seen } = ui.seen
+  set({ seen })
 }
 
 function accept(s: Slot, value: unknown): void {
@@ -260,7 +269,7 @@ function use(kind: Kind, id: string): () => void {
   if (!inUse().length) stop = listen()
   if (++s.users === 1) ask(s, 0)
   return () => {
-    if (--s.users === 0) (clearTimeout(s.timer), (s.timer = undefined))
+    if (--s.users === 0) (clearTimeout(s.timer), (s.timer = undefined), forgetGone(s))
     if (!inUse().length) (stop?.(), (stop = undefined))
   }
 }
@@ -376,9 +385,22 @@ const within = <T>(job: Promise<T>): Promise<T> => {
   return Promise.race([job, late]).finally(() => clearTimeout(timer))
 }
 
+// A field that closes still saves what was typed in it. Refused by then, the field keeps the words for when it opens
+// again, and the one notice there is says so too.
+let closing = false
+export function asItCloses<T>(save: () => T): T {
+  closing = true
+  try {
+    return save()
+  } finally {
+    closing = false
+  }
+}
+
 // Every write of the board goes through here. Resolves to the core's answer, or to undefined when it didn't go through:
 // by then the person was told.
 export async function act<R extends FlowDone | void>(job: () => Promise<R>, o: Act<R> = {}): Promise<R | undefined> {
+  const keeps = closing
   const p: Pending | undefined = o.patch || o.tile || o.card || o.project ? { o: o as Act<never>, done: false } : undefined
   if (p) (pending.push(p), showAll())
   let out: R
@@ -389,7 +411,8 @@ export async function act<R extends FlowDone | void>(job: () => Promise<R>, o: A
     // No answer: it may have gone through. What was shown stays until the board is read again, which settles it.
     settle(p, !refused)
     changed(o.board, 0)
-    const why = refused ? said(e) || o.fail || L('ui.flow.common.didntWork') : L('ui.flow.common.noAnswer')
+    const no = refused ? said(e) || o.fail || L('ui.flow.common.didntWork') : L('ui.flow.common.noAnswer')
+    const why = keeps ? `${no} ${L('ui.flow.common.textKept')}` : no
     if (!o.quiet && !getState().coreDown) toast(why)
     o.onFail?.(why)
     return undefined
@@ -402,6 +425,6 @@ export async function act<R extends FlowDone | void>(job: () => Promise<R>, o: A
   changed(o.board)
   const words = typeof o.say === 'function' ? o.say(out) : o.say
   const back = o.undo?.(out)
-  if (words) toast(words, back && { label: L('ui.flow.common.undo'), run: () => void act(back as () => Promise<void>, { board: o.board }) })
+  if (words) toast(words, back && { label: L('ui.flow.common.undo'), run: () => void act(back as () => Promise<void>, { board: o.board }) }, true)
   return out
 }

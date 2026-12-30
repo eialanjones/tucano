@@ -84,6 +84,7 @@ export function hashToView(hash: string, flow = false): View | undefined {
     if (a === 'b') return boardAt({ board: rest[0] })
     if (a === 'card') return boardAt({ card: rest[0] })
   }
+  if (!flow && kind === 'board' && a) return { kind: 'board' } // a place of the new board while it is off: the board there is
   if (kind === 'documents') {
     if (!a) return { kind: 'documents' }
     return rest[0] ? { kind: 'documents', folder: a, doc: rest[0] } : { kind: 'documents', folder: a }

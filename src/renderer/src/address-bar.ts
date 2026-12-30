@@ -1,0 +1,39 @@
+// The browser's address follows the screen (store.ts). It is written over, never a new entry in the browser's history,
+// with one exception: a card or a project opened on the new board is a step, so the browser's Back closes it. Closing
+// it in the app walks that step back, and leaves nothing behind to step through.
+import type { View } from './store'
+
+interface Bar {
+  now: () => View | null
+  hash: (v: View) => string | undefined
+  steps: () => boolean // the new board is on
+}
+
+const opens = (was: View | null, v: View): boolean => was?.kind === 'board' && v.kind === 'board' && !was.card && !was.task && !v.task && (!!v.card || (!!v.epic && !was.epic))
+
+export function addressBar({ now, hash, steps }: Bar): () => void {
+  let was: View | null = null
+  let walking: ReturnType<typeof setTimeout> | undefined // back was asked, and the browser hasn't done it yet
+  const under = (): string | undefined => (history.state as { under?: string } | null)?.under
+  const write = (): void => {
+    if (walking) return
+    const [view, before] = [now(), was]
+    const to = view ? hash(view) : undefined
+    if (!view || !to) return
+    was = view
+    if (location.hash === to) return
+    const url = `${location.pathname}${location.search}${to}`
+    if (!steps()) return history.replaceState(history.state, '', url)
+    if (opens(before, view)) return history.pushState({ under: location.hash }, '', url)
+    if (under() !== to) return history.replaceState(history.state, '', url)
+    walking = setTimeout(arrived, 1_000)
+    history.back()
+  }
+  const arrived = (): void => {
+    clearTimeout(walking)
+    walking = undefined
+    write() // something else may have been opened meanwhile
+  }
+  window.addEventListener('popstate', () => walking && arrived())
+  return write
+}

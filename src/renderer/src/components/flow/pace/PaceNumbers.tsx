@@ -13,7 +13,6 @@ import { minutesWords, paceName } from './words'
 const PACES: Pace[] = ['normal', 'fast']
 const CHOICES: Record<keyof Speed, number[]> = { next: [0, 5, 10, 20, 30, 60, 120], nudge: [2, 5, 10, 20, 30, 60], max: [0, 1, 2, 3, 4, 5, 6, 8, 10, 15] }
 const says = (k: keyof Speed, n: number): string => (k === 'max' ? (n ? L('ui.flow.pace.nAgents', { n }) : L('ui.flow.pace.all')) : minutesWords(n))
-export const speedWords = (s: Speed): string => L('ui.flow.pace.speedSay', { next: minutesWords(s.next).toLocaleLowerCase() })
 
 export function PaceNumbers({ plan, readOnly, onChange }: { plan: BoardPlan; readOnly: boolean; onChange: (c: Partial<BoardPlan>) => void }): ReactNode {
   const [menu, setMenu] = useState<MenuAt | null>(null)

@@ -19,13 +19,13 @@ const stageName = (v: Pick<FlowBoardView, 'board'>, id: unknown): string | undef
 
 const workOf = (v: FlowBoardView, t: FlowTile): FlowStage | undefined => workStage(v.board as FlowBoard, { ...t, vals: t.vals ?? {} } as unknown as FlowCard)
 
-// `run`: the agent it is about, and how it got stuck. Without one it is about the first agent of the stage where the
-// card would be worked on, the one the core asked about.
+// `run`: the agent it is about, and how it got stuck. Without one it is about the agent the core says it asked about,
+// or the first of the stage where the card would be worked on.
 export function whyWords(w: FlowWhy, x: { view: FlowBoardView; tile: FlowTile; who: WhoOf; run?: FlowRun }): string {
   const { view, tile, who, run } = x
   const now = view.at
   const stage = workOf(view, tile)
-  const about = run?.agentId ?? stage?.people.find((id) => who(id).agent)
+  const about = run?.agentId ?? tile.whyAgent ?? stage?.people.find((id) => who(id).agent)
   const agent = about ? who(about).name : L('ui.flow.common.thisAgent')
   const here = stage?.name ?? ''
   const why = w as FlowWhy | { why: 'asker_out' }
@@ -57,7 +57,7 @@ export function whyWords(w: FlowWhy, x: { view: FlowBoardView; tile: FlowTile; w
       case 'awaiting_answer': return L('ui.flow.why.awaitingAnswer', { agent })
       case 'asked': return L('ui.flow.why.asked', { agent })
       case 'resting': return L('ui.flow.why.resting', { when: atWords(why.until, now) })
-      case 'stuck': return stuckWords(run?.stuck, agent)
+      case 'stuck': return stuckWords(run?.stuck ?? why.how, agent)
       case 'asker_out': return L('ui.flow.why.askerOut', { asker: who(tile.askedBy).name })
       case 'no_reach': return L('ui.flow.why.noReach', { asker: who(tile.askedBy).name, agent })
       case 'no_lead': return L('ui.flow.why.noLead')
@@ -107,23 +107,24 @@ export function waitWords(w: NonNullable<FlowStepView['wait']>, x: { who: WhoOf;
 // ---------- what a move leaves to say ----------
 
 // "Foi para “Conferir”." and, once, the first thing that matters about it. A person is never refused by a stage's
-// rules: they are told.
-export function moveWords(r: FlowDone, x: { view: FlowBoardView; to: string; ok?: boolean }): string {
+// rules: they are told. Without `to`, where it went isn't known, and isn't said.
+export function moveWords(r: FlowDone, x: { view: FlowBoardView; to?: string; ok?: boolean }): string {
   const { view, to } = x
-  const stage = stageName(view, to) ?? ''
+  const stage = to && stageName(view, to)
   const fields = r.missing?.flatMap((id) => view.board.fields.find((f) => f.id === id)?.name ?? []) ?? []
   const more = r.openSteps
     ? L('ui.flow.move.openSteps', { n: r.openSteps })
     : fields.length
       ? L('ui.flow.move.missing', { fields: listWords(fields) })
-      : r.full
+      : r.full && stage
         ? L('ui.flow.move.full', { stage })
         : r.noLeads
           ? L('ui.flow.move.noLead')
           : r.stopped
             ? L('ui.flow.move.stopped')
             : ''
-  return [x.ok ? L('ui.flow.move.approved', { stage }) : L('ui.flow.move.moved', { stage }), more].filter(Boolean).join(' ')
+  const went = x.ok ? (stage ? L('ui.flow.move.approved', { stage }) : L('ui.flow.move.approvedOnly')) : stage && L('ui.flow.move.moved', { stage })
+  return [went, more].filter(Boolean).join(' ')
 }
 
 // ---------- the history ----------

@@ -122,7 +122,7 @@ function Options({ field: f, bare, onChange }: { field: FlowField; bare: boolean
       <ul className="fl-r-opts">
         {all.map((o, i) => (
           <li key={rows.current[i]!.id}>
-            <Words of={`${f.id}.options`} value={o} label={L('ui.flow.rules.optionN', { n: i + 1 })} max={MAX_NAME} required onSave={(v) => {
+            <Words of={`${f.id}.options`} keep={`rules:${f.id}.options.${i}`} value={o} label={L('ui.flow.rules.optionN', { n: i + 1 })} max={MAX_NAME} required onSave={(v) => {
               rows.current[i]!.to = v
               return onChange({ renamed: { [o]: v } }, { options: all.map((x) => (x === o ? v : x)) })
             }} />

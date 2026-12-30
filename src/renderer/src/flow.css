@@ -240,7 +240,9 @@
 .fl .fl-text:focus { background: var(--fl-field); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); outline: none; }
 .fl-text-ro { white-space: pre-wrap; overflow-wrap: anywhere; }
 .fl-text-ro a, .fl-talk-t a, .fl-val a { color: var(--fl-accent); }
-.fl-changed { padding: 4px 10px; font-size: 13px; color: var(--fl-warn); }
+.fl-changed { scroll-margin-bottom: 72px; margin-top: 6px; padding: 10px 12px; display: grid; gap: 8px; font-size: 13px; font-weight: 400; line-height: 1.45; letter-spacing: normal; border-radius: 10px; color: var(--text-2); background: color-mix(in srgb, var(--warn) 9%, var(--panel)); }
+.fl-changed > p:first-child { color: var(--fl-warn); }
+.fl-changed blockquote { margin: 0; max-height: 180px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
 .fl-field { min-width: 0; }
 .fl .fl-field .fl-text { border-color: var(--fl-line2); background: var(--fl-field); }
 .fl-field-t { display: flex; align-items: center; gap: 6px; }
@@ -270,6 +272,8 @@
 .fl-adddoc { display: grid; gap: 12px; border-radius: 14px; outline: 2px dashed transparent; outline-offset: 6px; transition: outline-color var(--dur-fast) var(--ease-out); }
 .fl-adddoc.is-over { outline-color: var(--accent); }
 .fl-adddoc .fl-menu-h { padding: 0 2px 2px; }
+.fl-doc-see { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; }
+.fl-docs li > .fl-doc-see { margin: 4px 4px 0; }
 .fl-doc-list { display: grid; gap: 4px; }
 .fl-doc-list .fl-doc { border-color: transparent; background: none; }
 .fl-doc-list .fl-doc:hover { background: var(--hover); }
@@ -316,4 +320,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   .fl, .fl *, .fl *::after { animation: none !important; transition: none !important; }
+}
+
+/* The app's own notice, when it went well: in the color of the text. The orange stays for what didn't. */
+.toast.fl-calm { color: var(--text); }
+/* On a phone it stands over the buttons of the window that is open, not on them. */
+@media (max-width: 760px) {
+  body:has(:is(.fl-dlg-f, .fl-fab)) .toasts { bottom: calc(84px + env(safe-area-inset-bottom)); }
+  body:has(.fl-dlg-f .fl-again) .toasts { bottom: calc(132px + env(safe-area-inset-bottom)); } /* its buttons are on a second line */
 }
