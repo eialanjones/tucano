@@ -2031,7 +2031,9 @@ const stale = new Stale({
   ask: (o) => askOnce({ db, engines: reachEngines, workDir: join(dataDir, 'agents') }, { ...o, timeoutMs: 180_000 }),
   blocked: () => !!settings().paused,
   busy: (id) => runner.quietSince(id) === undefined,
-  on: reachOn,
+  // Off unless this Tucano says so: each person's conversations read by the strongest model up to 4 times a day, with no
+  // quota brake, for notices this team asked not to get.
+  on: (person) => process.env['TUCANO_ANSWERS_GOT_OLD'] === 'on' && reachOn(person),
   zone: zoneOf,
   chat: (key, from, to) => whatsapp.between(key, from, to)
 })

@@ -2337,7 +2337,7 @@ export class Runner {
     const conv = this.deps.db.conversation(o.conversationId)
     if (this.paused || !conv || o.agent.archived) return { state: 'put-off' }
     const bring: Bring = { reach: o.reach, may: o.may }
-    const message = await this.startReply(o.agent, conv, { depth: 1, task: o.task, for: [o.person.id], own: true, bring, lane: randomUUID(), ...(o.threadId ? { threadId: o.threadId } : {}) }, { parallel: true })
+    const message = await this.startReply(o.agent, conv, { depth: 1, task: o.task, for: [o.person.id], own: true, origin: 'agent', bring, lane: randomUUID(), ...(o.threadId ? { threadId: o.threadId } : {}) }, { parallel: true })
     const unsaid = !!bring.id && this.hushed.delete(bring.id) // it never got to work: no login, the month's limit
     return message && !unsaid && !bring.end ? { state: 'said', message } : { state: bring.end ?? 'put-off' }
   }
@@ -4195,7 +4195,7 @@ ${note}`,
           const up = straight ? undefined : boss // whoever handed this work down, when the question is theirs to answer
           const toPerson = !(target.id === requester.id && up)
           const typed = toPerson ? typedBy(db, msg) : undefined
-          if (toPerson && typed !== target.id && !takeover) {
+          if (toPerson && typed !== target.id && !takeover && !own) {
             const held = heldForBoss({ agent, agents: db.agents(), team, chain: this.chainOf(handed), args: first })
             if (held) return textResult(below ? `${held}\n${L('core.askFirst.askerBelow', { name: boss!.name })}` : held)
           }
@@ -4219,7 +4219,8 @@ ${note}`,
           // One question, one card: the same one another agent left open for this person is shared, not asked again.
           // Not while that person must say yes first: the question is not asked yet.
           // Nor on handed work: a reply that ended to wait would hand that work in unfinished.
-          if (toPerson && !confirmsFirst && !boss) {
+          // Nor in work nobody asked for: it may still end unsaid, and its answer would start ordinary work.
+          if (toPerson && !confirmsFirst && !boss && !own) {
             const same = sameAsk(db, { me: agent, requester, target, typed: typed === target.id, args: first, follower: conv, text: `${questionsAsText(parsed.questions)} ${checked.context?.text ?? ''}` })
             if (same && 'text' in same) return textResult(same.text, same.error)
             if (same) {
