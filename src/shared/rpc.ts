@@ -504,7 +504,7 @@ export interface Api {
   watchReplyRead(p: { id: string }): { ok: true } | { error: 'gone' } // one reply read (also clears the app's unread when it was the last of its conversation)
   watchRepliesReadAll(p: { upTo?: number }): { ok: true; count: number } // the unread replies, or only those up to `upTo` (ms)
   watchSpeechBrief(p: { replyId: string; own: boolean; ask?: boolean }): WatchSpeech | null // the agent's name and the opening of a reply, to speak
-  watchBoard(p: { kind: 'task' | 'delivery'; id: string; ok: boolean; note?: string }): { ok: true } // the answer to a suggestion (task) or to what was handed in (delivery), on whichever board is on; id: the item's `ref`; note: what to change
+  watchBoard(p: { kind: 'task' | 'delivery'; id: string; ok: boolean; note?: string }): Promise<{ ok: true }> // the answer to a suggestion (task) or to what was handed in (delivery), on whichever board is on; id: the item's `ref`; note: what to change
   watchPush(p: { token: string; env: 'production' | 'sandbox'; tz?: string; locale?: string }): { ok: true } // this watch's APNs token, on its device key (tz: its IANA time zone)
   // Attention (src/shared/attention.ts): when Tucano calls the person. Each person's own data only.
   attentionPrefs(): { prefs: AttentionPrefs; devices: { id: string; label?: string; override?: DeviceAttention }[]; available: Record<Channel, boolean> }
