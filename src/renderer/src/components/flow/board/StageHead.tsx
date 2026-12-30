@@ -6,11 +6,12 @@ import { isPaused } from '../../../../../shared/flow/rules'
 import type { FlowStage } from '../../../../../shared/flow/types'
 import type { FlowBoardView, FlowDone } from '../../../../../shared/flow/view'
 import { call } from '../../../rpc'
-import { useNow } from '../../../store/flow'
+import { asItCloses, useNow } from '../../../store/flow'
 import { Faces, type Who } from '../Face'
 import { patchStage, saveRule } from '../rules/save'
 import { StageMenu } from '../rules/StageMenu'
 import { FlIcon, StageMark } from '../symbols'
+import { keepWords } from '../text'
 import { Btn, Linked, Pop } from '../ui'
 import { clockWords } from '../when'
 import { listWords } from '../words'
@@ -48,18 +49,26 @@ export function StageHead({ view, stage: s, index, n, who, edits, admin, editing
   useEffect(() => {
     if (naming && !refused.current) (field.current?.focus({ preventScroll: true }), field.current?.select())
   }, [naming])
+  const here = useRef(true)
+  const keep = (words: string): void => keepWords(`rules:${view.board.id}:${s.id}.name`, words, s.name) // where Personalizar has this name
   const endName = (save: boolean, focus: boolean): void => {
     const words = name?.trim()
     setName(null)
     refused.current = false
-    if (save && words && words !== s.name) void rename(view, s, words).then((r) => r === undefined && setName((n) => n ?? ((refused.current = true), words)))
+    if (save && words && words !== s.name) void (here.current ? rename(view, s, words) : asItCloses(() => rename(view, s, words))).then((r) => r === undefined && (here.current ? setName((n) => n ?? ((refused.current = true), words)) : keep(words)))
     if (focus) requestAnimationFrame(() => head.current?.querySelector<HTMLElement>('[data-act="stage-menu"]')?.focus({ preventScroll: true }))
   }
 
   // Its board left the page with the name half written: it is still the name of this stage.
   const leaving = useRef(() => {})
-  leaving.current = () => void (naming && !refused.current && endName(true, false))
-  useEffect(() => () => leaving.current(), [])
+  leaving.current = () => void (naming && (refused.current ? keep(name) : endName(true, false)))
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+      leaving.current()
+    }
+  }, [])
 
   const paused = isPaused(s, now)
   const full = !s.done && s.limit > 0 && n >= s.limit

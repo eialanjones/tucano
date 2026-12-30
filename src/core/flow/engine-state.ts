@@ -1,10 +1,11 @@
 // What the engine is doing, per card and per agent, for a screen: who is at work, waiting, resting or stuck, and what
 // comes next. Read-only.
 import { paceFor } from '../../shared/board-now'
-import { isHalted, isSettled, leadOf, openHere, startable, whyNot, workStage, type FlowWorld } from '../../shared/flow/rules'
+import { goingWork, isHalted, isSettled, leadOf, openHere, startable, whyNot, workStage, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowAgentState, FlowCard, FlowCardState, FlowState, FlowWork } from '../../shared/flow/types'
 import { inQuietHours, type Settings } from '../../shared/types'
 import type { Db } from '../db'
+import { isIts } from './halt'
 import { loadWorld } from './world'
 
 const MIN = 60_000
@@ -21,11 +22,11 @@ export interface BoardState extends FlowState {
 function heldOn(w: FlowWorld, c: FlowCard, there: Set<string>): string[] {
   if (!c.halt) return []
   const named = openHere(w, c).flatMap((s) => (s.who && w.isAgent(s.who) && w.canWork(s.who) && isHalted(c, s.who) ? [s.who] : []))
-  if (named.length || there.size || !c.halt.all || leadOf(w, c)) return named
-  // With no one on it any more, the first that could go on if told.
+  if (named.length || !c.halt.all || leadOf(w, c) || [...there].some((id) => isIts(w, c, id))) return named
+  // With no one on it whose it still is, the first that could go on if told.
   const stage = workStage(w.board, c)
   const could = [...c.halt.agents, ...(stage?.people.length ? stage.people : stage?.other ? w.agents : [])].filter((id) => w.isAgent(id) && w.canWork(id))
-  const first = could.find((id) => !whyNot(w, c, id, { byHand: true })) ?? could[0]
+  const first = could.find((id) => !whyNot(w, c, id, { byHand: true })) ?? could.find((id) => isIts(w, c, id)) ?? (there.size ? undefined : could[0])
   return first ? [first] : []
 }
 
@@ -42,6 +43,11 @@ export function stateOf(db: Db, settings: Settings, w: FlowWorld): BoardState {
     const works = sessions.get(c.id) ?? []
     const agents = new Set([...works.map((x) => x.agentId), ...(c.lead && w.isAgent(c.lead) ? [c.lead] : [])])
     for (const id of heldOn(w, c, agents)) agents.add(id)
+    // The lead gone, telling one with nothing left to do would free nothing: only whoever can free the card is shown.
+    if (c.halt?.all && !leadOf(w, c)) {
+      const can = [...agents].filter((id) => isIts(w, c, id))
+      if (can.length) for (const id of agents) if (!can.includes(id) && !goingWork(w, c.id, id)) agents.delete(id)
+    }
     for (const agentId of agents) {
       const work = works.filter((x) => x.agentId === agentId).at(-1)
       const row = (state: FlowCardState['state'], more: Partial<FlowCardState> = {}): void => void cards.push({ cardId: c.id, agentId, state, ...more })

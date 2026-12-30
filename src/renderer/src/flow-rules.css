@@ -126,6 +126,7 @@
 /* ---------- fields ---------- */
 .fl-r-opts { display: grid; gap: 6px; }
 .fl-r-opts li { display: flex; align-items: center; gap: 4px; }
+.fl-r-opts li:has(.fl-unsaved, .fl-changed) { align-items: flex-start; }
 .fl-r-opts .fl-text { flex: 1; min-width: 0; }
 .fl .fl-r-opts .is-new .fl-text { border-style: dashed; background: none; }
 .fl .fl-r-opts .is-new .fl-text:focus { border-style: solid; background: var(--fl-field); }

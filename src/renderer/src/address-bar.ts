@@ -15,7 +15,7 @@ export function addressBar({ now, hash, steps }: Bar): () => void {
   let was: View | null = null
   let walking: ReturnType<typeof setTimeout> | undefined // back was asked, and the browser hasn't done it yet
   const under = (): string | undefined => (history.state as { under?: string } | null)?.under
-  const write = (): void => {
+  const write = (over = false): void => {
     if (walking) return
     const [view, before] = [now(), was]
     const to = view ? hash(view) : undefined
@@ -24,16 +24,18 @@ export function addressBar({ now, hash, steps }: Bar): () => void {
     if (location.hash === to) return
     const url = `${location.pathname}${location.search}${to}`
     if (!steps()) return history.replaceState(history.state, '', url)
+    // Back may still come, late: asked twice it would leave the app. This step is written over, and is no card's any more.
+    if (over) return history.replaceState(under() === to ? null : history.state, '', url)
     if (opens(before, view)) return history.pushState({ under: location.hash }, '', url)
     if (under() !== to) return history.replaceState(history.state, '', url)
-    walking = setTimeout(arrived, 1_000)
+    walking = setTimeout(() => arrived(true), 1_000)
     history.back()
   }
-  const arrived = (): void => {
+  const arrived = (late = false): void => {
     clearTimeout(walking)
     walking = undefined
-    write() // something else may have been opened meanwhile
+    write(late) // something else may have been opened meanwhile
   }
   window.addEventListener('popstate', () => walking && arrived())
-  return write
+  return () => write()
 }

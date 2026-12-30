@@ -134,7 +134,7 @@ export function Docs({ at, docs, readOnly, names, compact }: { at: Place; docs: 
                 </span>
                 {compact && d.kind === 'doc' && <WhoSees docId={d.docId} name={d.name} folderId={d.folderId} />}
               </button>
-              {!compact && d.kind === 'doc' && <WhoSees docId={d.docId} name={d.name} folderId={d.folderId} opens={!readOnly} />}
+              {!compact && d.kind === 'doc' && <WhoSees docId={d.docId} name={d.name} folderId={d.folderId} opens={!readOnly && !d.trashed} />}
             </li>
           ))}
         </ul>
@@ -258,7 +258,7 @@ function DocSheet({ at, d, names, readOnly, onClose }: { at: Place; d: FlowDocVi
       {d.kind === 'doc' && d.summary && <p>{d.summary}</p>}
       {d.kind === 'doc' && d.trashed && <p className="fl-err">{L('ui.flow.doc.inTrash')}</p>}
       {facts.length > 0 && <dl className="fl-facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
-      {d.kind === 'doc' && <WhoSees docId={d.docId} name={d.name} folderId={d.folderId} opens={!readOnly} />}
+      {d.kind === 'doc' && <WhoSees docId={d.docId} name={d.name} folderId={d.folderId} opens={!readOnly && !d.trashed} />}
       {error && d.kind === 'doc' && <p className="fl-err" role="alert">{L('ui.flow.doc.couldntRead')} <button type="button" className="fl-link" onClick={retry}>{L('ui.flow.common.tryAgain')}</button></p>}
     </Dialog>
   )

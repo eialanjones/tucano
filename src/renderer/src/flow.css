@@ -243,6 +243,9 @@
 .fl-changed { scroll-margin-bottom: 72px; margin-top: 6px; padding: 10px 12px; display: grid; gap: 8px; font-size: 13px; font-weight: 400; line-height: 1.45; letter-spacing: normal; border-radius: 10px; color: var(--text-2); background: color-mix(in srgb, var(--warn) 9%, var(--panel)); }
 .fl-changed > p:first-child { color: var(--fl-warn); }
 .fl-changed blockquote { margin: 0; max-height: 180px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.fl-unsaved { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; font-weight: 400; line-height: 1.45; letter-spacing: normal; color: var(--fl-warn); }
+.fl-field:has(> .fl-err:not(.fl-r-err)) .fl-unsaved { display: none; } /* what is wrong with it is said already */
+.fl-text-w { flex: 1; min-width: 0; } /* in a row, what the field says stays under it */
 .fl-field { min-width: 0; }
 .fl .fl-field .fl-text { border-color: var(--fl-line2); background: var(--fl-field); }
 .fl-field-t { display: flex; align-items: center; gap: 6px; }

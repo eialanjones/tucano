@@ -7,7 +7,7 @@ import { doerOf, isSettled, leadOf, leadsTo, openHere, stageIndex, stepsNow, ste
 import type { FlowCard, FlowStep, FlowWait } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { MAX_ABOUT, normAbout } from '../board-wait'
-import { assertNotAsked, assertWorker, credit, isAgentId, markShared, MAX_REASON, MAX_RESULT, need, oneLine, pick, runOp, settle, text, timeOf, waitGraph, type Op, type OpResult } from './ops-base'
+import { assertBase, assertNotAsked, assertWorker, credit, isAgentId, markShared, MAX_REASON, MAX_RESULT, need, oneLine, pick, runOp, settle, text, timeOf, waitGraph, type Op, type OpResult } from './ops-base'
 import { writeNote } from './ops-talk'
 import { personRole, type Actor, type FlowDeps } from './world'
 
@@ -110,12 +110,13 @@ export function addSteps(deps: FlowDeps, actor: Actor, input: { cardId: string; 
   })
 }
 
-export function editStep(deps: FlowDeps, actor: Actor, input: { stepId: string; title?: string; notes?: string; stageId?: string | null; dueAt?: number | null; ok?: boolean }, now = Date.now()): OpResult {
+export function editStep(deps: FlowDeps, actor: Actor, input: { stepId: string; title?: string; notes?: string; stageId?: string | null; dueAt?: number | null; ok?: boolean; base?: string }, now = Date.now()): OpResult {
   return onSteps(deps, actor, [input.stepId], now, 'step_edited', (op, card, [step]) => {
     const s = step!
     assertMine(op, card, [s], false)
     assertNotAsked(op, card)
     if (actor.kind === 'agent' && guarded(s) && (input.ok === false || (input.stageId !== undefined && (input.stageId ?? undefined) !== s.stageId))) throw new UserError(L('core.flow.ops.stepGuarded'))
+    if (input.notes !== undefined) assertBase(input.base, s.notes, input.notes)
     // What the person is being asked to approve doesn't change under them.
     const reworded = (input.title !== undefined && oneLine(input.title, MAX_CARD_TITLE) !== s.title) || (input.notes !== undefined && (text(input.notes, MAX_CARD_TEXT) || undefined) !== s.notes)
     if (actor.kind === 'agent' && s.ok && s.wait?.kind === 'person' && reworded) throw new UserError(L('core.flow.ops.stepAsked'))

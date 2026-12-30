@@ -254,7 +254,8 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   if (!seesBoard(w, c.askedBy)) return { why: 'asker_out' }
   if (w.reaches && !w.reaches(c.askedBy, agentId)) return { why: 'no_reach' }
   const mine = sessionOf(w, c.id, agentId)
-  const halted = isHalted(c, agentId) || mine?.stuck?.why === 'stopped'
+  // A colleague would take over what was stopped, whoever the stop named.
+  const halted = isHalted(c, agentId) || (!!opts.colleague && !!c.halt) || mine?.stuck?.why === 'stopped'
   if (halted && !opts.byHand) return { why: 'stuck', how: 'stopped' }
   if (mine?.stuck && !halted) return { why: 'stuck' }
   if (mine?.asked) return { why: 'asked' }

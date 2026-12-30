@@ -7562,6 +7562,7 @@
   "ui.flow.common.no": "No",
   "ui.flow.common.noAnswer": "No answer from the server. Check if it went through before trying again.",
   "ui.flow.common.nobody": "No one",
+  "ui.flow.common.notSaved": "Not saved yet",
   "ui.flow.common.nothingFound": "Nothing found",
   "ui.flow.common.nowEmpty": "The text was cleared.",
   "ui.flow.common.open": "Open",

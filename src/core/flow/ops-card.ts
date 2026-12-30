@@ -6,7 +6,7 @@ import { canEdit, isSettled, leadOf, leadsTo, stageOf, openHere, startStage, sta
 import type { FieldValue, FlowCard, FlowField, FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
-import { goOn } from './halt'
+import { goOn, sendOn } from './halt'
 import { assertBase, assertNotAsked, assertWorker, behind, blockText, cardName, denied, endWork, fits, isAgentId, lastPosition, markShared, mayName, need, nameOf, oneLine, openCircles, openWorksOf, pick, runOp, settle, text, timeOf, listOf, waitGraph, type Op, type OpResult } from './ops-base'
 import { moveInner } from './ops-move'
 import { addStepsInner, type StepInput } from './ops-step'
@@ -335,7 +335,7 @@ export function giveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     op.out.card = c
     setLead(op, c, to, true)
     // Given to a person, no agent was told anything: it stays still for them.
-    if ((actor.kind === 'person' || actor.asked) && isAgentId(op, to)) tellOn(op, c.id, to)
+    if ((actor.kind === 'person' || actor.asked) && isAgentId(op, to) && sendOn(deps.db, c.id, to)) op.touch()
     op.event = { what: 'given', cardId: c.id, data: { to } }
   })
 }

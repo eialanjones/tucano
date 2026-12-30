@@ -586,7 +586,7 @@ export interface Api {
   flowStart(p: { cardId: string; agentId?: string }): FlowDone // block: why it could not
   flowStop(p: { cardId: string }): FlowDone
   flowAddSteps(p: { cardId: string; steps: FlowStepInput[] }): FlowDone
-  flowEditStep(p: { stepId: string; title?: string; notes?: string; stageId?: string | null; dueAt?: number | null; ok?: boolean }): FlowDone
+  flowEditStep(p: { stepId: string; title?: string; notes?: string; stageId?: string | null; dueAt?: number | null; ok?: boolean; base?: string }): FlowDone // base: as in flowEditCard, for the notes
   flowOrderSteps(p: { cardId: string; stepIds: string[] }): FlowDone
   flowRemoveSteps(p: { stepIds: string[] }): FlowDone
   flowStepWho(p: { stepIds: string[]; who: string | null }): FlowDone

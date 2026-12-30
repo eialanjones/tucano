@@ -9,7 +9,7 @@ import { flowOn, inQuietHours } from '../../shared/types'
 import { boardRuns, workOfMessage, stillWanted } from './engine-live'
 import { answersSince, changed, markOf, MAX_ASKS, MAX_BACKS, MAX_BROKE, progressed, seenOf, sendCard, stopWorks, type EngineDeps } from './engine-send'
 import { giveUp, keep, settleWork, tellStuck, tidyBoard } from './engine-settle'
-import { goOn } from './halt'
+import { goOn, isIts } from './halt'
 import type { OpResult } from './ops-base'
 import { BROKEN_REST, loadWorld, withSessions } from './world'
 
@@ -223,6 +223,11 @@ export function applyEffects(deps: EngineDeps, effects: OpResult | OpResult[]): 
   scheduleTick(deps)
 }
 
+// Told to go on in the agent's conversation. The card may be someone else's by now: then only its own part goes on.
+function goOnHere(deps: EngineDeps, card: FlowCard, agentId: string): boolean {
+  return goOn(deps.db, card.id, agentId, !!card.halt && isIts(loadWorld(deps.db, deps.db.flow.board(card.boardId)!, deps.settings()), card, agentId))
+}
+
 // A reply began: when it is work on a card, the session is going (it counts against the limits). False: it waited in line
 // and its card is someone else's by now, so it isn't to run.
 export function noteTurnStart(deps: EngineDeps, messageId: string): boolean {
@@ -235,7 +240,7 @@ export function noteTurnStart(deps: EngineDeps, messageId: string): boolean {
   const asked = deps.db.message(message.run?.replyTo ?? '')
   // Answering what someone wrote after it was stopped: the stop is over for it, its session ended meanwhile or not.
   const stop = work?.stuck?.why === 'stopped' ? work.stuck.at : card && work && isHalted(card, work.agentId) ? card.halt!.at : undefined
-  if (work && card && stop !== undefined && asked?.author.kind === 'person' && asked.origin !== 'board' && asked.at > stop && goOn(deps.db, card.id, work.agentId)) {
+  if (work && card && stop !== undefined && asked?.author.kind === 'person' && asked.origin !== 'board' && asked.at > stop && goOnHere(deps, card, work.agentId)) {
     work = deps.db.flow.works(card.id).find((x) => x.id === work!.id)
     deps.emit({ type: 'flow', boardId: card.boardId })
   }
@@ -250,7 +255,7 @@ export function noteGoOn(deps: EngineDeps, messageId: string): void {
   const message = flowOn(deps.settings()) ? deps.db.message(messageId) : undefined
   const work = message && workOfMessage(deps.db, message)
   const card = work && deps.db.flow.card(work.cardId)
-  if (!work || !card || !goOn(deps.db, card.id, work.agentId)) return
+  if (!work || !card || !goOnHere(deps, card, work.agentId)) return
   deps.emit({ type: 'flow', boardId: card.boardId })
   const now = deps.db.flow.works(card.id).find((x) => x.id === work.id)!
   // With its session over that reply doesn't run again: the app starts it on the card.

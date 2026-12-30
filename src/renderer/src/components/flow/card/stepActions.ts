@@ -44,8 +44,9 @@ function add(t: FlowTile, titles: string[]): Done {
   return act(() => call('flowAddSteps', { cardId: t.id, steps: titles.map((title) => ({ title })) }), change(t, (all) => [...all, ...rows.filter((r) => !there(all, r.title))], { total: rows.length }))
 }
 
-function edit(t: FlowTile, s: FlowStepView, c: StepChange): Done {
-  return act(() => call('flowEditStep', { stepId: s.id, ...c }), change(t, each([s.id], (now) => ({
+// `base`: the notes when their writing began, so they aren't saved over someone else's newer ones.
+function edit(t: FlowTile, s: FlowStepView, c: StepChange, base?: string): Done {
+  return act(() => call('flowEditStep', { stepId: s.id, ...c, ...(base !== undefined ? { base } : {}) }), change(t, each([s.id], (now) => ({
     ...now,
     ...(c.title !== undefined ? { title: c.title } : {}),
     ...(c.notes !== undefined ? { notes: c.notes || undefined } : {}),

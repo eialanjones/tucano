@@ -199,8 +199,13 @@ export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind
     db.flow.saveWork(work)
     read.world = withSessions(db, w)
   })
-  for (const e of events) deps.emit(e)
-  deps.emit({ type: 'flow', boardId: card.boardId })
+  // Saved by now: a listener that breaks must not keep the message from going, nor have the agent sent another card.
+  try {
+    for (const e of events) deps.emit(e)
+    deps.emit({ type: 'flow', boardId: card.boardId })
+  } catch (e) {
+    console.error('[flow] said', cardId, e)
+  }
   stopWorks(deps, stopped)
   try {
     deps.send(conversationId, text, thread, card.askedBy, { id, fresh: true, origin: 'board', board: { kind: kind === 'nudge' ? 'nudge' : kind === 'start' ? 'start' : 'again', cardId, title: card.title, by: 'board' } })
