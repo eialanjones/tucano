@@ -397,6 +397,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   watchReplyRead: { id: 's' },
   watchRepliesReadAll: { upTo: 'n?' },
   watchSpeechBrief: { replyId: 's', own: 'b', ask: 'b?' },
+  watchBoard: { kind: '[task,delivery]', id: 's', ok: 'b', note: 's?' },
   watchPush: { token: 's', env: '[production,sandbox]' },
   removeDevice: { id: 's' },
   harnessKeys: {},
@@ -446,7 +447,64 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   panel: { lang: 's?' },
   panelWent: { id: 's', what: '[shown,finished,closed]' },
   answerPanel: { id: 's', step: 's', value: 'S', lang: 's?' },
-  trackUsage: { events: 'a' }
+  trackUsage: { events: 'a' },
+  flowBoards: {},
+  flowBoard: { boardId: 's' },
+  flowCard: { cardId: 's' },
+  flowProject: { projectId: 's' },
+  flowAway: { boardId: 's', q: 's?', before: 'n?' },
+  flowSearch: { boardId: 's', q: 's' },
+  flowFind: { id: 's' },
+  flowCreateCard: { boardId: 's', title: 's', stageId: 's?', description: 's?', typeId: 's?', categoryId: 's?', projectId: 's?', lead: 's?', people: 'S?', urgent: 'b?', dueAt: 'n?', fields: 'o?', steps: 'a?', after: 'S?', docs: 'a?' },
+  flowEditCard: { cardId: 's', title: 's?', description: 's?', typeId: 's|null?', categoryId: 's|null?', projectId: 's|null?', urgent: 'b?', dueAt: 'n|null?', fields: 'o?', people: 'S?', askedBy: 's?', base: 's?' },
+  flowMoveCard: { cardId: 's', to: 's', reason: 's?', above: 's?', below: 's?' },
+  flowUndoMove: { cardId: 's', eventId: 's' },
+  flowAnswerCard: { cardId: 's', ok: 'b', reason: 's?' },
+  flowTakeCard: { cardId: 's' },
+  flowDropLead: { cardId: 's' },
+  flowGiveCard: { cardId: 's', to: 's' },
+  flowLinkCards: { cardId: 's', afterId: 's', linked: 'b' },
+  flowArchiveCard: { cardId: 's', archived: 'b' },
+  flowDeleteCard: { cardId: 's' },
+  flowAnswerSuggestion: { cardId: 's', yes: 'b' },
+  flowStart: { cardId: 's', agentId: 's?' },
+  flowStop: { cardId: 's' },
+  flowAddSteps: { cardId: 's', steps: 'a' },
+  flowEditStep: { stepId: 's', title: 's?', notes: 's?', stageId: 's|null?', dueAt: 'n|null?', ok: 'b?', base: 's?' },
+  flowOrderSteps: { cardId: 's', stepIds: 'S' },
+  flowRemoveSteps: { stepIds: 'S' },
+  flowStepWho: { stepIds: 'S', who: 's|null' },
+  flowStepDone: { stepIds: 'S', done: 'b', result: 's?' },
+  flowStepWait: { stepIds: 'S', wait: 'o|null' },
+  flowAnswerStep: { stepId: 's', ok: 'b', reason: 's?' },
+  flowComment: { cardId: 's?', projectId: 's?', stepId: 's?', text: 's' },
+  flowEditComment: { noteId: 's', text: 's' },
+  flowRemoveComment: { noteId: 's' },
+  flowHangDoc: { cardId: 's?', projectId: 's?', stepId: 's?', docId: 's?', url: 's?', name: 's?' },
+  flowUnhangDoc: { rowId: 's' },
+  flowCreateBoard: { name: 's', icon: 'o?', stages: 'S?', access: 'o?' },
+  flowEditBoard: { boardId: 's', version: 'n?', name: 's?', icon: 'o|null?', guide: 's?', multi: 'b?' },
+  flowArchiveBoard: { boardId: 's', version: 'n?', archived: 'b' },
+  flowAddStage: { boardId: 's', version: 'n?', before: 's?', name: 's', color: 's?', start: 'b?', people: 'S?', guide: 's?', exit: 's?', need: 'S?', ok: 'b?', assign: 'b?', other: 'b?', limit: 'n?', hold: 'b?', each: 'n?' },
+  flowEditStage: { boardId: 's', version: 'n?', stageId: 's', name: 's?', color: 's?', start: 'b?', people: 'S?', guide: 's?', exit: 's?', need: 'S?', ok: 'b?', assign: 'b?', other: 'b?', limit: 'n?', hold: 'b?', each: 'n?' },
+  flowRemoveStage: { boardId: 's', version: 'n?', stageId: 's', to: 's' },
+  flowOrderStages: { boardId: 's', version: 'n?', stageIds: 'S' },
+  flowPauseStage: { boardId: 's', version: 'n?', stageId: 's', paused: 'b', until: 'n|null?' },
+  flowSaveType: { boardId: 's', version: 'n?', typeId: 's?', name: 's?', hint: 's?', icon: 'o?' },
+  flowRemoveType: { boardId: 's', version: 'n?', typeId: 's' },
+  flowSaveCategory: { boardId: 's', version: 'n?', categoryId: 's?', name: 's?', color: 's?' },
+  flowRemoveCategory: { boardId: 's', version: 'n?', categoryId: 's' },
+  flowSaveField: { boardId: 's', version: 'n?', fieldId: 's?', name: 's?', kind: 's?', options: 'S?', renamed: 'o?', hint: 's?', show: 'b?' },
+  flowRemoveField: { boardId: 's', version: 'n?', fieldId: 's' },
+  flowSetAccess: { boardId: 's', version: 'n?', base: 's?', people: 'o?', agentBase: 's?', agents: 'o?' },
+  flowSetPace: { boardId: 's', version: 'n?', rhythm: 's?', plan: 'o?', hold: 'o|null?' },
+  flowCreateProject: { boardId: 's', name: 's', categoryId: 's?', lead: 's?', why: 's?', doneWhen: 's?', outOfScope: 's?', start: 's?', end: 's?', after: 'S?', milestones: 'a?' },
+  flowEditProject: { projectId: 's', name: 's?', categoryId: 's|null?', lead: 's|null?', why: 's|null?', doneWhen: 's|null?', outOfScope: 's|null?', start: 's|null?', end: 's|null?', base: 'o?' },
+  flowLinkProjects: { projectId: 's', afterId: 's', linked: 'b' },
+  flowSaveMilestone: { projectId: 's', milestoneId: 's?', name: 's?', date: 's?', done: 'b?' },
+  flowRemoveMilestone: { projectId: 's', milestoneId: 's' },
+  flowFinishProject: { projectId: 's', done: 'b' },
+  flowDeleteProject: { projectId: 's' }
 }
 
 const fits = (v: unknown, t: string): boolean => {
@@ -465,9 +523,12 @@ const fits = (v: unknown, t: string): boolean => {
 // Why these params don't fit the method (undefined: they do). No params at all is `{}`.
 export function paramsError(method: Method, params: unknown): string | undefined {
   const shape = SHAPES[method]
-  if (!shape) return undefined
-  const p = params ?? {}
-  if (typeof p !== 'object' || Array.isArray(p)) return invalid('params')
+  return shape && shapeError(shape, params ?? {})
+}
+
+// The same for anything with a shape. `only`: a field the shape doesn't have is refused too.
+export function shapeError(shape: Record<string, string>, p: unknown, only?: true): string | undefined {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return invalid('params')
   for (const [key, spec] of Object.entries(shape)) {
     const optional = spec.endsWith('?')
     const v = (p as Record<string, unknown>)[key]
@@ -475,7 +536,8 @@ export function paramsError(method: Method, params: unknown): string | undefined
       if (!optional) return invalid(key)
     } else if (!fits(v, optional ? spec.slice(0, -1) : spec)) return invalid(key)
   }
-  return undefined
+  const extra = only && Object.keys(p).find((key) => !Object.hasOwn(shape, key))
+  return extra ? invalid(extra.slice(0, 40)) : undefined
 }
 
 const invalid = (field: string): string => L('shared.rpcShapes.invalidRequestField', { field })
@@ -555,6 +617,7 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   watchSay: { text: 4_000 },
   watchRoute: { text: 4_000 },
   watchHear: { audio: 4_000_000 }, // a short clip's WAV as base64
+  watchBoard: { note: 4_000 }, // as watch-api.ts takes it
   watchPush: { token: 400 },
   accountCode: { email: 254 },
   accountEnter: { email: 254, code: 6, name: 60 },
@@ -565,7 +628,30 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   // The text, and a picture of up to 3 MB as base64 (core/feedback.ts checks the bytes).
   sendFeedback: { message: 5_000, image: 4_200_000 },
   answerSurvey: { survey: 100, choice: 100, comment: 2_000 },
-  answerPanel: { id: 40, step: 30 }
+  answerPanel: { id: 40, step: 30 },
+  // The new board: only the door. The core says its own limit in the person's words.
+  flowAway: { q: 200 },
+  flowSearch: { q: 200 },
+  flowCreateCard: { title: 300, description: 20_000 },
+  flowEditCard: { title: 300, description: 20_000, base: 20_000 },
+  flowMoveCard: { reason: 20_000 },
+  flowAnswerCard: { reason: 20_000 },
+  flowEditStep: { title: 300, notes: 20_000, base: 20_000 },
+  flowStepDone: { result: 20_000 },
+  flowAnswerStep: { reason: 20_000 },
+  flowComment: { text: 20_000 },
+  flowEditComment: { text: 20_000 },
+  flowHangDoc: { url: 4_000, name: 300 },
+  flowCreateBoard: { name: 300 },
+  flowEditBoard: { name: 300, guide: 20_000 },
+  flowAddStage: { name: 300, guide: 20_000, exit: 20_000 },
+  flowEditStage: { name: 300, guide: 20_000, exit: 20_000 },
+  flowSaveType: { name: 300, hint: 20_000 },
+  flowSaveCategory: { name: 300 },
+  flowSaveField: { name: 300, hint: 20_000 },
+  flowCreateProject: { name: 300, why: 20_000, doneWhen: 20_000, outOfScope: 20_000 },
+  flowEditProject: { name: 300, why: 20_000, doneWhen: 20_000, outOfScope: 20_000 },
+  flowSaveMilestone: { name: 300 }
 }
 
 export function limitError(method: Method, params: unknown): string | undefined {

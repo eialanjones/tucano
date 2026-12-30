@@ -2,12 +2,13 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { typeLabel, type Level } from '../../../../shared/attention'
+import { flowOn } from '../../../../shared/types'
 import type { Result } from '../../../../shared/rpc'
 import { call } from '../../rpc'
 import { agentById, toast, useStore } from '../../store'
 import { Modal } from '../Modal'
 import { setMute, setTypeLevel, type PrefsInfo } from './attention-data'
-import { NEVER_OFF } from './AttentionTypes'
+import { NEVER_OFF, noticeLabel } from './AttentionTypes'
 
 type Why = Result<'noticeWhy'>
 
@@ -27,6 +28,7 @@ export function NoticeWhy({ id, onClose }: { id: string; onClose: () => void }):
   }
   useEffect(load, [id])
   useEffect(loadInfo, [])
+  const flow = useStore((s) => flowOn(s.settings))
   const t = why?.notice.type
   const quietOnly = !!t && NEVER_OFF.includes(t)
   // What this kind was before, so "Desfazer" can put it back (undefined: what the mode says).
@@ -35,7 +37,7 @@ export function NoticeWhy({ id, onClose }: { id: string; onClose: () => void }):
     const before = info.prefs.types?.[t]
     const level: Level = quietOnly ? 'quiet' : 'off'
     if (!(await setTypeLevel(t, level))) return
-    toast(quietOnly ? L('ui.attention.noticeWhy.typelabelNowArrivesQuietly', { typeLabel: typeLabel(t) }) : L('ui.attention.noticeWhy.noticesOfThisKindAreOff'), {
+    toast(quietOnly ? L('ui.attention.noticeWhy.typelabelNowArrivesQuietly', { typeLabel: noticeLabel(t, flow) }) : L('ui.attention.noticeWhy.noticesOfThisKindAreOff'), {
       label: L('ui.attention.noticeWhy.undo'),
       run: () => void setTypeLevel(t, before)
     })
@@ -65,7 +67,7 @@ export function NoticeWhy({ id, onClose }: { id: string; onClose: () => void }):
           <b>{why.notice.title}</b>
           <ul>
             {why.words.map((w, i) => (
-              <li key={i}>{w}</li>
+              <li key={i}>{t && i === 0 ? w.replace(typeLabel(t), noticeLabel(t, flow)) : w}</li>
             ))}
           </ul>
           <div className="att-actions">

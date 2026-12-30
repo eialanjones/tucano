@@ -10,9 +10,20 @@ const WIKI_TABS = ['pages', 'pending', 'sources', 'review'] as const
 
 const part = (s: string): string => encodeURIComponent(s)
 
+// A place in the new board (components/flow). Always made here: two views of the same place are the same text, which is
+// how the app knows a step from standing still.
+export const boardAt = (p: { board?: string; tab?: 'epics'; epic?: string; card?: string }): View => ({
+  kind: 'board',
+  ...(p.board ? { board: p.board } : {}),
+  ...(p.tab || p.epic ? { tab: 'epics' } : {}),
+  ...(p.epic ? { epic: p.epic } : {}),
+  ...(p.card ? { card: p.card } : {})
+})
+
 // The address of a screen, or undefined for one that can't come back from a reload (the
 // builder with the Tuca: its conversation lives only in this page).
-export function viewToHash(view: View): string | undefined {
+// `flow`: the new board is on (src/shared/types.ts, flowOn): a board and an open card have an address too.
+export function viewToHash(view: View, flow = false): string | undefined {
   switch (view.kind) {
     case 'conversation':
       return `#/c/${part(view.id)}`
@@ -29,8 +40,10 @@ export function viewToHash(view: View): string | undefined {
       if (view.folder && view.doc) return `#/documents/${part(view.folder)}/${part(view.doc)}`
       return view.folder ? `#/documents/${part(view.folder)}` : '#/documents'
     case 'board':
+      if (flow && view.card) return `#/board/card/${part(view.card)}`
       if (view.epic) return `#/board/epics/${part(view.epic)}`
-      return view.tab ? '#/board/epics' : '#/board'
+      if (view.tab) return '#/board/epics'
+      return flow && view.board ? `#/board/b/${part(view.board)}` : '#/board'
     case 'store':
       return view.item ? `#/store/item/${part(view.item)}` : view.tab === 'teams' ? '#/store/teams' : view.tab === 'mine' ? '#/store/mine' : '#/store'
     case 'tuca':
@@ -45,7 +58,7 @@ export function viewToHash(view: View): string | undefined {
 
 // The screen an address names, or undefined (nothing, or a hash that isn't one of these,
 // like a #wiki/… link in a message).
-export function hashToView(hash: string): View | undefined {
+export function hashToView(hash: string, flow = false): View | undefined {
   if (!hash.startsWith('#/')) return undefined
   let parts: string[]
   try {
@@ -67,6 +80,11 @@ export function hashToView(hash: string): View | undefined {
     return { kind: 'wiki' }
   }
   if (kind === 'board' && a === 'epics') return rest[0] ? { kind: 'board', tab: 'epics', epic: rest[0] } : { kind: 'board', tab: 'epics' }
+  if (flow && kind === 'board' && rest[0] && !rest[1]) {
+    if (a === 'b') return boardAt({ board: rest[0] })
+    if (a === 'card') return boardAt({ card: rest[0] })
+  }
+  if (!flow && kind === 'board' && a) return { kind: 'board' } // a place of the new board while it is off: the board there is
   if (kind === 'documents') {
     if (!a) return { kind: 'documents' }
     return rest[0] ? { kind: 'documents', folder: a, doc: rest[0] } : { kind: 'documents', folder: a }

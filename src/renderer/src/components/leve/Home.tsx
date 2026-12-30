@@ -2,7 +2,7 @@
 // anything, what the team did today, who is doing what now, and the team's numbers.
 // With a team (more than one person), the same page says whose request each thing is, what of mine waits
 // on someone else, who called me in a group, who asked today, and who I answer for.
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useMemo, useRef, useState, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
 import { isTeam, type Agent, type Approval } from '../../../../shared/types'
 import { parseActor } from '../../../../shared/docs'
@@ -14,6 +14,7 @@ import { useForGood } from '../hold'
 import { setComposerDraft, useDictation, VoiceButton } from '../Conversation'
 import { AgentAvatar, Icon, TucaMark } from '../ui'
 import { useDone, useNeeds, useNow, useWaiting } from './hooks'
+import { useAskedCard } from './card-answers'
 import { GuideBox } from '../cards/PersonGuide'
 import { ago, clock, dayStart, firstLine, greeting, longDate, onIt, stoppedWords, type Need } from './leve-data'
 import { Numbers } from './Numbers'
@@ -27,6 +28,10 @@ import { EmailBanner } from '../EmailBanner'
 import { useWholeDay } from '../../opening-rest'
 import { Waiting } from '../Later'
 import { saidText } from '../../../../shared/said'
+
+// The new board's cards bring the board's own pieces along: only once there is one to show.
+const CardNeed = lazy(() => import('./CardNeed').then((m) => ({ default: m.CardNeed })))
+const CardLook = lazy(() => import('./CardNeed').then((m) => ({ default: m.CardLook })))
 
 // Ask the Tuca from anywhere: a new request of its own, and the page goes to it.
 export async function askTuca(text: string): Promise<void> {
@@ -86,7 +91,12 @@ export function Home(): ReactNode {
   // goes from nothing to something (or back), and then the section opens or shuts again by itself.
   const [folded, setFolded] = useState<{ empty: boolean; open: boolean }>()
   const needsOpen = folded && folded.empty === (needs.length === 0) ? folded.open : needs.length > 0
-  const shownNeeds = allNeeds ? needs : needs.slice(0, FIRST_NEEDS)
+  const firstNeeds = needs.slice(0, FIRST_NEEDS)
+  // A card a notice opened shows even past the first few, and with the section shut.
+  const card = useAskedCard(needs)
+  const [askedLast, setAskedLast] = useState(card.asked)
+  if (askedLast !== card.asked) (setAskedLast(card.asked), setFolded(undefined))
+  const shownNeeds = allNeeds ? needs : card.need && !firstNeeds.includes(card.need) ? [...firstNeeds, card.need] : firstNeeds
   const all = done.filter((d) => d.at >= dayStart(now))
   const today = team && (!admin || onlyMine) ? all.filter((d) => doneForMe(d, you, routines)) : all
   const forWhom = (d: (typeof done)[number]): string | undefined => {
@@ -111,6 +121,11 @@ export function Home(): ReactNode {
       <JoinedCards />
       {arriving && <TeamArrival />}
       <Ask ideas={!fresh} />
+      {card.look && (
+        <Suspense>
+          <CardLook key={card.look} id={card.look} asked={card.asked} onClose={card.close} />
+        </Suspense>
+      )}
       {lone && <LoneTeam now={now} />}
       {arriving ? (
         <TeamFirstDay />
@@ -146,13 +161,17 @@ export function Home(): ReactNode {
                         <div key={n.key} className="cq cq-guide-home">
                           <GuideBox t={n.task} />
                         </div>
+                      ) : n.card ? (
+                        <Suspense key={n.key} fallback={<article className="lv-card lv-need"><h3 className="lv-need__title">{n.card.card && 'title' in n.card.card ? n.card.card.title : n.card.title}</h3></article>}>
+                          <CardNeed item={n.card} now={now} asked={n === card.need ? card.asked : undefined} />
+                        </Suspense>
                       ) : (
                         <NeedCard key={n.key} need={n} now={now} />
                       )
                     )}
-                    {needs.length > FIRST_NEEDS && (
+                    {needs.length > (allNeeds ? FIRST_NEEDS : shownNeeds.length) && (
                       <button type="button" className="lv-more" aria-expanded={allNeeds} onClick={() => setAllNeeds(!allNeeds)}>
-                        {allNeeds ? L('ui.leve.home.showOnlyTheFirstOnes') : L('ui.leve.home.seeTheOtherNeedscount', { needsCount: needs.length - FIRST_NEEDS })}
+                        {allNeeds ? L('ui.leve.home.showOnlyTheFirstOnes') : L('ui.leve.home.seeTheOtherNeedscount', { needsCount: needs.length - shownNeeds.length })}
                       </button>
                     )}
                   </>

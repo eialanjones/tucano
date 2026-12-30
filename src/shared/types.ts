@@ -995,6 +995,7 @@ export interface EndpointSettings {
 export interface Settings {
   node?: { apps?: AgentApp[]; folders?: string[]; device?: string } // this computer lent to servers' Tucanos (core/node-server.ts): the apps and folders it lends (its id there is core/node-device.ts's; `device`: where versions before kept it)
   workspaceName: string // the person's name: what the agents call them
+  flow?: true // the new board is on (src/shared/flow/): its engine and tools run, the old board's don't
   workspaceLabel?: string // the workspace's own name, in the switcher; unset: workspaceName
   workspacePicture?: string // on a server, the workspace's own picture at the top of the sidebar (a desktop's is in workspaces.json); unset: its initial
   context: string
@@ -1271,6 +1272,9 @@ export function claudeWindows(q: Quota): CodexQuota | undefined {
   ]
   return windows.length ? { windows, at: q.at } : undefined
 }
+
+// The one switch between the old board and the new one: never both.
+export const flowOn = (s: Pick<Settings, 'flow'>): boolean => s.flow === true
 
 // Whether `now` falls in the quiet hours (which may cross midnight).
 export function inQuietHours(q: Settings['quietHours'], now = new Date()): boolean {

@@ -3,11 +3,11 @@
 // that went away, nudges the ones that wait too long, and writes the daily summary. Plain functions with their
 // dependencies handed in; src/core/index.ts wires them (the tick order is in the note at sweepNeeds).
 import { randomUUID } from 'node:crypto'
-import { localMinutes, type AttentionItem, type AttentionPrefs, type NoticeInput, type NoticeRow, type NoticeType, type Origin } from '../shared/attention'
+import { localMinutes, type AttentionItem, type AttentionPrefs, type FlowNeed, type NoticeInput, type NoticeRow, type NoticeType, type Origin } from '../shared/attention'
 import { L } from '../shared/lang'
 import { cameBack } from '../shared/board-work'
 import { goalAlerts, tasksOfGoal, type GoalAlert } from '../shared/goals'
-import { delegating, type DispatchState, type Person, type Task } from '../shared/types'
+import { delegating, flowOn, type DispatchState, type Person, type Settings, type Task } from '../shared/types'
 import type { NotifyMeta } from '../shared/watch'
 import type { Db } from './db'
 import type { People } from './people'
@@ -17,6 +17,8 @@ import { humanize } from './watch-skill'
 import { assignedWhen, assignmentWords } from './human-tasks'
 import { stuckWords } from './board-wait'
 import { isBlocked } from './goals'
+import { MANY, boardMode, flowDigest, keepsRow, noteSwitch, noticeOf, quietRow, tellFlowFinished, tellMany, toldAnew } from './flow/finished'
+import { flowNeeds } from './flow/needs'
 
 export interface RoutineProblem {
   routineId: string
@@ -32,6 +34,7 @@ export interface ItemsDeps {
   people: People
   notice: (n: NoticeInput) => void
   prefsOf: (personId: string) => AttentionPrefs
+  settings: () => Settings // which board is on (flowOn)
   dispatchState: () => DispatchState | undefined
   routineProblems: () => RoutineProblem[]
   now?: () => number
@@ -51,7 +54,11 @@ const rankOf = (t: NoticeType): number => NEED_RANK[t] ?? 10
 // of them (its task is still the person's while it is open). The owner's 72 h row is not: the owner's list does not hold
 // that task, so the sweep would close it at once; human-tasks closes it when the task closes. A board wait (`wait:`) is
 // one: told by board-wait.ts when it starts, it leaves when the task no longer waits that way (accepted, moved on, extended).
-const MANAGED = /^(delivery|suggest|stuck|goal|limit|routine|wait):|^task_for_me:[^:]+:\d+(:again|:cover|:knock|:24h)?$/
+// The new board's (`flow:`, flow/needs.ts) are all of this kind.
+const MANAGED = /^(delivery|suggest|stuck|goal|limit|routine|wait|flow):|^task_for_me:[^:]+:\d+(:again|:cover|:knock|:24h)?$/
+// What only the old board closes: with the new one on nobody does, so the sweep lets go of it.
+const OLD_BOARD = /^(cant|left):|^task_for_me:[^:]+:\d+:72h(:|$)/
+const managed = (deps: ItemsDeps, key: string): boolean => MANAGED.test(key) || (OLD_BOARD.test(key) && flowOn(deps.settings()))
 const SUFFIX = /:(again|cover|knock|24h)$/
 const DECIDED = /^(approval|question):/ // closed when the inbox no longer lists them (decided, answered)
 // What opening an item from the list settles: nothing is left to do about it but look. An account limit, a goal alert, a
@@ -77,7 +84,7 @@ const nameOf = (db: Db, id?: string): string => (id ? db.agent(id)?.name : undef
 // ---------- what the live state says needs the person ----------
 
 // One item the live state keeps: `key` is both its dedupe key and the log row's.
-interface Keyed {
+export interface Keyed {
   key: string
   type: NoticeType
   origin: Origin
@@ -88,6 +95,13 @@ interface Keyed {
   meta?: NotifyMeta
   ref: string
   at: number
+  card?: FlowNeed // a row of the new board
+  shown?: false // live, but behind another row of the same card: neither told nor listed
+  newest?: number // when the last thing the row stands for came to them
+  silent?: true // they know of it already: listed, logged as told
+  again?: true // after their OK something else came under the same key: listed and told anew
+  fell?: { who?: string } // it came by itself; `who`: who had it and left. Many at once are one notice
+  from?: string // who gave it to them, by name: many of these are one notice too
 }
 
 function deliveries(db: Db, tasks: Task[]): Keyed[] {
@@ -242,7 +256,8 @@ function routines(deps: ItemsDeps, person: Person): Keyed[] {
 }
 
 // Everything the sweep keeps for one person (the kinds that are not in the inbox).
-function keyedFor(deps: ItemsDeps, person: Person): Keyed[] {
+function keyedFor(deps: ItemsDeps, person: Person, now: number): Keyed[] {
+  if (flowOn(deps.settings())) return [...flowNeeds(deps, person, now), ...routines(deps, person)]
   const tasks = deps.db.tasks(person.id)
   // The same visibility the log's rows get: the conversation is the person's and the agent is not hidden from them.
   const visible = (k: Keyed): boolean => (!k.conversationId || deps.people.canSeeFrom(person, k.conversationId)) && (!k.agentId || !deps.people.agentHidden(person, k.agentId))
@@ -284,17 +299,17 @@ export function attentionItems(deps: ItemsDeps, personId: string): AttentionItem
   const row = new Map(open.map((r): [string, NoticeRow] => [r.key!, r]))
   // Opened already (noticeSeen), or dismissed with "OK" (attention-dismiss.ts): the item stays out of the list until it goes away and comes back.
   const seen = new Set(db.seenNeeds(person.id).map((r) => r.key!))
-  for (const k of keyedFor(deps, person)) {
-    if (seen.has(k.key)) continue
+  for (const k of keyedFor(deps, person, now)) {
+    if ((seen.has(k.key) && !k.again) || k.shown === false) continue
     const r = row.get(k.key)
-    add({ id: k.key, type: k.type, ...(k.agentId ? { agentId: k.agentId } : {}), title: k.title, why: k.body, at: r?.at ?? (k.at || now), ref: k.ref, ...(k.conversationId ? { conversationId: k.conversationId } : {}), ...(r ? { noticeId: r.id } : {}) })
+    add({ id: k.key, type: k.type, ...(k.agentId ? { agentId: k.agentId } : {}), title: k.title, why: k.body, at: r?.at ?? (k.at || now), ref: k.ref, ...(k.card ? { card: k.card } : {}), ...(k.conversationId ? { conversationId: k.conversationId } : {}), ...(r ? { noticeId: r.id } : {}) })
   }
   for (const r of open) {
     const key = r.key!
     if (key.endsWith(':again') || key.endsWith(':knock')) continue
     const cover = key.endsWith(':cover')
     // A hand raised, a wait that got stuck or something that failed (not one the live state keeps); a nudge to the person who covers.
-    const mine = !cover && !MANAGED.test(key) && (r.type === 'raised_hand' || r.type === 'task_waiting' || r.type === 'failed')
+    const mine = !cover && !managed(deps, key) && (r.type === 'raised_hand' || r.type === 'task_waiting' || r.type === 'failed')
     const nudge = cover && !INBOX_KINDS.includes(r.type)
     if (!mine && !nudge) continue
     // A row whose conversation the person can no longer see is not listed (access that went away).
@@ -330,9 +345,7 @@ function baseline(deps: ItemsDeps, personId: string, keyed: Map<string, Keyed>, 
     recorded = db.tx((): string[] => {
       const marker = db.logNotice({ id: randomUUID(), personId, at: now, type: 'digest', origin: 'board', title: L('core.attentionItems.itemsThatAlreadyExistedWere'), body: '', key: BASELINE, level: 'off', reasons: [], inputs: {}, channels: [], batch: false, sentAt: now, escalated: true })
       if (!marker) return []
-      for (const k of keyed.values()) {
-        db.logNotice({ id: randomUUID(), personId, at: now, type: k.type, origin: k.origin, ...(k.agentId ? { agentId: k.agentId } : {}), ...(k.conversationId ? { conversationId: k.conversationId } : {}), title: k.title, body: k.body, key: k.key, level: 'off', reasons: [], inputs: {}, channels: [], ...(k.meta ? { meta: k.meta } : {}), batch: false, sentAt: now, escalated: true })
-      }
+      for (const k of keyed.values()) db.logNotice(quietRow(personId, k, now, now))
       return [...keyed.keys()]
     })
   } catch (e) {
@@ -355,7 +368,7 @@ export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
   for (const p of persons) {
     let items: Keyed[]
     try {
-      items = keyedFor(deps, p)
+      items = keyedFor(deps, p, now)
     } catch (e) {
       console.error('[attention] sweep', p.id, e)
       // Left alone this minute: their items still count as live, so the covers' rows of them are not closed.
@@ -369,6 +382,8 @@ export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
     }
     byPerson.set(p.id, keyed)
   }
+  // The other board was turned on: what it already waited for is on the list and calls no one.
+  noteSwitch(deps, byPerson, now)
   const current = new Set<string>()
   for (const p of persons) {
     const keyed = byPerson.get(p.id)
@@ -379,6 +394,7 @@ export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
     }
     baseline(deps, p.id, keyed, now)
     const open = db.openNeeds(p.id)
+    const many: Keyed[] = []
     const openKeys = new Set(open.map((r) => r.key))
     for (const [key, k] of keyed) {
       const mark = `${p.id}|${key}`
@@ -386,17 +402,22 @@ export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
       // Still open in the log: told already (kept, so an acted row later is not told again while the item is live).
       if (openKeys.has(key)) {
         told.add(mark)
+        if (toldAnew(db, k, open, now)) many.push(k)
         continue
       }
-      if (told.has(mark)) continue
+      if ((told.has(mark) && !k.again) || k.shown === false) continue
       told.add(mark)
       // Seen by the person while live: not told again, also after a restart (the row keeps its key while the item lives).
-      if (db.noticeByKey(p.id, key)?.actedAt) continue
+      if (!k.again && db.noticeByKey(p.id, key)?.actedAt) continue
       // The item came back after its old episode was acted on: that row goes, so the new episode is told.
       db.forgetActed(p.id, key)
       changed = true
-      deps.notice({ type: k.type, origin: k.origin, title: k.title, body: k.body, key, to: [p.id], ...(k.agentId ? { agentId: k.agentId } : {}), ...(k.conversationId ? { conversationId: k.conversationId } : {}), ...(k.meta ? { meta: k.meta } : {}) })
+      if (k.silent) db.logNotice(quietRow(p.id, k, k.at || now, now))
+      else if (k.fell || k.from !== undefined) many.push(k)
+      else deps.notice(noticeOf(k, p.id))
     }
+    if (many.length) changed = true
+    for (const key of tellMany(deps, p.id, many, now)) told.delete(`${p.id}|${key}`)
     // An approval decided or a question answered leaves the inbox: its rows (and nudges) are done.
     let waiting: Set<string> | undefined
     if (open.some((r) => DECIDED.test(r.key!))) {
@@ -413,19 +434,19 @@ export function sweepNeeds(deps: ItemsDeps, now: number): boolean {
         if (waiting && !waiting.has(key.replace(SUFFIX, ''))) db.noticeActed(p.id, key, now)
         continue
       }
-      if (!MANAGED.test(key)) continue
+      if (!managed(deps, key)) continue
       const cover = key.endsWith(':cover')
       const base = key.replace(SUFFIX, '')
       // A cover's row lives while the covered person's item does.
-      if (cover ? all.has(base) : keyed.has(base)) continue
+      if ((cover ? all.has(base) : keyed.has(base)) || keepsRow(deps, r, now)) continue
       db.closeNotice(r.id, now)
       changed = true
     }
     for (const r of db.seenNeeds(p.id)) {
       const key = r.key!
-      if (!MANAGED.test(key)) continue
+      if (!managed(deps, key)) continue
       const base = key.replace(SUFFIX, '')
-      if (key.endsWith(':cover') ? all.has(base) : keyed.has(base)) continue
+      if ((key.endsWith(':cover') ? all.has(base) : keyed.has(base)) || keepsRow(deps, r, now)) continue
       db.closeNotice(r.id, now)
     }
   }
@@ -442,8 +463,8 @@ export function escalateNeeds(deps: ItemsDeps, now: number): void {
   const { db } = deps
   for (const r of db.unescalated(now - 2 * HOUR)) {
     if (!r.key) continue
-    // A nudge is not nudged again, nor a raised hand they already opened (it stays on the list, they know).
-    if (SUFFIX.test(r.key) || (r.type === 'raised_hand' && r.readAt)) {
+    // A nudge is not nudged again, nor the notice for many, nor a raised hand they already opened (it stays on the list, they know).
+    if (SUFFIX.test(r.key) || r.key.startsWith(MANY) || (r.type === 'raised_hand' && r.readAt)) {
       db.markEscalated(r.id)
       continue
     }
@@ -454,12 +475,17 @@ export function escalateNeeds(deps: ItemsDeps, now: number): void {
       continue
     }
     if (r.at >= now - hours * HOUR) continue
+    // Behind another row of its card, or a question of it: that one is what calls them. Said as it is now: the words of a
+    // card's row change while it is the same row (one subtask of two is done).
+    const live = r.key.startsWith('flow:') && flowOn(deps.settings()) ? flowNeeds(deps, person, now).find((k) => k.key === r.key) : undefined
+    if (live?.shown === false) continue
+    const { title, body } = live ?? r
     const base = { type: r.type, origin: r.origin, ...(r.agentId ? { agentId: r.agentId } : {}), ...(r.conversationId ? { conversationId: r.conversationId } : {}), ...(r.threadId ? { threadId: r.threadId } : {}), ...(r.meta ? { meta: r.meta } : {}) }
-    deps.notice({ ...base, title: r.title, body: L('core.attentionItems.stillWaitingForYouBody', { body: r.body }), key: `${r.key}:again`, to: [person.id] })
+    deps.notice({ ...base, title, body: L('core.attentionItems.stillWaitingForYouBody', { body }), key: `${r.key}:again`, to: [person.id] })
     // A cover is escalated only what they can act on; an account limit only when they are an admin (the wiring checks what they may see).
     const cover = person.delegateTo && delegating(person, person.delegateTo, now) ? db.person(person.delegateTo) : undefined
     if (cover && COVER_KINDS.includes(r.type) && (r.type !== 'account_limit' || isAdmin(cover))) {
-      deps.notice({ ...base, title: r.title, body: L('core.attentionItems.nameIsAwayAndThisIsWaiting', { name: person.name, body: r.body }), key: `${r.key}:cover`, to: [cover.id] })
+      deps.notice({ ...base, title, body: L('core.attentionItems.nameIsAwayAndThisIsWaiting', { name: person.name, body }), key: `${r.key}:cover`, to: [cover.id] })
     }
     db.markEscalated(r.id)
   }
@@ -474,12 +500,14 @@ export function digestText(deps: ItemsDeps, personId: string, since: number): { 
   const { db } = deps
   const person = db.person(personId)
   if (!person) return { headline: '', lines: [] }
-  const tasks = db.tasks(personId)
+  const flow = flowOn(deps.settings())
+  const tasks = flow ? [] : db.tasks(personId)
   const done = tasks.filter((t) => t.state === 'done' && (t.doneAt ?? 0) >= since).length
   const handed = tasks.filter((t) => t.state !== 'done' && !!t.delivery && t.delivery.at >= since).length
   const started = tasks.filter((t) => t.state === 'doing' && (t.startedAt ?? 0) >= since).length
   const needs = attentionItems(deps, personId)
-  const rows = db.noticesSince(personId, since).filter((r) => r.type !== 'digest')
+  // With the new board, not the rows only written as told (quietRow: no reason): nothing came in then.
+  const rows = db.noticesSince(personId, since).filter((r) => r.type !== 'digest' && !(flow && r.level === 'off' && !r.reasons.length))
   const calls = rows.filter((r) => r.level === 'call').length
   const routineResults = rows.filter((r) => r.type === 'routine_result').length
 
@@ -488,13 +516,15 @@ export function digestText(deps: ItemsDeps, personId: string, since: number): { 
     : L('core.attentionItems.nothingIsWaitingForYou')
   const lines: string[] = []
   // The same title twice (an agent that raised its hand three times) is one line.
-  const waiting = [...new Set(needs.map((n) => n.title))]
-  for (const title of waiting.slice(0, 3)) lines.push(L('core.attentionItems.waitingForYouTitle', { title }))
+  // A card's says what it waits for by itself ("Falta o seu ok: ...").
+  const waiting = [...new Set(needs.map((n) => (n.card ? n.title : L('core.attentionItems.waitingForYouTitle', { title: n.title }))))]
+  lines.push(...waiting.slice(0, 3))
   if (waiting.length > 3) lines.push(L('core.attentionItems.andWaitingcountMore', { waitingCount: waiting.length - 3 }))
   if (done) lines.push(L('core.attentionItems.countFinished', { done, count: count(done, ['task', 'tasks'], ['task', 'tasks']) }))
   if (handed) lines.push(L('core.attentionItems.countHandedIn', { handed, count: count(handed, ['delivery', 'deliveries'], ['delivery', 'deliveries']) }))
   if (started) lines.push(L('core.attentionItems.countStarted', { started, count: count(started, ['task', 'tasks'], ['task', 'tasks']) }))
-  const ds = isAdmin(person) ? deps.dispatchState() : undefined
+  if (flow) lines.push(...flowDigest(deps, person, since))
+  const ds = !flow && isAdmin(person) ? deps.dispatchState() : undefined
   if (ds?.rhythm) {
     const working = ds.agents.filter((a) => a.state === 'working').length
     if (working) lines.push(L('core.attentionItems.workingAgentsAreWorkingNow', { working }))
@@ -545,7 +575,10 @@ export function runDigests(deps: ItemsDeps, now: number): void {
 // after closing one. The steps themselves are the agents' own work, and tell no one.
 const CARD_SETTLES = 5 * 60_000
 export function tellFinishedCards(deps: ItemsDeps, now: number): void {
-  for (const c of deps.db.board.finished(now - HOUR, now - CARD_SETTLES)) {
+  if (flowOn(deps.settings())) return tellFlowFinished(deps, now - HOUR, now - CARD_SETTLES)
+  // Back from the new board, what finished before that was told there; until the sweep notes it, nothing is news.
+  if (boardMode(deps.db)?.mode === 'flow') return
+  for (const c of deps.db.board.finished(Math.max(now - HOUR, boardMode(deps.db)?.at ?? 0), now - CARD_SETTLES)) {
     deps.notice({
       type: 'card_done',
       origin: 'board',

@@ -22,7 +22,7 @@ import type { CoreEvent } from '../shared/rpc'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { GrantLevel, LeaveAsk, TucaLeave } from '../shared/types'
 import { isAsked, saidText } from '../shared/said'
-import { ACCESS_REQUEST, QUIET_IDLE_STOP, inQuietHours, reservesOf, CONNECT_ACCOUNT, REQUEST_ACCOUNT, CONTINUE_IN_DM, CACHE_READ_WEIGHT, inChannel, isTeam, describeSchedule, workIn, ENGINES, ERRORS_STOP, usable, modelInfo, PENDING_WAIT_MINUTES, REPEAT_STOP, REPEAT_WARN, SAME_TOOL_STOP, SAME_TOOL_WARN, SLEEPS_FREE, SLEEPS_STOP, RUN_BUDGET_PCT, AUTO_CONTINUES, RUN_STALL_MINUTES, IMAGE_MIMES, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, type FileUpload, type Account, type Agent, type Approval, type Artifact, type ImageUpload, type Connector, type ConnectorTool, type Conversation, type EngineId, type Message, type Quota, type Reach, type ReachWaiting, type Receipt, type Person, type Proposal, type Question, type Routine, type Run, type RunStatus, type Settings, type Step, wikiAccess, MAX_PROPOSALS, proposalKey, proposalsOf, isAccessChange, onlyAccessChanges, personScope, type Memory } from '../shared/types'
+import { ACCESS_REQUEST, QUIET_IDLE_STOP, inQuietHours, reservesOf, CONNECT_ACCOUNT, REQUEST_ACCOUNT, CONTINUE_IN_DM, CACHE_READ_WEIGHT, inChannel, isTeam, flowOn, describeSchedule, workIn, ENGINES, ERRORS_STOP, usable, modelInfo, PENDING_WAIT_MINUTES, REPEAT_STOP, REPEAT_WARN, SAME_TOOL_STOP, SAME_TOOL_WARN, SLEEPS_FREE, SLEEPS_STOP, RUN_BUDGET_PCT, AUTO_CONTINUES, RUN_STALL_MINUTES, IMAGE_MIMES, MAX_IMAGE_BYTES, MAX_IMAGES_PER_MESSAGE, MAX_FILE_BYTES, MAX_FILES_PER_MESSAGE, type FileUpload, type Account, type Agent, type Approval, type Artifact, type ImageUpload, type Connector, type ConnectorTool, type Conversation, type EngineId, type Message, type Quota, type Reach, type ReachWaiting, type Receipt, type Person, type Proposal, type Question, type Routine, type Run, type RunStatus, type Settings, type Step, wikiAccess, MAX_PROPOSALS, proposalKey, proposalsOf, isAccessChange, onlyAccessChanges, personScope, type Memory } from '../shared/types'
 import { SEARCH_THREADS, clock, HISTORY_LIMIT, READ_THREAD, liveContext, mentioned, NO_LIVE, snip, systemPrompt, transcript, transcriptBlocks, type GitHubAccess, type PromptOpts, type Waiting } from './context'
 import { SEARCH_MEMORIES, contextWindow, ESQUECER, REMEMBER, searchThreads, type Memories } from './memory'
 import { saysNothing, type Brought } from './reach'
@@ -69,6 +69,7 @@ import { TREM_SAIU, BOARD_TRAIN_TOOL_NAMES } from './board-train'
 import { inServedTeam, leadsServed, MUDAR_RITMO, paceName, rhythmFrom, type RhythmPatch } from './board-rhythm'
 import { trainLeftByAgent } from './train-prs'
 import { backToDoing } from './board-return'
+import { FLOW_TOOL_NAMES, flowReply, noteTurnEnd, noteTurnStart, sharedCard, type EngineDeps } from './flow/runs-hook'
 import { isPause } from '../shared/board-work'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startedBy, startNow, startWork } from './board-work'
 import { cardBriefing } from './board-batch'
@@ -81,7 +82,7 @@ import { DELIVERY_TOOL_NAMES, deliverWork, ENTREGAR_TAREFA, REVISAR_ENTREGA, rev
 import { READ_SKILL, PROPOSE_SKILL, SKILL_TOOL_NAMES, withSkillChange, type Skills } from './skills'
 import { availableModels, builderGuide, builderSection, draftFrom, helperSection, PROPOSE_AGENT, PROPOSE_TEAM, teamFrom } from './tuca'
 import { appliesNow, decidedCards, keepDecided, UNDO_MS } from './tuca-apply'
-import { READ_GUIDE, readGuide } from './guide'
+import { guidePages, READ_GUIDE, readGuide } from './guide'
 import { feedbackFrom, READ_AGENT, READ_ROUTINES, pendingAgents, PROPOSE_FEEDBACK, proposalFrom, PROPOSAL_TOOLS, readAgent, readRoutines, READ_TOOLS, TUCA_PROPOSAL_TOOLS, WORKSPACE_STATE, workspaceState, type Machine, type ReadCtx } from './tuca-help'
 import { covering, DO_IT_MYSELF, forRole, freeAsk, freeLeave, kindKey, leaveChoice, leaveDecision, leaveFrom, leaveSection, leavesFor, leaveTask, leaveTools, newLeave, shouldSuggest, suggestNote, timesDone, tucaReach, withLeaves, type LeaveChoice } from './tuca-leave'
 import type { Db } from './db'
@@ -121,7 +122,7 @@ import { newScriptVia, rawText, RODAR_SCRIPT, readScriptArgs, repeatedInScript, 
 import { scriptLabel, SCRIPT_MAX_RESULT_BYTES, SCRIPT_TOOL } from '../shared/script'
 import { commandStep, describedAs, execSummary, keyArg, maskSecrets, resultOutput, resultSummary } from './step-text'
 import { during, inReplyTool, traceReply, tracing, type ReplyText, type ReplyTrace, type SpanRef } from './telemetry'
-import { askMessage, askTask, followMessage, followTask, fromPlace, byCode, wantsDm, inPlace, placeOf, CANCEL_DELEGATION, ORIENTAR_PEDIDO, channelNamed, codeOf, DELEGATION_TOOL_NAMES, DELEGATION_TOOLS, MAX_DELEGATIONS_PER_REPLY, parseAsk, DELEGATE, ANSWER_DELEGATION, returnTask, teamMember, teammateNote, teamSection, type AskContext, type Returned, folderOfAsk, knownSubject, laneOfAsk, samePart, sameSubject, sharesThread, threadForAsk, type Ask, MAX_ROUNDS } from './delegations'
+import { askMessage, askTask, followMessage, followTask, fromPlace, byCode, wantsDm, inPlace, placeOf, CANCEL_DELEGATION, ORIENTAR_PEDIDO, channelNamed, codeOf, DELEGATION_TOOL_NAMES, delegationTools, MAX_DELEGATIONS_PER_REPLY, parseAsk, DELEGATE, ANSWER_DELEGATION, returnTask, teamMember, teammateNote, teamSection, type AskContext, type Returned, folderOfAsk, knownSubject, laneOfAsk, samePart, sameSubject, sharesThread, threadForAsk, type Ask, MAX_ROUNDS } from './delegations'
 import { fromBoard, isP0BoardWork, isP0Delegation, openLimitRefusal } from './request-priority'
 import { absorbParked, askerMessages, unansweredAsk } from './request-followups'
 import { anyoneOf, askKind, bossOf, channelsOf, entriesOf, headsOf, MAX_CHAIN, sectorName, sectorOf, reportsOf, withoutTheirTeams } from '../shared/org'
@@ -502,6 +503,7 @@ export interface RunnerDeps {
   whatsapp?: Pick<WhatsApp, 'has' | 'tools' | 'call' | 'approved' | 'always' | 'what'> // without it, no agent has WhatsApp
   routines?: Pick<Routines, 'schedule' | 'cancel' | 'forAgent' | 'remove' | 'save' | 'mayChange'> // without it, agents can't schedule
   outsideHooks?: Pick<OutsideHooks, 'turn' | 'setSecret'> // without it, agents can't ask to be woken from outside (request_webhook)
+  flow?: () => EngineDeps // the new board (src/core/flow/): one object for the whole app
   keepReply?: (messageId: string, conversationId: string, personId: string) => void // a routine's finished reply, kept for the person who asked (no push)
   notice?: (n: NoticeInput) => void // everything told to a person goes through here, with its type and origin: the notifier decides who is called (src/core/attention.ts)
   // The classifier that picks who replies, when one is chosen in Settings › Classifiers. `key` and
@@ -718,6 +720,7 @@ type Parked = { agent: Agent; conv: Conversation; opts: ReplyOpts; urgent: boole
 const RETRY_NOTE = (): string =>
   L('core.runs.whenAskingYouToTryAgainThe')
 type Control = {
+  cancelled?: true // the new board ended its session (cutReplies)
   ctl: AbortController
   msg: Message
   reason?: 'stopped' | 'limit' | 'budget' | 'loop' | 'errors' | 'stall' | 'computer' | 'sleeping'
@@ -2104,6 +2107,28 @@ export class Runner {
     c.ctl.abort()
   }
 
+  // The new board ends these replies of a session (src/core/flow/): cancelled, not stopped by a person, and what
+  // they left open with someone closes. `byPerson`: someone stopped the work on the card, so it reads as any stop of theirs.
+  cutReplies(ids: string[], byPerson?: boolean): void {
+    const { db, emit } = this.deps
+    for (const id of ids) {
+      const m = db.message(id)
+      if (!m?.run) continue
+      this.closeDelegationApproval(db.approvalForMessage(id), L('core.flow.run.stopped'))
+      const question = db.question(id)
+      if (question?.state === 'open') {
+        db.saveQuestion({ ...question, state: 'closed' })
+        emit({ type: 'inbox' })
+      }
+      const running = this.controllers.get(id)
+      if (!running) this.update(m, { run: { ...m.run, status: 'stopped', ...(byPerson ? {} : { cancelled: true }), retryAt: undefined, endedAt: Date.now() } })
+      else {
+        if (!byPerson) running.cancelled = true
+        this.stop(id)
+      }
+    }
+  }
+
   // A person is deleting these messages: what was going on for them stops first, so nothing is left working on
   // words that are gone. Returns every message to delete: the ones given, and the replies to them that were still
   // being written (or waiting to try again), which would answer nothing.
@@ -2294,6 +2319,8 @@ export class Runner {
     const conv = db.conversation(r.conversationId)
     const agent = db.agent(r.agentId)
     if (!conv || !agent || agent.archived || studying(agent)) return undefined // its routines wait for the study to end
+    // With the new board on, a routine that works on a task or measures a goal of the old one has nothing to do.
+    if (((r.taskId && db.task(r.taskId)) || goalOfRoutine(db, r)) && flowOn(await this.deps.settings())) return undefined
     const me = (await this.deps.settings()).workspaceName
     if (this.paused || (when.current && !when.current())) return undefined
     const { event } = when
@@ -2981,6 +3008,8 @@ export class Runner {
       throw e
     } finally {
       traced.lease?.() // the reply no longer counts on its login, however it ended
+      const board = this.deps.flow?.()
+      if (board) noteTurnEnd(board)
       // However a question's quiet turn ended (even before it ran: the month's limit, no login), its card stops waiting on it.
       if (opts.clarify) clarifyEnded(this.askHost(), opts.clarify)
     }
@@ -3290,14 +3319,25 @@ export class Runner {
 
     save()
 
+    // The new board is on: it counts this reply when it is work on a card, and nothing of the old board is offered.
+    const flowing = flowOn(settings)
+    if (flowing && !own && !opts.clarify && this.deps.flow && !noteTurnStart(this.deps.flow(), msg.id)) {
+      save({ run: { ...msg.run!, status: 'stopped', cancelled: true, endedAt: Date.now(), steps: closeThinking('error', L('core.runs.stopped')) } })
+      return msg
+    }
+    // Work on a card someone other than who asked for it has changed uses only what is the team's: nothing that is one
+    // person's. Asked again at each call (a card can be changed meanwhile), and once so, so to the end.
+    let shared = false
+    const teamOnly = (): boolean => (shared ||= flowing && sharedCard(db, msg.id))
+
     // In the thread of a card being put together a reply only reads, and says how the card should be.
-    const putting = opts.clarify ? undefined : cardPutting(db, this.deps.cardDrafts?.(), { conv, threadId: msg.threadId, replyTo, agentId: agent.id })
+    const putting = opts.clarify || flowing ? undefined : cardPutting(db, this.deps.cardDrafts?.(), { conv, threadId: msg.threadId, replyTo, agentId: agent.id })
 
     const cwd = join(this.deps.workDir, agent.id)
     mkdirSync(cwd, { recursive: true })
     const members = this.members(conv)
     const memory = this.deps.memory
-    const { summary, messages: windowAll, before: beforeAll = [] } = memory?.window(db.conversation(conv.id) ?? conv, msg) ?? contextWindow(db, msg, HISTORY_LIMIT)
+    const { summary: summaryAll, messages: windowAll, before: beforeAll = [] } = memory?.window(db.conversation(conv.id) ?? conv, msg) ?? contextWindow(db, msg, HISTORY_LIMIT)
     // Whom this reply is for: the person every "ask", "tell" and "approve" in its prompt and tools
     // means. The owner reads by the workspace's name, so one person's prompts stay as they were.
     const resolved = opts.for?.length ? this.sharedRequester(opts.for) : undefined
@@ -3325,7 +3365,7 @@ export class Runner {
     // A connector holds only while its person may give one (an admin); and at each call they are read again,
     // so a leave taken back in the middle of a reply stops there.
     const isTuca = agent.kind === 'tuca'
-    const leavesNow = (): TucaLeave[] => (isTuca ? forRole(leavesFor(db.tucaLeaves(requester.id), conv.id), isAdmin(db.person(requester.id) ?? requester)) : [])
+    const leavesNow = (): TucaLeave[] => (isTuca && !teamOnly() ? forRole(leavesFor(db.tucaLeaves(requester.id), conv.id), isAdmin(db.person(requester.id) ?? requester)) : [])
     const leaves = leavesNow()
     // And what he has without asking: reading every connector, for an admin (tucaReach).
     const reach = (a: Agent): Agent => tucaReach(a, this.deps.connectors?.list() ?? [], isAdmin(db.person(requester.id) ?? requester))
@@ -3342,7 +3382,11 @@ export class Runner {
     // What the person this reply is for can see: never someone else's DM (nor what lives in one), nor
     // what a channel held before the Tucano had more people (the owner's: see People.visibleAt).
     const sees = new People(db)
-    const windowed = windowAll.filter((m) => sees.visibleAt(requester, m))
+    // Of a conversation that isn't everyone's, a card for the team only reads its own thread.
+    const mine = new Set([msg.id, replyTo, jobId])
+    const threadOnly = teamOnly() && (conv.kind === 'dm' || !!conv.people)
+    const summary = threadOnly ? undefined : summaryAll
+    const windowed = windowAll.filter((m) => sees.visibleAt(requester, m) && (!threadOnly || !!msg.threadId || [m.id, m.run?.replyTo, m.run?.job].some((id) => !!id && mine.has(id))))
     // With more than one person, every call in a group opens a thread (decision 22): the agent reads the
     // group's conversation before the message that called it, as it would have outside a thread, and not
     // only the few lines that were on screen.
@@ -3351,7 +3395,7 @@ export class Runner {
       conv.kind === 'channel' && !conv.threads && root && !root.threadId && db.severalPeople()
         ? db.recentMessages(conv.id, HISTORY_LIMIT, null, root.at).filter((m) => m.id !== root.id && m.at < root.at && m.author.kind !== 'system' && !!m.text.trim())
         : undefined
-    const above = (groupAbove ?? beforeAll).filter((m) => sees.visibleAt(requester, m)) // what was on screen when a person opened this thread
+    const above = (threadOnly ? [] : (groupAbove ?? beforeAll)).filter((m) => sees.visibleAt(requester, m)) // what was on screen when a person opened this thread
     // A routed reply answers its message, and its transcript ends there: what people wrote after it
     // is another reply's. Replies that came in since to what was before it (its own earlier one,
     // say) are what was already said: they go before it. Replies to it or to later ones, none.
@@ -3426,13 +3470,16 @@ export class Runner {
     const canRemember = !app && !!memory && !!this.deps.gateway && agent.memory !== 'read'
     // Past the prompt's budget, the older memories are searched instead: the tool shows up only then.
     const present = presentPeople(db, conv, history, requester)
-    const promptMemories = app ? undefined : memory?.forPrompt(agent, present, conv)
+    // For the team only: no one's memories, and of the agent's notes the ones everybody's work may read.
+    const memoryOf = (): { people: string[]; conv: Conversation } => (teamOnly() ? { people: [], conv: { ...conv, kind: 'dm', owner: '' } } : { people: present, conv })
+    const promptMemories = app ? undefined : memory?.forPrompt(agent, memoryOf().people, memoryOf().conv)
     const canSearch = !!this.deps.gateway && !!promptMemories?.searchable
     // A thread sees only itself, and the conversation only what's outside threads: the other
     // threads, of the conversations this agent is in, are looked up.
     const canSeekThreads = !!this.deps.gateway && (!!msg.threadId || db.threadRoots(conv.id).size > 0)
-    const visible = (conversationId: string | undefined): boolean => sees.canSeeFrom(requester, conversationId)
-    const myConversations = (): Conversation[] => db.conversations().filter((c) => c.members.includes(agent.id) && sees.canSeeConversation(requester, c))
+    const everyones = (c: Conversation | undefined): boolean => !teamOnly() || (c?.kind === 'channel' && !c.people)
+    const visible = (conversationId: string | undefined): boolean => sees.canSeeFrom(requester, conversationId) && (!teamOnly() || (!!conversationId && everyones(db.conversation(conversationId))))
+    const myConversations = (): Conversation[] => db.conversations().filter((c) => c.members.includes(agent.id) && sees.canSeeConversation(requester, c) && everyones(c))
     // Any agent may propose agents, teams, routines and channels (a card the person applies); only the
     // Tuca helps with Tucano itself, with the guide and a look at the workspace.
     const proposes = !!this.deps.gateway
@@ -3461,7 +3508,7 @@ export class Runner {
     // another's would read. Until each has one of their own, he works without it there.
     const sharedTuca = agent.kind === 'tuca' && db.people().length > 1
     // Told to work only on the computer of whoever this is for: the server's isn't there to drift to (core/workplace.ts).
-    const theirsOnly = onlyOnTheirs(agent, this.deps.connectors?.list() ?? [], namedId, db.ownerId())
+    const theirsOnly = onlyOnTheirs(agent, this.deps.connectors?.list() ?? [], teamOnly() ? undefined : namedId, db.ownerId())
     let computers = this.deps.gateway && agent.computer && !sharedTuca && !putting && !theirsOnly ? this.deps.computers : undefined
     // Docker was off last time: asked again now. Still off, the agent gets no computer tools and is told
     // why, so it says so in a sentence instead of spending a call on each tool to find out.
@@ -3478,16 +3525,16 @@ export class Runner {
     const browser = this.deps.gateway && agent.browser && !putting ? this.deps.browser : undefined
     const apps = this.deps.gateway && agent.apps?.length && !putting ? this.deps.apps : undefined
     // The team's WhatsApp numbers send as their owner: an agent reaches them working for an admin, or woken there.
-    const whatsapp = this.deps.gateway && !putting && (!!opts.whatsapp || isAdmin(db.person(requester.id) ?? requester)) ? this.deps.whatsapp : undefined
+    const whatsapp = this.deps.gateway && !putting && (!!opts.whatsapp || (!teamOnly() && isAdmin(db.person(requester.id) ?? requester))) ? this.deps.whatsapp : undefined
     const routines = this.deps.gateway ? this.deps.routines : undefined
     // Board tasks: a team agent leaves suggestions for the person; a routine that works on a task can end it.
-    const suggests = !!routines && isTeam(agent)
+    const suggests = !!routines && isTeam(agent) && !flowing
     const creates = suggests && agent.createsTasks === true
-    const workedTask = routineOf?.taskId ? db.task(routineOf.taskId) : undefined
+    const workedTask = routineOf?.taskId && !flowing ? db.task(routineOf.taskId) : undefined
     const concludes = !!routines && !!routineOf && workedTask?.routineId === routineOf.id
     // Goals and deliveries (src/core/goals.ts, src/core/delivery.ts): the readings in a goal's measuring routine, the
     // epic task this thread works on, and the delivery a reviewer was asked to look at.
-    const board = this.deliveryDeps()
+    const board = flowing ? undefined : this.deliveryDeps()
     const boardOn = !!board && isTeam(agent) && !putting
     const plans = helps && !!board && conv.kind === 'dm' // the Tuca reads and proposes goals and epics for the person he works for, where only they see it
     const measuredGoal = boardOn && routineOf ? goalOfRoutine(db, routineOf) : undefined
@@ -3510,15 +3557,26 @@ export class Runner {
       if (!w) return undefined
       // A reply for a restricted member: not the pages that took something from a conversation they don't see.
       const cut = restricted(requester) ? w.outOfReach((id) => sees.canSeeFrom(requester, id)) : new Set<string>()
-      return w.view(new Set([...w.heldTitles(dmOwner(conversation, db.ownerId())), ...cut]), cut.size ? { everHidden: cut } : {})
+      return w.view(new Set([...w.heldTitles(teamOnly() ? undefined : dmOwner(conversation, db.ownerId())), ...cut]), cut.size ? { everHidden: cut } : {})
     }
     const wikiShown = wikiNow()
     const wiki = this.deps.gateway && wikiShown && wikiAccess(agent) !== 'none' && wikiShown.count() > 0 ? wikiShown : undefined
     // Documentos: for an agent that reaches at least one folder, working for this person (a routine of the team's: for no one).
     // A DM is read by its person alone. Any other conversation is read by everyone who sees it, so its documents are only the folders all of them may see.
-    const docsAsker: Person | null = opts.routine ? (routinePerson(db, routineOf) ?? null) : requester.id ? requester : null
+    const asker: Person | null = opts.routine ? (routinePerson(db, routineOf) ?? null) : requester.id ? requester : null
     const readers = conv.kind === 'dm' ? [] : db.people().filter((p) => sees.canSeeConversation(p, conv))
-    const docsRequester: Requester = conv.kind === 'dm' ? docsAsker : readers.length ? readers : null
+    const flow = flowing && !app && !opts.clarify && this.deps.flow
+      ? flowReply(this.deps.flow(), {
+          msg, agentId: agent.id, conversationId: conv.id, readers: conv.kind === 'dm' ? [dmOwner(conv, db.ownerId()) ?? db.ownerId()] : readers.map((p) => p.id),
+          requester: requester.id, askers: sharedAskers, ...(opts.routine ? { routine: { for: asker?.id } } : {}),
+          origin, outside: !!(opts.outside || opts.webhook || opts.whatsapp || routineAsk?.routine?.event) || origin === 'outside', own, docs: this.deps.docs
+        })
+      : undefined
+    const docsAsker = (): Person | null => (teamOnly() ? null : asker)
+    // For the team only: what the team and each of them may open. Named twice, one person counts as several, and no personal folder opens.
+    const mayRead = conv.kind === 'dm' ? (asker ? [asker] : []) : readers
+    const docsRequester = (): Requester => teamOnly() ? (mayRead.length ? [...mayRead, ...mayRead] : null) : conv.kind === 'dm' ? asker : readers.length ? readers : null
+    const personal = (): string => (teamOnly() ? '' : requester.id) // whose own keys, logins and browser this reply may use
     // The board (src/core/board-sight.ts): that of the person the agent works for (a routine's: its person; a team
     // routine's: the Tucano's owner). Read anywhere the agent works: a DM, a thread, a channel, a routine, a request from
     // another agent. Channels the team works in are read by members with picked access too, and an agent blind to the
@@ -3542,23 +3600,24 @@ export class Runner {
     // A pull happens mid-run, so the tools are offered up front when pulling is on (and for a dispatched agent that
     // creates tasks: criar_tarefa with comecar_agora starts one mid-run too).
     const keepsWork = !putting && seesBoard && !!board && (pulls || (dispatched && creates) || db.tasks(boardOwner!.id).some((t) => t.agentId === agent.id && !!t.startedBy && t.state === 'doing'))
-    const docs = this.deps.gateway && this.deps.docs && this.deps.docs.foldersFor(agent, docsRequester, 'read').length > 0 ? this.deps.docs : undefined
+    const docs = this.deps.gateway && this.deps.docs && this.deps.docs.foldersFor(agent, docsRequester(), 'read').length > 0 ? this.deps.docs : undefined
     // With the card the task is part of: what it is about, what colleagues delivered on it, and its documents.
-    const epicBrief = [projectBrief, epicTask ? cardBriefing(db, docs, epicTask, agent, docsRequester) : undefined].filter(Boolean).join('\n\n') || undefined
+    const epicBrief = [projectBrief, epicTask ? cardBriefing(db, docs, epicTask, agent, docsRequester()) : undefined].filter(Boolean).join('\n\n') || undefined
     // Whose own accounts (a connector each person connects for themselves) this reply may use: the person it is
     // for, in a conversation only they read, which is their DM (a routine of their own there counts). In a channel,
     // between two people or on a routine of the team's, no one's: what came from one person's mailbox would be read by the others.
-    const accountOf: string | undefined = conv.kind === 'dm' && docsAsker && docsAsker.id === dmOwner(conv, db.ownerId()) ? docsAsker.id : undefined
+    const accountOf: string | undefined = conv.kind === 'dm' && docsAsker()?.id === dmOwner(conv, db.ownerId()) ? docsAsker()?.id : undefined
     // Whose profile of the agent's browser this reply uses, by the same rule: with several people, that person's
     // own in their DM, and the team's (unset) anywhere else. Alone there is one profile, and no one's name on it.
     const profileOf: string | undefined = db.teamMode() ? accountOf : undefined
     // Whose own logins of the Cofre the browser may type: with several people, only into that person's own
     // profile; alone, as always, those of whoever the work is for.
     // (Upstream calls this `loginsOf`; here that name is the accounts' function from shared/accounts.)
-    const vaultLoginsOf: string | undefined = db.teamMode() ? accountOf : requester.id || undefined
+    const vaultLoginsOf: string | undefined = db.teamMode() ? accountOf : personal() || undefined
 
     // The same, while this one got ready: from here on it can be stopped.
-    if (db.messageDeleted(msg)) return void traced.reply?.end({ status: 'stopped' })
+    // Deleted, or ended by the new board meanwhile.
+    if (db.messageDeleted(msg) || (flowing && db.message(msg.id)?.run?.status === 'stopped')) return void traced.reply?.end({ status: 'stopped' })
     const control: Control = { ctl: new AbortController(), msg }
     control.flush = () => flush() // a steer's row goes in after the words streamed so far
     this.controllers.set(msg.id, control)
@@ -3659,7 +3718,7 @@ export class Runner {
     const services: string[] = []
     const routineIds: string[] = []
     const exposed = new Map<string, Exposed>()
-    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, POST_IN_CHANNEL.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, MUDAR_RITMO.name, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_WEBHOOK, REQUEST_ACCOUNT, CONTINUE_IN_DM, CANT_DO.name, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES, SCRIPT_TOOL])
+    const taken = new Set<string>([ASK_USER.name, ACIONAR_PESSOA.name, POST_IN_CHANNEL.name, NEXT_STEPS.name, DELIVER_RESULT.name, DO_IT_MYSELF.name, ...WHATSAPP_TOOL_NAMES, ESQUECER.name, ...TASK_TOOL_NAMES, ...BOARD_SIGHT_TOOL_NAMES, ...BOARD_WORK_TOOL_NAMES, ...BOARD_TRAIN_TOOL_NAMES, MUDAR_RITMO.name, ...GOAL_TOOL_NAMES, ...GOAL_PROPOSAL_TOOL_NAMES, ...GOAL_MANAGE_TOOL_NAMES, ...DELIVERY_TOOL_NAMES, VIEW_IMAGE.name, READ_ATTACHMENT.name, BAIXAR_ARQUIVO.name, VER_VIDEO_NAME, ACCESS_REQUEST, REQUEST_KEY, SALVAR_LOGIN, GUARDAR_CHAVE, REQUEST_WEBHOOK, REQUEST_ACCOUNT, CONTINUE_IN_DM, CANT_DO.name, REMEMBER.name, SEARCH_THREADS.name, READ_THREAD.name, ...COMPUTER_TOOL_NAMES, ...BROWSER_TOOL_NAMES, ...APP_TOOL_NAMES, ...ROUTINE_TOOL_NAMES, VER_ROTINAS.name, ...SKILL_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...DELEGATION_TOOL_NAMES, ...MINI_APP_TOOL_NAMES, SCRIPT_TOOL, ...(flow ? FLOW_TOOL_NAMES : [])])
     // How far this agent goes on its own (src/shared/actions.ts): read again at each call, since it may change mid-turn.
     const kindsOf = (t: Pick<ConnectorTool, 'cls' | 'name'>): ActionKind[] => (t.cls === 'read' ? [] : toolActions(t.name))
     // Whether everyone this reply is for answers for the agent, as whoever gives its approvals does: if not, "no
@@ -3681,7 +3740,7 @@ export class Runner {
     // Only someone named counts here: a channel routine (the team's) or a turn with no one to go by reaches no one's.
     const notYours = (c: Connector): boolean => {
       const n = nodeOf(c.url)
-      return !!n && (n.owner ?? db.ownerId()) !== namedId
+      return !!n && (teamOnly() || (n.owner ?? db.ownerId()) !== namedId)
     }
     const up = connectionUp
     // The connectors that are each person's and give this reply nothing, for the prompt: `mine`, the person hasn't
@@ -3808,7 +3867,7 @@ export class Runner {
     // The browser too: with several people, here it is the team's profile, and a site where whoever asked signs in
     // with their own account is open only in their own profile, which is used in their DM.
     const ownBrowser = !!browser && db.teamMode() && !profileOf
-    const follows = !!this.deps.gateway && !isTuca && conv.kind !== 'dm' && (ownAccounts.others.length > 0 || ownBrowser) && namedId === requester.id && agentsFor(db, requester, db.agents()).some((a) => a.id === agent.id) && !this.chainOf(handed).some((d) => d.private)
+    const follows = !!this.deps.gateway && !isTuca && !teamOnly() && conv.kind !== 'dm' && (ownAccounts.others.length > 0 || ownBrowser) && namedId === requester.id && agentsFor(db, requester, db.agents()).some((a) => a.id === agent.id) && !this.chainOf(handed).some((d) => d.private)
     // What it needs of theirs, as the tool says it: a service each person connects, a site they sign in to, or both.
     const ofTheirs = {
       pt: [ownAccounts.others.length ? `de um serviço que é de cada pessoa (${ownAccounts.others.join(', ')})` : '', ownBrowser ? `de um site onde ${settings.workspaceName} entra com a própria conta` : ''].filter(Boolean).join(' ou '),
@@ -3827,7 +3886,7 @@ export class Runner {
       : undefined
     // bash and start_service, told which keys of the Cofre this agent may use here (src/core/vault.ts):
     // their names, never their values. Without any, the tools stay as they were.
-    const usableKeys = computers && this.deps.vault ? this.deps.vault.usable(agent.id, requester.id) : []
+    const usableKeys = computers && this.deps.vault ? this.deps.vault.usable(agent.id, personal()) : []
     if (usableKeys.length) await this.deps.vault!.warm(agent.id)
     // A command it doesn't wait for (background.ts): on its own terminal and on a lent computer's, whose tool comes
     // from there without it.
@@ -3927,7 +3986,7 @@ ${note}`,
     // The app's own tools stay in the prompt; the connectors' wait behind tool search (ALWAYS_LOAD).
     const others = db.people()
     const makesApps = !!this.deps.gateway && !!this.deps.dataDir && !boss && !opts.routine && !routineAskId
-    const myApps = makesApps ? db.miniApps().filter((a) => a.agentId === agent.id && a.conversationId === conv.id) : []
+    const myApps = makesApps ? db.miniApps().filter((a) => a.agentId === agent.id && a.conversationId === conv.id && (!threadOnly || ids.has(a.messageId))) : []
     let readAppGuide = false // a new app is made from the guide, read in this turn
     // Channels it can post in: its own, other than this one. Only from a channel, or where one person is all there
     // is: what's said in a private conversation doesn't get carried into a channel others read. Nor from a reply
@@ -3966,7 +4025,7 @@ ${note}`,
       ...(goalsAsCards ? GOAL_PROPOSAL_TOOLS() : []),
       ...(managesGoals && creates ? [GRAVAR_OBJETIVO, GRAVAR_EPICO, EDITAR_TAREFA, APAGAR_DO_QUADRO] : []),
       ...(helps ? [READ_GUIDE, WORKSPACE_STATE, ...READ_TOOLS(), ...TUCA_PROPOSAL_TOOLS(), ...(leaveAsks ? [DO_IT_MYSELF] : []), ...(this.deps.feedbackOn?.() ? [PROPOSE_FEEDBACK] : [])] : []),
-      ...(team.length ? DELEGATION_TOOLS : []),
+      ...(team.length ? delegationTools(!flowing) : []),
       ...(postTargets.length ? [POST_IN_CHANNEL] : []),
       ...(computers ? computerTools(agent).map((t) => withStage(withKeys(t.name === 'bash' ? withBackground(withRules(t)) : t))) : []),
       ...(browser ? browserTools().map(withStage) : []),
@@ -3980,6 +4039,7 @@ ${note}`,
       ...(pulls ? [COMECAR_TAREFA] : []),
       ...(callsTrain ? [TREM_SAIU] : []),
       ...(setsRhythm ? [MUDAR_RITMO] : []),
+      ...(flow?.tools ?? []),
       ...(measuredGoal ? [REGISTRAR_MEDIDA] : []),
       ...(epicTask?.epicId ? [ANOTAR_NO_EPICO] : []),
       ...(delivers || keepsWork ? [ENTREGAR_TAREFA] : []),
@@ -3990,7 +4050,7 @@ ${note}`,
       ...(docs ? DOCS_TOOLS : []),
       ...(ownSearch ? [withStage(SEARCH_WEB)] : []),
       ...(ownRead ? [withStage(READ_WEB_PAGE)] : [])
-    ].filter((t) => !own || OWN_TOOLS.has(t.name))
+    ].filter((t) => !own || OWN_TOOLS.has(t.name) || flow?.reads(t.name))
     // The connector tools it called lately, by the steps of its replies ("Linear · list_issues").
     const byStep = new Map([...exposed].map(([name, { connector, tool }]) => [`${connector.name} · ${tool.name}`, name]))
     const preload = new Set(
@@ -4109,7 +4169,25 @@ ${note}`,
       return checksLinks(hit.connector.url, current.name, callArgs) || callClass(current, hit.connector.url, callArgs) === 'read' ? undefined : scriptRefusedMessage(name)
     }
 
+    // What a call would open or keep of one person: refused on a card for the team only, however the reply came by it.
+    const isPersonal = (name: string, args: Record<string, unknown>): boolean => {
+      const hit = exposed.get(name)
+      if (hit) return !!hit.account || !!nodeOf(hit.connector.url)
+      if (name === REMEMBER.name) return args['about'] !== 'agent'
+      if (name === ESQUECER.name) return db.memory(String(args['id'] ?? '').trim().replace(/^\[|\]$/g, ''))?.scope !== agent.id
+      if (ROUTINE_TOOL_NAMES.has(name)) return true // each is somebody's, and runs later with what is theirs
+      if (WHATSAPP_TOOL_NAMES.has(name)) return !opts.whatsapp
+      if (BROWSER_TOOL_NAMES.has(name)) return !!profileOf
+      return name === REQUEST_ACCOUNT || name === CONTINUE_IN_DM || (name === SALVAR_LOGIN && !!accountOf)
+    }
+
     const runTool = async (name: string, args: Record<string, unknown>, via?: ScriptVia): Promise<CallToolResult> => {
+        if (flow?.has(name)) {
+          const r = flow.call(name, args)
+          addSteps({ id: randomUUID(), ...r.step })
+          return textResult(r.reply, r.error)
+        }
+        if (teamOnly() && isPersonal(name, args)) return textResult(L('core.flow.run.notTheTeams', { name: settings.workspaceName }), true)
         if (own && !OWN_TOOLS.has(name) && !exposed.has(name)) return textResult(L('core.runs.notInWorkNobodyAskedFor', { me: settings.workspaceName }), true)
         // The row of an own read (scriptOwnReads). From a script: under the script's row, saved at most every
         // SAVE_EVERY_MS like its other calls.
@@ -4341,7 +4419,7 @@ ${note}`,
             const here = !wanted && conv.members.includes(to.id) && sees.canSeeConversation(requester, conv) ? conv : undefined
             // About a board task a person started: it is handed in only from the thread of that start, so the request goes there.
             const typedTask = typeof args['tarefa'] === 'string' && !!args['tarefa'].trim()
-            const about = taskForRequest(db, { ownerId: requester.id, doerId: to.id, typed: args['tarefa'], text: ask.text })
+            const about: ReturnType<typeof taskForRequest> = flowing ? {} : taskForRequest(db, { ownerId: requester.id, doerId: to.id, typed: args['tarefa'], text: ask.text })
             if (about.error) return textResult(about.error, true)
             const spot = about.task ? taskPlace(db, about.task) : undefined
             // A channel's thread works for whoever wrote there last: if that is someone else, the task couldn't be handed in there.
@@ -4662,7 +4740,7 @@ ${note}`,
         }
 
         if (name === READ_GUIDE.name && helps) {
-          const page = readGuide(args['page'])
+          const page = readGuide(args['page'], guidePages(flowing))
           if (!page.error) addSteps({ id: randomUUID(), label: L('core.runs.readTheGuide'), detail: String(args['page']), status: 'done', work: 'look' })
           return textResult(page.text, page.error)
         }
@@ -4910,7 +4988,7 @@ ${note}`,
         if (name === SEARCH_MEMORIES.name && canSearch) {
           const query = typeof args['query'] === 'string' ? args['query'].trim() : ''
           if (!query) return textResult(L('core.runs.missingWhatToSearchFor'), true)
-          const found = memory!.search(agent, query, typeof args['limit'] === 'number' ? args['limit'] : 5, present, conv)
+          const found = memory!.search(agent, query, typeof args['limit'] === 'number' ? args['limit'] : 5, memoryOf().people, memoryOf().conv)
           looked({ id: randomUUID(), label: L('core.runs.searchedMemory'), detail: `${query} · ${found.length === 1 ? L('core.runs.n1Found') : L('core.runs.foundcountFound', { foundCount: found.length })}`, status: 'done', work: 'look' })
           if (!found.length) return textResult(L('core.runs.noMemoryWithBuscaTryOther', { query }))
           const about = (m: (typeof found)[number]): string => (m.scope !== agent.id ? L('core.runs.aboutTheUser', { workspaceName: settings.workspaceName, hasWorkspaceName: !!settings.workspaceName }) : L('core.runs.yourNote'))
@@ -5054,7 +5132,7 @@ ${note}`,
           if (current.memory === 'read') return textResult(L('core.runs.yourMemoryIsReadOnlyRight'), true)
           // For several people at once there is no one person to save something about.
           if (!requester.id && args['about'] !== 'agent') return textResult(L('core.runs.severalAskedNoPersonalMemory'), true)
-          const r = memory!.remember(current, conv, args, requester.id)
+          const r = memory!.remember(current, memoryOf().conv, args, requester.id)
           if (!r.memory) return textResult(r.reply, r.error)
           memoryIds.push(r.memory.id)
           msg.run = { ...msg.run!, memoryIds: [...memoryIds] }
@@ -5066,7 +5144,7 @@ ${note}`,
         if (name === ESQUECER.name && canRemember) {
           const current = db.agent(agent.id) ?? agent
           if (current.memory === 'read') return textResult(L('core.runs.yourMemoryIsReadOnlyRight'), true)
-          const r = memory!.forgetFor(current, conv, args, requester)
+          const r = memory!.forgetFor(current, memoryOf().conv, args, requester)
           if (r.memory) addSteps({ id: randomUUID(), label: L('core.runs.forgotAMemory'), detail: r.memory.text, status: 'done' })
           return textResult(r.reply, r.error)
         }
@@ -5093,8 +5171,8 @@ ${note}`,
             {
               docs,
               agent: current,
-              requester: docsRequester,
-              askedBy: docsAsker?.id,
+              requester: docsRequester(),
+              askedBy: docsAsker()?.id,
               conversationId: conv.id,
               messageId: msg.id,
               routineId: routineOf?.id,
@@ -5102,7 +5180,7 @@ ${note}`,
               dataDir: this.deps.dataDir ?? '',
               shown: (id) => {
                 const a = db.artifact(id)
-                return a && a.conversationId === conv.id ? a : undefined
+                return a && a.conversationId === conv.id && (!teamOnly() || a.messageId === msg.id || ids.has(a.messageId)) ? a : undefined
               },
               fromComputer:
                 computers && current.computer
@@ -5261,7 +5339,7 @@ ${note}`,
           // The keys of the Cofre this command asked for, checked before anything runs (src/core/vault.ts).
           const wanted = (name === 'bash' || name === 'start_service') && Array.isArray(args['keys']) ? args['keys'].filter((k): k is string => typeof k === 'string' && !!k.trim()) : []
           const vault = this.deps.vault
-          const picked = wanted.length ? (vault ? vault.pick(agent.id, wanted, requester.id) : { error: L('core.runs.vaultIsntAvailableHere') }) : { keys: [] }
+          const picked = wanted.length ? (vault ? vault.pick(agent.id, wanted, personal()) : { error: L('core.runs.vaultIsntAvailableHere') }) : { keys: [] }
           if ('error' in picked) {
             addSteps({ id: randomUUID(), label: L('core.runs.didntRun'), detail: L('core.runs.vaultKeyWanted', { wanted: wanted.join(', ') }), status: 'error' })
             return textResult(picked.error, true)
@@ -5334,7 +5412,7 @@ ${note}`,
           let env: Record<string, string> | undefined
           if (picked.keys.length) {
             try {
-              env = await vault!.open(picked.keys, { agentId: agent.id, conversationId: conv.id, messageId: msg.id, personId: requester.id, via: name === 'start_service' ? 'service' : 'bash' })
+              env = await vault!.open(picked.keys, { agentId: agent.id, conversationId: conv.id, messageId: msg.id, personId: personal(), via: name === 'start_service' ? 'service' : 'bash' })
             } catch (e) {
               const why = e instanceof Error ? e.message : String(e)
               addSteps({ id: randomUUID(), label: L('core.runs.didntRun'), detail: L('core.runs.vaultKeyWhy', { why }), status: 'error' })
@@ -5414,7 +5492,7 @@ ${note}`,
           flush()
           msg.run = { ...msg.run!, browser: true, steps: [...closeThinking('done', THOUGHT()), ...staged([step])] }
           save()
-          const calling = (): ReturnType<Browser['call']> => browser.call(current, name, args, { conversationId: conv.id, messageId: msg.id, personId: requester.id, ...(profileOf ? { profile: profileOf } : {}) })
+          const calling = (): ReturnType<Browser['call']> => browser.call(current, name, args, { conversationId: conv.id, messageId: msg.id, personId: personal(), ...(profileOf ? { profile: profileOf } : {}) })
           let out = await calling()
           // A site's captchas: judged as a risky click is, with what was allowed for good counting. Let through,
           // it is the same call again, which now brings the puzzle.
@@ -5659,7 +5737,7 @@ ${note}`,
           if (bad) return textResult(bad, true)
           const origin = site ? loginOrigin(site) : undefined
           if (site && !origin) return textResult(L('core.runs.thatAddressWontDoForALogin'), true)
-          if (keyName && vault.usable(agent.id, requester.id).some((k) => k.name === keyName)) return textResult(L('core.runs.youAlreadyHaveNomeInTheCofre', { keyName }), true)
+          if (keyName && vault.usable(agent.id, personal()).some((k) => k.name === keyName)) return textResult(L('core.runs.youAlreadyHaveNomeInTheCofre', { keyName }), true)
           // A key: a colleague may hold a similar one, or a site it signs in to may make one, before a person is asked.
           const tried = typeof args['tentei'] === 'string' ? args['tentei'].trim() : ''
           const reasonText = typeof args['reason'] === 'string' ? args['reason'].trim() : ''
@@ -5714,11 +5792,11 @@ ${note}`,
           let v = verdict({ cls: 'write', kinds: [], p, outside })
           // verdict() only holds outbound kinds after outside content; a login saved on a page's say-so is the risk here, so this holds it too.
           if (v.run && outside && (agent.outsideGuard ?? (await this.deps.settings()).outsideGuard) !== false) v = { run: false, why: 'guard', kinds: [] }
-          if (v.run && !drawerAsker(db, vaultLoginsOf, requester.id)) v = { run: false, why: 'rule', kinds: [] }
+          if (v.run && !drawerAsker(db, vaultLoginsOf, personal())) v = { run: false, why: 'rule', kinds: [] }
           if (v.off) return textResult(L('core.runs.iDidntRunItSavingToTheCofre'), true)
           if (v.run) {
             if (savedLogins >= MAX_SAVES_PER_REPLY) return textResult(L('core.runs.youAlreadySavedTooManyLogins'), true)
-            const saved = await saveForAgent({ db, vault }, agent.id, vaultLoginsOf, requester.id, { origin, username, password })
+            const saved = await saveForAgent({ db, vault }, agent.id, vaultLoginsOf, personal(), { origin, username, password })
             if (!saved.ok) return textResult(L('core.runs.didntSaveReason', { reason: saved.reason }), true)
             savedLogins++
             addSteps({ id: randomUUID(), label: L('core.runs.savedALoginToTheVault'), detail: `${host} · ${username}`, status: 'done', unasked: 'autonomy' as const })
@@ -6152,7 +6230,7 @@ ${note}`,
             // Stopped, no one reads this result: what the person wrote waits for the next reply (steerLeftovers).
             const handed = control.ctl.signal.aborted ? [] : (control.steer?.splice(0) ?? [])
             if (!handed.length) return r
-            for (const n of handed) if (!n.agent) asking.add(n.by) // people only: an agent's direction changes no one's reach
+            for (const n of handed) if (!n.agent) { asking.add(n.by); flow?.heard(n.by) } // people only: an agent's direction changes no one's reach
             const said = handed.map(
               (n) =>
                 `[${noteMark}] ${
@@ -6249,28 +6327,30 @@ ${note}`,
       creates,
       ...(managesGoals ? { goalTools: { direct: creates, reads: seesBoard } } : {}),
       ...(seesBoard ? { boardTools: { tidy: proposes, direct: headEdits && proposes, pulls, works: keepsWork }, board: boardLine(db, boardOwner!.id, db.agent(agent.id) ?? agent, boardOwner!.name, Date.now(), inServedTeam(db.agents(), agent, settings.rhythmAgents ?? []) ? paceOf(settings, agent.id) : undefined) } : {}),
-      epicBrief,
+      epicBrief: flowing ? flow?.brief : epicBrief,
+      ...(flow?.tools.length ? { flowBoard: true } : {}),
+      ...(teamOnly() ? { teamOnly: settings.workspaceName } : {}), // new instructions: a session kept from before it was so ends here
       openEpics: suggests ? db.epics(requester.id).filter((e) => e.state === 'open').slice(0, 15).map((e) => e.title) : undefined,
       skills: skills && mySkills,
       wiki: wiki ? { pages: wiki.count(), kinds: wiki.kinds() } : undefined,
-      docs: docs?.foldersFor(agent, docsRequester, 'read').map((f) => ({ path: f.path, rule: f.rule })),
+      docs: docs?.foldersFor(agent, docsRequester(), 'read').map((f) => ({ path: f.path, rule: f.rule })),
       docsRoutine: !!routineOf,
       connectors: exposed.size > 0,
-      underWay: underWaySection({ beside: (beside = this.underWayOf(msg)), files: this.writesFiles(agent), left: db.openBackground().filter((b) => b.state === 'running' && b.agentId === agent.id && b.conversationId === conv.id), over: this.overOf(msg, [...above, ...history]), me: settings.workspaceName }),
-      copies: copiesSection(db.workCopiesOf(agent.id, conv.id), (id) => db.connector(id)?.name),
+      underWay: underWaySection({ beside: (beside = threadOnly ? [] : this.underWayOf(msg)), files: this.writesFiles(agent), left: db.openBackground().filter((b) => b.state === 'running' && b.agentId === agent.id && b.conversationId === conv.id && (!threadOnly || b.threadId === msg.threadId)), over: this.overOf(msg, [...above, ...history]), me: settings.workspaceName }),
+      copies: copiesSection(db.workCopiesOf(agent.id, conv.id).filter((c) => !teamOnly() || !c.connectorId), (id) => db.connector(id)?.name),
       noteMark,
       stages: toolDefs.some((t) => t.inputSchema.required?.includes(STAGE_PARAM)),
       lentShow: [...exposed].find(([, e]) => e.tool.name === NODE_SHOW_FILE && nodeOf(e.connector.url))?.[0],
       github,
       people,
-      waiting: this.waitingIn(conv, requester),
+      waiting: threadOnly ? [] : this.waitingIn(conv, requester),
       doneAside: this.doneAside([...(root ? [root] : []), ...above, ...history].filter((m, i, all) => all.findIndex((x) => x.id === m.id) === i)),
       // The Tuca is told of the team even with no one on it yet: that is when he builds the first colleague.
-      team: team.length || isTuca ? teamSection({ agent, agents: agentsFor(db, requester, db.agents(), agent.id), conversations: db.conversations().filter((c) => sees.canSeeConversation(requester, c)), connectors: this.deps.connectors?.list() ?? [], open: db.openDelegationsFrom(agent.id, conv.id, delegationOrigin).filter(inScope), ended: db.delegationsFrom(agent.id, conv.id, delegationOrigin).filter((d) => inScope(d) && !!db.message(d.originMessageId)), elsewhere: db.openDelegations().filter((d) => d.from === agent.id && d.originConversationId === conv.id && d.originThreadId !== delegationOrigin && inScope(d)), me: settings.workspaceName }) : undefined,
+      team: team.length || isTuca ? teamSection({ agent, agents: agentsFor(db, requester, db.agents(), agent.id), conversations: db.conversations().filter((c) => sees.canSeeConversation(requester, c) && everyones(c)), connectors: this.deps.connectors?.list() ?? [], open: db.openDelegationsFrom(agent.id, conv.id, delegationOrigin).filter(inScope), ended: db.delegationsFrom(agent.id, conv.id, delegationOrigin).filter((d) => inScope(d) && !!db.message(d.originMessageId)), elsewhere: threadOnly ? [] : db.openDelegations().filter((d) => d.from === agent.id && d.originConversationId === conv.id && d.originThreadId !== delegationOrigin && inScope(d)), me: settings.workspaceName }) : undefined,
       builder: proposes
         ? [builderSection(settings, { models: this.deps.models?.() ?? availableModels(settings), connectors: this.deps.connectors?.list() ?? [], team: agentsFor(db, requester, db.agents()).filter((a) => !a.archived && a.kind !== 'tuca'), own: agent.modelId }), leaveAsks && leaveSection(leaves, { me: settings.workspaceName, conversationId: conv.id, connectors: this.deps.connectors?.list() ?? [] })].filter(Boolean).join('\n\n')
         : undefined,
-      builderGuide: proposes ? [builderGuide({ tuca: helps, me: settings.workspaceName, applyNow: helps && !!this.deps.applyNow && appliesNow(settings), admin: isAdmin(requester), goals: helps && !!this.deliveryDeps() && conv.kind === 'dm' }), helps && helperSection((requester.role === 'owner' ? settings.viewMode : db.prefs(requester.id).viewMode) === 'leve')].filter(Boolean).join('\n\n') : undefined
+      builderGuide: proposes ? [builderGuide({ tuca: helps, me: settings.workspaceName, applyNow: helps && !!this.deps.applyNow && appliesNow(settings), admin: isAdmin(requester), goals: helps && !flowing && !!this.deliveryDeps() && conv.kind === 'dm' }), helps && helperSection((requester.role === 'owner' ? settings.viewMode : db.prefs(requester.id).viewMode) === 'leve', flowing)].filter(Boolean).join('\n\n') : undefined
     })
     const promptOpts = putting ? puttingPrompt(offeredPrompt) : offeredPrompt
     const system = systemPrompt(promptOpts)
@@ -6304,7 +6384,7 @@ ${note}`,
     // one goes to a kept session again, whole, each time it changes, and this changes with every message.
     const replyingTo = anchor ?? history.findLast((m) => m.author.kind !== 'system' && !(m.author.kind === 'agent' && m.author.id === agent.id))
     const recallAt = replyingTo && blockOf.get(replyingTo.id)
-    const recalled = promptMemories?.searchable && recallAt !== undefined ? memory!.recall(agent, replyingTo!.text, present, conv) : []
+    const recalled = promptMemories?.searchable && recallAt !== undefined ? memory!.recall(agent, replyingTo!.text, memoryOf().people, memoryOf().conv) : []
     if (recalled.length) {
       const whose = (m: Memory): string => (m.scope === agent.id ? L('core.runs.yourNote') : L('core.runs.aboutTheUser', { workspaceName: named.find((p) => personScope(p.id) === m.scope)?.name ?? settings.workspaceName, hasWorkspaceName: true }))
       withFiles[recallAt!] = `${withFiles[recallAt!]}\n\n${L('core.runs.olderMemoriesAboutThis', { me: settings.workspaceName })}\n${recalled.map((m) => `- [${m.id}] ${m.text} (${whose(m)}, ${new Date(m.confirmedAt).toLocaleDateString(locale())})`).join('\n')}`
@@ -6671,7 +6751,7 @@ ${note}`,
     // Once it is kept as ended, right below: asking a computer what changed there takes a moment, and holds nothing up.
     void Promise.resolve().then(() => this.noteChanges(msg, edits))
     if (control.reason === 'stopped') {
-      save({ run: { ...base, ...again, status: 'stopped', steps: closeThinking('error', L('core.runs.stopped')) } })
+      save({ run: { ...base, ...again, status: 'stopped', ...(control.cancelled ? { cancelled: true as const } : {}), steps: closeThinking('error', L('core.runs.stopped')) } })
     } else if (control.reason === 'loop' || control.reason === 'errors' || control.reason === 'stall' || control.reason === 'sleeping') {
       const why = {
         loop: L('core.runs.iRepeatedTheSameThingWith', { repeatStop: REPEAT_STOP }),
@@ -6970,7 +7050,13 @@ ${note}`,
     let attempted = false // whether the app itself made the call (a computer that was off never did)
     let later = false // approved, and made by the app once a captcha that expired is solved again
     let task: string
-    if (ap.connectorId === GITHUB && ap.tool === OPEN_PR) {
+    // Its card was changed by someone else while this waited: here as in a reply, nothing that is one person's is used.
+    const forTeam = flowOn(settings) && sharedCard(db, ap.messageId)
+    const ofOne = !!ap.account || ap.connectorId === WHATSAPP || !!nodeOf(this.deps.connectors?.list().find((c) => c.id === ap.connectorId)?.url)
+    if (decision === 'approved' && forTeam && ofOne && ap.tool !== CONNECT_ACCOUNT) {
+      outcome = L('core.flow.run.notRunForTeam')
+      task = L('core.flow.run.approvedNotTheTeams', { me, call })
+    } else if (ap.connectorId === GITHUB && ap.tool === OPEN_PR) {
       // A PR asked for before pushing from the agent's computer left Tucano: nothing is opened.
       // The GitHub connector does it now, with the person's approval like any of its tools.
       outcome = decision === 'expired' ? expired : L('core.runs.nothingWasOpenedOpeningA')
@@ -6982,12 +7068,13 @@ ${note}`,
       // The Cofre's keys it asked for are checked again now: one taken back meanwhile doesn't go in.
       const wanted = Array.isArray(ap.args['keys']) ? ap.args['keys'].filter((k): k is string => typeof k === 'string') : []
       const vault = this.deps.vault
-      const picked = wanted.length && agent ? (vault ? vault.pick(agent.id, wanted, ap.requestedBy) : { error: L('core.runs.vaultIsntAvailableHere') }) : { keys: [] }
+      const keysOf = forTeam ? undefined : ap.requestedBy
+      const picked = wanted.length && agent ? (vault ? vault.pick(agent.id, wanted, keysOf) : { error: L('core.runs.vaultIsntAvailableHere') }) : { keys: [] }
       let env: Record<string, string> | undefined
       let keyError = 'error' in picked ? picked.error : undefined
       if (decision === 'approved' && agent?.computer && this.deps.computers && 'keys' in picked && picked.keys.length) {
         try {
-          env = await vault!.open(picked.keys, { agentId: agent.id, conversationId: ap.conversationId, messageId: ap.messageId, ...(ap.requestedBy ? { personId: ap.requestedBy } : {}), via: 'bash' })
+          env = await vault!.open(picked.keys, { agentId: agent.id, conversationId: ap.conversationId, messageId: ap.messageId, ...(keysOf ? { personId: keysOf } : {}), via: 'bash' })
         } catch (e) {
           keyError = e instanceof Error ? e.message : String(e)
         }

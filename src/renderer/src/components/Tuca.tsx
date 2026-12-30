@@ -7,7 +7,7 @@
 import { goalProposalLabel, goalProposalParts } from './epics/GoalProposal'
 import { BoardTidyBody, boardProposalDone, boardProposalHead, boardProposalLabel } from './epics/BoardTidy'
 import { L } from '../../../shared/lang'
-import { onlyAccessChanges, type LentFolder } from '../../../shared/types'
+import { flowOn, onlyAccessChanges, type LentFolder } from '../../../shared/types'
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import {
   ENGINES,
@@ -50,6 +50,9 @@ import { FELT_LOOK } from '../../../shared/felt'
 import { describeRoutine } from './Routines'
 import { LeveChange } from './leve/Change'
 import { LeveDraft } from './leve/Draft'
+
+// Written for the old board: with the new one on they can be read, and nothing more (the core refuses them too).
+const ofOldBoard = (p: Proposal): boolean => p.kind === 'goal' || p.kind === 'epic' || p.kind === 'board'
 
 export const EFFORT = (): Record<AgentDraft['effort'], string> => ({ low: L('ui.tuca.lowEffort'), medium: L('ui.tuca.mediumEffort'), high: L('ui.tuca.highEffort'), xhigh: L('ui.tuca.maxEffort') })
 
@@ -237,6 +240,7 @@ function ProposalCardFull({ message, index, proposal: p }: { message: Message; i
   const conversations = useStore((s) => s.conversations)
   const skillsList = useStore((s) => s.skills)
   const replaced = useStore((s) => replacedLater(s, message, p))
+  const dead = useStore((s) => flowOn(s.settings)) && ofOldBoard(p)
   const boardTitle = p.kind === 'goal' || p.kind === 'epic' ? (p.was ?? '') : ''
   const platform = useStore((s) => s.platform)
   const server = windowless()
@@ -450,7 +454,8 @@ function ProposalCardFull({ message, index, proposal: p }: { message: Message; i
     applyLabel = goalProposalParts(p, agentOf, boardTitle).apply
   } else if (p.kind === 'board') {
     head = boardProposalHead(p)
-    body = <BoardTidyBody p={p} skip={skip} setSkip={setSkip} agentOf={agentOf} />
+    // Not settled, but nothing in it can be ticked any more: as one that was set aside.
+    body = <BoardTidyBody p={dead && !p.state && p.kind === 'board' ? { ...p, state: 'dismissed' } : p} skip={skip} setSkip={setSkip} agentOf={agentOf} />
     done = boardProposalDone()
     applyLabel = L('ui.tuca.apply')
   } else if (p.kind === 'routines') {
@@ -587,13 +592,13 @@ function ProposalCardFull({ message, index, proposal: p }: { message: Message; i
       </div>
       {p.auto && p.state === 'applied' && (
         <p className="proposal-receipt small">
-          <Icon name="check" size={12} /> {receipt()} {L('ui.tuca.itCanBeUndoneForUndohours', { undoHours: UNDO_HOURS })}
+          <Icon name="check" size={12} /> {receipt()} {!dead && L('ui.tuca.itCanBeUndoneForUndohours', { undoHours: UNDO_HOURS })}
         </p>
       )}
       {accessOnly && !p.state && <p className="hint">{L('ui.tuca.thisGrantsAccessOrChanges')}</p>}
       {body}
       {p.reason && <p className="hint">{p.reason}</p>}
-      {p.needs?.length && !p.state ? (
+      {p.needs?.length && !p.state && !dead ? (
         <p className="hint proposal__needs">
           <Icon name="layers" size={12} />{' '}
           {missing.length
@@ -603,18 +608,20 @@ function ProposalCardFull({ message, index, proposal: p }: { message: Message; i
               : L('ui.tuca.itsForNeedsAlreadyOnTheTeam', { needs: p.needs.join(', ') })}
         </p>
       ) : null}
-      {(error || (!p.state && p.error)) && <p className="note note--error">{error || p.error}</p>}
+      {!dead && (error || (!p.state && p.error)) && <p className="note note--error">{error || p.error}</p>}
       <div className="draft-card__actions">
         {p.state === 'applied' ? (
           <>
             <span className="tag tag--ok">{p.auto ? L('ui.tuca.done') : L('ui.tuca.applied')}</span>
             {done}
-            {!forAdmin && undoable(p.undo) && <UndoButton run={() => undoProposal(message.id, index)} />}
+            {!dead && !forAdmin && undoable(p.undo) && <UndoButton run={() => undoProposal(message.id, index)} />}
           </>
         ) : p.state === 'undone' ? (
           <span className="tag">{L('ui.tuca.undone')}</span>
         ) : p.state === 'dismissed' ? (
           <span className="tag">{L('ui.tuca.discarded')}</span>
+        ) : dead ? (
+          <span className="muted small">{L('ui.flow.app.oldSuggestion')}</span>
         ) : replaced ? (
           <span className="muted small">{L('ui.tuca.replacedByANewerProposal')}</span>
         ) : sent ? (
@@ -691,6 +698,8 @@ function ProposalGroup({ message, withDraft }: { message: Message; withDraft: bo
   const draft = message.run?.agentDraft
   const agents = useStore((s) => s.agents)
   const admin = useStore(amAdmin)
+  const flow = useStore((s) => flowOn(s.settings))
+  const dead = (index: number): boolean => flow && ofOldBoard(list[index]!)
   const replaced = useStore((s) => list.map((p) => replacedLater(s, message, p)))
   const draftReplaced = useStore((s) => !!draft && messagesIn(s, message.conversationId).some((m) => m.at > message.at && !!m.run?.agentDraft))
   // In the order "apply all" goes: the new agent first, then teams, changes, channels, routines.
@@ -705,21 +714,22 @@ function ProposalGroup({ message, withDraft }: { message: Message; withDraft: bo
   const stateOf = (it: Item): 'applied' | 'dismissed' | 'undone' | 'replaced' | 'failed' | 'open' => {
     if (it.draft) return draft?.state === 'created' ? 'applied' : draft?.state === 'dismissed' || draft?.state === 'undone' ? draft.state : draftReplaced ? 'replaced' : 'open'
     const p = list[it.index]!
-    return p.state ?? (replaced[it.index] ? 'replaced' : p.error ? 'failed' : 'open')
+    return p.state ?? (replaced[it.index] || dead(it.index) ? 'replaced' : p.error ? 'failed' : 'open')
   }
   const open = items.filter((it) => ['open', 'failed'].includes(stateOf(it)))
   const applied = items.filter((it) => stateOf(it) === 'applied').length
   // What "Desfazer tudo" would take back: the applied cards still in their time (agents', for admins).
   // The new-agent card goes too, even where it's shown apart (the builder).
   const undoables =
-    items.filter((it) => !it.draft && list[it.index]!.state === 'applied' && undoable(list[it.index]!.undo) && (admin || !['agent', 'team', 'archive'].includes(list[it.index]!.kind))).length +
+    items.filter((it) => !it.draft && list[it.index]!.state === 'applied' && undoable(list[it.index]!.undo) && !dead(it.index) && (admin || !['agent', 'team', 'archive'].includes(list[it.index]!.kind))).length +
     (draft?.state === 'created' && admin && undoable(draft.undo) ? 1 : 0)
   const [undoing, setUndoing] = useState(false)
   async function undoAll(): Promise<void> {
     setUndoing(true)
     setError('')
     try {
-      const r = await undoProposals(message.id)
+      const all = await undoProposals(message.id)
+      const r = { ...all, failed: all.failed.filter((f) => !dead(f.index)) } // never offered, so not a failure
       const refused = r.failed.length + (r.draft?.error ? 1 : 0)
       if (refused) setError(L('ui.tuca.refusedWereNotUndoneValue', { refused, value: [...(r.draft?.error ? [r.draft.error] : []), ...r.failed.map((f) => f.error)].join(' ') }))
     } catch (e) {
@@ -753,7 +763,8 @@ function ProposalGroup({ message, withDraft }: { message: Message; withDraft: bo
     setBusy(true)
     setError('')
     try {
-      const r = await applyProposals(message.id, withDraft && open.some((it) => it.draft))
+      const all = await applyProposals(message.id, withDraft && open.some((it) => it.draft))
+      const r = { ...all, failed: all.failed.filter((f) => !dead(f.index)) } // not in what was confirmed
       setResult(r)
       setConfirming(false)
       // The first that didn't work, to see why.

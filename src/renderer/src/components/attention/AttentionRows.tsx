@@ -1,7 +1,8 @@
 // The rows under the pacotes in Settings › Avisos. Each opens in place and saves on every change.
 import { useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
-import { activeMutes, levelLabel, typeLabel, type AgentLevel, type AttentionPrefs, type Channel, type NoticeRow, type NoticeType } from '../../../../shared/attention'
+import { activeMutes, levelLabel, type AgentLevel, type AttentionPrefs, type Channel, type NoticeRow, type NoticeType } from '../../../../shared/attention'
+import { flowOn } from '../../../../shared/types'
 import { call } from '../../rpc'
 import { useStore } from '../../store'
 import { Select } from '../Select'
@@ -9,6 +10,7 @@ import { Toggle } from '../Pages'
 import { ago } from '../ui'
 import { savePrefs, setMute, type PrefsInfo } from './attention-data'
 import { Check, Fold, Line, Seg } from './attention-parts'
+import { noticeLabel } from './AttentionTypes'
 
 const browserTz = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
@@ -36,6 +38,7 @@ function TimeField({ label, value, onChange }: { label: string; value: string; o
 }
 
 export function QuietRow({ prefs }: { prefs: AttentionPrefs }): ReactNode {
+  const flow = useStore((x) => flowOn(x.settings))
   const q = prefs.quiet
   const set = (patch: Partial<NonNullable<AttentionPrefs['quiet']>>): void => {
     if (q) void savePrefs({ quiet: { ...q, ...patch } })
@@ -59,7 +62,7 @@ export function QuietRow({ prefs }: { prefs: AttentionPrefs }): ReactNode {
           <div className="att-sub">{L('ui.attention.attentionRows.whatCanGetThrough')}</div>
           <div className="att-checks">
             {MAY_PASS.map((t) => (
-              <Check key={t} label={typeLabel(t)} on={q.allow.includes(t)} onChange={(on) => set({ allow: on ? [...q.allow, t] : q.allow.filter((x) => x !== t) })} />
+              <Check key={t} label={noticeLabel(t, flow)} on={q.allow.includes(t)} onChange={(on) => set({ allow: on ? [...q.allow, t] : q.allow.filter((x) => x !== t) })} />
             ))}
           </div>
         </>
@@ -183,12 +186,13 @@ export function AgentsRow({ prefs }: { prefs: AttentionPrefs }): ReactNode {
 }
 
 export function MutesRow({ prefs }: { prefs: AttentionPrefs }): ReactNode {
+  const flow = useStore((x) => flowOn(x.settings))
   const agents = useStore((s) => s.agents)
   const conversations = useStore((s) => s.conversations)
   const list = activeMutes(prefs, Date.now())
   const name = (m: (typeof list)[number]): string => {
     if (m.kind === 'agent') return agents.find((a) => a.id === m.id)?.name ?? L('ui.attention.attentionRows.agent')
-    if (m.kind === 'type') return typeLabel(m.id as NoticeType)
+    if (m.kind === 'type') return noticeLabel(m.id as NoticeType, flow)
     const c = conversations.find((x) => x.id === m.id)
     return c ? (c.kind === 'channel' ? `#${c.name}` : (agents.find((a) => a.id === c.name)?.name ?? L('ui.attention.attentionRows.conversation'))) : L('ui.attention.attentionRows.conversation')
   }

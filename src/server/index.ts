@@ -891,8 +891,9 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
   // none over plain HTTP outside this machine (Tailscale, a home network): it only does on HTTPS.
   let toConversation = () => {}
   let toPage = () => {}
+  let toCard = () => {}
   const desktop = window.tucanoDesktop
-  if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId, n.messageId) : (n.page === 'skills' || n.page === 'connectors') && toPage(n.page)))
+  if (desktop) desktop.onOpen((n) => (n.conversationId ? toConversation(n.conversationId, n.threadId, n.messageId) : n.cardId ? toCard(n.cardId) : (n.page === 'skills' || n.page === 'connectors') && toPage(n.page)))
   const notifyState = () =>
     desktop ? 'on' : !('Notification' in window) ? 'unsupported' : !window.isSecureContext ? 'insecure' : Notification.permission === 'granted' ? 'on' : Notification.permission === 'denied' ? 'blocked' : 'ask'
   // The app icon's badge (installed web apps) counts what waits on this person; nothing waiting clears it.
@@ -909,10 +910,11 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
     if (document.hasFocus() && n.conversationId && n.conversationId === looking) return
     if (desktop) return desktop.notify(n)
     if (notifyState() !== 'on') return
-    const shown = new Notification(n.title, { body: n.body, tag: n.conversationId || undefined })
+    const shown = new Notification(n.title, { body: n.body, tag: n.conversationId || n.cardId || undefined })
     shown.onclick = () => {
       window.focus()
       if (n.conversationId) toConversation(n.conversationId, n.threadId, n.messageId)
+      else if (n.cardId) toCard(n.cardId)
       else if (n.page === 'skills') toPage('skills')
       shown.close()
     }
@@ -1020,6 +1022,7 @@ const WEB = `${INSECURE_CONTEXT_SHIM}(() => {
       }),
     onNavigate: (cb) => (toConversation = cb),
     onNavigatePage: (cb) => (toPage = cb),
+    onNavigateCard: (cb) => (toCard = cb),
     viewing: (id) => {
       looking = typeof id === 'string' ? id : null
       tellViewing()

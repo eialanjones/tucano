@@ -13,7 +13,7 @@ import { useState, type ReactNode } from 'react'
 import { L, locale } from '../../../../shared/lang'
 import { SCRIPT_TOOL, scriptLabel } from '../../../../shared/script'
 import { answerLabel, isAnswered, questionsOf } from '../../../../shared/questions'
-import { proposalsOf, type Agent, type Approval, type DelegationRef, type Message, type Step } from '../../../../shared/types'
+import { flowOn, proposalsOf, type Agent, type Approval, type DelegationRef, type Message, type Step } from '../../../../shared/types'
 import { AnswersSummary } from '../Decisions'
 import { DelegationActions } from '../DelegationActions'
 import { describeRoutine } from '../Routines'
@@ -269,6 +269,7 @@ export function LeveArranged({ message }: { message: Message }): ReactNode {
   const routines = useStore((s) => (run.routineIds ?? []).flatMap((id) => s.routines.filter((r) => r.id === id)))
   const memories = useStore((s) => (run.memoryIds ?? []).flatMap((id) => s.memories.filter((m) => m.id === id && m.state === 'active')))
   const agents = useStore((s) => s.agents)
+  const newBoard = useStore((s) => flowOn(s.settings)) // what was done on the old one stays told, with nothing to undo
   const applied = proposalsOf(run)
     .map((p, index) => ({ p, index }))
     .filter(({ p }) => p.state === 'applied')
@@ -293,7 +294,7 @@ export function LeveArranged({ message }: { message: Message }): ReactNode {
                 : p.kind === 'archive'
                   ? L('ui.leve.message.iTookOffTheTeamForNowNames', { names: p.names.join(', ') })
                   : L('ui.leve.message.iOpenedTheNameConversation', { name: p.name }),
-      ...(p.undo && Date.now() < p.undo.until ? { undo: () => void undoProposal(message.id, index) } : {})
+      ...(p.undo && Date.now() < p.undo.until && !(newBoard && (p.kind === 'goal' || p.kind === 'epic' || p.kind === 'board')) ? { undo: () => void undoProposal(message.id, index) } : {})
     })),
     ...routines.map((r) => ({ key: r.id, icon: 'clock' as const, text: L('ui.leve.message.capitalFirstline', { capital: capital(describeRoutine(r)), firstLine: firstLine(r.prompt, 80) || r.name }), undo: () => removeRoutine(r.id), open: () => navigate({ kind: 'feito', tab: 'rotinas' }) })),
     ...memories.map((m) => ({ key: m.id, icon: 'doc' as const, text: L('ui.leve.message.notedText', { text: m.text }), undo: () => forgetMemory(m.id) }))

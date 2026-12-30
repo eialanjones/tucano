@@ -3,6 +3,7 @@ import { useVisibleClock } from '../../visible-clock'
 import { windowNow } from '../../../../shared/quota-window'
 import type { Approval } from '../../../../shared/types'
 import { amAdmin, canDecide, loadExecutions, teamMode, useStore } from '../../store'
+import { useCardItems } from './card-answers'
 import { DAY, dayStart, doneOf, firstLine, heldUp, needsOf, notHere, type AiLimit, type Call, type Done, type Need, type ServiceTrouble } from './leve-data'
 import { isLeveService, serviceName } from './Services'
 import { callsOf, decidedForMe, waitingOn } from './team/home-data'
@@ -48,6 +49,7 @@ export function useNeeds(): Need[] {
   const skills = useStore((s) => s.skills)
   const calls = useStore((s) => (teamMode(s) ? callsOf(s) : NO_CALLS))
   const tasks = useStore((s) => s.forMe)
+  const cards = useCardItems()
   const now = useNow()
   // Google or Microsoft asking to sign in again: an admin's to fix, and only they can. One that isn't answering
   // isn't the person's to fix (the team tries again by itself), so it doesn't come here.
@@ -74,6 +76,7 @@ export function useNeeds(): Need[] {
         memories,
         you,
         ...(tasks ? { tasks } : {}),
+        cards,
         team,
         inbox,
         now,
@@ -82,7 +85,7 @@ export function useNeeds(): Need[] {
         ai: JSON.parse(aiKey) as AiLimit[],
         ...(team ? { calls, files: inbox.documents ?? [] } : {})
       }),
-    [approvals, held, memories, you, team, inbox, now, skills, admin, servicesKey, aiKey, calls, tasks]
+    [approvals, held, memories, you, team, inbox, now, skills, admin, servicesKey, aiKey, calls, tasks, cards]
   )
 }
 
