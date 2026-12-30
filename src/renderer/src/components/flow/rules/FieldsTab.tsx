@@ -88,6 +88,7 @@ function Editor({ field: f, archived, onGone }: { field: FlowField; archived: bo
 // What is being written in an option stays with it: under a new name, refused and back to the old, with another gone.
 interface Row { id: number; name: string; to?: string }
 let rowSeq = 0
+const written = new Map<string, Row[]>() // by field: the panel closes and opens again on the same ones
 function rowsOf(all: string[], was: Row[]): Row[] {
   const free = new Set(was)
   const take = (r: Row | undefined): Row | undefined => (r && free.delete(r) ? r : undefined)
@@ -101,8 +102,8 @@ function Options({ field: f, bare, onChange }: { field: FlowField; bare: boolean
   const [more, setMore] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const all = bare ? [] : f.options
-  const rows = useRef<Row[]>([])
-  rows.current = rowsOf(all, rows.current)
+  const rows = rowsOf(all, written.get(f.id) ?? [])
+  written.set(f.id, rows)
   const add = async (): Promise<void> => {
     const words = more.trim()
     if (!words) return
@@ -121,11 +122,13 @@ function Options({ field: f, bare, onChange }: { field: FlowField; bare: boolean
     <Labelled label={L('ui.flow.rules.options')}>
       <ul className="fl-r-opts">
         {all.map((o, i) => (
-          <li key={rows.current[i]!.id}>
-            <Words of={`${f.id}.options`} keep={`rules:${f.id}.options.${i}`} value={o} label={L('ui.flow.rules.optionN', { n: i + 1 })} max={MAX_NAME} required onSave={(v) => {
-              rows.current[i]!.to = v
+          <li key={rows[i]!.id}>
+            <span className="fl-text-w"><Words of={`${f.id}.options`} keep={`rules:${f.id}.options.${rows[i]!.id}`} value={o} label={L('ui.flow.rules.optionN', { n: i + 1 })} max={MAX_NAME} required onSave={(v) => {
+              const row = rows[i]!
+              if (!written.get(f.id)?.includes(row)) return undefined // taken out by someone else meanwhile
+              Object.assign(row, { name: o, to: v })
               return onChange({ renamed: { [o]: v } }, { options: all.map((x) => (x === o ? v : x)) })
-            }} />
+            }} /></span>
             {all.length > 1 && <Btn kind="quiet" small icon={<FlIcon name="x" size={14} />} label={L('ui.flow.rules.takeOut', { name: o })} run={() => takeOff(o)} />}
           </li>
         ))}

@@ -56,6 +56,7 @@ function placeOf(v: FlowBoardView, t: FlowTile, to: string, above?: string, belo
 // `above`, `below`: the cards it was dropped between; without them it goes last. In its own stage it only changes places.
 function move(v: FlowBoardView, t: FlowTile, to: string, o: { above?: string; below?: string; reason?: string } = {}): Done {
   const same = to === t.stageId
+  if (!same) taken.delete(t.id) // the stage it goes to may give it to someone else
   const end = !!stageOf(v, to)?.done
   return act(() => call('flowMoveCard', { cardId: t.id, to, ...o }), {
     board: v.board.id,

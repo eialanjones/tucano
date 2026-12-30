@@ -10,7 +10,7 @@ import { areaHead } from '../delivery'
 import { dmWith } from '../goals'
 import { actorFor, BROKEN_RESTS, holds, lost, markOf, MAX_ASKS, MAX_BACKS, MAX_BROKE, progressed, seenOf, stopWorks, type EngineDeps } from './engine-send'
 import { look } from './engine-live'
-import { goOn, haltCard } from './halt'
+import { goOn, haltCard, isIts } from './halt'
 import { freeLostLead } from './ops-board'
 import { seatOwed } from './ops-move'
 import { cardLabel, sightOf } from './words-sight'
@@ -121,7 +121,7 @@ export function settleWork(deps: EngineDeps, saved: FlowWork, now: number, world
   let work = saved
   if (work.stuck && movedOn(deps, work, card)) {
     if (work.stuck.why === 'stopped') {
-      goOn(db, card.id, work.agentId)
+      goOn(db, card.id, work.agentId, isIts(worlds.get(board.id) ?? loadWorld(db, board, deps.settings(), now), card, work.agentId))
       card = db.flow.card(card.id)!
       worlds.delete(board.id)
     }

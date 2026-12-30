@@ -7592,6 +7592,7 @@
   "ui.flow.common.no": "Não",
   "ui.flow.common.noAnswer": "O servidor não respondeu. Veja se deu certo antes de tentar de novo.",
   "ui.flow.common.nobody": "Ninguém",
+  "ui.flow.common.notSaved": "Ainda não foi salvo",
   "ui.flow.common.nothingFound": "Nada encontrado",
   "ui.flow.common.nowEmpty": "O texto foi apagado.",
   "ui.flow.common.open": "Abrir",

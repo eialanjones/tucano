@@ -112,6 +112,7 @@ button.fl-cx-urgent:hover { text-decoration: underline; text-underline-offset: 3
 .fl-cx-prose.is-pressed { width: calc(100% + 24px); margin: -6px -12px; padding: 6px 12px; border-radius: 11px; cursor: text; transition: var(--transition-ui); }
 .fl-cx-prose.is-pressed:hover { background: var(--hover); }
 .fl .fl-cx-prose.is-on { width: calc(100% + 24px); margin: -6px -12px; }
+.fl-cx-prose .fl-unsaved { margin-left: 12px; }
 .fl .fl-cx-prose .fl-text { padding: 5px 11px; font-size: 15px; line-height: 1.6; border-radius: 11px; }
 .fl-cx-pen { font-size: 13px; }
 @media (hover: hover) {

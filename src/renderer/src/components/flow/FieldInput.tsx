@@ -87,7 +87,7 @@ export function FieldInput({ keep, field: f, value, view, readOnly, missing, onC
         button(setFrom)
       ) : (
         <span className="fl-field-t">
-          <Text keep={keep} value={value !== undefined && f.kind === 'link' ? String(value) : said} label={f.name} max={f.kind === 'link' ? 2_000 : 500} placeholder={f.kind === 'link' ? 'https://' : L('ui.flow.common.write')} onDraft={(v) => v === null && setBad(false)} onSave={write} />
+          <span className="fl-text-w"><Text keep={keep} value={value !== undefined && f.kind === 'link' ? String(value) : said} label={f.name} max={f.kind === 'link' ? 2_000 : 500} placeholder={f.kind === 'link' ? 'https://' : L('ui.flow.common.write')} onDraft={(v) => v === null && setBad(false)} onSave={write} /></span>
           {go}
         </span>
       )}
