@@ -539,6 +539,7 @@ export const NEEDS: Record<Method, Need> = {
   watchReplyRead: 'anyone', // their own row
   watchRepliesReadAll: 'anyone', // their own rows
   watchSpeechBrief: 'anyone', // a message they can read, checked in the handler
+  watchBoard: 'anyone', // what waits on them, checked in the handler
   watchPush: 'anyone', // one's own device's (ctx.device)
   attentionPrefs: 'anyone', // one's own
   setAttentionPrefs: 'anyone', // one's own

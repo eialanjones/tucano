@@ -97,10 +97,13 @@ export interface FlowCard {
   stageAt: number // since when it is in this stage
   reseat?: true // its stage changed hands while the lead was at work: seated again when that session ends
   askerOut?: true // who asked for it can't see the board any more, and the board's admins heard
+  given?: FlowGiven // who gave it to the person who leads it
   noLead?: 'new' | 'told' // came back or arrived with nobody to have it, and whether the board's admins heard
   doneAt?: number
   archivedAt?: number
 }
+// Someone else put it with a person: only then are they told. Unset: they took it themselves, or an agent has it.
+export interface FlowGiven { by: string; at: number }
 export interface FlowWait {
   kind: WaitKind | 'person' // person: an answer or an ok from `about`; only this step stops for it
   text: string
@@ -108,6 +111,7 @@ export interface FlowWait {
   about?: string // who or what: a card, a step, an agent or a person
   since: number
   rounds?: number // times it came back and went on waiting
+  prs?: TrainPr[] // the changes it waits for: news of them ends it. For the core and the agents, never for a screen
 }
 export interface FlowStep {
   id: string
@@ -115,6 +119,7 @@ export interface FlowStep {
   title: string
   notes?: string
   who?: string // unset: the card's lead
+  given?: FlowGiven // who gave it to the person in `who`
   stageId?: string // done when the card gets to this stage, by who works there; unset: before the first check
   dueAt?: number
   wait?: FlowWait
