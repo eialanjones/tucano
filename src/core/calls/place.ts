@@ -49,7 +49,8 @@ export function settle(call: Live, reason: CallEndReason): void {
   if (!call.out) return
   clearTimeout(call.out.timer)
   const rang = call.row.state === 'ringing'
-  call.out.settle(rang && reason === 'not_answered' ? 'unanswered' : rang && reason === 'requested' ? 'cancelled' : 'failed')
+  if (!rang) return call.out.settle('dropped') // picked up, and over before the voice was on: the record tells the agent how it ended
+  call.out.settle(reason === 'not_answered' ? 'unanswered' : reason === 'requested' ? 'cancelled' : 'failed')
 }
 
 export class Outgoing {

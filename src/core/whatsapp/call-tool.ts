@@ -75,6 +75,8 @@ export class CallTool {
         return { text: L('core.whatsapp.call.unanswered'), step }
       case 'cancelled':
         return { text: L('core.whatsapp.call.cancelled'), step }
+      case 'dropped': // its card and what follows come with the call's own end
+        return { text: L('core.whatsapp.call.dropped'), step }
       case 'theyCalled': // not a failure: the person's own call is the one to take now
         return { text: L('core.whatsapp.call.theyCalled'), step }
       case 'busy':

@@ -425,14 +425,9 @@ export class Calls {
     if (!n || !voiceKey() || !this.voice.ready) {
       return letGo('the voice is not ready')
     }
-    // They rang this chat at the same moment: their call is answered, so the agent's own ringing one ends first and the line is free.
-    const theirs = this.on(numberId).find((c) => c.out && c.row.chat === e.chat && c.row.state === 'ringing')
-    if (theirs) {
-      theirs.out?.settle('theyCalled')
-      this.end(numberId, theirs, 'disconnected', 0, L('core.calls.note.theyCalled'))
-      await this.deps.port.request(numberId, 'call_hangup', which(theirs)).catch(log)
-    }
-    const others = this.on(numberId)
+    // The agent is ringing this very person at the same moment: theirs is answered in its place (below).
+    const ours = this.on(numberId).find((c) => c.out && c.row.chat === e.chat && c.row.state === 'ringing')
+    const others = this.on(numberId).filter((c) => c !== ours)
     if (others.length >= CALLS_AT_ONCE) {
       this.busy(numberId, e.chat)
       return letGo('busy')
@@ -454,6 +449,11 @@ export class Calls {
     this.live.set(e.call, call)
     let asked = false // the answer went to the program: it may have taken the call
     try {
+      if (ours) {
+        ours.out?.settle('theyCalled')
+        this.end(numberId, ours, 'disconnected', 0, L('core.calls.note.theyCalled'))
+        await this.deps.port.request(numberId, 'call_hangup', which(ours)).catch(log) // its line is free before theirs is answered
+      }
       const { url, init, signed } = await prepareVoice(this, n, call, agent, settings, maxSeconds, e.phone)
       if (this.live.get(e.call) !== call) return // it stopped ringing meanwhile
       asked = true

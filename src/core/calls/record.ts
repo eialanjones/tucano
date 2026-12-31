@@ -32,7 +32,7 @@ export interface RecordDeps {
 }
 
 // How a call the agent placed came out, for whoever asked for it.
-export type Placed = 'answered' | 'unanswered' | 'cancelled' | 'busy' | 'failed' | 'theyCalled'
+export type Placed = 'answered' | 'unanswered' | 'cancelled' | 'busy' | 'dropped' | 'failed' | 'theyCalled'
 
 export interface Placing {
   bound: boolean // the program's id of the call is known

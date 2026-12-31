@@ -5722,8 +5722,9 @@ ${note}`,
             // Only a person's own words here may have a call tried again after one that went unanswered, and only one
             // made before they were written: the same words never ring twice.
             const typed = opts.routine || routineAskId || handedId || opts.whatsapp || !typedBy(db, msg) ? undefined : db.message(msg.run!.replyTo!)
-            // A reply that outsiders started (a contact's message, or guests in a meeting) may only ring that conversation; guests, none.
-            const only = opts.guests ? '' : opts.whatsapp
+            // What outsiders set off (a contact's message, guests in a meeting) may only ring that contact, and only in the
+            // reply to it: handed on, continued or tried again, the origin is all that is kept, and it rings no one.
+            const only = opts.guests ? '' : (opts.whatsapp ?? (origin === 'outside' ? '' : undefined))
             out = await whatsapp.call({ id: agent.id, name: agent.name }, name, args, { file, hold, ...(typed ? { askedAt: typed.at } : {}), ...(only !== undefined ? { only } : {}) })
           } catch (e) {
             msg.run = { ...msg.run!, steps: andThink(close('error')) }
