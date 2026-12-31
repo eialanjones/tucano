@@ -52,17 +52,17 @@ export function buildPrompt(p: PromptInput): string {
     L('core.calls.prompt.ruleNoCodes'),
     L('core.calls.prompt.ruleVirtual'),
     L(p.help && p.client === undefined ? 'core.calls.prompt.ruleTools' : 'core.calls.prompt.ruleToolsClient'),
-    L(p.client !== undefined ? 'core.calls.prompt.ruleClient' : p.lookups ? 'core.calls.prompt.ruleLookups' : 'core.calls.prompt.ruleNoLookups'),
+    ...(p.client !== undefined ? [L('core.calls.prompt.ruleClient')] : p.lookups ? [L('core.calls.prompt.ruleLookups')] : p.help ? [] : [L('core.calls.prompt.ruleNoLookups')]),
     L('core.calls.prompt.ruleOnlyFound'),
-    L('core.calls.prompt.ruleOnlyHere'),
-    ...(p.changes ? [L('core.calls.prompt.ruleChanges')] : [L('core.calls.prompt.ruleNothingSent')]),
+    L(p.help ? 'core.calls.prompt.ruleOnlyHereAsk' : 'core.calls.prompt.ruleOnlyHere'),
+    ...(p.changes ? [L('core.calls.prompt.ruleChanges')] : [L(p.help ? 'core.calls.prompt.ruleAsk' : 'core.calls.prompt.ruleNothingSent')]),
     ...(p.help ? [L('core.calls.prompt.ruleHelp')] : []),
     ...(p.web ? [L('core.calls.prompt.ruleWeb')] : []),
     L('core.calls.prompt.ruleRole'),
     L('core.calls.prompt.ruleLength', { n: p.minutesPerCall }),
     L('core.calls.prompt.ruleEnd'),
     L('core.calls.prompt.ruleUnsure'),
-    ...(p.lookups && p.client === undefined ? [] : [L('core.calls.prompt.ruleOutsider')]) // last of the rules: it holds over what the instructions name
+    ...((p.lookups || p.help) && p.client === undefined ? [] : [L('core.calls.prompt.ruleOutsider')]) // last of the rules: it holds over what the instructions name
   ]
   if (p.lookups) lines.push('', L('core.calls.prompt.lookupsTitle'), p.lookups)
   if (p.changes) lines.push('', L('core.calls.prompt.changesTitle'), p.changes)

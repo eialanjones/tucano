@@ -15,7 +15,9 @@ export interface MeetingRow {
   threadId?: string
   askedBy: string
   link: string
-  access: 'team' | 'guests'
+  access: 'team' | 'guests' // the kind of room the objective was written for
+  guests: boolean // somebody from outside the team was there at some point
+  asked: { what: string; done: boolean; failed?: boolean }[] // out loud, during the meeting
   contextSince: number // what the voice may be told starts here: moved when a stranger comes in
   objective?: string
   state: 'joining' | 'joined' | 'ended'
@@ -51,6 +53,15 @@ const list = (v: unknown): string[] => {
   }
 }
 
+const asked = (v: unknown): MeetingRow['asked'] => {
+  try {
+    const x = JSON.parse(str(v)) as unknown
+    return Array.isArray(x) ? (x as MeetingRow['asked']).filter((a) => typeof a?.what === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 const rowOf = (r: Raw): MeetingRow => ({
   id: str(r['id']),
   ...(r['bot_id'] ? { botId: str(r['bot_id']) } : {}),
@@ -62,6 +73,8 @@ const rowOf = (r: Raw): MeetingRow => ({
   askedBy: str(r['asked_by']),
   link: str(r['link']),
   access: r['access'] === 'team' ? 'team' : 'guests',
+  guests: !!r['guests'],
+  asked: asked(r['asked']),
   contextSince: Number(r['context_since']) || 0,
   ...(r['objective'] ? { objective: str(r['objective']) } : {}),
   state: r['state'] === 'joining' || r['state'] === 'joined' ? r['state'] : 'ended',
@@ -116,6 +129,10 @@ export class MeetingStore {
       CREATE TABLE IF NOT EXISTS leaving (meeting_id TEXT PRIMARY KEY, room TEXT NOT NULL, bot_id TEXT, since INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS lines (meeting_id TEXT NOT NULL, key TEXT NOT NULL, who TEXT NOT NULL, agent INTEGER NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (meeting_id, key));
     `)
+    const has = new Set((db.prepare('PRAGMA table_info(meetings)').all() as Raw[]).map((c) => str(c['name'])))
+    // The default is the careful one, also for a version before this that writes a row without it.
+    if (!has.has('guests')) db.exec("ALTER TABLE meetings ADD COLUMN guests INTEGER NOT NULL DEFAULT 1; UPDATE meetings SET guests = 0 WHERE access = 'team'")
+    if (!has.has('asked')) db.exec('ALTER TABLE meetings ADD COLUMN asked TEXT')
     return (this.db = db)
   }
 
@@ -126,8 +143,8 @@ export class MeetingStore {
 
   put(m: MeetingRow): void {
     this.open()
-      .prepare('INSERT OR REPLACE INTO meetings (id, bot_id, room, token, agent_id, conversation_id, thread_id, asked_by, link, access, context_since, objective, state, started_at, joined_at, ended_at, voice_seconds, introduced, summary_pending, summary, notes, end_reason, written) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(m.id, m.botId ?? null, m.room, m.token, m.agentId, m.conversationId, m.threadId ?? null, m.askedBy, m.link, m.access, m.contextSince, m.objective ?? null, m.state, m.startedAt, m.joinedAt ?? null, m.endedAt ?? null, Math.round(m.voiceSeconds), m.introduced ? 1 : 0, m.summaryPending ? 1 : 0, m.summary ?? null, JSON.stringify(m.notes), m.endReason ?? null, m.written)
+      .prepare('INSERT OR REPLACE INTO meetings (id, bot_id, room, token, agent_id, conversation_id, thread_id, asked_by, link, access, context_since, objective, state, started_at, joined_at, ended_at, voice_seconds, introduced, summary_pending, summary, notes, end_reason, written, guests, asked) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(m.id, m.botId ?? null, m.room, m.token, m.agentId, m.conversationId, m.threadId ?? null, m.askedBy, m.link, m.access, m.contextSince, m.objective ?? null, m.state, m.startedAt, m.joinedAt ?? null, m.endedAt ?? null, Math.round(m.voiceSeconds), m.introduced ? 1 : 0, m.summaryPending ? 1 : 0, m.summary ?? null, JSON.stringify(m.notes), m.endReason ?? null, m.written, m.guests ? 1 : 0, JSON.stringify(m.asked))
   }
 
   // Robots that may still be in a room, until Attendee says they are out.

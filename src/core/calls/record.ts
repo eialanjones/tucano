@@ -4,6 +4,7 @@
 // being waited for (the card says so).
 import type { Client } from './client-account'
 import type { Lookup } from './lookups'
+import type { Work } from './team'
 import { L } from '../../shared/lang'
 import type { CallCard, CallState } from '../../shared/calls'
 import { dayStart, type WhatsAppChat } from '../../shared/whatsapp'
@@ -40,8 +41,13 @@ export interface Live {
   client?: Client // recognised by their phone, and only their own account is theirs to ask about
   lookups?: Lookup[] // what this caller may have looked up
   maxSeconds?: number // the most it may last: what the other calls of the day count on
-  // Waiting for their yes. `read`: the agent spoke since; `heard`: what the person said after that; `no`: a no among it.
-  pending?: { change: Lookup; args: string; summary: string; read?: boolean; heard?: boolean; no?: boolean }
+  // Waiting for their yes. `read`: the agent spoke since; `heard`: the person spoke after that; `no`: a no among it.
+  // `heavy`: it deletes or reaches many, so it takes a plain yes (`yes`: the last thing heard was one), in time (`at`).
+  // Either a `change` to their account or an `approval` waiting in Tucano.
+  pending?: { change?: Lookup; approval?: string; args: string; summary: string; at: number; heavy?: boolean; read?: boolean; heard?: boolean; yes?: boolean; no?: boolean }
+  question?: string // the last thing the agent asked
+  agreed?: string // that question, once a plain yes answered it: goes with the next request, and only that one
+  work?: Work // what a linked team caller had asked for
   running?: string // the change being made right now, in words
   helping?: string // what the agent itself was asked and hasn't answered yet
   helped?: number

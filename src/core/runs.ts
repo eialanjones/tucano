@@ -2362,13 +2362,26 @@ export class Runner {
     return this.startReply(agent, conv, { depth: 1, task, outside: true, ...(threadId ? { threadId } : {}), ...(chat ? { whatsapp: chat } : {}) }, now ? { urgent: true, parallel: true } : {})
   }
 
-  // A turn for a Google Meet (src/core/meetings): where it was asked for, or in the sender's own conversation, and
-  // for them. What was said in the room is from outside. `readOnly`: asked from inside the meeting, so it runs as
-  // work nobody asked for does: whatever changes something waits for a yes.
-  async runMeeting(agent: Agent, conv: Conversation, o: Pick<MeetingRun, 'personId' | 'threadId' | 'note' | 'task' | 'readOnly' | 'suggest'>): Promise<Message | undefined> {
+  // A turn for a Google Meet or a call of the team's (src/core/meetings, src/core/calls), for one person and with what
+  // they may do. `act`: they asked for it out loud, so it does it, with every tool and the other agents ('team': only
+  // the team was in the room; 'guests': others were too, so what goes out waits for a yes). `readOnly`: it runs as work
+  // nobody asked for does, and whatever changes something waits for a yes.
+  async runMeeting(agent: Agent, conv: Conversation, o: Pick<MeetingRun, 'personId' | 'threadId' | 'note' | 'task' | 'readOnly' | 'suggest' | 'act' | 'answers'>): Promise<Message | undefined> {
     if (this.paused || agent.archived) return undefined
+    // It carries the answer to what the agent asked there: that question is over.
+    if (o.answers)
+      for (const q of this.deps.db.openQuestions()) {
+        const asked = q.agentId === agent.id && q.conversationId === conv.id && q.threadId === o.threadId && q.askedTo === o.personId ? this.deps.db.message(q.id) : undefined
+        if (!asked) continue
+        // Answered, not given up: whoever waited on the same answer hears it, and a request below hears it from this run.
+        this.deps.db.saveQuestion({ ...q, state: 'answered', answeredBy: o.personId, answeredAt: Date.now() })
+        this.update(asked, { run: { ...asked.run!, status: 'done' } })
+        wakeFollowers(this.askFirstHost(), asked.id, { answer: o.answers })
+        this.deps.emit({ type: 'inbox' })
+      }
     this.post(conv.id, o.threadId, o.note)
-    return this.startReply(agent, conv, { depth: 1, task: o.task, outside: true, for: [o.personId], ...(o.threadId ? { threadId: o.threadId } : {}), ...(o.readOnly ? { own: true } : {}), ...(o.suggest ? { suggest: true } : {}) }, { urgent: !!o.readOnly && !o.suggest, parallel: true })
+    const team = o.act === 'team'
+    return this.startReply(agent, conv, { depth: 1, task: o.task, for: [o.personId], ...(team ? { origin: 'person' } : { outside: true }), ...(o.threadId ? { threadId: o.threadId } : {}), ...(o.readOnly ? { own: true } : {}), ...(o.suggest ? { suggest: true } : {}) }, { urgent: !!o.act || (!!o.readOnly && !o.suggest), parallel: true })
   }
 
   // A turn nobody asked for: the agent looks into `task` and comes with what it has ready, or with nothing at all.

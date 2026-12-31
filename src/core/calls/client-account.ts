@@ -77,8 +77,8 @@ const CHANGES: Record<string, 'mentor' | 'mentorId'> = {
   gerenciarTimeDoMentor: 'mentorId'
 }
 
-// Too much to do on a call: what deletes or takes an access away, and what reaches many at once. It is never run from here: the agent lists
-// it to the person by message and does it once they confirmed in writing.
+// What deletes or takes an access away, and what reaches many at once: run only on a plain yes, heard after the voice
+// said what is lost and how many (serve.ts).
 export function heavy(name: string, args: Record<string, unknown>): boolean {
   if (/^bulk/i.test(name) || args['allProducts'] === true) return true
   if (/^(delete|merge|removeModules|removeStep|unassignStudents|revoke|expire)$/.test(String(args['action'] ?? ''))) return true

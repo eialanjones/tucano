@@ -25104,3 +25104,9 @@ input.onb-card__name:focus, input.onb-card__role:focus { border-color: var(--acc
 .meet-row { flex-wrap: wrap; }
 .meet-row > .grow { flex: 1 1 240px; }
 .settings-group__box > .meet-problem { display: flex; align-items: center; gap: 12px; }
+.meet-names { display: flex; flex-direction: column; gap: 10px; }
+.meet-names > .grow { display: flex; flex-direction: column; gap: 2px; }
+.meet-names ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.meet-names li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(150px, 220px); align-items: center; gap: 12px; }
+.meet-names__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meet-names > .btn { align-self: flex-start; }

@@ -26,6 +26,15 @@ export interface BotNow {
   why: string[] // the types and sub types of what happened to it, oldest first
 }
 
+export interface Passage {
+  uuid: string
+  name: string
+  joined: boolean // or left
+  at: number
+}
+
+const PAGES_MAX = 20
+
 export class Attendee {
   private async request(method: string, path: string, body?: unknown): Promise<Record<string, unknown>> {
     const config = attendeeConfig()
@@ -71,6 +80,25 @@ export class Attendee {
     const id = out['id']
     if (typeof id !== 'string') throw new AttendeeError(502)
     return id
+  }
+
+  // Who came and went since it got in, oldest first. All of it, or an error.
+  async passages(id: string): Promise<Passage[]> {
+    const out: Passage[] = []
+    let query = ''
+    for (let page = 0; page < PAGES_MAX; page++) {
+      const answer = await this.request('GET', `/bots/${encodeURIComponent(id)}/participant_events${query}`)
+      if (!Array.isArray(answer['results'])) throw new AttendeeError(502)
+      for (const e of answer['results'] as Record<string, unknown>[]) {
+        const kind = e?.['event_type']
+        if ((kind === 'join' || kind === 'leave') && typeof e['participant_uuid'] === 'string') out.push({ uuid: e['participant_uuid'], name: String(e['participant_name'] ?? ''), joined: kind === 'join', at: Number(e['timestamp_ms']) || 0 })
+      }
+      const next = answer['next']
+      const cursor = typeof next === 'string' ? new URL(next, 'http://x').searchParams.get('cursor') : null
+      if (!cursor) return out.sort((a, b) => a.at - b.at)
+      query = `?cursor=${encodeURIComponent(cursor)}`
+    }
+    throw new AttendeeError(502)
   }
 
   // The robot of a room, when its id never came.

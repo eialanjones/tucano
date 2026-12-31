@@ -15,8 +15,10 @@ import type { LookupDeps } from './lookups'
 import { braceSafe, buildPrompt, defaultGreeting } from './prompt'
 import { CallRecords, log, type Live } from './record'
 import { CallStore, callsWaiting } from './store'
-import { CallDesk, type HelpAsk } from './serve'
+import { CallDesk, type HelpAsk, type HelpSaid } from './serve'
 import { linkTakesCalls } from './support'
+import { mergeLookups } from './team'
+import type { VoiceDesk } from '../voice-desk'
 import { withoutVoiceTags } from './text'
 
 const TICK_MS = 60_000
@@ -54,9 +56,12 @@ export interface CallsDeps {
   agent(id: string): { id: string; name: string; role: string; instructions: string; archived?: boolean; web?: boolean } | undefined
   voice(agentId: string): string | undefined // a voice id
   wiki(agentId: string, query: string): string // the agent's own wiki search, as text; '' when it has none
-  help(ask: HelpAsk): Promise<string | undefined> // the agent itself, asked during a call
+  help(ask: HelpAsk): Promise<HelpSaid> // the agent itself, asked during a call
   say(agentId: string, numberId: string, chat: string, text: string): Promise<void> // a message from the agent, with its limits
   lookups: LookupDeps // what the agent reads in its connectors, for the callers allowed to ask
+  desk: VoiceDesk // what came of the work it asked for, and the yes a caller says
+  linked(personId: string, agentId: string): boolean // a caller's person: still here, and sees that agent
+  mayLink(by: string, personId: string): boolean // whether this admin may link a caller to that person
   teamPaused(): boolean // "Pausar tudo": the agents are paused
   language(): string
   workspace(): string
@@ -109,6 +114,8 @@ export class Calls {
         return !!agent && agent.web !== false
       },
       help: (ask) => deps.help(ask),
+      desk: deps.desk,
+      linked: (p, a) => deps.linked(p, a),
       language: () => deps.language(),
       settings: (id) => {
         const n = deps.port.number(id)
@@ -202,20 +209,7 @@ export class Calls {
     if (n.kind !== 'qr') throw new UserError(L('core.calls.onlyQr'))
     const cur = this.settingsOf(n)
     const given = Object.fromEntries(Object.entries(patch ?? {}).filter(([, v]) => v !== undefined)) as Partial<CallSettings>
-    // Each caller keeps the admin who allowed them. One whose admin is no longer an admin is left out, to be allowed
-    // again by someone: never moved to another admin's accounts.
-    if (Array.isArray(given.lookups))
-      given.lookups = given.lookups.flatMap((l) => {
-        const had = cur.lookups.find((x) => x.chat === l?.chat)
-        // One that comes with an admin but isn't kept anymore is an old copy of the list.
-        if (had ? !this.deps.lookups.admin(had.by) : l?.by) return []
-        // An older app doesn't say these: they stay as they were.
-        const own = typeof l?.own === 'boolean' ? l.own : had?.own
-        const change = typeof l?.change === 'boolean' ? l.change : had?.change
-        const reach = (x: { own?: boolean; change?: boolean }): number => (!x.own ? 2 : x.change ? 1 : 0)
-        // Let to do more than before: that is on whoever let them.
-        return [{ chat: l?.chat, by: had && reach({ own, change }) <= reach(had) ? had.by : by, own, change }]
-      })
+    if (Array.isArray(given.lookups)) given.lookups = mergeLookups(given.lookups, cur.lookups, by, (p) => this.deps.lookups.admin(p), (a, p) => this.deps.mayLink(a, p))
     if (given.clients) given.clients = { see: given.clients.see === true, change: given.clients.change ?? (cur.clients.change && this.deps.lookups.admin(cur.clients.by)), by }
     const next = clampCallSettings({ ...cur, ...given, hours: given.hours ? { ...cur.hours, ...given.hours } : cur.hours, enabled: cur.enabled })
     this.problems.delete(numberId)
@@ -402,7 +396,7 @@ export class Calls {
         if (last >= 0) call.row.turns.splice(last, 1, ...(turn.text ? [turn] : []))
         else if (turn.text && call.row.turns.length < TURNS_MAX) call.row.turns.push(turn)
         call.speaking = turn.who
-        if (!e.fix) this.desk.heard(call, turn)
+        this.desk.heard(call, turn, !!e.fix)
         this.records.update(call)
         return
       }

@@ -121,7 +121,9 @@ import type { LookupDeps } from './calls/lookups'
 import { Meetings } from './meetings'
 import { takeMeetEnv } from './meetings/env'
 import { written } from './meetings/written'
-import { callLine, callTask, helpTask } from './calls/text'
+import { voiceDesk } from './voice-desk'
+import { callHelp } from './calls/help'
+import { callLine, callTask } from './calls/text'
 import { ignorePrefill } from '../shared/whatsapp-ignore'
 import { AgentVoices } from './agent-voices'
 import { VOICE_PROVIDERS } from '../shared/agent-voice'
@@ -2443,6 +2445,13 @@ const connectorLookups: LookupDeps = {
   text: (r) => (r.isError ? errorReason(r) : contentText(r))
 }
 
+// What is said on a linked phone, or under a linked name of a meeting, counts as that person's, on their own accounts
+// too: the owner links anyone, another admin only themselves.
+const mayLink = (by: string, personId: string): boolean => !!db.person(personId) && (by === personId || db.person(by)?.role === 'owner')
+
+// What a voice hears back of the work it asked for, and the yes said to it (calls and meetings).
+const desk = voiceDesk({ db, people, decide: (id, decision, by) => bg(runner.decide(id, decision, undefined, false, by), 'a decision said out loud') })
+
 // Voice calls on the numbers linked by QR code (src/core/calls). The card of each call is a message in the
 // agent's DM with the owner, updated in place; the wake after it goes to the same thread as a message's.
 const calls = new Calls({
@@ -2451,21 +2460,14 @@ const calls = new Calls({
   agent: (id) => db.agent(id),
   voice: (id) => agentVoices.voice(id)?.voiceId,
   wiki: callWiki,
-  // Asked in the middle of a call: the same thread as that person's messages, so what follows by message knows of it.
-  help: async (ask) => {
-    const agent = db.agent(ask.agentId)
-    const conv = agent && !agent.archived ? db.conversation(dmWith(ask.agentId, db.ownerId())) : undefined
-    if (!agent || !conv) return undefined
-    const chat = whatsapp.callsPort().chat(ask.numberId, ask.chat)
-    const name = chat?.name ?? L('core.calls.prompt.someone')
-    const title = `WhatsApp · ${whatsapp.callsPort().number(ask.numberId)?.name ?? ''} · ${name}`
-    const reply = await runner.runInbound(agent, conv, `${title}: ${L('core.calls.helpNote')}`, helpTask(ask, name), chatKey(ask.numberId, ask.chat), title, undefined, true)
-    return reply?.run?.status === 'done' ? reply.text : undefined
-  },
+  help: (ask) => callHelp({ db, runner, dm: dmWith, numberName: (id) => whatsapp.callsPort().number(id)?.name ?? '', personName: (id, chat) => whatsapp.callsPort().chat(id, chat)?.name }, ask),
   say: async (agentId, numberId, chat, text) => {
     const r = await whatsapp.approved(agentId, { number_id: numberId, chat_id: chat, text })
     if (!r.ok) console.log('[calls]', 'the busy message was not sent')
   },
+  desk,
+  linked: (personId, agentId) => { const p = db.person(personId); return !!p && !people.agentHidden(p, agentId) },
+  mayLink,
   lookups: connectorLookups,
   teamPaused: () => !!settings().paused,
   language: () => settings().language,
@@ -2499,7 +2501,8 @@ const meetings = new Meetings({
   agent: (id) => db.agent(id),
   voiceId: (id) => agentVoices.voice(id)?.voiceId,
   admin: (id) => { const p = db.person(id); return !!p && isAdmin(p) },
-  people: () => [...db.people().map((p) => p.name), settings().workspaceName], // the owner is read by the workspace's name
+  people: () => [...db.people().map((p) => ({ id: p.id, name: p.name, admin: isAdmin(p) })), { id: db.ownerId(), name: settings().workspaceName, admin: true }], // the owner is read by the workspace's name
+  desk,
   paused: () => !!settings().paused,
   language: () => settings().language,
   workspace: () => settings().workspaceLabel ?? settings().workspaceName,
@@ -5178,6 +5181,8 @@ const api: Handlers = {
   },
   meetingsUpdate: ({ settings: patch }, ctx) => {
     must(ctx.person, { kind: 'admin' })
+    const kept = meetings.state().settings.names
+    for (const n of patch.names ?? []) if (n?.personId && n.personId !== kept.find((k) => k.name === n.name)?.personId && !mayLink(ctx.person.id, n.personId)) throw new UserError(L('ui.meet.ownerLinks'))
     return meetings.update(patch)
   },
   callHangup: ({ id }, ctx) => {

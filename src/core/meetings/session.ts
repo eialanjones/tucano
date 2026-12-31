@@ -1,37 +1,32 @@
 // One meeting while it is on: who is there, what is said, the voice (when it opens, what it is told and may do) and
 // what answers in writing when it can't. The service (index.ts) brings the robot in and out.
-import { inLang, L } from '../../shared/lang'
-import type { MeetEvent, MeetVoiceStats } from '../../shared/meet-bridge'
-import type { MeetingSettings } from '../../shared/meetings'
-import { initData } from '../calls/elevenlabs'
-import { lookupList, lookupsFor } from '../calls/lookups'
+import { L } from '../../shared/lang'
+import type { MeetEvent } from '../../shared/meet-bridge'
 import { braceSafe } from '../calls/prompt'
 import { withoutVoiceTags } from '../calls/text'
-import type { Attendee } from './attendee'
-import type { MeetingsDeps } from './deps'
-import { addressed, firstName, newFloor, step, type Floor, type Step } from './floor'
-import type { BridgeLink } from './link'
-import { meetPrompt } from './prompt'
-import { knownName, sameName } from './room'
-import type { MeetingRow, MeetingStore } from './store'
-import { helpTask, spoken } from './text'
-import { meetTool, newToolUse, type ToolUse } from './tools'
-import { VOICE_SESSION_MAX_S, type MeetVoice } from './voice'
+import { WrittenAnswers } from './answer'
+import { Heard } from './asked'
+import type { Passage } from './attendee'
+import { addressed, asksSomething, firstName, saysSomething, step, type Step } from './floor'
+import { peopleLine } from './prompt'
+import { personOf, Presence, sameName } from './room'
+import type { MeetingRow } from './store'
+import { spoken } from './text'
+import { botName, failed, MeetingVoice, type SessionIO } from './voice-line'
+import { Work } from './work'
+
+export { botName, failed, log, type SessionIO } from './voice-line'
 
 const CONTEXT_MS = 3 * 60_000
 const CONTEXT_MAX = 6_000
-const VOICE_MIN_S = 20 // less than this left is none
 const OPENING_MS = 12_000
 const CLOSING_MS = 10_000
 const INTRO_MAX_MS = 30_000
 const INTRO_QUIET_MS = 1_500
 const NO_SOUND_MS = 15_000 // joined and no sound: it introduces itself in the chat alone
 const STALE_MS = 90_000 // a caption that came this late calls nobody
-const CHAT_MAX = 450
-const SAY_AGAIN_MS = 2 * 60_000
 const SETTLE_MS = 3_000 // a safety net: Attendee repeats a caption when the person pauses
 const ENDS = /[.?!…]\s*$/
-const WRITTEN_MAX = 20
 
 // A call whose sentence is still being said: it is asked once, whole.
 interface Ask {
@@ -45,73 +40,82 @@ interface Ask {
   named: boolean // called by name, so that a longer version may show it wasn't
 }
 
-export const log = (text: string): void => console.log('[meetings]', text)
-// Never the error itself: it may quote what was said.
-export const failed = (what: string) => (): void => console.error('[meetings]', `${what} failed`)
-
-export const botName = (language: string, agentName: string): string => inLang(language === 'pt' ? 'pt' : 'en', () => L('core.meetings.botName', { name: agentName }))
-
-export interface SessionIO {
-  deps: MeetingsDeps
-  store: MeetingStore
-  link: BridgeLink
-  attendee: Attendee
-  speaker: MeetVoice
-  settings(): MeetingSettings
-  changed(): void
-}
-
-interface Voice {
-  state: 'off' | 'opening' | 'on' | 'closing'
-  seq: number
-  sent: boolean // the bridge was told to open it
-  purpose: 'intro' | 'talk'
-  since: number // of the state
-  readyAt: number
-  access: 'team' | 'guests' // what it was told
-  speaking: boolean
-  spoke: boolean
-  quietAt: number
-  spokeAt: number
-  greeting: boolean // the introduction's turn is still to come
-  tools: number
-  held: string[] // said while it was opening
-}
-
-const noVoice = (seq = 0): Voice => ({ state: 'off', seq, sent: false, purpose: 'talk', since: 0, readyAt: 0, access: 'guests', speaking: false, spoke: false, quietAt: 0, spokeAt: 0, greeting: false, tools: 0, held: [] })
-
-export class Session {
-  over = false
-  floor: Floor = newFloor()
-  voice: Voice = noVoice()
-  present = new Map<string, string>() // uuid -> name, without the robot
+export class Session extends MeetingVoice {
+  presence: Presence
+  private heardSaid = new Heard()
+  protected work: Work
+  private writer: WrittenAnswers
+  private kind: 'team' | 'guests' = 'guests' // as last seen
+  private restarted = false
+  private strangers = new Set<string>() // names already spoken of
+  private asked?: { ask: Ask; answered: boolean } // the last question put to the voice
+  private interlocutor?: string // uuid of whoever last spoke with it
   private captions = new Map<string, { text: string; ms: number; at: number }>()
   hooks = new Set<string>()
   why: string[] = []
-  private use: ToolUse = newToolUse()
-  sound = false
   waitingSaid = false
   inLobby = false // waiting to be accepted
   outsideSince = Date.now() // joining, and not in the waiting room
-  private outOfVoiceSaid = false
-  private voiceFailedAt = 0
-  private answering = false
   private ask?: Ask
   private speakers = new Map<string, string>() // uuid -> the name its captions carry
-  private writtenOverSaid = false
-  roomUnknown = false // picked up after a restart: joins aren't sent again
   private turns = 0
   private lastTurn?: string
+  private lastText = ''
   polledAt = Date.now()
   leavingAt = 0
 
-  constructor(
-    private io: SessionIO,
-    public row: MeetingRow
-  ) {}
+  constructor(io: SessionIO, row: MeetingRow) {
+    super(io, row)
+    const { deps, store } = io
+    this.presence = new Presence({ people: () => deps.people(), links: () => io.settings().names, robot: (name) => this.isRobot(name) })
+    const save = (): void => store.put(this.row)
+    this.work = new Work({
+      deps,
+      row,
+      heard: this.heardSaid,
+      member: (uuid) => this.presence.member(uuid),
+      access: () => this.access(),
+      unsure: () => this.roomUnknown,
+      searched: () => this.use.searches > 0,
+      speaking: () => this.voice.speaking,
+      accepted: () => (this.asked = undefined),
+      teamLines: (since) => this.teamLines(since),
+      name: () => this.name(),
+      line: () => this.line(),
+      quiet: (ms) => Date.now() - this.captionAt >= ms,
+      open: () => void this.openVoice('talk').catch(failed('the voice')),
+      tell: (text) => this.tell(text),
+      chat: (text) => this.chat(text),
+      words: (fn) => this.inWords(fn),
+      save,
+      over: () => this.over
+    })
+    this.writer = new WrittenAnswers({
+      deps,
+      row,
+      access: () => this.access(),
+      objective: (access) => this.objective(access),
+      people: () => this.presence.size,
+      lines: (since) => this.teamLines(since),
+      recent: () => this.recent(),
+      words: (fn) => this.inWords(fn),
+      chat: (text) => this.chat(text),
+      answered: (text) => void this.agentLine(text),
+      save,
+      over: () => this.over
+    })
+  }
 
-  private inWords<T>(fn: () => T): T {
-    return inLang(this.io.deps.language() === 'pt' ? 'pt' : 'en', fn)
+  protected get pending(): boolean {
+    return !!this.ask
+  }
+
+  protected drop(): void {
+    this.ask = undefined
+  }
+
+  protected people(): number {
+    return this.presence.size
   }
 
   // What the bridge says of this room.
@@ -128,14 +132,27 @@ export class Session {
       case 'voice_failed':
         if (v.state === 'off') return
         if (v.state === 'closing') return this.voiceOff()
-        return this.voiceFailed()
+        return this.voiceFailed(e.why)
       case 'voice_closed':
         return this.voiceClosed(e.stats)
       case 'turn': {
-        if (e.who !== 'agent') return // people's words come from the captions, with their names
+        // People's words come from the captions, with their names: here only that it was given something to answer.
+        if (e.who !== 'agent') return this.heardSaid.spoken()
         const text = withoutVoiceTags(e.text).trim()
-        if (e.fix && this.lastTurn) this.io.store.dropLine(this.row.id, this.lastTurn)
+        // Cut short, it keeps the moment it was said.
+        if (e.fix && this.lastTurn) {
+          this.heardSaid.cut(text)
+          this.io.store.dropLine(this.row.id, this.lastTurn)
+          this.work.cut(this.lastText, text)
+        }
         if (!/[\p{L}\p{N}]/u.test(text)) return
+        this.activeAt = Date.now()
+        this.lastText = text
+        if (!e.fix) {
+          this.heardSaid.turned(text)
+          if (this.asked) this.asked.answered = true
+          if (!v.greeting) this.work.turned(text)
+        }
         v.spoke = true
         // The introduction answers nobody.
         if (v.greeting) v.greeting = false
@@ -145,11 +162,18 @@ export class Session {
         return
       }
       case 'speaking':
+        this.activeAt = Date.now()
         v.speaking = e.on
         v.quietAt = e.on ? 0 : Date.now()
+        if (!e.on) {
+          this.heardSaid.quiet()
+          this.work.heardOut()
+        }
         this.apply(step(this.floor, { type: 'exchange', now: Date.now() }))
         return
       case 'tool':
+        this.activeAt = Date.now()
+        if (this.asked) this.asked.answered = false
         void this.voiceTool(e.id, e.name, e.args).catch(failed('a tool of the voice'))
         return
     }
@@ -158,15 +182,17 @@ export class Session {
   tick(now: number): void {
     const v = this.voice
     this.introduce()
-    if (v.state !== 'off' && (this.io.deps.paused() || (v.access === 'team' && this.access() !== 'team'))) this.closeVoice()
-    if (v.state === 'opening' && now - v.since > OPENING_MS) {
-      if (v.sent) this.io.link.send({ type: 'voice_close', room: this.row.room })
-      this.voiceFailed()
-    } else if (v.state === 'closing' && now - v.since > CLOSING_MS) this.voiceOff()
+    this.refresh()
+    if (this.canSpeak()) this.io.speaker.prefetch()
+    if (v.state !== 'off' && this.io.deps.paused()) this.closeVoice()
+    if (v.state === 'opening' && now - v.since > OPENING_MS) this.voiceFailed('timeout')
+    else if (v.state === 'closing' && now - v.since > CLOSING_MS) this.voiceOff()
     else if (v.state === 'on' && v.purpose === 'intro' && ((v.spoke && !v.speaking && v.quietAt && now - v.quietAt > INTRO_QUIET_MS) || now - v.since > INTRO_MAX_MS)) this.closeVoice()
     if (this.io.deps.paused()) this.ask = undefined
     this.flush()
-    this.apply(step(this.floor, { type: 'tick', now, busy: this.voice.speaking || this.voice.tools > 0 || this.voice.state === 'opening' || !!this.ask }))
+    this.work.tick(now)
+    this.answerUnheard(now)
+    this.apply(step(this.floor, { type: 'tick', now, busy: this.voice.speaking || this.voice.tools > 0 || this.voice.state === 'opening' || !!this.ask || this.work.awaiting() }))
   }
 
   // Once: by voice and in the chat, then the voice closes and it only listens.
@@ -187,25 +213,95 @@ export class Session {
   }
 
   // Our own robot sends no join: one with its name is somebody else.
-  sees(uuid: string, name: string): void {
-    this.present.set(uuid, name)
-    if (this.row.access !== 'team' || knownName(name, this.io.deps.people())) return
-    this.row.access = 'guests'
-    this.row.objective = undefined // written for the team
-    this.row.contextSince = Date.now()
-    this.io.store.put(this.row)
-    this.io.deps.say(this.row.conversationId, this.row.threadId, L('core.meetings.stranger', { who: name.replace(/\s+/g, ' ').slice(0, 60) }))
-    this.closeVoice() // what it was told is the team's
+  joins(uuid: string, name: string): void {
+    this.presence.join(uuid, name)
+    this.noticed(name)
+    this.refresh()
+  }
+
+  leaves(uuid: string): void {
+    this.presence.leave(uuid)
+    this.refresh()
+  }
+
+  // Picked up after a restart and told who came and went: who is in the room is known again.
+  restore(passages: Passage[]): void {
+    if (!passages.some((p) => p.joined)) return
+    this.presence.restore(passages)
+    this.roomUnknown = false
+    this.restarted = true
+    this.refresh()
+  }
+
+  // Somebody not known by that name: said once, and kept for an admin to say whose it is.
+  private noticed(name: string): void {
+    const who = name.replace(/\s+/g, ' ').trim().slice(0, 60)
+    if (!who || this.strangers.has(who) || personOf(name, this.io.settings().names, this.io.deps.people()) !== undefined) return
+    this.strangers.add(who)
+    if (!this.isRobot(name)) this.io.unknown(name)
+    this.io.deps.say(this.row.conversationId, this.row.threadId, this.inWords(() => L('core.meetings.stranger', { who })))
   }
 
   // What may be shared now: the team's only while everyone is of it and whoever sent the agent is still an admin.
   access(): 'team' | 'guests' {
-    return this.row.access === 'team' && this.present.size > 0 && this.io.deps.admin(this.row.askedBy) ? 'team' : 'guests'
+    return !this.roomUnknown && this.presence.team() && this.io.deps.admin(this.row.askedBy) ? 'team' : 'guests'
   }
 
-  // The objective goes only into the kind of room it was written for.
-  private objective(access: 'team' | 'guests'): { objective?: string } {
-    return this.row.objective && this.row.access === access ? { objective: this.row.objective } : {}
+  // Who is in the room changed, or what is known of them.
+  refresh(): void {
+    if (this.over) return
+    const guests = this.roomUnknown || this.presence.strangers()
+    // After a restart it stays as stored: what was there before is only partly known.
+    if (!this.roomUnknown && !this.restarted && guests !== this.row.guests) {
+      this.row.guests = guests
+      this.io.store.put(this.row)
+    }
+    const kind = this.access()
+    if (kind !== this.kind) {
+      this.kind = kind
+      if (kind === 'guests') {
+        this.row.contextSince = Date.now() // what was said by the team alone isn't told to a voice for guests
+        this.io.store.put(this.row)
+      }
+      this.work.lost()
+    }
+    const v = this.voice
+    if ((v.state !== 'on' && !(v.state === 'opening' && v.sent)) || v.access === kind) {
+      if (v.state === 'on' && v.people !== this.presence.size) {
+        v.people = this.presence.size
+        const text = this.inWords(() => peopleLine(v.people))
+        if (text) this.io.link.send({ type: 'voice_context', room: this.row.room, text: braceSafe(text) })
+      }
+      return
+    }
+    // With guests, at once. For the team alone, when it is doing nothing: the introduction is never cut.
+    if (kind === 'team' && (v.purpose === 'intro' || v.speaking || v.tools > 0)) return
+    this.restart()
+  }
+
+  protected restart(): void {
+    this.requeue()
+    this.closeVoice()
+  }
+
+  // A question it had not answered goes to the voice that comes next.
+  private requeue(): void {
+    const last = this.asked
+    if (!last || last.answered || this.ask) return
+    this.asked = undefined
+    this.ask = { ...last.ask, growing: new Set(), until: 0, busy: false }
+    this.floor = { ...this.floor, mode: 'called', since: Date.now() }
+  }
+
+  // The objective: written for the team it goes to the team alone; for guests, the team reads it as context.
+  protected objective(access: 'team' | 'guests'): { objective?: string; aside?: boolean } {
+    if (!this.row.objective || (this.row.access === 'team' && access !== 'team')) return {}
+    return { objective: this.row.objective, aside: this.row.access === 'guests' && access === 'team' }
+  }
+
+  // What an order is read with: the words of the team's people and the agent's own.
+  private teamLines(since: number) {
+    return this.io.store.lines(this.row.id, since).filter((l) => l.agent || !!this.presence.speaker(l.key.slice(0, l.key.lastIndexOf(':'))))
   }
 
   private agentLine(text: string): string {
@@ -219,18 +315,27 @@ export class Session {
     if (!uuid || !text || this.isRobot(speaker)) return
     const key = `${uuid}:${stamp}`
     const had = this.captions.get(key)
-    if (had && text === had.text) return this.settled(key)
+    if (had && text === had.text) {
+      this.heardSaid.settled(key)
+      return this.settled(key)
+    }
     if (had && ms < had.ms) return
     const now = Date.now()
     const said = stamp > now - 6 * 3_600_000 && stamp < now + 60_000
     const at = had?.at ?? (said ? stamp : now - ms - 1_500)
     this.captions.set(key, { text, ms, at })
-    this.sees(uuid, speaker)
+    this.captionAt = now
+    this.heardSaid.caption(key, uuid, text, at, ms)
+    this.presence.speaks(uuid, speaker)
+    this.noticed(speaker)
+    this.refresh()
     const who = speaker.replace(/\s+/g, ' ').slice(0, 80) || L('core.meetings.someone')
     this.speakers.set(uuid, who)
     this.io.store.line(this.row.id, { key, who, agent: false, text, at })
     const delta = had && text.startsWith(had.text) ? text.slice(had.text.length).trim() : text
     if (said && now - (stamp + ms) > STALE_MS) return
+    // Whoever calls it is who it is talking with.
+    if (addressed(text, this.name()).how !== 'none') this.interlocutor = uuid
     // More of the question being waited for.
     const ask = this.ask
     // An earlier sentence of theirs may still be coming, late: it is no part of it.
@@ -243,9 +348,19 @@ export class Session {
     const v = this.voice
     if (delta && v.state === 'opening') v.held.push(`${who}: ${delta}`)
     else if (delta && v.state === 'on') this.io.link.send({ type: 'voice_context', room: this.row.room, text: braceSafe(`${who}: ${delta}`) })
+    // Said straight to the voice that is open: kept until it answers, in case that voice has to go.
+    if (v.state === 'on' && !v.tools && !this.ask) {
+      const alone = this.presence.size === 1
+      if (alone ? saysSomething(text, this.name()) : uuid === this.interlocutor && (asksSomething(text) || addressed(text, this.name()).how !== 'none')) this.remember(uuid, key, who, text)
+    }
     // Without the voice only its name calls it, or a room of one would get an answer to every sentence.
-    const alone = !this.roomUnknown && this.present.size === 1 && this.canSpeak() && this.sound
+    const alone = !this.roomUnknown && this.presence.size === 1 && this.canSpeak() && this.sound
     this.apply(step(this.floor, { type: 'line', key, by: uuid, text, agentName: this.name(), alone, at, now }))
+  }
+
+  private remember(uuid: string, key: string, who: string, text: string): void {
+    const parts = new Map([[key, { by: uuid, who, text: this.heardSaid.latest(uuid) || text }]])
+    this.asked = { ask: { by: uuid, key, parts, growing: new Set(), since: Date.now(), until: 0, busy: false, named: false }, answered: false }
   }
 
   private more(key: string, by: string, who: string, text: string): void {
@@ -277,7 +392,7 @@ export class Session {
   }
 
   // A call whose sentence is whole goes on: to the voice, or to the chat when it can't speak.
-  private flush(): void {
+  protected flush(): void {
     const ask = this.ask
     if (!ask || (ask.growing.size > 0 && Date.now() < ask.until)) return
     // With two callers, each sentence says whose it is.
@@ -287,19 +402,28 @@ export class Session {
     if (!this.canSpeak() || !this.sound) {
       this.ask = undefined
       this.floor = step(this.floor, { type: 'gone', now: Date.now() }).floor
-      void this.answerWritten(question).catch(failed('a written answer'))
+      void this.writer.answer(question).catch(failed('a written answer'))
     } else if (v.state === 'off') void this.openVoice('talk').catch(failed('the voice'))
     else if (v.state === 'on') {
+      // Told for another kind of room: it goes, and the question waits for the next one.
+      if (v.access !== this.access()) return this.closeVoice()
       this.ask = undefined
       v.purpose = 'talk'
       // It answered from what it heard meanwhile: told, not asked again.
       const answered = !ask.busy && v.readyAt <= ask.since && v.spokeAt > ask.since
-      this.io.link.send({ type: answered ? 'voice_context' : 'voice_ask', room: this.row.room, text: answered ? braceSafe(question) : question })
+      this.heardSaid.take(ask.parts.keys())
+      this.interlocutor = ask.by
+      if (answered) this.io.link.send({ type: 'voice_context', room: this.row.room, text: braceSafe(question) })
+      else {
+        this.asked = { ask, answered: false }
+        this.heardSaid.spoken()
+        this.io.link.send({ type: 'voice_ask', room: this.row.room, text: question })
+      }
       this.floor = step(this.floor, { type: 'ready', now: Date.now() }).floor
     }
   }
 
-  private apply(next: Step): void {
+  protected apply(next: Step): void {
     this.floor = next.floor
     if (next.close) {
       this.ask = undefined
@@ -308,7 +432,7 @@ export class Session {
     if (next.open) this.called({ ...next.open, who: this.speakers.get(next.open.by) ?? '' })
   }
 
-  private recent(): string {
+  protected recent(): string {
     return spoken(this.io.store.lines(this.row.id, Math.max(this.row.contextSince, Date.now() - CONTEXT_MS))).slice(-CONTEXT_MAX)
   }
 
@@ -318,6 +442,8 @@ export class Session {
     const v = this.voice
     const now = Date.now()
     const parts = new Map([[call.key, { by: call.by, who: call.who, text: call.question }]])
+    this.heardSaid.from(this.captions.get(call.key)?.at ?? now)
+    this.interlocutor = call.by
     this.ask = { by: call.by, key: call.key, parts, growing: new Set(ENDS.test(call.question) ? [] : [call.key]), since: this.captions.get(call.key)?.at ?? now, until: now + SETTLE_MS, busy: v.speaking, named: call.named }
     if (v.state === 'opening' || v.state === 'on') v.purpose = 'talk'
     if (v.state === 'off' && this.canSpeak() && this.sound) void this.openVoice('talk').catch(failed('the voice'))
@@ -326,191 +452,26 @@ export class Session {
 
   // ---------- the voice ----------
 
-  private voiceLeft(): number {
-    return this.io.settings().voiceMinutes * 60 - this.row.voiceSeconds
-  }
-
-  private canSpeak(): boolean {
-    return this.io.settings().speak === 'called' && this.voiceLeft() >= VOICE_MIN_S
-  }
-
-  private async openVoice(purpose: Voice['purpose'], first = ''): Promise<void> {
-    if (this.voice.state !== 'off' || this.io.deps.paused()) return
-    const agent = this.io.deps.agent(this.row.agentId)
-    if (!agent) return
-    const seq = this.voice.seq + 1
-    const access = this.access()
-    this.voice = { ...noVoice(seq), state: 'opening', purpose, since: Date.now(), access, greeting: purpose === 'intro' }
-    const current = (): boolean => !this.over && this.voice.seq === seq && this.voice.state === 'opening'
-    try {
-      const url = await this.io.speaker.signedUrl()
-      if (!current()) return
-      // The room may have changed while the address was asked for.
-      const now = this.access()
-      this.voice.access = now
-      const language = this.io.deps.language() === 'pt' ? ('pt' as const) : ('en' as const)
-      const lookups = now === 'team' ? lookupList(lookupsFor(this.io.deps.lookups, agent.id, this.row.askedBy)) : ''
-      const prompt = this.inWords(() => meetPrompt({ agent, team: this.io.deps.workspace(), access: now, ...this.objective(now), ...(lookups ? { lookups } : {}), web: agent.web !== false }))
-      const voiceId = this.io.deps.voiceId(agent.id)
-      const recent = this.recent()
-      const context = recent ? braceSafe(this.inWords(() => L('core.meetings.prompt.soFar', { recent }))) : ''
-      this.voice.sent = this.io.link.send({
-        type: 'voice_open',
-        room: this.row.room,
-        url,
-        init: initData({ prompt, firstMessage: braceSafe(first), language, maxSeconds: Math.floor(Math.min(VOICE_SESSION_MAX_S, this.voiceLeft())), ...(voiceId ? { voiceId } : {}) }),
-        ...(context ? { context } : {})
-      })
-      if (!this.voice.sent) this.voiceFailed()
-    } catch {
-      if (current()) this.voiceFailed()
-    }
-  }
-
-  private ready(): void {
+  // Spoken to and silent: the voice service takes a sentence for people talking among themselves. Put to it as a
+  // question, once. Alone with one person everything is for it; in a room, a question of whoever was talking with it.
+  private answerUnheard(now: number): void {
     const v = this.voice
-    v.state = 'on'
-    v.since = v.readyAt = Date.now()
-    if (v.purpose === 'talk') this.floor = step(this.floor, { type: 'ready', now: v.readyAt }).floor
-    for (const line of v.held) this.io.link.send({ type: 'voice_context', room: this.row.room, text: braceSafe(line) })
-    v.held = []
-    this.flush()
+    if (v.state !== 'on' || v.purpose !== 'talk' || v.speaking || v.tools || this.ask || this.io.deps.paused()) return
+    // Whatever it did or said after a sentence answered it.
+    const said = this.heardSaid.unanswered(Math.max(v.readyAt, this.activeAt + 1_000))
+    if (!said || now - said.end > STALE_MS) return
+    const alone = !this.roomUnknown && this.presence.size === 1
+    if (alone ? !saysSomething(said.text, this.name()) : said.uuid !== this.interlocutor || !asksSomething(said.text)) return
+    this.heardSaid.take(said.keys)
+    this.heardSaid.spoken()
+    this.io.link.send({ type: 'voice_ask', room: this.row.room, text: said.text })
+    this.remember(said.uuid, said.keys[said.keys.length - 1]!, this.speakers.get(said.uuid) ?? '', said.text)
+    this.apply(step(this.floor, { type: 'exchange', now }))
   }
 
-  private voiceFailed(): void {
-    this.ask = undefined
-    this.voiceOff()
-    const now = Date.now()
-    if (now - this.voiceFailedAt < SAY_AGAIN_MS) return
-    this.voiceFailedAt = now
-    this.chat(this.inWords(() => L('core.meetings.chat.noVoice'))).catch(failed('the chat'))
-    this.io.deps.say(this.row.conversationId, this.row.threadId, L('core.meetings.noVoice', { name: this.name() }))
-  }
-
-  voiceOff(): void {
-    this.voice = noVoice(this.voice.seq)
-    this.floor = step(this.floor, { type: 'gone', now: Date.now() }).floor
-  }
-
-  closeVoice(): void {
-    const v = this.voice
-    if (v.state === 'off' || v.state === 'closing') return
-    if (!v.sent) return this.voiceOff()
-    v.state = 'closing'
-    v.since = Date.now()
-    this.io.link.send({ type: 'voice_close', room: this.row.room })
-  }
-
-  // The time of a voice whose end won't be heard.
-  countVoice(): void {
-    const v = this.voice
-    if (v.readyAt) this.row.voiceSeconds += (Date.now() - v.readyAt) / 1000
-    v.readyAt = 0
-    this.io.store.put(this.row)
-  }
-
-  private voiceClosed(stats: MeetVoiceStats): void {
-    this.row.voiceSeconds += Math.max(0, stats.seconds)
-    this.io.store.put(this.row)
-    // Numbers only.
-    log(`voice closed after ${Math.round(stats.seconds)}s ${JSON.stringify({ firstSoundMs: stats.firstSoundMs, replies: stats.replies, interruptions: stats.interruptions, gaps: stats.gaps, lateMaxMs: stats.lateMaxMs })}`)
-    this.voiceOff()
-    if (this.io.settings().speak === 'called' && !this.canSpeak() && !this.outOfVoiceSaid) {
-      this.outOfVoiceSaid = true
-      this.chat(this.inWords(() => L('core.meetings.chat.voiceOver'))).catch(failed('the chat'))
-    }
-    this.flush() // called while it was closing
-    this.io.changed()
-  }
-
-  private async voiceTool(id: string, name: string, args: Record<string, unknown>): Promise<void> {
-    const v = this.voice
-    if (v.state !== 'on') return
-    v.tools++
-    let r: { text: string; isError?: boolean }
-    try {
-      r = await meetTool(
-        {
-          agentId: this.row.agentId,
-          askedBy: this.row.askedBy,
-          access: () => this.access(),
-          use: this.use,
-          notes: this.row.notes,
-          noted: () => this.io.store.put(this.row),
-          chat: (text) => this.chat(text),
-          help: (request) => this.help(request),
-          web: () => this.io.deps.agent(this.row.agentId)?.web !== false,
-          wiki: (q) => this.io.deps.wiki(this.row.agentId, q),
-          lookups: this.io.deps.lookups
-        },
-        name,
-        args
-      )
-    } catch {
-      failed('a tool of the voice')()
-      r = { text: L('core.calls.tool.cant'), isError: true }
-    } finally {
-      v.tools--
-    }
-    // Another voice, or none: its answer is for nobody.
-    if (this.over || this.voice !== v || v.state !== 'on') return
-    this.apply(step(this.floor, { type: 'exchange', now: Date.now() }))
-    this.io.link.send({ type: 'tool_result', room: this.row.room, id, result: r.text, ...(r.isError ? { isError: true } : {}) })
-  }
-
-  async chat(text: string): Promise<void> {
-    if (!this.row.botId) return
-    await this.io.attendee.chat(this.row.botId, text)
-  }
-
-  // The agent itself, for whoever sent it, in their own conversation with it. It changes nothing.
-  private async help(request: string): Promise<string | undefined> {
-    const { row } = this
-    const conversationId = this.io.deps.dm(row.agentId, row.askedBy)
-    const title = L('core.meetings.helpTitle')
-    const reply = await this.io.deps.run({ agentId: row.agentId, personId: row.askedBy, conversationId, threadId: this.io.deps.thread(conversationId, `meet ${row.id}`, title), note: title, task: helpTask(request, this.io.store.lines(row.id, Date.now() - CONTEXT_MS)), readOnly: true })
-    return reply?.run?.status === 'done' ? reply.text : undefined
-  }
-
-  // Called and not able to speak: the answer goes to the meeting's chat.
-  private async answerWritten(question: string): Promise<void> {
-    if (this.answering) return
-    const agent = this.io.deps.agent(this.row.agentId)
-    if (!agent) return
-    if (this.row.written >= WRITTEN_MAX) {
-      if (this.writtenOverSaid) return
-      this.writtenOverSaid = true
-      return this.chat(this.inWords(() => L('core.meetings.chat.writtenOver')))
-    }
-    this.row.written++
-    this.io.store.put(this.row)
-    this.answering = true
-    try {
-      const access = this.access()
-      let answer: string | undefined
-      if (access === 'team') answer = await this.help(this.inWords(() => L('core.meetings.task.written', { question })))
-      else {
-        const [system, prompt] = this.inWords(() => [
-          meetPrompt({ agent, team: this.io.deps.workspace(), access, written: true, ...this.objective(access) }),
-          L('core.meetings.prompt.question', { recent: this.recent(), question })
-        ])
-        answer = await this.io.deps.written(agent.id, system!, prompt!)
-      }
-      // A stranger came in while it was being written: not sent.
-      if (this.over || (access === 'team' && this.access() !== 'team')) return
-      const text = (answer?.trim() || this.inWords(() => L('core.meetings.chat.noAnswer'))).slice(0, CHAT_MAX)
-      await this.chat(text)
-      this.agentLine(text)
-    } finally {
-      this.answering = false
-    }
-  }
-
-  name(): string {
-    return this.io.deps.agent(this.row.agentId)?.name ?? ''
-  }
-
-  botName(agentName: string): string {
-    return botName(this.io.deps.language(), agentName)
+  // The meeting ended.
+  end(): void {
+    this.over = true
+    this.work.stop()
   }
 }

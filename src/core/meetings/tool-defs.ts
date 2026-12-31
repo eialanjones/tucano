@@ -12,8 +12,7 @@ export const ENTRAR_NA_REUNIAO: ToolDef = {
       type: 'object' as const,
       properties: {
         link: { type: 'string', description: L('core.meetings.toolDef.link') },
-        objetivo: { type: 'string', maxLength: 2_000, description: L('core.meetings.toolDef.objective') },
-        so_equipe: { type: 'boolean', description: L('core.meetings.toolDef.teamOnly') }
+        objetivo: { type: 'string', maxLength: 2_000, description: L('core.meetings.toolDef.objective') }
       },
       required: ['link']
     }

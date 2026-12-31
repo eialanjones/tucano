@@ -7,13 +7,14 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { L } from '../../shared/lang'
 import { errorFor } from '../../shared/errors'
 import type { AttendeeHook, MeetEvent } from '../../shared/meet-bridge'
-import { clampMeetingSettings, type MeetingSettings, type MeetingsState } from '../../shared/meetings'
+import { clampMeetingSettings, MEET_NAMES_MAX, type MeetName, type MeetingSettings, type MeetingsState } from '../../shared/meetings'
 import { voiceKey } from '../calls/elevenlabs'
 import { Attendee, AttendeeError } from './attendee'
 import type { MeetingsDeps } from './deps'
 import { attendeeConfig, bridgeSecret } from './env'
 import { Leaver } from './leaving'
 import { BridgeLink } from './link'
+import { sameName } from './room'
 import { botName, failed, log, Session, type SessionIO } from './session'
 import { MeetingStore, type Line, type MeetingRow } from './store'
 import { endLine, summaryTask } from './text'
@@ -162,8 +163,11 @@ export class Meetings {
         this.link.stop()
       }
     }
+    // Names seen while this waited are not lost.
+    if (!('names' in patch)) next.names = this.settings.names
     this.settings = next
     this.store.saveSettings(next)
+    this.live?.refresh()
     if (next.enabled && !was.enabled) {
       this.attendeeDown = false
       this.run()
@@ -178,6 +182,21 @@ export class Meetings {
     } else if (this.live && next.speak === 'never') this.live.closeVoice()
     this.emit()
     return { ...this.state(), ...(problem ? { problem } : {}) }
+  }
+
+  // A name of the Meet that is nobody here: first in the list, for an admin to say whose it is. Those not yet said
+  // make room, never what an admin linked.
+  private unknownName(name: string): void {
+    if (this.settings.names.some((n) => sameName(n.name, name))) return
+    const names: MeetName[] = [{ name }, ...this.settings.names]
+    if (names.length > MEET_NAMES_MAX) {
+      const spare = names.map((n) => n.personId === undefined).lastIndexOf(true)
+      if (spare <= 0) return
+      names.splice(spare, 1)
+    }
+    this.settings = clampMeetingSettings({ ...this.settings, names })
+    this.store.saveSettings(this.settings)
+    this.emit()
   }
 
   // ---------- the agent's tools ----------
@@ -219,11 +238,11 @@ export class Meetings {
       // A voice that can't be prepared now is tried again when it is called: the robot still listens.
       if (this.settings.speak === 'called') await this.voice.ensure().catch(failed('preparing the voice'))
       if (!this.on()) return no(L('core.meetings.tool.off'))
-      const asked = args['so_equipe'] === true
-      const team = asked && this.deps.admin(ctx.askedBy)
+      // The kind of room the objective was written for. `so_equipe` is no longer offered: it only restricts it.
+      const team = args['so_equipe'] === true && this.deps.admin(ctx.askedBy)
       const objective = typeof args['objetivo'] === 'string' ? args['objetivo'].trim().slice(0, 2_000) : ''
       const now = Date.now()
-      const row: MeetingRow = { id: randomUUID(), room: randomUUID(), token: randomBytes(24).toString('base64url'), agentId: agent.id, conversationId: ctx.conversationId, ...(ctx.threadId ? { threadId: ctx.threadId } : {}), askedBy: ctx.askedBy, link, access: team ? 'team' : 'guests', contextSince: 0, ...(objective ? { objective } : {}), state: 'joining', startedAt: now, voiceSeconds: 0, introduced: false, summaryPending: false, notes: [], written: 0 }
+      const row: MeetingRow = { id: randomUUID(), room: randomUUID(), token: randomBytes(24).toString('base64url'), agentId: agent.id, conversationId: ctx.conversationId, ...(ctx.threadId ? { threadId: ctx.threadId } : {}), askedBy: ctx.askedBy, link, access: team ? 'team' : 'guests', guests: false, asked: [], contextSince: 0, ...(objective ? { objective } : {}), state: 'joining', startedAt: now, voiceSeconds: 0, introduced: false, summaryPending: false, notes: [], written: 0 }
       this.store.put(row)
       const live = this.begin(this.session(row))
       this.link.send({ type: 'room_open', room: row.room, token: row.token })
@@ -253,14 +272,14 @@ export class Meetings {
       live.row.botId = botId
       this.store.put(live.row)
       this.emit()
-      return { reply: [L('core.meetings.tool.asked'), L(team ? 'core.meetings.tool.accessTeam' : 'core.meetings.tool.accessGuests'), ...(asked && !team ? [L('core.meetings.tool.teamNeedsAdmin')] : [])].join('\n') }
+      return { reply: [L('core.meetings.tool.asked'), L(this.deps.admin(ctx.askedBy) ? 'core.meetings.tool.accessTeam' : 'core.meetings.tool.accessGuests')].join('\n') }
     } finally {
       this.entering = false
     }
   }
 
   private session(row: MeetingRow): Session {
-    const io: SessionIO = { deps: this.deps, store: this.store, link: this.link, attendee: this.attendee, speaker: this.voice, settings: () => this.settings, changed: () => this.emit() }
+    const io: SessionIO = { deps: this.deps, store: this.store, link: this.link, attendee: this.attendee, speaker: this.voice, settings: () => this.settings, changed: () => this.emit(), unknown: (name) => this.unknownName(name) }
     return new Session(io, row)
   }
 
@@ -313,12 +332,19 @@ export class Meetings {
         this.leaver.add(row.id, row.room, row.botId)
         continue
       }
-      if (row.access === 'team') this.deps.say(row.conversationId, row.threadId, L('core.meetings.guestsAfterRestart'))
-      const live = this.begin(this.session({ ...row, access: 'guests', contextSince: Date.now(), ...(row.access === 'team' ? { objective: undefined } : {}) }))
+      if (!row.guests) this.deps.say(row.conversationId, row.threadId, L('core.meetings.guestsAfterRestart'))
+      const live = this.begin(this.session({ ...row, guests: true, contextSince: Date.now() }))
       live.roomUnknown = true
       this.store.put(live.row)
       this.link.send({ type: 'room_open', room: row.room, token: row.token })
       void this.poll(live)
+      // Without the history nobody is told apart until the meeting ends.
+      void this.attendee
+        .passages(row.botId)
+        .then((passages) => {
+          if (this.isLive(live)) live.restore(passages)
+        })
+        .catch(failed('reading who is in the room'))
     }
     this.retrySummaries()
   }
@@ -361,8 +387,8 @@ export class Meetings {
       case 'participant_events.join_leave': {
         const uuid = str('participant_uuid')
         if (!uuid) return
-        if (str('event_type') === 'leave') live.present.delete(uuid)
-        else live.sees(uuid, str('participant_name'))
+        if (str('event_type') === 'leave') live.leaves(uuid)
+        else live.joins(uuid, str('participant_name'))
         return
       }
       case 'transcript.update': {
@@ -441,7 +467,7 @@ export class Meetings {
     const row = live.row
     if (live.voice.sent) this.link.send({ type: 'voice_close', room: row.room })
     live.countVoice()
-    live.over = true
+    live.end()
     this.link.send({ type: 'room_close', room: row.room })
     row.state = 'ended'
     row.endedAt = Date.now()
@@ -475,7 +501,7 @@ export class Meetings {
       this.store.put(row)
       if (!agent || agent.archived) return
       // With guests the transcript carries strangers' words: every write waits for a yes, and a card is only proposed.
-      const guests = row.access !== 'team'
+      const guests = row.guests
       const reply = await this.deps.run({ ...(guests ? { readOnly: true, suggest: true } : {}), agentId: row.agentId, personId: row.askedBy, conversationId: row.conversationId, ...(row.threadId ? { threadId: row.threadId } : {}), note: L('core.meetings.summaryNote'), task: summaryTask(row, this.store.lines(row.id)) }).catch(() => undefined)
       if (reply) row.summary = reply.text
       // Only a pause is worth another try: anything else would post the note every minute, forever.

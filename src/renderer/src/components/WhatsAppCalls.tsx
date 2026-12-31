@@ -13,6 +13,7 @@ import { Toggle } from './Pages'
 import { Select } from './Select'
 import { Icon } from './ui'
 import { useChats } from './WhatsAppAdd'
+import { Caller, type Reach } from './WhatsAppCaller'
 import { ChatWho, DraftText, LimitRow, errText, phoneText } from './WhatsAppParts'
 
 export interface Calls {
@@ -208,7 +209,7 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
     const ok = !change || (await confirmDialog({ title: L('ui.calls.clientsChange'), body: L('ui.calls.clientsChangeConfirm'), confirm: L('ui.calls.lookupsConfirm') }))
     if (ok) calls.save({ clients: { see: true, change, by: '' } })
   }
-  const setReach = async (id: string, reach: 'own' | 'change' | 'all'): Promise<void> => {
+  const setReach = async (id: string, reach: Reach): Promise<void> => {
     const own = reach !== 'all'
     const change = reach === 'change'
     const ok =
@@ -337,37 +338,17 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
         <span className="hint">{s.lookups.length ? L('ui.calls.lookupsHint') : L('ui.calls.lookupsNone')}</span>
         {s.lookups.length > 0 && (
           <ul className="wa-calls__list">
-            {s.lookups.map(({ chat: id, own, change }) => (
-              <li className="wa-chat" key={id}>
-                <div className="wa-chat__who">
-                  <ChatWho chat={chatOf(id)} />
-                  <div className="grow">
-                    <strong className="wa-chat__name">{nameOf(id)}</strong>
-                    {chatOf(id)?.phone && <div className="muted small">{phoneText(chatOf(id)?.phone)}</div>}
-                    {own && <div className="muted small">{L('ui.calls.lookupsOwnHint')}</div>}
-                    {((chosen && !s.chats.includes(id)) || !answererOf(n.access, id)) && <div className="small wa-calls__nobody">{L('ui.calls.lookupsNotAnswered')}</div>}
-                  </div>
-                </div>
-                <div className="wa-chat__ctl">
-                  <div className="wa-select">
-                    <Select
-                      aria-label={L('ui.calls.lookupsWhat', { name: nameOf(id) })}
-                      value={!own ? 'all' : change ? 'change' : 'own'}
-                      onChange={(v) => void setReach(id, v as 'own' | 'change' | 'all')}
-                      options={[{ value: 'own', label: L('ui.calls.lookupsOwn') }, { value: 'change', label: L('ui.calls.lookupsChange') }, { value: 'all', label: L('ui.calls.lookupsAll') }]}
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn--sm"
-                    title={L('ui.calls.lookupsRemove', { name: nameOf(id) })}
-                    aria-label={L('ui.calls.lookupsRemove', { name: nameOf(id) })}
-                    onClick={() => calls.save({ lookups: (calls.current()?.lookups ?? []).filter((l) => l.chat !== id) })}
-                  >
-                    <Icon name="x" size={14} />
-                  </button>
-                </div>
-              </li>
+            {s.lookups.map((l) => (
+              <Caller
+                key={l.chat}
+                l={l}
+                chat={chatOf(l.chat)}
+                name={nameOf(l.chat)}
+                unanswered={(chosen && !s.chats.includes(l.chat)) || !answererOf(n.access, l.chat)}
+                onReach={(reach) => void setReach(l.chat, reach)}
+                onPerson={(personId) => calls.save({ lookups: (calls.current()?.lookups ?? []).map((x) => (x.chat === l.chat ? { ...x, personId } : x)) })}
+                onRemove={() => calls.save({ lookups: (calls.current()?.lookups ?? []).filter((x) => x.chat !== l.chat) })}
+              />
             ))}
           </ul>
         )}

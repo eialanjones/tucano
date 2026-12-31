@@ -7,10 +7,13 @@ import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { HELP_WAIT_MS, MEET_HELP_TOOL, TOOL_WAIT_MS } from '../../shared/meet-bridge'
 import { askElevenLabs, Gone, RETENTION_DAYS } from '../calls/elevenlabs'
+import { MEET_CONFIRM_TOOL } from './tools'
 
 const NAME = 'Tucano · reunião'
-const VERSION = 1 // bumped when the configuration below changes: it is then made again
+const VERSION = 2 // bumped when the configuration below changes: it is then made again
 const SIGNED_URL_TIMEOUT_MS = 4_000
+const ADDRESS_MS = 10 * 60_000 // it lives 15, and is used once
+const ADDRESS_AGAIN_MS = 30_000
 export const VOICE_SESSION_MAX_S = 1800
 const LISTENING = ['aham', 'uhum', 'hum', 'hm', 'uh huh', 'mm hmm']
 
@@ -25,7 +28,7 @@ const tools = (): Record<string, unknown>[] => {
     response_timeout_secs: waitMs / 1000,
     tool_error_handling_mode: 'passthrough',
     pre_tool_speech: 'auto',
-    parameters: { type: 'object', required: Object.keys(props), properties: props },
+    ...(Object.keys(props).length ? { parameters: { type: 'object', required: Object.keys(props).filter((k) => k !== 'resposta'), properties: props } } : {}),
     ...more
   })
   return [
@@ -35,8 +38,9 @@ const tools = (): Record<string, unknown>[] => {
       dados: text('Its fields as a JSON object. Fields marked * are required. {} for none.')
     }),
     client('pesquisar_internet', 'Searches the internet for something public or current. Only when your instructions say you may. Never for matters of the team itself.', { pergunta: text('What to search for, in a few words. Never a name, document or anything private.') }),
-    client(MEET_HELP_TOOL, 'Asks yourself, with more time and tools, to look into something, while the meeting goes on. It may take up to two minutes: say you are checking. It changes nothing. Only when your instructions say you may.', { pedido: text('Everything needed to answer it.') }, HELP_WAIT_MS, { execution_mode: 'async' }),
-    client('anotar', 'Writes down, in one clear sentence, something asked of you or promised, to be handled after the meeting. Call it once for each.', { texto: text('What was asked or agreed.') }),
+    client(MEET_HELP_TOOL, 'Does it or finds it out, with all your tools and the other agents, while the meeting goes on: anything a person of the team asks you to do, change, send, check or ask another agent. Call it at once, never put it off to after the meeting. The answer may come later: you are then told and say it. Never for passwords or keys.', { pedido: text('What the person asked, with everything needed to do it.'), resposta: { type: 'boolean', description: 'true when this is the person answering a question you just passed on from an earlier request.' } }, HELP_WAIT_MS, { execution_mode: 'async' }),
+    client(MEET_CONFIRM_TOOL, 'Call it right after someone answers yes or no to a confirmation a system notice asked you to get. It checks by itself what was said and by whom: never decide it yourself.', {}),
+    client('anotar', 'Writes down, in one clear sentence, a promise, a decision or something explicitly to be kept for later. Never instead of doing what a person of the team asks now: that is pedir_ajuda.', { texto: text('What was agreed.') }),
     client('enviar_no_chat', "Sends a short message to everyone in the meeting's chat: links, codes, numbers or a list that shouldn't be read aloud.", { texto: text('The message, as people will read it.') })
   ]
 }
@@ -78,6 +82,9 @@ const attendantConfig = (toolIds: string[]): Record<string, unknown> => ({
 export class MeetVoice {
   private made?: { agentId: string; toolIds: string[]; version: number }
   private preparing?: Promise<string>
+  private next?: { url: string; at: number } // an address asked for ahead
+  private asking?: Promise<void>
+  private failedAt = 0
 
   constructor(private dir: string) {}
 
@@ -109,6 +116,7 @@ export class MeetVoice {
         if (!(e instanceof Gone)) throw e
       }
     }
+    const old = this.made
     try {
       const toolIds: string[] = []
       for (const tool_config of tools()) {
@@ -121,6 +129,8 @@ export class MeetVoice {
       this.made = { agentId, toolIds, version: VERSION }
       writeFileSync(`${this.file}.tmp`, JSON.stringify(this.made), { mode: 0o600 })
       renameSync(`${this.file}.tmp`, this.file)
+      this.next = undefined
+      if (old) void this.remove(old)
       return agentId
     } catch (e) {
       if (e instanceof Gone) throw new UserError(L('core.calls.voiceRefused'))
@@ -128,8 +138,33 @@ export class MeetVoice {
     }
   }
 
+  // The one replaced leaves nothing behind at the service, when it can.
+  private async remove(old: { agentId: string; toolIds: string[] }): Promise<void> {
+    const paths = [`/agents/${encodeURIComponent(old.agentId)}`, ...(old.toolIds ?? []).map((id) => `/tools/${encodeURIComponent(id)}`)]
+    for (const path of paths) await this.request('DELETE', path).catch(() => undefined)
+  }
+
+  // Asked for ahead, so that a call for the agent doesn't wait for it.
+  prefetch(): void {
+    const now = Date.now()
+    if (this.asking || (this.next && now - this.next.at < ADDRESS_MS) || now - this.failedAt < ADDRESS_AGAIN_MS) return
+    this.asking = this.address()
+      .then((url) => void (this.next = { url, at: Date.now() }))
+      .catch(() => void (this.failedAt = Date.now()))
+      .finally(() => (this.asking = undefined))
+  }
+
   // The one-time address a voice's sound goes to.
   async signedUrl(): Promise<string> {
+    await this.asking
+    const ready = this.next
+    this.next = undefined
+    const url = ready && Date.now() - ready.at < ADDRESS_MS ? ready.url : await this.address()
+    this.prefetch()
+    return url
+  }
+
+  private async address(): Promise<string> {
     const id = this.made?.version === VERSION ? this.made.agentId : await this.ensure()
     try {
       const url = (await this.request('GET', `/conversation/get-signed-url?agent_id=${encodeURIComponent(id)}`, undefined, SIGNED_URL_TIMEOUT_MS))['signed_url']

@@ -10,7 +10,7 @@
 // A thank-you or goodbye with the name asks for nothing. The name alone waits for the rest of the sentence.
 // With one person in the room, every sentence is for the agent.
 
-export const TALK_WINDOW_MS = 30_000
+export const TALK_WINDOW_MS = 25_000 // under the voice service's own wait on silence, 30 s
 const BARE_WAIT_MS = 6_000 // the caption with the rest comes when the person pauses
 const CALLED_MS = 20_000 // the voice never came
 
@@ -106,6 +106,18 @@ export function addressed(text: string, agentName: string): { how: Address; ques
     if (how === 'bare') bare = i
   }
   return bare < 0 ? { how: 'none', question: '' } : { how: 'bare', question: sentences.slice(bare).join(' ') }
+}
+
+// For the safety net (session.ts): a sentence that may be waiting for an answer.
+const ASKING = re(`(?<![\\p{L}])(?:${QUESTIONS})(?![\\p{L}])`)
+
+export const asksSomething = (text: string): boolean => text.includes('?') || ASKING.test(text.toLowerCase())
+
+// Three words or more that aren't only a thank-you or a goodbye.
+export function saysSomething(text: string, agentName: string): boolean {
+  const name = sound(firstName(agentName))
+  const said = (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => sound(w) !== name)
+  return said.length >= 3 && !(said.every((w) => THANKS.has(w) || GREETING.has(w)) && said.some((w) => THANKS.has(w)))
 }
 
 export interface Floor {

@@ -145,7 +145,8 @@ export function fieldsMissing(l: Lookup, args: Record<string, unknown>): string 
   return [...missing.map((k) => `${k}*`), ...wrong.map(([k]) => k)].join(', ')
 }
 
-export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: string, data: string): Promise<{ text: string; isError?: boolean; slow?: boolean }> {
+// `spent`: of WAIT_MS, what was already used up before asking.
+export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: string, data: string, spent = 0): Promise<{ text: string; isError?: boolean; slow?: boolean }> {
   const bare = name.trim()
   const named = lookups.filter((l) => l.key === bare || l.tool.name === bare)
   const l = named.find((x) => x.key === bare) ?? named[0]
@@ -171,7 +172,7 @@ export async function runLookup(deps: LookupDeps, lookups: Lookup[], name: strin
         return ask()
       }),
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), WAIT_MS)
+        timer = setTimeout(() => resolve(undefined), WAIT_MS - spent)
         timer.unref()
       })
     ])

@@ -19,6 +19,7 @@ export interface CallLookup {
   by: string
   own?: boolean // only their own account, as any client; otherwise all the agent reads, as someone of the team
   change?: boolean // with `own`: may also have it changed during the call
+  personId?: string // without `own`: the person of this Tucano on that phone, so what they ask runs and is approved as theirs
 }
 
 // How one number takes calls. Kept with the number's other settings (WhatsAppSettings.calls).
@@ -79,7 +80,7 @@ export function clampCallSettings(s: Partial<CallSettings> | undefined): CallSet
   const isChat = (c: unknown): c is string => typeof c === 'string' && !!c && c.length <= 100 && !isGroupChat(c)
   const chats = Array.isArray(s?.chats) ? s.chats.filter(isChat) : []
   const lookups = new Map<string, CallLookup>()
-  for (const l of Array.isArray(s?.lookups) ? s.lookups : []) if (l && isChat(l.chat)) lookups.set(l.chat, { chat: l.chat, by: typeof l.by === 'string' ? l.by : '', ...(l.own === true ? { own: true, ...(l.change === true ? { change: true } : {}) } : {}) })
+  for (const l of Array.isArray(s?.lookups) ? s.lookups : []) if (l && isChat(l.chat)) lookups.set(l.chat, { chat: l.chat, by: typeof l.by === 'string' ? l.by : '', ...(l.own === true ? { own: true, ...(l.change === true ? { change: true } : {}) } : typeof l.personId === 'string' && l.personId && l.personId.length <= 100 ? { personId: l.personId } : {}) })
   return {
     enabled: s?.enabled === true,
     scope: s?.scope === 'all' ? 'all' : 'chosen',
@@ -115,7 +116,8 @@ export interface CallTurn {
   text: string
 }
 
-// A change too heavy for a call (it deletes, or reaches many at once): done only once the person confirms by message.
+// A heavy change (it deletes, or reaches many at once) the call ended without an answer to: done only once the person
+// confirms by message.
 export interface CallToConfirm {
   summary: string
   change: string // the tool

@@ -42,7 +42,7 @@ export class MicQueue {
 
 const OUT_MS = 100 // Attendee only plays whole chunks of this
 const OUT_BYTES = OUT_MS * BYTES_PER_MS
-const AHEAD_MS = 200
+const AHEAD_MS = 400 // cut off, up to this much is still heard
 const SPEECH_MAX = 180_000 * BYTES_PER_MS // the service talks faster than real time
 const TAIL_WAIT_MS = 150 // a tail shorter than a chunk waits for the rest of its sentence
 const QUIET_AFTER_MS = 150 // so `speaking` doesn't flicker between chunks
@@ -107,7 +107,8 @@ export class Playout {
   // `flush`: nothing more is coming, so a short tail doesn't wait.
   tick(now: number, flush = false): void {
     while (this.bytes && this.playEnd - now <= AHEAD_MS - OUT_MS) {
-      if (this.bytes < OUT_BYTES && !flush && now - this.lastPush < TAIL_WAIT_MS) break
+      // A tail waits for the rest of its sentence, and longer while there is still sound ahead to play.
+      if (this.bytes < OUT_BYTES && !flush && (now - this.lastPush < TAIL_WAIT_MS || this.playEnd - now > OUT_MS / 2)) break
       this.padded = this.bytes < OUT_BYTES
       const { chunk, at } = this.take()
       this.playEnd = Math.max(this.playEnd, now) + OUT_MS

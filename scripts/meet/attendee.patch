@@ -1,5 +1,5 @@
 diff --git a/bots/bot_controller/bot_websocket_client.py b/bots/bot_controller/bot_websocket_client.py
-index 0d0d4f0..fbf5e6d 100644
+index 0d0d4f08..fbf5e6dd 100644
 --- a/bots/bot_controller/bot_websocket_client.py
 +++ b/bots/bot_controller/bot_websocket_client.py
 @@ -49,7 +49,7 @@ class BotWebsocketClient:
@@ -12,7 +12,7 @@ index 0d0d4f0..fbf5e6d 100644
  
      def cleanup(self):
 diff --git a/bots/bot_controller/closed_caption_manager.py b/bots/bot_controller/closed_caption_manager.py
-index e165faa..c0ea20c 100644
+index e165faa6..c0ea20cc 100644
 --- a/bots/bot_controller/closed_caption_manager.py
 +++ b/bots/bot_controller/closed_caption_manager.py
 @@ -4,6 +4,8 @@ from typing import Dict, Optional
@@ -63,7 +63,7 @@ index e165faa..c0ea20c 100644
  
  class ClosedCaptionManager:
 diff --git a/bots/tasks/deliver_webhook_task.py b/bots/tasks/deliver_webhook_task.py
-index 6a652c0..bf9f8e8 100644
+index 6a652c05..bf9f8e83 100644
 --- a/bots/tasks/deliver_webhook_task.py
 +++ b/bots/tasks/deliver_webhook_task.py
 @@ -185,7 +185,7 @@ def deliver_webhook(self, delivery_id):
@@ -75,3 +75,49 @@ index 6a652c0..bf9f8e8 100644
          else:
              logger.info(f"Retrying webhook delivery {delivery.id} (attempt {delivery.attempt_count}/{MAX_WEBHOOK_DELIVERY_ATTEMPTS})")
              raise Exception("Retry due to failure")
+diff --git a/bots/tasks/run_bot_in_ephemeral_container_task.py b/bots/tasks/run_bot_in_ephemeral_container_task.py
+index 397835c8..3c925522 100644
+--- a/bots/tasks/run_bot_in_ephemeral_container_task.py
++++ b/bots/tasks/run_bot_in_ephemeral_container_task.py
+@@ -122,6 +122,7 @@ def run_bot_in_ephemeral_container(self, bot_id: int):
+             mem_limit=mem_limit,
+             cpu_quota=cpu_quota,
+             cpu_period=cpu_period,
++            cpu_shares=int(os.getenv("BOT_CPU_SHARES", "4096")),  # Tucano: ahead of the agents' work when the machine is busy
+             network_mode="host",  # Same network mode as workers
+             security_opt=["seccomp=unconfined"],  # Same config as workers
+             # Container will automatically stop after max_execution_seconds thanks to timeout in command
+diff --git a/bots/web_bot_adapter/shared_chromedriver_payload.js b/bots/web_bot_adapter/shared_chromedriver_payload.js
+index c97315df..cdc666df 100644
+--- a/bots/web_bot_adapter/shared_chromedriver_payload.js
++++ b/bots/web_bot_adapter/shared_chromedriver_payload.js
+@@ -1033,8 +1033,14 @@ class BotOutputManager {
+     
+         const currentTime = this.audioContext.currentTime;
+         if (!this.nextPlayTime || this.nextPlayTime < currentTime) {
+-            // Catch up if we've fallen behind
+-            this.nextPlayTime = currentTime;
++            // Tucano: chunks come one at a time, as they are said, so a late one would leave a hole in the voice.
++            // Each stretch of speech starts a little later, with that much kept ahead; more when the mic was off.
++            const idle = this.nextPlayTime ? currentTime - this.nextPlayTime : Infinity;
++            if (idle < 0.5) {
++                this.audioGaps = (this.audioGaps || 0) + 1;
++                window.ws?.sendJson({ type: "BotAudioGap", ms: Math.round(idle * 1000), count: this.audioGaps });
++            }
++            this.nextPlayTime = currentTime + (idle > 2 ? 0.35 : 0.2);
+         }
+     
+         const { data, duration } = this.audioQueue.shift();
+@@ -1066,8 +1072,10 @@ class BotOutputManager {
+         this.nextPlayTime += duration;
+     
+         // Schedule the next queue processing a bit before the scheduled end
+-        const timeUntilNextProcessMs =
+-            (this.nextPlayTime - currentTime) * 1000 * 0.8;
++        // Tucano: what is queued is scheduled at once; an empty queue is looked at again before the sound runs out.
++        const timeUntilNextProcessMs = this.audioQueue.length
++            ? 0
++            : (this.nextPlayTime - currentTime) * 1000 * 0.8;
+     
+         setTimeout(
+             () => this._processAudioQueue(),

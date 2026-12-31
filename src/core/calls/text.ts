@@ -56,5 +56,6 @@ export function callTask(c: CallCard, noAudio: boolean): string {
 
 // What the agent reads when it is asked for help in the middle of a call. Its reply goes back to the voice.
 export function helpTask(a: HelpAsk, person: string): string {
-  return L('core.calls.task.help', { person: safe(person), who: L('core.calls.task.helpTeam'), block: `<call>\n${safe(a.request)}\n</call>` })
+  const parts = { person: safe(person), block: `<call>\n${safe(a.request)}\n</call>`, agreed: a.agreed ? L('core.calls.task.agreed', { question: JSON.stringify(safe(clip(a.agreed, 500))) }) : '' }
+  return a.personId ? L('core.calls.task.helpLinked', parts) : L('core.calls.task.help', { ...parts, who: L('core.calls.task.helpTeam') })
 }

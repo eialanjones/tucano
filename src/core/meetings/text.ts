@@ -22,12 +22,23 @@ export function summaryTask(m: MeetingRow, lines: Line[]): string {
   const when = new Date(m.startedAt).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })
   const block = `<meeting>\n${when}\n\n${transcript(lines)}\n</meeting>`
   const notes = m.notes.length ? `<meeting>\n${m.notes.map((n) => `- ${safe(n)}`).join('\n')}\n</meeting>` : '-'
-  const cards = L(m.access === 'team' ? 'core.meetings.task.cardsCreate' : 'core.meetings.task.cardsSuggest')
-  return L('core.meetings.task.ended', { block, notes, cards, objective: m.objective ? safe(m.objective) : '-' })
+  const cards = L(m.guests ? 'core.meetings.task.cardsSuggest' : 'core.meetings.task.cardsCreate')
+  const asked = m.asked.length ? `<meeting>\n${m.asked.map((a) => `- ${safe(a.what)} (${L(a.failed ? 'core.meetings.task.failed' : a.done ? 'core.meetings.task.done' : 'core.meetings.task.running')})`).join('\n')}\n</meeting>` : '-'
+  return L('core.meetings.task.ended', { block, notes, cards, asked, objective: m.objective ? safe(m.objective) : '-' })
 }
 
 export function helpTask(request: string, lines: Line[]): string {
   return L('core.meetings.task.help', { block: `<meeting>\n${safe(request)}\n</meeting>`, recent: `<meeting>\n${transcript(lines)}\n</meeting>` })
+}
+
+// Asked out loud by a person of the team. `words`: theirs, from the captions, which is the order; `request` is only
+// what the voice made of it.
+// `agreed`: a question a yes was just heard to, from the same person.
+export function workTask(o: { words: string; request: string; lines: Line[]; guests: boolean; agreed?: string }): string {
+  const block = (t: string): string => `<meeting>\n${safe(t)}\n</meeting>`
+  const agreed = o.agreed ? L('core.meetings.task.agreed', { question: JSON.stringify(safe(o.agreed.slice(0, 500))) }) : ''
+  const task = L('core.meetings.task.work', { agreed, words: block(o.words), request: block(o.request), recent: `<meeting>\n${transcript(o.lines)}\n</meeting>` })
+  return o.guests ? `${task}\n\n${L('core.meetings.task.helpGuests')}` : task
 }
 
 // Why it is out, in the robot's own codes (docs of Attendee), as a line a person reads.
