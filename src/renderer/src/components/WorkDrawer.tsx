@@ -2,9 +2,9 @@ import { useVisibleClock as useTick } from '../visible-clock'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../shared/lang'
 import type { Message } from '../../../shared/types'
-import { allWorkingIds, messagesIn, stopRun, useStore } from '../store'
+import { allWorkingIds, loadThread, messagesIn, stopRun, useStore } from '../store'
 import { Icon, roughly } from './ui'
-import { saidText } from '../../../shared/said'
+import { isQuadro, readableBody, saidText } from '../../../shared/said'
 
 // What the drawer keeps about one conversation while the app is open: whether it is open, and the
 // replies that ended here. Those stay as rows, marked with how they ended, until someone takes them
@@ -40,12 +40,16 @@ const ENDED = ['done', 'stopped', 'interrupted', 'failed', 'limit_reached', 'pau
 // its thread button opens that thread on it, and a reply that starts one opens its own. It opens by
 // itself when it gains something to show — a second reply running at once — and can be closed; with
 // nothing in it, it isn't there at all. Each conversation has its own.
+// `boardOnly`, in a DM: the chat shows what was asked in it, so here are only the board's cards at work, whose thread may
+// have begun far above what is on screen. It opens with the first one, and keeps none that ended: the board does.
 export function WorkDrawer({
   conversationId,
+  boardOnly = false,
   onJump,
   onThread
 }: {
   conversationId: string
+  boardOnly?: boolean
   onJump?: (messageId: string, threadId?: string) => void
   onThread?: (rootId: string) => void
 }): ReactNode {
@@ -61,8 +65,18 @@ export function WorkDrawer({
   const jobOf = (m: Message): string => m.run?.job ?? m.id
   const live = new Set([...at, ...messages.filter((m) => out.has(m.id))].map(jobOf))
   const latest = (list: Message[]): Message[] => [...new Map(list.filter((m) => !m.run?.handed && !m.run?.delegation).map((m) => [jobOf(m), m])).values()]
-  const running = latest(messages.filter((m) => m.author.kind === 'agent' && !!m.run && live.has(jobOf(m))))
-  const busy = running.length > 1
+  const rootOf = (m: Message): Message | undefined => (m.threadId ? messages.find((x) => x.id === m.threadId) : undefined)
+  const ofBoard = (m: Message): boolean => {
+    const root = rootOf(m)
+    return !!root && isQuadro(root)
+  }
+  const running = latest(messages.filter((m) => m.author.kind === 'agent' && !!m.run && live.has(jobOf(m)) && (!boardOnly || ofBoard(m))))
+  const busy = running.length > (boardOnly ? 0 : 1)
+  // The message that began a thread may be older than what was read: asked for once, to know whose work it is.
+  const unread = boardOnly ? [...new Set(at.flatMap((m) => (m.threadId && !rootOf(m) ? [m.threadId] : [])))].join(',') : ''
+  useEffect(() => {
+    for (const id of unread ? unread.split(',') : []) void loadThread(id)
+  }, [unread])
   const [open, setOpen] = useState<boolean>(remember.open ?? busy)
   const [ended, setEnded] = useState<string[]>(remember.done)
   const now = useTick(running.length > 0)
@@ -84,16 +98,18 @@ export function WorkDrawer({
   }
   // Which thread a row belongs to: the message that started it, in its own words. Nothing outside
   // threads has one, and those rows open a thread of their own.
-  const threadRoot = (m: Message): Message | undefined => (m.threadId ? messages.find((x) => x.id === m.threadId) : undefined)
   const threadOf = (m: Message): string => m.threadId ?? m.id
   // The thread button's tooltip says which thread it opens, in that thread's own words.
   const into = (m: Message): string => {
-    const root = threadRoot(m)
+    const root = rootOf(m)
     if (!root) return L('ui.workDrawer.openThisReplysThread')
-    return L('ui.workDrawer.openTheThreadNoText', { oneLine: oneLine(saidText(root), 60), hasOneLine: !!oneLine(saidText(root), 60) })
+    const text = oneLine(isQuadro(root) ? root.board?.title || readableBody(root) : saidText(root), 60) // never what is only for the agent
+    return L('ui.workDrawer.openTheThreadNoText', { oneLine: text, hasOneLine: !!text })
   }
   // What it says about a reply: the prompt it answers, not its own words.
   const asked = (m: Message): string => {
+    const root = boardOnly ? rootOf(m) : undefined
+    if (root) return oneLine(root.board?.title || readableBody(root), 90) || L('ui.workDrawer.reply')
     const mine = messages.find((x) => x.id === (m.run?.job ?? m.run?.replyTo)) ?? messages.find((x) => x.id === (m.run?.replyTo ?? m.run?.routineAsk))
     return oneLine(mine?.title || (mine && saidText(mine)) || m.run?.work || '', 90) || L('ui.workDrawer.reply')
   }
@@ -107,7 +123,8 @@ export function WorkDrawer({
   }
   const was = useRef(busy)
   useEffect(() => {
-    if (busy && !was.current) paint(true) // it just got something to show
+    // It just got something to show. In a DM that is every card: once closed there, it stays closed.
+    if (busy && !was.current && !(boardOnly && remember.open === false)) paint(true)
     was.current = busy
   }, [busy])
   // A reply that leaves the working list here has ended: it stays as a row of its own, so it can
@@ -123,8 +140,8 @@ export function WorkDrawer({
     if (over.length) keep([...remember.done, ...over])
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [working])
-  const finished = latest(ended.map((id) => messages.find((m) => m.id === id)).filter((m): m is Message => !!m?.run && !live.has(jobOf(m)) && ENDED.includes(m.run.status)))
-  const since = (m: Message): number => Math.min(...messages.filter((x) => !!x.run && jobOf(x) === jobOf(m)).map((x) => x.at))
+  const finished = boardOnly ? [] : latest(ended.map((id) => messages.find((m) => m.id === id)).filter((m): m is Message => !!m?.run && !live.has(jobOf(m)) && ENDED.includes(m.run.status)))
+  const since = (m: Message): number => boardOnly ? m.at : Math.min(...messages.filter((x) => !!x.run && jobOf(x) === jobOf(m)).map((x) => x.at))
   if (!running.length && !finished.length) return null
   const counts = [
     running.length > 0 ? L('ui.workDrawer.runningcountReplying', { runningCount: running.length }) : '',

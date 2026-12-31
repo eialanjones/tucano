@@ -768,6 +768,22 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
     more(el)
   })
 
+  // Nothing of what was read shows here (a DM where the latest is all what other agents asked): the page before comes, and
+  // so on until something does. One that fails says so, and is asked again when the person wants.
+  const from = useStore((s) => (lead ? undefined : s.history[conversationId]))
+  const digging = messages.length === 0 && !!from
+  const [dug, setDug] = useState<number>() // the page that was asked for and didn't come
+  useEffect(() => {
+    if (!digging || dug === from) return
+    let here = true
+    // The page before may still be closing, and then it is that one that is waited for: this one is asked after it.
+    const still = (): boolean => here && getState().history[conversationId] === from
+    void loadOlder(conversationId)
+      .then(() => (still() ? loadOlder(conversationId) : undefined))
+      .then(() => void (still() && setDug(from)))
+    return () => void (here = false)
+  }, [digging, from, dug, conversationId])
+
   // A thread opens at its latest message, like Slack: the message that started it is a scroll up.
   // Once more on the next frame, for what lays out a little late (code blocks, images).
   useLayoutEffect(() => {
@@ -798,6 +814,20 @@ function ConversationRows({ rootId, messages: all, replies, older, conversationI
       </div>
     )
   }
+
+  if (digging)
+    return (
+      <div className="messages messages--empty">
+        {dug === from ? (
+          <div className="empty">
+            <p>{L('ui.conversation.couldntLoadEarlier')}</p>
+            <button className="btn btn--sm" onClick={() => setDug(undefined)}>{L('ui.conversation.tryAgain')}</button>
+          </div>
+        ) : (
+          <p className="muted" role="status">{L('ui.conversation.loadingEarlierMessages')}</p>
+        )}
+      </div>
+    )
 
   // With more than one person here, a group's agents act only when called with @: an empty one says so, and who is in it.
   if (messages.length === 0 && !lead && calledOnly) return <GroupStart conversationId={conversationId} />
@@ -4896,12 +4926,13 @@ export function Composer({ conversationId, threadId, members, placeholder, tools
           no drawer of its own: what runs inside one is a row of its conversation's. */}
       {/* One strip over the field at a time, the most pressing: an approval of mine, then a question, then the
           work this conversation carries. Three stacked bars read as a wall, and each says less. */}
-      {/* (In a DM the chat itself is the list: what runs shows live where it'll answer.) */}
-      {!threadId && !plain && !isDm && !calling && !(strip && onJump) && (
+      {/* (In a DM the chat itself is the list, but for the board's cards: their threads began far up, or out of what was read.) */}
+      {!threadId && !plain && !calling && !((isDm ? asked : strip) && onJump) && (
         <WorkDrawer
           key={conversationId}
           conversationId={conversationId}
-          {...(onJump ? { onJump } : {})}
+          boardOnly={isDm}
+          {...(isDm ? { onJump: (id: string, root?: string) => openThread(root ?? id) } : onJump ? { onJump } : {})}
           onThread={(rootId) => openThread(rootId)}
         />
       )}

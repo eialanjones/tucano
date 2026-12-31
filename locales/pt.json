@@ -6077,6 +6077,7 @@
   "ui.conversation.lastSummarywindowMessages": "As últimas {summaryWindow} mensagens sempre vão inteiras; ainda não há o que resumir.",
   "ui.conversation.late": "atrasada",
   "ui.conversation.lateWasDue": "atrasada · era",
+  "ui.conversation.couldntLoadEarlier": "Não deu para carregar as mensagens anteriores.",
   "ui.conversation.loadingEarlierMessages": "Carregando mensagens anteriores…",
   "ui.conversation.loadingTheSteps": "Carregando os passos…",
   "ui.conversation.loginForLoginhost": "o login de {loginHost}",

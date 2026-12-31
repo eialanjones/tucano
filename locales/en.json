@@ -6077,6 +6077,7 @@
   "ui.conversation.lastSummarywindowMessages": "The last {summaryWindow} messages always go in full; nothing to summarize yet.",
   "ui.conversation.late": "late",
   "ui.conversation.lateWasDue": "late · was due",
+  "ui.conversation.couldntLoadEarlier": "Couldn’t load earlier messages.",
   "ui.conversation.loadingEarlierMessages": "Loading earlier messages…",
   "ui.conversation.loadingTheSteps": "Loading the steps…",
   "ui.conversation.loginForLoginhost": "the login for {loginHost}",
