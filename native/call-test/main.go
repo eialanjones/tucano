@@ -22,6 +22,7 @@ const (
 const usageText = `uso:
   call-test pair    -dir PASTA [-phone NUMERO]
   call-test run     -dir PASTA -allow ARQUIVO -greeting ARQUIVO.wav [-max-minutes 5] [-day-minutes 60] [-dead-after 15s]
+  call-test dial    -dir PASTA -to NUMERO -greeting ARQUIVO.wav [-ring 45s] [-max-minutes 2]
   call-test report  -dir PASTA
   call-test analyze ARQUIVO.wav`
 
@@ -61,6 +62,21 @@ func dispatch(command string, args []string) int {
 		opts.maxCall = time.Duration(*maxMinutes * float64(time.Minute))
 		opts.dayLimit = time.Duration(*dayMinutes * float64(time.Minute))
 		return run(opts)
+	case "dial":
+		opts := dialOptions{deadAfter: 15 * time.Second}
+		to := fs.String("to", "", "número para ligar, com 55 e DDD")
+		fs.StringVar(&opts.greetingPath, "greeting", "", "frase tocada quando atendem (WAV 16 kHz mono 16 bits)")
+		fs.DurationVar(&opts.ring, "ring", 45*time.Second, "quanto tempo deixar tocando")
+		maxMinutes := fs.Float64("max-minutes", 2, "duração máxima da ligação")
+		if fs.Parse(args) != nil || *dir == "" || opts.greetingPath == "" || fs.NArg() != 0 {
+			return usageError("")
+		}
+		opts.dir, opts.to = *dir, onlyDigits(*to)
+		if len(opts.to) < 10 || opts.ring <= 0 || !(*maxMinutes > 0 && *maxMinutes <= 10) {
+			return usageError("confira o número (com 55 e DDD) e os limites")
+		}
+		opts.maxCall = time.Duration(*maxMinutes * float64(time.Minute))
+		return dial(opts)
 	case "report":
 		if fs.Parse(args) != nil || *dir == "" || fs.NArg() != 0 {
 			return usageError("")
