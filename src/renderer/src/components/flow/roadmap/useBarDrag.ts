@@ -1,5 +1,5 @@
 // What is dragged on the timeline: a bar (moves), its ends (longer or shorter), the dot after it (links it to what comes
-// next), a milestone, a project with no dates (onto a day), the last row (draws a new one) and the empty ground (walks in
+// next), a milestone, the days of a project with none and the last row (draws the dates, or a new project) and the empty ground (walks in
 // time). What is held follows the pointer, not the days: two numbers kept outside React (--dx, --dw) hold the difference,
 // while the dates jump from day to day.
 import { useEffect, useRef, type RefObject } from 'react'
@@ -9,7 +9,7 @@ import { holdUpdates } from '../../../store/flow'
 import type { Span } from './projectActions'
 import { dayAt } from './scale'
 
-export type Grip = 'move' | 'start' | 'end' | 'link' | 'mile' | 'draw' | 'chip' | 'pan'
+export type Grip = 'move' | 'start' | 'end' | 'link' | 'mile' | 'draw' | 'pan'
 export interface Held {
   grip: Grip
   id?: string // the project
@@ -28,9 +28,8 @@ export interface Board {
 }
 const HOLD_MS = 260
 const EDGE = 56
-const NEW_DAYS = 14 // how long a project with no dates is when it is dropped on a day
 
-interface Press { grip: Grip; el: HTMLElement; id?: string; mile?: string; was?: Span; touch: boolean; pointer: number; x: number; y: number; at: number; left: number; top: number; onDays?: boolean; hold?: ReturnType<typeof setTimeout> }
+interface Press { grip: Grip; el: HTMLElement; id?: string; mile?: string; was?: Span; touch: boolean; pointer: number; x: number; y: number; at: number; left: number; top: number; hold?: ReturnType<typeof setTimeout> }
 
 export function useBarDrag(box: RefObject<HTMLElement | null>, on: { edits: boolean; pans: boolean }, board: Board): void {
   const b = useRef(board)
@@ -73,12 +72,6 @@ export function useBarDrag(box: RefObject<HTMLElement | null>, on: { edits: bool
         held = { ...held, span }
       } else if (p.grip === 'mile') {
         held = { ...held, day: dayAt(dayUnder()) }
-      } else if (p.grip === 'chip') {
-        const r = el.getBoundingClientRect()
-        const over = x > r.left + b.current.ground().names && x < r.right && y > r.top && y < r.bottom
-        if (over) p.onDays = true
-        const start = dayAt(dayUnder())
-        held = { ...held, span: over ? { start, end: addDays(start, NEW_DAYS - 1) } : undefined } // let go outside, nothing happens
       } else if (p.grip === 'draw') {
         const [a, z] = [p.at, dayUnder()].sort((m, k) => m - k) as [number, number]
         held = { ...held, span: { start: dayAt(a), end: dayAt(z) } }
@@ -94,9 +87,8 @@ export function useBarDrag(box: RefObject<HTMLElement | null>, on: { edits: bool
       if (!held || !press) return
       const r = el.getBoundingClientRect()
       const [sx, sy] = [el.scrollLeft, el.scrollTop]
-      // A project with no dates is picked up over the names, which is past the left edge: time stays still until it gets to the days.
-      if (press.grip !== 'chip' || press.onDays) el.scrollLeft += pull(x, r.left + b.current.ground().names, r.right) * 14
-      if (press.grip === 'link' || press.grip === 'chip') el.scrollTop += pull(y, r.top + 40, r.bottom) * 10
+      el.scrollLeft += pull(x, r.left + b.current.ground().names, r.right) * 14
+      if (press.grip === 'link') el.scrollTop += pull(y, r.top + 40, r.bottom) * 10
       if (el.scrollLeft !== sx || el.scrollTop !== sy) aim()
       frame = requestAnimationFrame(tick)
     }
@@ -144,7 +136,8 @@ export function useBarDrag(box: RefObject<HTMLElement | null>, on: { edits: bool
       ;[x, y] = [e.clientX, e.clientY]
       if (held) return aim()
       const far = Math.hypot(x - press.x, y - press.y)
-      if (press.touch ? far > 9 : far > 4) press.touch ? unhook() : lift() // a finger that moves before the hold is scrolling
+      // Drawing the dates of a project saves them, so a shaky click is not enough to begin.
+      if (press.touch ? far > 9 : far > (press.grip === 'draw' && press.id ? 12 : 4)) press.touch ? unhook() : lift() // a finger that moves before the hold is scrolling
     }
     const up = (e: PointerEvent): void => void (press && e.pointerId === press.pointer && end(true))
     const cancel = (e: PointerEvent): void => void (press && e.pointerId === press.pointer && end(false))
@@ -157,6 +150,7 @@ export function useBarDrag(box: RefObject<HTMLElement | null>, on: { edits: bool
     const down = (e: PointerEvent): void => {
       if (press || e.button !== 0 || e.ctrlKey) return
       const target = e.target as Element
+      if (target.closest('[data-still]')) return // pressed, never dragged
       const node = edits ? target.closest<HTMLElement>('[data-grip]') : null
       const touch = e.pointerType !== 'mouse'
       const grip = (node?.dataset.grip as Grip | undefined) ?? (!touch && target.closest('[data-ground]') && (!edits || !target.closest('button, a')) ? 'pan' : undefined)

@@ -8029,7 +8029,6 @@
   "ui.flow.road.daysLate": "{n, plural, one {há # dia} other {há # dias}}",
   "ui.flow.road.done": "Concluídos",
   "ui.flow.road.doneOn": "Concluído em {day}",
-  "ui.flow.road.dragToDate": "Arraste para um dia",
   "ui.flow.road.drawHere": "ou desenhe o período aqui",
   "ui.flow.road.emptyText": "Um projeto junta cartões que têm um mesmo fim.",
   "ui.flow.road.emptyTitle": "Nenhum projeto ainda",

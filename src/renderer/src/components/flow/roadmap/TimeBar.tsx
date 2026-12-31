@@ -23,6 +23,7 @@ export interface RowProps {
   moved: boolean // pushed by what is held
   aim?: 'yes' | 'no' // a link is over it
   shut: boolean // no room for the name's second line of facts
+  onDate?: (id: string, from: Element) => void // for who may give it dates
   onOpen: (id: string) => void
   onKey: (id: string, e: KeyboardEvent) => void
   onLeave: () => void
@@ -30,11 +31,14 @@ export interface RowProps {
 const same = (a: RowProps, b: RowProps): boolean =>
   (Object.keys(a) as (keyof RowProps)[]).every((k) => a[k] === b[k] || (k === 's' && a.s.key === b.s.key && a.s.short === b.s.short && a.s.done === b.s.done) || (k === 'lead' && a.lead?.id === b.lead?.id && a.lead?.name === b.lead?.name))
 
-export const Row = memo(function Row({ p, s, lead, color, from, today, now, dues, edits, held, moved, aim, shut, onOpen, onKey, onLeave }: RowProps): ReactNode {
+export const Row = memo(function Row({ p, s, lead, color, from, today, now, dues, edits, held, moved, aim, shut, onDate, onOpen, onKey, onLeave }: RowProps): ReactNode {
   const has = p.start && p.end ? { start: p.start, end: p.end } : undefined
   const at = has ? dayNo(has.start) - from : 0
   const len = has ? lengthOf(has) : 0
   const over = has && !p.doneAt ? Math.max(0, today - dayNo(has.end)) : 0 // days past its end
+  // What has no dates says so in the days, so here it says how far it is.
+  const short = has || p.start || p.end || p.doneAt ? s.short : p.sum.cards ? L('ui.flow.board.percent', { n: s.done }) : L('ui.flow.board.state.empty')
+  const dateless = p.start || p.end ? L('ui.flow.road.dates') : L('ui.flow.board.state.noDates') // with one of the two, the name says which
   const marks = dues ? dues.split(' ').map((x) => x.split(':').map(Number) as [number, number]) : []
   return (
     <div className={`fl-tl-row is-project ${aim ? `is-aim-${aim}` : ''}`} data-row-of={p.id} style={{ ['--c' as string]: color }}>
@@ -42,11 +46,17 @@ export const Row = memo(function Row({ p, s, lead, color, from, today, now, dues
         <StateMark s={s} />
         <button type="button" className="fl-tl-open" onClick={() => onOpen(p.id)}>
           <b>{p.name}</b>
-          <small className={`is-${s.tone}`}>{(s.tone === 'warn' || s.tone === 'bad') && <span className="sr-only">{s.label}: </span>}{s.short}</small>
+          <small className={`is-${s.tone}`}>{(s.tone === 'warn' || s.tone === 'bad') && <span className="sr-only">{s.label}: </span>}{short}</small>
         </button>
         {lead && !shut && <Face who={lead} size={24} />}
       </div>
-      <div className={`fl-tl-lane ${held ? 'is-held' : ''} ${moved ? 'is-moved' : ''}`} data-ground>
+      <div className={`fl-tl-lane ${held ? 'is-held' : ''} ${moved ? 'is-moved' : ''}`} data-ground {...(edits && !has && !p.doneAt ? { 'data-grip': 'draw', 'data-of': p.id } : {})}>
+        {!has && !p.doneAt && (
+          <div className="fl-tl-dateless">
+            {onDate ? <button type="button" data-still aria-haspopup="dialog" aria-label={`${dateless}: ${p.name}`} onClick={(e) => onDate(p.id, e.currentTarget)}>{dateless}</button> : <span>{dateless}</span>}
+            {edits && <small>{L('ui.flow.road.drawHere')}</small>}
+          </div>
+        )}
         {has && (
           <>
             {over > 0 && <i className="fl-tb-late" style={days({ at: at + len, len: over })} />}

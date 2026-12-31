@@ -51,17 +51,6 @@
 .fl-tl-small.is-off { color: var(--text-3); }
 .fl-tl-flag { position: absolute; top: 29px; height: 22px; padding: 0 9px; line-height: 22px; border-radius: 7px; font-size: 12.5px; font-weight: 650; color: var(--accent-text); background: color-mix(in srgb, var(--accent) 86%, var(--text)); transform: translateX(-50%); }
 
-.fl-tl-undated { position: sticky; left: 0; z-index: 7; flex: none; width: var(--view); min-height: 50px; padding: 8px 14px 8px 16px; display: flex; align-items: center; gap: 12px; background: var(--fl-soft); border-bottom: 1px solid var(--fl-line); }
-.fl-tl-undated p { flex: none; display: flex; align-items: center; gap: 9px; font-size: 13.5px; }
-.fl-tl-undated p b { font-weight: 600; color: var(--text-2); }
-.fl-tl-undated ul { min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.fl-tl-undated li { min-width: 0; max-width: 100%; }
-.fl-tl-undated > small { flex: none; margin-left: auto; font-size: 12.5px; color: var(--text-3); }
-.fl-tl-chip { max-width: 240px; min-height: var(--fl-tap); padding: 0 11px; display: inline-flex; align-items: center; gap: 8px; border-radius: 9px; font-size: 13.5px; font-weight: 550; background: var(--panel); box-shadow: 0 0 0 1px var(--fl-line2); transition: var(--transition-ui); }
-.fl-tl-chip[data-grip] { cursor: grab; }
-.fl-tl-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fl-tl-chip:hover { box-shadow: 0 0 0 1px var(--text-3); }
-.fl-tl-chip.is-held { opacity: 0.45; }
 
 .fl-tl-body { position: relative; flex: 1; display: flex; flex-direction: column; }
 .fl-tl-grid { position: absolute; inset: 0 0 0 var(--names); overflow: clip; pointer-events: none; }
@@ -137,6 +126,12 @@
 .fl-tl-lane u { --w: calc(3px + var(--n) * 2px); left: calc((var(--at) + 0.5) * var(--px) * 1px - var(--w) / 2); top: 49px; width: var(--w); height: 5px; border-radius: 3px; background: var(--text-3); }
 .fl-tl-lane u.is-late { background: var(--danger); }
 .fl-tl-lane[data-grip='draw'] { cursor: crosshair; }
+.fl-tl-dateless { position: sticky; z-index: 4; left: calc(var(--names) + 14px); width: max-content; height: 58px; display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--text-2); pointer-events: none; }
+.fl-tl-dateless button { min-height: var(--fl-tap); padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; border-radius: 9px; font-weight: 550; background: var(--panel); border: 1.5px dashed var(--fl-line2); pointer-events: auto; transition: var(--transition-ui); }
+.fl-tl-dateless button:hover { color: var(--text); border-color: var(--text-3); }
+.fl-tl-dateless small { font-size: 13px; color: var(--text-3); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.fl-tl-row:hover .fl-tl-dateless small { opacity: 1; }
+.is-held .fl-tl-dateless small { opacity: 0; }
 .fl-tl-lane p { position: sticky; left: calc(var(--names) + 14px); width: max-content; line-height: 54px; font-size: 13.5px; color: var(--text-3); pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out); }
 .is-draw .fl-tl-lane p { opacity: 0; }
 .fl-tb-ghost { left: calc(var(--names) + var(--at) * var(--px) * 1px); width: calc(var(--len) * var(--px) * 1px); z-index: 4; height: 30px; padding: 0 10px; line-height: 27px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; border-radius: 9px; border: 2px dashed var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); pointer-events: none; transition: none; }
@@ -223,9 +218,6 @@
 .is-phone .fl-tl-bar { padding: 4px; overflow-x: auto; scrollbar-width: none; }
 .is-phone .fl-tl-bar > * { flex: none; }
 .is-phone .fl-tl-bar .fl-seg button { padding: 0 11px; min-height: 38px; }
-.is-phone .fl-tl-undated { gap: 10px; padding-right: 0; }
-.is-phone .fl-tl-undated ul { flex-wrap: nowrap; padding: 1px 12px 1px 1px; overflow-x: auto; scrollbar-width: none; }
-.is-phone .fl-tl-undated li { flex: none; }
 .is-phone .fl-rm-list { flex: 1; margin: 0 -12px; padding: 0 12px calc(88px + env(safe-area-inset-bottom)); display: grid; align-content: start; gap: 8px; border-radius: 0; background: none; box-shadow: none; }
 .is-phone .fl-rm-list > div { display: grid; gap: 8px; }
 .is-phone .fl-rm-tr.is-head { display: none; }

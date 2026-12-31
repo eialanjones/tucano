@@ -51,10 +51,7 @@ export function Roadmap({ view, q, onOpen, onNew }: RoadmapProps): ReactNode {
       /* it lasts while the page is open */
     }
   }
-  // With no dates at all the timeline is bare ground, and the projects seem to be gone: it opens on the list. Said once,
-  // on the way in, so giving a project its dates doesn't change the page under one's hands.
-  const [asked, setAsked] = useState<Mode | undefined>(() => (view.projects.some((p) => !p.doneAt && p.start && p.end) ? undefined : 'list'))
-  const mode = phone ? (prefs.phone ?? 'list') : (asked ?? prefs.mode ?? 'time')
+  const mode = phone ? (prefs.phone ?? 'list') : (prefs.mode ?? 'time')
   const by = prefs.by ?? 'none'
   const side = beside && (prefs.next ?? true)
 
@@ -85,17 +82,15 @@ export function Roadmap({ view, q, onOpen, onNew }: RoadmapProps): ReactNode {
   const list = [...picked].sort((a, b) => place.get(a.p.id)! - place.get(b.p.id)!)
 
   const time = mode === 'time'
-  const undated = time ? list.filter(({ p }) => !p.doneAt && !(p.start && p.end)).map((x) => x.p) : []
-  const placed = list.filter((x) => !undated.includes(x.p))
   const groups = ((): Group[] => {
-    if (by === 'none') return placed.length ? [{ key: 'all', name: '', items: placed.map((x) => x.p) }] : []
-    const of = (test: (x: { p: FlowProjectRow; s: Standing }) => boolean): FlowProjectRow[] => placed.filter(test).map((x) => x.p)
+    if (by === 'none') return list.length ? [{ key: 'all', name: '', items: list.map((x) => x.p) }] : []
+    const of = (test: (x: { p: FlowProjectRow; s: Standing }) => boolean): FlowProjectRow[] => list.filter(test).map((x) => x.p)
     const made: Group[] =
       by === 'category'
         ? [...view.board.categories.map((c) => ({ key: c.id, name: c.name, color: c.color, items: of(({ p }) => p.categoryId === c.id) })), { key: '-', name: L('ui.flow.new.noCategory'), items: of(({ p }) => !category(p)) }]
         : by === 'lead'
-          ? [...[...new Set(placed.flatMap(({ p }) => (p.lead ? [p.lead] : [])))].map(who).sort((a, b) => Number(b.me) - Number(a.me) || a.name.localeCompare(b.name)).map((w) => ({ key: w.id, name: w.me ? L('ui.flow.common.nameYou', { name: w.name }) : w.name, items: of(({ p }) => p.lead === w.id) })), { key: '-', name: L('ui.flow.filter.noOwner'), items: of(({ p }) => !p.lead) }]
-          : STATES.map((k) => ({ key: k, name: k === 'future' ? L('ui.flow.road.notYet') : (placed.find((x) => x.s.key === k)?.s.label ?? ''), items: of(({ s }) => s.key === k) }))
+          ? [...[...new Set(list.flatMap(({ p }) => (p.lead ? [p.lead] : [])))].map(who).sort((a, b) => Number(b.me) - Number(a.me) || a.name.localeCompare(b.name)).map((w) => ({ key: w.id, name: w.me ? L('ui.flow.common.nameYou', { name: w.name }) : w.name, items: of(({ p }) => p.lead === w.id) })), { key: '-', name: L('ui.flow.filter.noOwner'), items: of(({ p }) => !p.lead) }]
+          : STATES.map((k) => ({ key: k, name: k === 'future' ? L('ui.flow.road.notYet') : (list.find((x) => x.s.key === k)?.s.label ?? ''), items: of(({ s }) => s.key === k) }))
     return made.filter((g) => g.items.length)
   })()
 
@@ -130,12 +125,12 @@ export function Roadmap({ view, q, onOpen, onNew }: RoadmapProps): ReactNode {
           </div>
           <div className="fl-rm-tools">
             {!time && !phone && grouping}
-            <Seg label={L('ui.flow.road.howToSee')} value={mode} options={[['time', L('ui.flow.road.timeline')], ['list', L('ui.flow.road.list')]]} onChange={(m) => (setAsked(m), keep(phone ? { phone: m } : { mode: m }))} />
+            <Seg label={L('ui.flow.road.howToSee')} value={mode} options={[['time', L('ui.flow.road.timeline')], ['list', L('ui.flow.road.list')]]} onChange={(m) => keep(phone ? { phone: m } : { mode: m })} />
             <Btn kind={side ? 'plain' : 'quiet'} open={side || !!next} run={(el) => (beside ? keep({ next: !side }) : setNext(el))}>{L('ui.flow.road.upNext')}</Btn>
           </div>
         </div>
         {time ? (
-          <Timeline key={view.board.id} view={view} groups={groups} undated={undated} named={by !== 'none'} now={now} who={who} edits={edits} phone={phone} tight={tight} corner={grouping} empty={nothing} onOpen={onOpen} onNew={onNew} />
+          <Timeline key={view.board.id} view={view} groups={groups} named={by !== 'none'} now={now} who={who} edits={edits} phone={phone} tight={tight} corner={grouping} empty={nothing} onOpen={onOpen} onNew={onNew} />
         ) : nothing ?? <ProjectList view={view} groups={groups} named={by !== 'none'} now={now} who={who} onOpen={onOpen} />}
       </div>
       {side && <aside className="fl-rm-side" aria-label={L('ui.flow.road.upNext')}><NextPanel view={view} now={now} onOpen={onOpen} onAll={() => setPick('attention')} /></aside>}

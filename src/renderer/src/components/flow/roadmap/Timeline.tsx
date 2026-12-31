@@ -12,19 +12,18 @@ import { FlIcon } from '../symbols'
 import { announce, Btn, Seg } from '../ui'
 import { dayOf } from '../when'
 import { Axis, Grid, Links, NAMES, ROW, type Line } from './Ruler'
+import { DatesPop } from './DatesPop'
 import { circles, datesPlan, link, linkPlan, saveMilestone, setDates, type Span } from './projectActions'
 import { clampPx, dayNo, fitTo, lengthOf, nearest, ZOOM, type Zoom } from './scale'
 import { colorOf, dayText, standing } from './state'
 import { days, Row } from './TimeBar'
 import { Tip, type TipWords } from './Tip'
-import { Undated } from './Undated'
 import { useBarDrag, type Held } from './useBarDrag'
 
 export interface Group { key: string; name: string; color?: string; items: FlowProjectRow[] }
 export interface TimelineProps {
   view: FlowBoardView
   groups: Group[]
-  undated: FlowProjectRow[]
   named: boolean // the groups have headers
   now: number
   who: (id: string) => Who
@@ -38,7 +37,7 @@ export interface TimelineProps {
 }
 const KEYS_MS = 700 // the arrows pressed one after the other are one change
 
-export function Timeline({ view, groups, undated, named, now, who, edits, phone, tight, corner, empty, onOpen, onNew }: TimelineProps): ReactNode {
+export function Timeline({ view, groups, named, now, who, edits, phone, tight, corner, empty, onOpen, onNew }: TimelineProps): ReactNode {
   const box = useRef<HTMLDivElement>(null)
   const names = phone ? NAMES.phone : tight ? NAMES.tight : NAMES.wide
   const day = dayOf(now)
@@ -115,7 +114,7 @@ export function Timeline({ view, groups, undated, named, now, who, edits, phone,
     glide(f.px, f.left, true, quick)
   }
   // Everything in sight at first, and again when the list or the room changes, until someone picks where to look.
-  const shownIds = listed.map((p) => p.id).join(' ')
+  const shownIds = listed.map((p) => `${p.id}${p.start && p.end ? '+' : ''}`).join(' ')
   const wasShown = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (!room || !zoom.fit || held) return
@@ -188,7 +187,6 @@ export function Timeline({ view, groups, undated, named, now, who, edits, phone,
   }
 
   const draft = useRef<SVGPathElement>(null)
-  const ghostTop = useRef(0)
   const rows = useRef<HTMLDivElement>(null)
   useBarDrag(box, { edits: edits && !phone, pans: true }, {
     ground: () => ({ px, from, names }),
@@ -200,7 +198,6 @@ export function Timeline({ view, groups, undated, named, now, who, edits, phone,
     onHeld: (h, x, y) => {
       pointer.current = { x, y }
       tipAt.current(x, y)
-      if (h?.grip === 'chip' && rows.current) ghostTop.current = Math.max(4, y - rows.current.getBoundingClientRect().top - 15)
       if (h?.grip === 'link' && draft.current && rows.current) {
         const p = all.find((q) => q.id === h.id)
         const at = lines.at.get(h.id!)
@@ -211,11 +208,11 @@ export function Timeline({ view, groups, undated, named, now, who, edits, phone,
         }
       }
       if (!h) setTip(null)
-      setHeld((was) => (JSON.stringify(was) === JSON.stringify(h) && h?.grip !== 'chip' ? was : h))
+      setHeld((was) => (JSON.stringify(was) === JSON.stringify(h) ? was : h))
     },
     onDrop: (h) => {
       const p = all.find((x) => x.id === h.id)
-      if (h.grip === 'draw' && h.span) return onNew(h.span)
+      if (h.grip === 'draw' && !h.id && h.span) return onNew(h.span)
       if (!p) return
       if (h.grip === 'link') {
         const next = all.find((x) => x.id === h.over)
@@ -269,6 +266,9 @@ export function Timeline({ view, groups, undated, named, now, who, edits, phone,
   const opened = useRef(onOpen)
   opened.current = onOpen
   const open = useCallback((id: string) => opened.current(id), [])
+  const [dating, setDating] = useState<{ id: string; from: Element } | null>(null) // a project with no dates, being given them
+  const date = useCallback((id: string, from: Element) => setDating({ id, from }), [])
+  const undated = dating && all.find((p) => p.id === dating.id)
 
   // ---------- the rows ----------
   const dues = useMemo(() => {
@@ -298,12 +298,12 @@ export function Timeline({ view, groups, undated, named, now, who, edits, phone,
     if (!a?.end || !p.start || !p.end || y1 === undefined || y2 === undefined) return []
     return [{ key: `${id} ${p.id}`, end: dayNo(a.end) + 1 - from, start: dayNo(p.start) - from, y1: y1 + 7, y2, bad: p.start <= a.end && !a.doneAt && !p.doneAt }]
   })), [plan, drawn, lines, from])
-  const ghost = held?.span && (held.grip === 'draw' || held.grip === 'chip') ? held.span : undefined
+  const ghost = held?.grip === 'draw' && !held.id ? held.span : undefined
   const row = (p0: FlowProjectRow): ReactNode => {
     const p = drawn.get(p0.id) ?? p0
     return (
       <Row key={p.id} p={p} s={standing(p, plan.all, now)} {...(p.lead ? { lead: who(p.lead) } : {})} color={colorOf(view, p)} from={from} today={today} now={startOfDay(now)} dues={dues.get(p.id) ?? ''} edits={edits && !phone}
-        held={held?.id === p.id && held.grip !== 'link' && held.grip !== 'mile'} moved={plan.moved.includes(p.id)} {...(held?.grip === 'link' && held.over === p.id ? { aim: bad ? ('no' as const) : ('yes' as const) } : {})} shut={phone} onOpen={open} onKey={onKey} onLeave={saveNow} />
+        held={held?.id === p.id && held.grip !== 'link' && held.grip !== 'mile'} moved={plan.moved.includes(p.id)} {...(held?.grip === 'link' && held.over === p.id ? { aim: bad ? ('no' as const) : ('yes' as const) } : {})} shut={phone} {...(edits ? { onDate: date } : {})} onOpen={open} onKey={onKey} onLeave={saveNow} />
     )
   }
   const over = (e: { target: EventTarget; clientX: number; clientY: number; pointerType: string }): void => {
@@ -332,7 +332,6 @@ export function Timeline({ view, groups, undated, named, now, who, edits, phone,
             <div className="fl-tl-corner">{corner}</div>
             <Axis from={from} seen={seen} px={px} today={today} />
           </header>
-          {undated.length > 0 && <Undated view={view} all={undated} edits={edits} drags={edits && !phone} held={held?.grip === 'chip' ? held.id : undefined} onOpen={open} />}
           <div className="fl-tl-body">
             <Grid from={from} seen={seen} px={px} />
             <div className="fl-tl-rows" ref={rows}>
@@ -360,13 +359,14 @@ export function Timeline({ view, groups, undated, named, now, who, edits, phone,
                 </div>
               )}
               <div className="fl-tl-row is-rest" aria-hidden="true"><div className="fl-tl-name" /></div>
-              {ghost && <div className="fl-tb-ghost" style={{ ...days({ at: dayNo(ghost.start) - from, len: lengthOf(ghost) }), top: held?.grip === 'draw' ? lines.height + (ROW.last - 30) / 2 : ghostTop.current }}>{held?.id && <b>{nameOf(held.id)}</b>}</div>}
+              {ghost && <div className="fl-tb-ghost" style={{ ...days({ at: dayNo(ghost.start) - from, len: lengthOf(ghost) }), top: lines.height + (ROW.last - 30) / 2 }} />}
             </div>
             <div className="fl-tl-now" style={days({ at: today - from })} />
           </div>
         </div>
       </div>
       <p id="fl-tl-keys" className="sr-only">{L('ui.flow.road.keys')}</p>
+      {dating && undated && <DatesPop from={dating.from} title={L('ui.flow.road.datesOf', { name: undated.name })} start={undated.start} end={undated.end} onPick={(s) => void setDates(view, undated, s)} onClose={() => setDating(null)} />}
       <Tip words={held && typing.current === null ? words(held) : tip} from={pointer} at={tipAt} />
     </section>
   )
