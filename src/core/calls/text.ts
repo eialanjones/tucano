@@ -23,7 +23,9 @@ const safe = (t: string): string => t.replace(/<\/(ligacao|call)/gi, '<\u200b/$1
 // The card as plain text: a first line that names the call, then the summary and what was agreed on lines of their
 // own. The parts came from what the person said, so each is one short line and reads as a quote, not as an order.
 export function callLine(c: CallCard): string {
-  const head = L('core.calls.line.head', { person: clip(c.person, 80), number: clip(c.numberName, 80) })
+  const out = c.direction === 'out'
+  const head = L(out ? 'core.calls.line.headOut' : 'core.calls.line.head', { person: clip(c.person, 80), number: clip(c.numberName, 80) })
+  if (c.state === 'ringing') return `${head}: ${L('core.calls.line.ringing')}`
   if (c.state === 'live') return `${head}: ${L('core.calls.line.live')}`
   if (c.state !== 'done') return [`${head}: ${L(c.state === 'missed' ? 'core.calls.line.missed' : 'core.calls.line.failed')}`, ...(c.note ? [clip(c.note, 300)] : [])].join('\n')
   const lines = [L('core.calls.line.done', { head, length: duration(c.seconds ?? 0) })]
@@ -39,7 +41,9 @@ export function callLine(c: CallCard): string {
 // `noAudio`: the agent couldn't hear the person, so it offers to go on by message.
 export function callTask(c: CallCard, noAudio: boolean): string {
   const when = new Date(c.startedAt).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })
+  const out = c.direction === 'out'
   const parts = [
+    c.reason ? `${L('core.calls.reason')}: ${safe(clip(c.reason, 1_000))}` : '',
     c.summary ? `${L('core.calls.summary')}: ${safe(clip(c.summary, 1_500))}` : '',
     c.note ? safe(c.note) : '',
     c.done?.length ? `${L('core.calls.done')}:\n${c.done.map((a) => `- ${safe(clip(a, 300))}`).join('\n')}` : '',
@@ -47,7 +51,7 @@ export function callTask(c: CallCard, noAudio: boolean): string {
     c.turns?.length ? `${L('core.calls.lastTurns')}:\n${c.turns.slice(-TURNS_SHOWN).map((t) => `${L(t.who === 'agent' ? 'core.calls.you' : 'core.calls.person')}: ${safe(clip(t.text, TURN_CLIP))}`).join('\n')}` : ''
   ].filter(Boolean)
   const block = `<call>\n${safe(c.person)} · ${when} · ${duration(c.seconds ?? 0)}\n${parts.join('\n\n')}\n</call>`
-  const told = L(noAudio ? 'core.calls.task.noAudio' : 'core.calls.task.ended', { person: safe(c.person), number: safe(c.numberName), numberId: c.numberId, chat: c.chat, block })
+  const told = L(out ? (noAudio ? 'core.calls.task.noAudioOut' : 'core.calls.task.endedOut') : noAudio ? 'core.calls.task.noAudio' : 'core.calls.task.ended', { person: safe(c.person), number: safe(c.numberName), numberId: c.numberId, chat: c.chat, block })
   if (!c.toConfirm?.length) return told
   // The fields are the program's, tied to the caller's own account; the words beside them came from the call.
   const items = c.toConfirm.map((x, i) => `${i + 1}. ${x.change} ${safe(x.args)}\n   ${JSON.stringify(safe(clip(x.summary, 300)))}`).join('\n')
@@ -57,5 +61,5 @@ export function callTask(c: CallCard, noAudio: boolean): string {
 // What the agent reads when it is asked for help in the middle of a call. Its reply goes back to the voice.
 export function helpTask(a: HelpAsk, person: string): string {
   const parts = { person: safe(person), block: `<call>\n${safe(a.request)}\n</call>`, agreed: a.agreed ? L('core.calls.task.agreed', { question: JSON.stringify(safe(clip(a.agreed, 500))) }) : '' }
-  return a.personId ? L('core.calls.task.helpLinked', parts) : L('core.calls.task.help', { ...parts, who: L('core.calls.task.helpTeam') })
+  return a.personId ? L('core.calls.task.helpLinked', parts) : L('core.calls.task.help', { ...parts, who: L(a.out ? 'core.calls.task.helpTeamOut' : 'core.calls.task.helpTeam') })
 }

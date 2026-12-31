@@ -243,7 +243,7 @@ func (s *Session) dropLocked() {
 		var calls []*callSession
 		if s.calls != nil {
 			calls = s.calls.end(cli, "disconnected") // never blocks
-			if len(calls) > 0 {
+			if len(calls) > 0 || s.calls.dialing(cli) {
 				s.draining = cli
 			}
 		}
@@ -391,7 +391,7 @@ func (s *Session) Close() {
 	var calls []*callSession
 	if cli != nil && s.calls != nil {
 		calls = s.calls.end(cli, "disconnected") // never blocks
-		if len(calls) > 0 {
+		if len(calls) > 0 || s.calls.dialing(cli) {
 			s.draining = cli
 		}
 	}

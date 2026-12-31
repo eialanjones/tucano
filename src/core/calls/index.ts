@@ -1,98 +1,56 @@
 // Calls on a number linked by QR code, answered by the agent that already answers that conversation, with a
-// voice service's voice. The link program (native/whatsapp) carries the sound and only takes the calls the
-// policy sent from here allows; this service decides it, answers, serves what the voice asks during the call and
-// keeps the record (record.ts). Nothing here may take messages down: a link program that dies during a call
-// gets calls switched off for that number.
+// voice service's voice; the agent may also place one (place.ts). The link program (native/whatsapp) carries the
+// sound and only takes the calls the policy sent from here allows; this service decides it, answers, serves what
+// the voice asks during the call and keeps the record (record.ts). Nothing here may take messages down: a link
+// program that dies during a call gets calls switched off for that number.
 import { randomUUID } from 'node:crypto'
 import { inLang, L } from '../../shared/lang'
 import { errorFor, UserError } from '../../shared/errors'
-import { CALLS_AT_ONCE, clampCallSettings, defaultCallSettings, TURN_TEXT_MAX, TURNS_MAX, type CallCard, type CallSettings, type CallsState } from '../../shared/calls'
-import { ALL_CHATS, answererOf, dayStart, type WhatsAppAccess, type WhatsAppChat, type WhatsAppKind, type WhatsAppMessage, type WhatsAppSettings, type WhatsAppStatus } from '../../shared/whatsapp'
-import { ElevenLabs, initData, voiceKey } from './elevenlabs'
+import { CALLS_AT_ONCE, clampCallSettings, defaultCallSettings, TURN_TEXT_MAX, TURNS_MAX, type CallSettings, type CallsState } from '../../shared/calls'
+import { ALL_CHATS, answererOf, dayStart, type WhatsAppMessage } from '../../shared/whatsapp'
+import { ElevenLabs, voiceKey } from './elevenlabs'
 import { answeringAgent, NOBODY, policyOf, type CallEndReason, type CallEvent, type CallsEvent, type PolicyInput } from './policy'
-import { clientOf } from './client-account'
-import type { LookupDeps } from './lookups'
-import { braceSafe, buildPrompt, defaultGreeting } from './prompt'
+import { Outgoing, settle, which, type PlaceAsk, type PlaceResult } from './place'
+import type { CallNumber, CallsDeps } from './ports'
+import { GOODBYE_SECONDS, prepareVoice } from './prepare'
 import { CallRecords, log, type Live } from './record'
 import { CallStore, callsWaiting } from './store'
-import { CallDesk, type HelpAsk, type HelpSaid } from './serve'
+import { CallDesk } from './serve'
 import { linkTakesCalls } from './support'
 import { mergeLookups } from './team'
-import type { VoiceDesk } from '../voice-desk'
 import { withoutVoiceTags } from './text'
 
 const TICK_MS = 60_000
 const CRASH_WINDOW_MS = 10 * 60_000 // two unexpected deaths of a program this close switch calls off
 const CRASH_AROUND_CALL_MS = 60_000 // a death this soon after a call rang or ended is a fault of the calls
 const BUSY_AGAIN_MS = 10 * 60_000 // a person who keeps calling while the lines are taken hears it by message once
-const GOODBYE_SECONDS = 12 // the voice says goodbye when the time is up, before the link cuts the line
 const CHAT_MESSAGES = 30
-const RECENT_MESSAGES = 12
 
-export interface CallNumber {
-  id: string
-  name: string
-  kind: WhatsAppKind
-  settings: WhatsAppSettings
-  status: WhatsAppStatus
-}
-
-// What the calls use of the numbers (callsPort in src/core/whatsapp/index.ts).
-export interface CallsPort {
-  number(id: string): CallNumber | undefined
-  access(numberId: string): WhatsAppAccess[]
-  chat(numberId: string, chat: string): WhatsAppChat | undefined
-  messages(numberId: string, chat: string, limit: number): WhatsAppMessage[]
-  paused(numberId: string): string[]
-  saveCalls(numberId: string, s: CallSettings): void
-  restartLink(numberId: string, force?: boolean): Promise<void> // a new run of its link program, keeping the session; `force`: one that fell, too
-  request(numberId: string, cmd: string, params: Record<string, unknown>): Promise<unknown> // at once: never behind the sends
-  changed(): void // the screen reads again
-}
-
-export interface CallsDeps {
-  dir: string // the data folder
-  port: CallsPort
-  agent(id: string): { id: string; name: string; role: string; instructions: string; archived?: boolean; web?: boolean } | undefined
-  voice(agentId: string): string | undefined // a voice id
-  wiki(agentId: string, query: string): string // the agent's own wiki search, as text; '' when it has none
-  help(ask: HelpAsk): Promise<HelpSaid> // the agent itself, asked during a call
-  say(agentId: string, numberId: string, chat: string, text: string): Promise<void> // a message from the agent, with its limits
-  lookups: LookupDeps // what the agent reads in its connectors, for the callers allowed to ask
-  desk: VoiceDesk // what came of the work it asked for, and the yes a caller says
-  linked(personId: string, agentId: string): boolean // a caller's person: still here, and sees that agent
-  mayLink(by: string, personId: string): boolean // whether this admin may link a caller to that person
-  teamPaused(): boolean // "Pausar tudo": the agents are paused
-  language(): string
-  workspace(): string
-  card(agentId: string, card: CallCard, existingMessageId?: string): string | undefined
-  wake(agentId: string, card: CallCard, noAudio: boolean): void
-  notice(agentId: string | undefined, title: string, body: string): void // the owner hears that something broke
-  voiceService?: ElevenLabs
-  takesCalls?: () => Promise<boolean>
-}
+export type { CallNumber, CallsDeps, CallsPort } from './ports'
 
 export class Calls {
-  private store: CallStore
-  private voice: ElevenLabs
-  private records: CallRecords
-  private live = new Map<string, Live>() // the calls that are on, by the link program's id of each
-  private desk: CallDesk
+  // What isn't private here is also used to place calls (place.ts).
+  readonly store: CallStore
+  readonly voice: ElevenLabs
+  readonly records: CallRecords
+  readonly live = new Map<string, Live>() // the calls that are on, by the link program's id of each
+  readonly desk: CallDesk
+  private outgoing = new Outgoing(this)
   private toldBusy = new Map<string, number>() // when each conversation was told the lines were taken
-  private capable = new Set<string>() // numbers whose link program is running with calls
+  readonly capable = new Set<string>() // numbers whose link program is running with calls
   private refused = new Set<string>() // numbers whose link program couldn't attach calls
   private sent = new Map<string, string>() // the last policy each program was given
-  private problems = new Map<string, string>() // the last thing that went wrong, per number
+  readonly problems = new Map<string, string>() // the last thing that went wrong, per number
   private chains = new Map<string, Promise<unknown>>() // one change to a number at a time
   private timer?: NodeJS.Timeout
   private supported?: boolean
   private turning = new Set<string>() // numbers being switched on right now
   private deaths = new Map<string, number[]>() // when each number's program died on its own, lately
-  private stamps = new Map<string, number>() // when a call last rang or ended, per number
+  readonly stamps = new Map<string, number>() // when a call last rang or ended, per number
   private seenPaused: boolean // the team pause as the screen last heard it
   private closed = false
 
-  constructor(private deps: CallsDeps) {
+  constructor(readonly deps: CallsDeps) {
     this.seenPaused = deps.teamPaused()
     this.store = new CallStore(deps.dir)
     this.voice = deps.voiceService ?? new ElevenLabs(deps.dir)
@@ -127,7 +85,7 @@ export class Calls {
     })
   }
 
-  private on(numberId: string): Live[] {
+  on(numberId: string): Live[] {
     return [...this.live.values()].filter((c) => c.row.numberId === numberId)
   }
 
@@ -156,7 +114,7 @@ export class Calls {
     return (this.supported = await (this.deps.takesCalls ?? linkTakesCalls)())
   }
 
-  private settingsOf(n: CallNumber): CallSettings {
+  settingsOf(n: CallNumber): CallSettings {
     return n.settings.calls ? clampCallSettings(n.settings.calls) : defaultCallSettings()
   }
 
@@ -258,7 +216,7 @@ export class Calls {
       if (call.row.id !== callId) continue
       const numberId = call.row.numberId
       try {
-        await this.deps.port.request(numberId, 'call_hangup', { call: call.id })
+        await this.deps.port.request(numberId, 'call_hangup', which(call))
       } catch (e) {
         log(e)
         this.end(numberId, call, 'requested', this.elapsed(call)) // the program no longer has it
@@ -318,8 +276,24 @@ export class Calls {
       const numberId = call.row.numberId
       const agent = this.deps.agent(call.row.agentId)
       const may = agent && !agent.archived && answererOf(this.deps.port.access(numberId), call.row.chat) === agent.id
-      if (!may) void this.hangup(call.row.id)
+      // One still ringing also stops at once when calling is switched off or the agents are paused.
+      const n = call.row.state === 'ringing' ? this.deps.port.number(numberId) : undefined
+      const off = !!n && (paused || !this.settingsOf(n).enabled || !this.settingsOf(n).outgoing)
+      if (!may || off) {
+        // Still ringing: stopped by the pause, the switch or the access, so it is no attempt and no one cancelled it.
+        if (call.row.state === 'ringing') {
+          void this.deps.port.request(numberId, 'call_hangup', which(call)).catch(log)
+          this.end(numberId, call, 'disconnected', 0, L('core.calls.note.interrupted'))
+        } else void this.hangup(call.row.id)
+      }
     }
+  }
+
+  // ---------- a call the agent places ----------
+
+  place(ask: PlaceAsk): Promise<PlaceResult> {
+    if (this.closed) return Promise.resolve({ refused: L('core.calls.place.notReady') }) // stopping: the numbers are going
+    return this.outgoing.place(ask)
   }
 
   // ---------- what the link says ----------
@@ -367,6 +341,12 @@ export class Calls {
         this.stamps.set(numberId, Date.now())
         void this.answer(numberId, e).catch(log)
         return
+      case 'call_placed':
+        this.outgoing.placed(numberId, e)
+        return
+      case 'call_accepted':
+        this.outgoing.accepted(numberId, e)
+        return
       case 'call_busy':
         this.stamps.set(numberId, Date.now())
         console.log('[calls]', 'left ringing on the phone: busy')
@@ -381,7 +361,7 @@ export class Calls {
     }
   }
 
-  private during(numberId: string, e: Exclude<CallEvent, { event: 'call_ringing' | 'call_skipped' | 'call_busy' }>): void {
+  private during(numberId: string, e: Exclude<CallEvent, { event: 'call_ringing' | 'call_skipped' | 'call_busy' | 'call_placed' | 'call_accepted' }>): void {
     const call = this.live.get(e.call)
     if (!call || call.row.numberId !== numberId) return
     switch (e.event) {
@@ -418,10 +398,11 @@ export class Calls {
     this.records.update(call)
   }
 
-  private end(numberId: string, call: Live, reason: CallEndReason, seconds: number, why?: string): void {
+  end(numberId: string, call: Live, reason: CallEndReason, seconds: number, why?: string): void {
     if (this.live.get(call.id) !== call) return
     this.live.delete(call.id)
     this.desk.over(call)
+    settle(call, reason)
     this.stamps.set(numberId, Date.now())
     try {
       this.records.close(call, reason, seconds, why)
@@ -444,6 +425,13 @@ export class Calls {
     if (!n || !voiceKey() || !this.voice.ready) {
       return letGo('the voice is not ready')
     }
+    // They rang this chat at the same moment: their call is answered, so the agent's own ringing one ends first and the line is free.
+    const theirs = this.on(numberId).find((c) => c.out && c.row.chat === e.chat && c.row.state === 'ringing')
+    if (theirs) {
+      theirs.out?.settle('theyCalled')
+      this.end(numberId, theirs, 'disconnected', 0, L('core.calls.note.theyCalled'))
+      await this.deps.port.request(numberId, 'call_hangup', which(theirs)).catch(log)
+    }
     const others = this.on(numberId)
     if (others.length >= CALLS_AT_ONCE) {
       this.busy(numberId, e.chat)
@@ -456,8 +444,7 @@ export class Calls {
       return letGo('not allowed any more')
     }
     const settings = input.settings
-    // The day's minutes left, once the calls that are on have used all they may.
-    const left = settings.minutesPerDay * 60 - input.usedSeconds - others.reduce((sum, c) => sum + Math.max(0, (c.maxSeconds ?? 0) - this.elapsed(c)), 0)
+    const left = this.left(settings, input.usedSeconds, others)
     if (left < 60) {
       return letGo("the day's minutes are taken")
     }
@@ -467,23 +454,10 @@ export class Calls {
     this.live.set(e.call, call)
     let asked = false // the answer went to the program: it may have taken the call
     try {
-      const person = this.records.person(numberId, e.chat, e.phone)
-      const current = this.voice.current // an older attendant may answer this call, without the newest tools
-      const [url, client] = await Promise.all([this.voice.signedUrl(), this.desk.asksAsClient(settings, e.chat) ? clientOf(this.deps.lookups, person.phone, e.chat) : undefined])
-      const signed = Date.now()
-      const language = this.deps.language() === 'pt' ? ('pt' as const) : ('en' as const)
-      const voiceId = this.deps.voice(agent.id)
-      const recent = this.recent(numberId, agent.id, e.chat, RECENT_MESSAGES).map((m) => ({ fromMe: m.fromMe, text: m.text }))
-      call.client = client
-      call.lookups = this.desk.mayAsk(settings, call)
-      const may = this.desk.lists(settings, call)
-      const words = inLang(language, () => ({
-        prompt: buildPrompt({ agent, team: this.deps.workspace(), person, numberName: n.name, recent, minutesPerCall: settings.minutesPerCall, extra: settings.instructions, ...(client && may.lookups ? { client: client.name } : {}), ...may, web: may.web && current, zone: settings.hours.tz }),
-        firstMessage: settings.greeting ? braceSafe(settings.greeting) : defaultGreeting(agent.name)
-      }))
+      const { url, init, signed } = await prepareVoice(this, n, call, agent, settings, maxSeconds, e.phone)
       if (this.live.get(e.call) !== call) return // it stopped ringing meanwhile
       asked = true
-      await this.deps.port.request(numberId, 'call_answer', { call: e.call, url, init: initData({ ...words, language, maxSeconds, ...(voiceId ? { voiceId } : {}) }), maxSeconds: maxSeconds + GOODBYE_SECONDS })
+      await this.deps.port.request(numberId, 'call_answer', { call: e.call, url, init, maxSeconds: maxSeconds + GOODBYE_SECONDS })
       console.log('[calls]', `answered in ${Date.now() - rang}ms (voice address ${signed - rang}ms)`)
       this.answered(call)
     } catch (err) {
@@ -496,6 +470,11 @@ export class Calls {
       if (asked && code !== 'no_call' && code !== 'voice_unavailable') void this.deps.port.request(numberId, 'call_hangup', { call: e.call }).catch(log)
       this.end(numberId, call, 'failed', 0)
     }
+  }
+
+  // The day's minutes left, once the calls that are on have used all they may.
+  left(settings: CallSettings, usedSeconds: number, others: Live[]): number {
+    return settings.minutesPerDay * 60 - usedSeconds - others.reduce((sum, c) => sum + Math.max(0, (c.maxSeconds ?? 0) - this.elapsed(c)), 0)
   }
 
   // Every line is taken: whoever calls hears it by message, once in a while, and it goes on ringing on the phone.
@@ -512,7 +491,7 @@ export class Calls {
   }
 
   // The latest messages with this person, only while the agent may read that conversation.
-  private recent(numberId: string, agentId: string, chat: string, limit: number): WhatsAppMessage[] {
+  recent(numberId: string, agentId: string, chat: string, limit: number): WhatsAppMessage[] {
     if (!this.deps.port.access(numberId).some((a) => a.agentId === agentId && (a.chat === chat || a.chat === ALL_CHATS))) return []
     return this.deps.port.messages(numberId, chat, limit)
   }
@@ -565,10 +544,13 @@ export class Calls {
   // The link is about to be stopped on purpose (off, disconnected, removed): the calls on it are ended first.
   async dropped(numberId: string): Promise<void> {
     const calls = this.on(numberId)
-    const hung = calls.map((call) => this.deps.port.request(numberId, 'call_hangup', { call: call.id }).catch(log))
+    const hung = calls.map((call) => this.deps.port.request(numberId, 'call_hangup', which(call)).catch(log))
     this.capable.delete(numberId)
     this.sent.delete(numberId)
-    for (const call of calls) this.end(numberId, call, 'requested', this.elapsed(call))
+    // One still ringing wasn't cancelled by anyone: it failed, and doesn't count as unanswered.
+    for (const call of calls)
+      if (call.row.state === 'ringing') this.end(numberId, call, 'disconnected', 0, L('core.calls.note.interrupted'))
+      else this.end(numberId, call, 'requested', this.elapsed(call))
     await Promise.all(hung)
   }
 

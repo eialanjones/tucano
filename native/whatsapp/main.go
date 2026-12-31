@@ -110,7 +110,7 @@ func run(protocol *os.File, dbPath, level, deviceName string, calls bool) int {
 	stopped := make(chan struct{})
 	stop := func() { once.Do(func() { close(stopped) }) }
 	register(srv, session, stop)
-	registerCalls(srv, session.calls)
+	registerCalls(srv, session.calls, session.live)
 
 	if err := out.Send(session.Ready(root)); err != nil {
 		logger.Errorf("could not write to stdout: %v", err)

@@ -4,6 +4,7 @@
 import { existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
+import { L } from '../../shared/lang'
 import type { CallState, CallToConfirm, CallTurn } from '../../shared/calls'
 
 export interface CallRow {
@@ -23,6 +24,7 @@ export interface CallRow {
   turns: CallTurn[]
   messageId?: string
   note?: string
+  reason?: string // why the agent called (direction 'out')
 }
 
 export interface Pending {
@@ -43,7 +45,7 @@ export function callsWaiting(dir: string): boolean {
     db.exec('PRAGMA busy_timeout = 3000')
     const names = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('calls', 'calls_pending')").all() as Raw[]).map((r) => str(r['name'])))
     if (!names.has('calls')) return false
-    if (db.prepare("SELECT 1 AS x FROM calls WHERE state = 'live' LIMIT 1").get()) return true
+    if (db.prepare("SELECT 1 AS x FROM calls WHERE state IN ('live', 'ringing') LIMIT 1").get()) return true
     return names.has('calls_pending') && !!db.prepare('SELECT 1 AS x FROM calls_pending LIMIT 1').get()
   } finally {
     db.close()
@@ -65,7 +67,7 @@ const rowOf = (r: Raw): CallRow => ({
   agentId: str(r['agent_id']),
   ...(r['conversation_id'] ? { conversationId: str(r['conversation_id']) } : {}),
   direction: r['direction'] === 'out' ? 'out' : 'in',
-  state: (['live', 'done', 'missed', 'failed'] as const).find((s) => s === r['state']) ?? 'failed',
+  state: (['ringing', 'live', 'done', 'missed', 'failed'] as const).find((s) => s === r['state']) ?? 'failed',
   startedAt: Number(r['started_at']) || 0,
   seconds: Number(r['seconds']) || 0,
   ...(r['summary'] ? { summary: str(r['summary']) } : {}),
@@ -74,7 +76,8 @@ const rowOf = (r: Raw): CallRow => ({
   ...(r['to_confirm'] ? { toConfirm: list<CallToConfirm>(r['to_confirm']).filter((x) => x && typeof x.summary === 'string') } : {}),
   turns: list<CallTurn>(r['turns']).filter((t) => t && typeof t.text === 'string'),
   ...(r['message_id'] ? { messageId: str(r['message_id']) } : {}),
-  ...(r['note'] ? { note: str(r['note']) } : {})
+  ...(r['note'] ? { note: str(r['note']) } : {}),
+  ...(r['reason'] ? { reason: str(r['reason']) } : {})
 })
 
 export class CallStore {
@@ -94,7 +97,7 @@ export class CallStore {
       CREATE TABLE IF NOT EXISTS calls_pending (id TEXT PRIMARY KEY, until INTEGER NOT NULL);
     `)
     const columns = new Set((db.prepare('PRAGMA table_info(calls)').all() as Raw[]).map((c) => str(c['name'])))
-    for (const c of ['done', 'to_confirm']) if (!columns.has(c)) db.exec(`ALTER TABLE calls ADD COLUMN ${c} TEXT`)
+    for (const c of ['done', 'to_confirm', 'reason']) if (!columns.has(c)) db.exec(`ALTER TABLE calls ADD COLUMN ${c} TEXT`)
     return (this.db = db)
   }
 
@@ -105,8 +108,8 @@ export class CallStore {
 
   put(c: CallRow): void {
     this.open()
-      .prepare('INSERT OR REPLACE INTO calls (id, number_id, chat, agent_id, conversation_id, direction, state, started_at, seconds, summary, agreed, turns, message_id, note, done, to_confirm) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(c.id, c.numberId, c.chat, c.agentId, c.conversationId ?? null, c.direction, c.state, c.startedAt, Math.max(0, Math.round(c.seconds)), c.summary ?? null, JSON.stringify(c.agreed), JSON.stringify(c.turns), c.messageId ?? null, c.note ?? null, c.done?.length ? JSON.stringify(c.done) : null, c.toConfirm?.length ? JSON.stringify(c.toConfirm) : null)
+      .prepare('INSERT OR REPLACE INTO calls (id, number_id, chat, agent_id, conversation_id, direction, state, started_at, seconds, summary, agreed, turns, message_id, note, done, to_confirm, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(c.id, c.numberId, c.chat, c.agentId, c.conversationId ?? null, c.direction, c.state, c.startedAt, Math.max(0, Math.round(c.seconds)), c.summary ?? null, JSON.stringify(c.agreed), JSON.stringify(c.turns), c.messageId ?? null, c.note ?? null, c.done?.length ? JSON.stringify(c.done) : null, c.toConfirm?.length ? JSON.stringify(c.toConfirm) : null, c.reason ?? null)
   }
 
   call(id: string): CallRow | undefined {
@@ -114,8 +117,26 @@ export class CallStore {
     return r ? rowOf(r) : undefined
   }
 
+  // The calls still on, ringing ones included.
   live(): CallRow[] {
-    return (this.open().prepare("SELECT * FROM calls WHERE state = 'live'").all() as Raw[]).map(rowOf)
+    return (this.open().prepare("SELECT * FROM calls WHERE state IN ('live', 'ringing')").all() as Raw[]).map(rowOf)
+  }
+
+  // Whether a call to this person already came to nothing since `since`, after `contactAt` (their last message or the
+  // ask) and after their latest call to us: one missed, one picked up where they never spoke, or two failed. A call cut
+  // off by a restart or a pause is no attempt, so it isn't counted.
+  tried(numberId: string, chat: string, since: number, contactAt: number): boolean {
+    const db = this.open()
+    const inAt = Number((db.prepare("SELECT COALESCE(MAX(started_at), 0) AS t FROM calls WHERE number_id = ? AND chat = ? AND direction = 'in'").get(numberId, chat) as Raw)['t']) || 0
+    const rows = db.prepare("SELECT state, turns, note FROM calls WHERE number_id = ? AND chat = ? AND direction = 'out' AND started_at >= ? AND started_at > ? AND started_at > ?").all(numberId, chat, since, contactAt, inAt) as Raw[]
+    const interrupted = L('core.calls.note.interrupted')
+    let failed = 0
+    for (const r of rows) {
+      if (r['state'] === 'missed') return true
+      if (r['state'] === 'done' && !list<CallTurn>(r['turns']).some((t) => t.who === 'person')) return true
+      if (r['state'] === 'failed' && str(r['note']) !== interrupted) failed++
+    }
+    return failed >= 2
   }
 
   secondsSince(numberId: string, since: number): number {

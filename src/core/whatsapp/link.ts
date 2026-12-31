@@ -132,6 +132,8 @@ export interface LinkCallPolicy {
 
 export type LinkCallEvent =
   | { event: 'call_ringing'; call: string; chat: string; phone?: string; at: number }
+  | { event: 'call_placed'; ref: string; call: string } // a call of ours has its id: before any other event of it
+  | { event: 'call_accepted'; call: string } // the person picked up a call of ours: `call_answer` connects the voice
   | { event: 'call_skipped'; reason: LinkCallSkipReason }
   | { event: 'call_busy'; call: string; chat: string; phone?: string; at: number } // rang with every line taken: left ringing
   | { event: 'call_started'; call: string; conversation?: string }
@@ -190,7 +192,8 @@ export interface LinkCommands {
   groups: [Record<string, never>, { groups: LinkGroup[] }]
   calls_policy: [LinkCallPolicy, Record<string, never>]
   call_answer: [{ call: string; url: string; init: Record<string, unknown>; maxSeconds: number }, Record<string, never>]
-  call_hangup: [{ call: string }, Record<string, never>]
+  call_place: [{ chat: string; ref: string }, Record<string, never>]
+  call_hangup: [{ call: string } | { ref: string }, Record<string, never>]
   call_tool_result: [{ call: string; tool: string; result: string; isError?: boolean }, Record<string, never>]
 }
 export type LinkCommand = keyof LinkCommands
@@ -213,6 +216,7 @@ export type LinkErrorCode =
   | 'no_call'
   | 'voice_unavailable'
   | 'calls_off'
+  | 'busy'
   | 'no_answer'
   | 'exited'
   | 'stopped'

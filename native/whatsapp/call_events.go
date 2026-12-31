@@ -25,6 +25,17 @@ type callBusyEvent struct {
 	At    int64  `json:"at"`
 }
 
+type callPlacedEvent struct {
+	Event string `json:"event"` // "call_placed"
+	Ref   string `json:"ref"`
+	Call  string `json:"call"`
+}
+
+type callAcceptedEvent struct {
+	Event string `json:"event"` // "call_accepted"
+	Call  string `json:"call"`
+}
+
 type callSkippedEvent struct {
 	Event  string `json:"event"` // "call_skipped"
 	Reason string `json:"reason"`

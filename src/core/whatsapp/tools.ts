@@ -8,7 +8,7 @@ import { MAX_TEXT, POLL_OPTIONS_MAX, tidyName, type SendRefusal, type WhatsAppMe
 import type { ToolDef } from '../gateway'
 import { shortId } from './store'
 
-export const WHATSAPP_TOOL_NAMES: ReadonlySet<string> = new Set(['whatsapp_chats', 'whatsapp_read', 'whatsapp_send', 'whatsapp_media', 'whatsapp_react', 'whatsapp_edit', 'whatsapp_ignore', 'whatsapp_ignored'])
+export const WHATSAPP_TOOL_NAMES: ReadonlySet<string> = new Set(['whatsapp_chats', 'whatsapp_read', 'whatsapp_send', 'whatsapp_media', 'whatsapp_react', 'whatsapp_edit', 'whatsapp_ignore', 'whatsapp_ignored', 'whatsapp_call'])
 
 export const READ_DEFAULT = 30
 export const READ_MAX = 100

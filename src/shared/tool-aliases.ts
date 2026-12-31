@@ -72,8 +72,9 @@ export const TOOL_RENAMES: Readonly<Record<string, string>> = {
   whatsapp_enviar: 'whatsapp_send',
   whatsapp_midia: 'whatsapp_media',
   whatsapp_reagir: 'whatsapp_react',
-  whatsapp_corrigir: 'whatsapp_edit'
-  // whatsapp_grupo and whatsapp_ligar are gone on purpose: no alias
+  whatsapp_corrigir: 'whatsapp_edit',
+  whatsapp_ligar: 'whatsapp_call'
+  // whatsapp_grupo is gone on purpose: no alias
 }
 
 // Old argument → today's, the same word in every tool and at any depth (a row of a result card, a

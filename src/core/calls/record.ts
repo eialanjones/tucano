@@ -31,10 +31,21 @@ export interface RecordDeps {
   changed(): void
 }
 
+// How a call the agent placed came out, for whoever asked for it.
+export type Placed = 'answered' | 'unanswered' | 'cancelled' | 'busy' | 'failed' | 'theyCalled'
+
+export interface Placing {
+  bound: boolean // the program's id of the call is known
+  settle(outcome: Placed): void
+  voice?: Promise<{ url: string; init: Record<string, unknown> } | undefined> // got ready while it rings
+  timer?: NodeJS.Timeout
+}
+
 // A call that is on, as the service keeps it in memory.
 export interface Live {
-  id: string // the link program's id of the call: row.id is what is kept and shown
+  id: string // the link program's id of the call (one the agent places: its ref until the program gives it); row.id is what is kept and shown
   row: CallRow
+  out?: Placing // one the agent placed
   speaking?: 'agent' | 'person'
   shown: boolean // answered: it has its card
   shownAt: number
@@ -102,7 +113,8 @@ export class CallRecords {
       direction: row.direction,
       state: row.state,
       startedAt: row.startedAt,
-      ...(row.state !== 'live' ? { seconds: row.seconds } : speaking ? { speaking } : {}),
+      ...(row.reason ? { reason: row.reason } : {}),
+      ...(row.state === 'ringing' ? {} : row.state !== 'live' ? { seconds: row.seconds } : speaking ? { speaking } : {}),
       ...(row.summary ? { summary: row.summary } : {}),
       ...(row.agreed.length ? { agreed: row.agreed } : {}),
       ...(row.done?.length ? { done: row.done } : {}),
@@ -126,6 +138,12 @@ export class CallRecords {
     }
   }
 
+  // The card of a call the agent is placing, as soon as it starts.
+  ringing(call: Live): void {
+    this.post(call.row)
+    this.deps.changed()
+  }
+
   // The card of a call that is on: now when a second has passed since the last one, else at that second's end.
   update(call: Live): void {
     if (!call.shown || call.timer || call.row.state !== 'live') return // over: what is kept of it isn't touched from here
@@ -142,11 +160,22 @@ export class CallRecords {
     call.timer.unref()
   }
 
-  // How a call ends. One that was never answered leaves no message.
+  // How a call ends. One that came in and was never answered leaves no message; one the agent placed has its card
+  // already, which says so, and the agent isn't woken.
   close(call: Live, reason: CallEndReason, seconds: number, why?: string): void {
     if (call.timer) clearTimeout(call.timer)
     call.timer = undefined
     const row = call.row
+    if (row.state === 'ringing') {
+      const missed = reason === 'not_answered' || reason === 'requested'
+      row.state = missed ? 'missed' : 'failed'
+      row.seconds = 0
+      const note = why ?? (reason === 'requested' ? L('core.calls.note.cancelled') : missed ? undefined : reason === 'failed' ? L('core.calls.note.notPlaced') : noteOf(reason, false))
+      if (note) row.note = note
+      this.post(row)
+      this.deps.changed()
+      return
+    }
     if (row.state !== 'live') return
     row.seconds = Math.max(0, Math.round(seconds))
     const spoke = row.turns.some((t) => t.who === 'person')
@@ -209,7 +238,10 @@ export class CallRecords {
 
   private wake(row: CallRow, noAudio: boolean): void {
     // A wake is a run of the agent: only a call with something to act on, and at most WAKES_PER_DAY a day per number.
-    const owed = noAudio || (row.state === 'done' && (!!row.summary || row.agreed.length > 0 || !!row.toConfirm?.length || row.turns.some((t) => t.who === 'person')))
+    // A call the agent placed that was picked up always wakes it: it was told the summary would come.
+    // One nobody was heard on has woken it already, as the call ended (close).
+    const placedUp = row.direction === 'out' && (row.state === 'done' || row.state === 'failed') && row.note !== L('core.calls.note.noAudio')
+    const owed = noAudio || placedUp || (row.state === 'done' && (!!row.summary || row.agreed.length > 0 || !!row.toConfirm?.length || row.turns.some((t) => t.who === 'person')))
     if (!owed || this.closed) return
     if (this.deps.paused()) {
       try {
@@ -250,7 +282,7 @@ export class CallRecords {
     for (const p of this.deps.store.pending()) this.follow(p.id, p.until, SUMMARY_FIRST_MS)
     for (const row of this.deps.store.live()) {
       // The seconds kept on the row (the last update) are what the call had when the app stopped: they still count.
-      if (Date.now() - row.startedAt <= STALE_MS && row.messageId) {
+      if (row.state === 'live' && Date.now() - row.startedAt <= STALE_MS && row.messageId) {
         this.close({ id: row.id, row, shown: true, shownAt: 0 }, 'disconnected', row.seconds, L('core.calls.note.interrupted'))
         continue
       }

@@ -5,6 +5,8 @@ import { L } from '../../shared/lang'
 import { UserError } from '../../shared/errors'
 import { ALL_CHATS, accessFor, dayStart, isGroupChat, judgeSend, MAX_TEXT, phoneChat, phoneDigits, tidyName, windowOpen, type SendVerdict, type WhatsAppChat, type WhatsAppNumber, type WhatsAppTemplate } from '../../shared/whatsapp'
 import { fill, preview } from './cloud'
+import type { PlaceAsk, PlaceResult } from '../calls/place'
+import { CALL_TOOL, CallTool } from './call-tool'
 import { IgnoreTools } from './ignore-tools'
 import type { Ignores } from './ignore'
 import { describePlan, Extras, notConnected, type Plan, type Spec, type TemplatePick } from './extras'
@@ -35,6 +37,8 @@ export interface ToolOutcome {
 export interface ToolCtx {
   file(name: string): { id: string; path: string; name: string } | undefined
   hold?(numberId: string, chatId: string): Hold
+  askedAt?: number // when a person of the team typed the request that started this reply
+  only?: string // a call may only ring this conversation (its chatKey); '' rings none: set when outsiders started the run
 }
 export type Hold = 'auto' | 'ask' | 'off'
 
@@ -67,6 +71,7 @@ export interface Host {
   ignores: Ignores // the number's ignore rules (whatsapp_ignore)
   ruled(agentId: string, numberId: string, chatName: string, rule: WhatsAppIgnoreRule): void // an agent made a rule: its person reads a line about it
   templates(n: NumberRow, fresh?: boolean): Promise<WhatsAppTemplate[]> // a cloud number's approved templates (`fresh`: asked of Meta now)
+  place?(ask: PlaceAsk): Promise<PlaceResult> // a voice call the agent places (src/core/calls)
 }
 
 interface Target {
@@ -80,10 +85,12 @@ export const generic = (): string => L('core.whatsapp.agent.somethingWentWrongWi
 export class AgentTools {
   private extras: Extras
   private ignoring: IgnoreTools
+  private calling: CallTool
 
   constructor(private h: Host) {
     this.extras = new Extras(h, { pickNumber: (agentId: string, query: string) => this.pickNumber(agentId, query), usable: (n: NumberRow, agentId: string) => this.usable(n, agentId) })
     this.ignoring = new IgnoreTools(h, { pickNumber: (agentId, query) => this.pickNumber(agentId, query), usable: (n, agentId) => this.usable(n, agentId) }, h.ignores)
+    this.calling = new CallTool(h, { pickNumber: (agentId, query) => this.pickNumber(agentId, query), usable: (n, agentId) => this.usable(n, agentId) })
   }
 
   // Asks the phone for a conversation's earlier messages (the screen's button).
@@ -257,7 +264,8 @@ export class AgentTools {
       whatsapp_react: L('core.whatsapp.agent.reactOnWhatsapp'),
       whatsapp_edit: L('core.whatsapp.agent.fixOnWhatsapp'),
       whatsapp_ignore: L('core.whatsapp.ignore.stepIgnore'),
-      whatsapp_ignored: L('core.whatsapp.ignore.stepIgnored')
+      whatsapp_ignored: L('core.whatsapp.ignore.stepIgnored'),
+      [CALL_TOOL]: L('core.whatsapp.call.step')
     }
     const label = labels[name] ?? L('core.whatsapp.agent.seeWhatsappConversations')
     const a = args && typeof args === 'object' ? args : {}
@@ -273,6 +281,7 @@ export class AgentTools {
       if (name === 'whatsapp_edit') return from(await this.extras.correct(agent.id, a, label, scope, ctx?.hold))
       if (name === 'whatsapp_ignore') return from(this.ignoring.ignore(agent, a, label, scope, ctx?.hold))
       if (name === 'whatsapp_ignored') return from(this.ignoring.ignored(agent.id, a, label, scope))
+      if (name === CALL_TOOL) return from(await this.calling.call(agent.id, a, label, ctx, scope))
       return { text: L('core.whatsapp.agent.thatWhatsappToolDoesntExist'), isError: true, step: { label, detail: name } }
     } catch (e) {
       if (!(e instanceof UserError)) this.h.fail(e)

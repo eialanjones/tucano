@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -20,7 +21,7 @@ const (
 	maxPolicyIDs   = 5000
 )
 
-func registerCalls(srv *Server, c *callCenter) {
+func registerCalls(srv *Server, c *callCenter, live func() (*whatsmeow.Client, error)) {
 	handle := func(cmd string, h func(json.RawMessage) (any, error)) {
 		srv.Handle(cmd, func(_ context.Context, raw json.RawMessage) (any, error) {
 			if c == nil {
@@ -71,6 +72,27 @@ func registerCalls(srv *Server, c *callCenter) {
 		return nil, nil
 	})
 
+	handle("call_place", func(raw json.RawMessage) (any, error) {
+		p, err := decode[struct {
+			Chat string `json:"chat"`
+			Ref  string `json:"ref"`
+		}](raw)
+		if err != nil {
+			return nil, err
+		}
+		if p.Ref == "" || len(p.Ref) > maxRefLen {
+			return nil, perr(codeBadRequest, "ref must have 1 to %d characters", maxRefLen)
+		}
+		chat, bad := parseChat(p.Chat)
+		if bad != nil {
+			return nil, bad
+		}
+		if chat.Server == types.GroupServer {
+			return nil, perr(codeBadRequest, "group calls are not supported")
+		}
+		return nil, c.place(chat, p.Ref, live)
+	})
+
 	handle("call_answer", func(raw json.RawMessage) (any, error) {
 		p, err := decode[struct {
 			Call       string          `json:"call"`
@@ -101,9 +123,16 @@ func registerCalls(srv *Server, c *callCenter) {
 	handle("call_hangup", func(raw json.RawMessage) (any, error) {
 		p, err := decode[struct {
 			Call string `json:"call"`
+			Ref  string `json:"ref"` // instead of call: a placed call, or one still being placed
 		}](raw)
 		if err != nil {
 			return nil, err
+		}
+		if p.Call == "" && p.Ref != "" {
+			if len(p.Ref) > maxRefLen {
+				return nil, perr(codeBadRequest, "ref must have 1 to %d characters", maxRefLen)
+			}
+			return nil, c.hangUpRef(p.Ref)
 		}
 		s, err := c.find(p.Call)
 		if err != nil {

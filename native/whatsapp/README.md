@@ -7,7 +7,7 @@ the details, and the TypeScript side is `src/core/whatsapp/link.ts`.
 
 The program does four things: it links the number, keeps the connection up, hands over what
 arrives, and sends what the core asks it to. Started with `-calls`, it also answers the voice calls
-the core allows and carries their sound to and from a voice service (never to disk). Every rule (access, approvals, limits, storage) stays
+the core allows, places the ones it asks for, and carries their sound to and from a voice service (never to disk). Every rule (access, approvals, limits, storage) stays
 in the core. It handles one-to-one chats and groups; broadcast lists, status and channels are ignored.
 
 ## Build

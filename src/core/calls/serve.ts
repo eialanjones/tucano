@@ -34,6 +34,7 @@ export interface HelpAsk {
   answers?: string // the request, when it carries their answer to what the agent asked in that work
   agreed?: string // what the agent asked and they said yes to, heard here
   searched?: boolean // the call brought in text from the web: what goes out waits for a yes
+  out?: boolean // the agent placed this call
   placed?(at: VoicePlace): void // where it runs, told before it starts
 }
 
@@ -83,6 +84,11 @@ export class CallDesk {
     return inLang(this.deps.language() === 'pt' ? 'pt' : 'en', () => L(key))
   }
 
+  // How the lists name the account of the person on the line.
+  private account(call: Live): string {
+    return this.title(call.row.direction === 'out' ? 'core.calls.prompt.theirAccountOut' : 'core.calls.prompt.theirAccount')
+  }
+
   // What this caller may have looked up right now: all the agent reads, their own account, or nothing.
   mayAsk(s: CallSettings, call: Live): Lookup[] {
     const chosen = s.lookups.find((l) => l.chat === call.row.chat && this.admin(l.by))
@@ -90,7 +96,7 @@ export class CallDesk {
       const c = call.client
       // A link nobody of the team confirmed only counts for a caller an admin chose by hand.
       if (!c || (c.by !== 'time' && !chosen?.own)) return []
-      return clientLookups(this.deps.lookups, call.row.agentId, c, this.title('core.calls.prompt.theirAccount'))
+      return clientLookups(this.deps.lookups, call.row.agentId, c, this.account(call))
     }
     return chosen ? lookupsFor(this.deps.lookups, call.row.agentId, chosen.by) : []
   }
@@ -101,7 +107,7 @@ export class CallDesk {
     if (!c || !this.mayAsk(s, call).length || !this.asksAsClient(s, call.row.chat)) return []
     const chosen = s.lookups.find((l) => l.chat === call.row.chat && this.admin(l.by))
     if (!(chosen ? chosen.change : s.clients.change)) return []
-    return clientChanges(this.deps.lookups, call.row.agentId, c, this.title('core.calls.prompt.theirAccount'))
+    return clientChanges(this.deps.lookups, call.row.agentId, c, this.account(call))
   }
 
   // Whether the agent itself may be asked for help during this call: the team's callers only. It works with all its
@@ -349,7 +355,7 @@ export class CallDesk {
     // A new request asks again for what was left unanswered.
     const placed = (at: VoicePlace): void => void (call.work = { at, person: person!, request, told: before?.told ?? new Set(), offered: new Map() })
     const asked = this.deps
-      .help({ agentId: call.row.agentId, numberId: call.row.numberId, chat: call.row.chat, request, callId: call.row.id, ...(person ? { personId: person, placed, ...(agreed ? { agreed } : {}), ...(answers ? { answers } : {}), ...(call.searches ? { searched: true } : {}) } : {}) })
+      .help({ agentId: call.row.agentId, numberId: call.row.numberId, chat: call.row.chat, request, callId: call.row.id, ...(call.row.direction === 'out' ? { out: true } : {}), ...(person ? { personId: person, placed, ...(agreed ? { agreed } : {}), ...(answers ? { answers } : {}), ...(call.searches ? { searched: true } : {}) } : {}) })
       .catch((e: unknown) => void log(e))
       .finally(() => {
         settled = true

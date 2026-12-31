@@ -25,6 +25,7 @@ export interface CallLookup {
 // How one number takes calls. Kept with the number's other settings (WhatsAppSettings.calls).
 export interface CallSettings {
   enabled: boolean
+  outgoing: boolean // the agent may also call whoever has written here; only while `enabled` is on
   scope: 'chosen' | 'all' // which conversations are answered: only `chats`, or every one that has an agent that answers
   chats: string[] // 'chosen': conversation ids
   greeting: string // the first sentence; empty: the one Tucano writes from the agent's name
@@ -44,6 +45,7 @@ export const CALL_LOOKUPS_MAX = 20
 
 export const defaultCallSettings = (): CallSettings => ({
   enabled: false,
+  outgoing: false,
   scope: 'chosen',
   chats: [],
   greeting: '',
@@ -83,6 +85,7 @@ export function clampCallSettings(s: Partial<CallSettings> | undefined): CallSet
   for (const l of Array.isArray(s?.lookups) ? s.lookups : []) if (l && isChat(l.chat)) lookups.set(l.chat, { chat: l.chat, by: typeof l.by === 'string' ? l.by : '', ...(l.own === true ? { own: true, ...(l.change === true ? { change: true } : {}) } : typeof l.personId === 'string' && l.personId && l.personId.length <= 100 ? { personId: l.personId } : {}) })
   return {
     enabled: s?.enabled === true,
+    outgoing: s?.outgoing === true,
     scope: s?.scope === 'all' ? 'all' : 'chosen',
     chats: [...new Set(chats)].slice(0, CALL_LIMITS.chatsMax),
     greeting: typeof s?.greeting === 'string' ? s.greeting.trim().slice(0, GREETING_MAX) : '',
@@ -109,7 +112,7 @@ export function openNow(h: CallHours, now: number): boolean {
 
 // ---------- a call, as it is kept and shown ----------
 
-export type CallState = 'live' | 'done' | 'missed' | 'failed'
+export type CallState = 'ringing' | 'live' | 'done' | 'missed' | 'failed' // 'ringing': the agent is calling
 
 export interface CallTurn {
   who: 'agent' | 'person'
@@ -133,6 +136,7 @@ export interface CallCard {
   person: string // their name, or their number
   direction: 'in' | 'out'
   state: CallState
+  reason?: string // why the agent is calling
   startedAt: number
   seconds?: number
   speaking?: 'agent' | 'person' // while live: who spoke last

@@ -14,6 +14,7 @@ import { Select } from './Select'
 import { Icon } from './ui'
 import { useChats } from './WhatsAppAdd'
 import { Caller, type Reach } from './WhatsAppCaller'
+import { CallsOut } from './WhatsAppCallsOut'
 import { ChatWho, DraftText, LimitRow, errText, phoneText } from './WhatsAppParts'
 
 export interface Calls {
@@ -138,6 +139,7 @@ export function CallsRows({ n, agents, calls, onAccess }: { n: WhatsAppNumber; a
       )}
       {(error || state?.problem) && !preparing && <p className="note note--error" role="alert">{error || state?.problem}</p>}
       {on && state?.paused && <p className="muted small">{L('ui.calls.teamPaused')}</p>}
+      {on && state && <CallsOut on={state.settings.outgoing} onChange={(outgoing) => calls.save({ outgoing, ...zoneOf(calls.current()) })} />}
       {on && state && <CallsBody n={n} agents={agents} calls={calls} s={state.settings} onAccess={onAccess} />}
     </div>
   )
@@ -145,6 +147,8 @@ export function CallsRows({ n, agents, calls, onAccess }: { n: WhatsAppNumber; a
 
 // This computer's time zone: the hours mean the person's clock, not the server's.
 const browserZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone
+// The agent is told the time: in this zone, when the hours never set one.
+const zoneOf = (s: CallSettings | undefined): Partial<CallSettings> => (s && !s.hours.tz ? { hours: { ...s.hours, tz: browserZone() } } : {})
 // "America/Sao_Paulo" shows as "Sao Paulo".
 const cityOf = (zone: string): string => (zone.split('/').pop() ?? zone).replace(/_/g, ' ')
 
@@ -196,11 +200,7 @@ function CallsBody({ n, agents, calls, s, onAccess }: { n: WhatsAppNumber; agent
   const picked = useRef(new Map<string, WhatsAppChat>())
   const chatOf = (id: string): WhatsAppChat | undefined => n.chats.find((c) => c.id === id) ?? picked.current.get(id) ?? chats?.find((c) => c.id === id)
   const nameOf = (id: string): string => chatOf(id)?.name ?? (id.endsWith('@s.whatsapp.net') ? phoneText(id.split('@')[0]) : L('ui.whatsAppParts.unnamedConversation'))
-  // The agent is told the time: in this zone, when the hours never set one.
-  const zone = (): Partial<CallSettings> => {
-    const hours = calls.current()?.hours
-    return hours && !hours.tz ? { hours: { ...hours, tz: browserZone() } } : {}
-  }
+  const zone = (): Partial<CallSettings> => zoneOf(calls.current())
   const seeOwn = async (see: boolean): Promise<void> => {
     const ok = !see || (await confirmDialog({ title: L('ui.calls.clientsSee'), body: L('ui.calls.clientsSeeConfirm'), confirm: L('ui.calls.lookupsConfirm') }))
     if (ok) calls.save({ clients: { see, change: false, by: '' }, ...zone() })

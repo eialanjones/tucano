@@ -47,6 +47,7 @@ import type { ToolDef } from '../gateway'
 import { PACE, QrDriver, type LinkFactory, type Pace, type QrStatus, type QrOptions } from './qr'
 import { WhatsAppStore, type CloudRow, type NumberRow } from './store'
 import { Ignores } from './ignore'
+import { callTools } from './call-tool'
 import { ignoreToolDefs } from './ignore-tools'
 import { AgentTools, type Runtime, type ToolCtx, type ToolOutcome } from './agent'
 import { fold, tools as toolDefs } from './tools'
@@ -111,7 +112,7 @@ function field(v: unknown, label: string, max: number, required: boolean): strin
 }
 
 // What the numbers tell the calls on them (src/core/calls).
-export type CallsHooks = Pick<Calls, 'start' | 'stop' | 'wants' | 'event' | 'exit' | 'failedToStart' | 'dropped' | 'removed' | 'changed'>
+export type CallsHooks = Pick<Calls, 'start' | 'stop' | 'wants' | 'event' | 'exit' | 'failedToStart' | 'dropped' | 'removed' | 'changed' | 'place'>
 
 export class WhatsApp {
   private db?: WhatsAppStore
@@ -159,7 +160,8 @@ export class WhatsApp {
       speech: (data) => this.arrivals.speech(data),
       ignores: this.ignores,
       ruled: (agentId, numberId, chatName, rule) => this.deps.ruled?.({ agentId, numberId, chatName, rule }),
-      templates: (n, fresh) => this.templates(n.id, fresh)
+      templates: (n, fresh) => this.templates(n.id, fresh),
+      place: (ask) => this.calls?.place(ask) ?? Promise.resolve({ refused: L('core.calls.place.off') })
     })
     const secrets = deps.secrets
     if (secrets)
@@ -938,8 +940,9 @@ export class WhatsApp {
     }
   }
 
-  tools(): ToolDef[] {
-    return [...toolDefs(), ...ignoreToolDefs()]
+  // With `agentId`: calling is there too, for an agent that may place a call on some number.
+  tools(agentId?: string): ToolDef[] {
+    return [...toolDefs(), ...ignoreToolDefs(), ...(agentId ? callTools(() => this.store, agentId) : [])]
   }
 
   call(agent: { id: string; name: string }, name: string, args: Record<string, unknown>, ctx?: ToolCtx): Promise<ToolOutcome> {

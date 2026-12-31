@@ -1,8 +1,9 @@
 package main
 
 // One call, from ringing to its one call_ended. It rings until the core asks for an answer; then the
-// voice service is made ready, the call is answered and a watchdog looks after it. Whatever ends it
-// only records why (end, which never blocks); run does the hanging up, once, and frees the slot.
+// voice service is made ready, the call is answered (a placed one was picked up by the person, see
+// call_place.go) and a watchdog looks after it. Whatever ends it only records why (end, which never
+// blocks); run does the hanging up, once, and frees the slot.
 
 import (
 	"context"
@@ -59,6 +60,9 @@ type callSession struct {
 	done   chan struct{} // closed when the call has been hung up and its slot freed
 	rangAt time.Time
 
+	outgoing bool   // placed by this program: set before anyone else sees the session
+	ref      string // the core's name for a placed call; same rule
+
 	mu           sync.Mutex
 	phase        callPhase
 	reason       string // non-empty: the call is over
@@ -71,7 +75,7 @@ type callSession struct {
 	answeredAt   time.Time
 	muteSeen     bool // the caller's first mute_v2 is what makes the library send its accept
 	muted        bool
-	acceptAt     time.Time // the accept has gone out
+	acceptAt     time.Time // the accept has gone out, or come in for a placed call
 	pulledAt     time.Time // the library first asked for a frame to send
 	open         bool      // the voice's audio is being played
 	unmutedAt    time.Time
@@ -110,11 +114,12 @@ func (s *callSession) endLocked(reason, detail string) {
 }
 
 // endUnanswered ends the call with this id while it is still ringing here (the person picked it up on
-// their phone). A call that is being answered is never ended from here.
+// their phone). A call that is being answered is never ended from here, nor a placed one: its accept
+// is the person picking up.
 func (s *callSession) endUnanswered(id, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.id == id && s.answered == nil {
+	if s.id == id && s.answered == nil && !s.outgoing {
 		s.endLocked(reason, "")
 	}
 }
@@ -139,7 +144,8 @@ func (s *callSession) panicked(what string, r any) {
 
 // ---------- answering ----------
 
-// answer makes the voice service ready and then takes the call. A service that isn't ready leaves it ringing.
+// answer makes the voice service ready and then takes the call. A service that isn't ready leaves it
+// ringing. A placed call is already up: there the talk just starts.
 func (s *callSession) answer(url string, init json.RawMessage, limit time.Duration) error {
 	s.mu.Lock()
 	if s.reason != "" {
@@ -149,6 +155,10 @@ func (s *callSession) answer(url string, init json.RawMessage, limit time.Durati
 	if s.phase != ringing {
 		s.mu.Unlock()
 		return perr(codeBadRequest, "the call is already being answered")
+	}
+	if s.outgoing && s.acceptAt.IsZero() {
+		s.mu.Unlock()
+		return perr(codeBadRequest, "the call has not been picked up yet")
 	}
 	s.phase = readying
 	s.mu.Unlock()
@@ -178,7 +188,7 @@ func (s *callSession) answer(url string, init json.RawMessage, limit time.Durati
 	// The player goes on before Answer (the sink is on since it rang).
 	s.call.Play(&callSource{s})
 	if s.call.State() == meowcaller.CallPhaseEnded {
-		s.end("not_answered", "")
+		s.libraryEnded("")
 		return perr(codeNoCall, "the call is over")
 	}
 	// From here the call is engaged and finish hangs it up. Both sides decide it under the lock, so a
@@ -193,10 +203,12 @@ func (s *callSession) answer(url string, init json.RawMessage, limit time.Durati
 	s.mu.Unlock()
 	defer close(returned)
 
-	if err := s.call.Answer(); err != nil {
-		s.center.log.Warnf("could not answer a call: %s", redact(err.Error()))
-		s.end("failed", "could not answer")
-		return perr(codeFailed, "could not answer the call")
+	if !s.outgoing {
+		if err := s.call.Answer(); err != nil {
+			s.center.log.Warnf("could not answer a call: %s", redact(err.Error()))
+			s.end("failed", "could not answer")
+			return perr(codeFailed, "could not answer the call")
+		}
 	}
 
 	s.mu.Lock()
@@ -222,13 +234,17 @@ func (s *callSession) answer(url string, init json.RawMessage, limit time.Durati
 func (s *callSession) libraryEnded(why string) {
 	defer s.guard("ending a call")
 	s.mu.Lock()
-	answered := !s.answeredAt.IsZero()
+	answered := !s.answeredAt.IsZero() || (s.outgoing && !s.acceptAt.IsZero())
 	s.mu.Unlock()
 	switch {
 	case strings.HasPrefix(why, "server:"):
 		s.end("failed", why)
 	case answered:
 		s.end("hung_up", "")
+	case s.outgoing && why == unknownEnd:
+		s.end("failed", "") // it may never have rung
+	case s.outgoing && why == "rejected":
+		s.end("not_answered", "declined")
 	default:
 		s.end("not_answered", "")
 	}
@@ -240,7 +256,7 @@ func (s *callSession) muteState(muted bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	if (s.phase == answering || s.phase == talking) && s.acceptAt.IsZero() {
+	if !s.outgoing && (s.phase == answering || s.phase == talking) && s.acceptAt.IsZero() {
 		s.acceptAt = now
 	}
 	s.muteSeen = true
@@ -404,7 +420,16 @@ func (s *callSession) run() {
 			return
 		case now := <-ticker.C:
 			if s.call.State() == meowcaller.CallPhaseEnded {
-				s.libraryEnded("")
+				why := ""
+				if s.outgoing {
+					select { // OnEnd's reason tells a refusal from a decline: let it come first
+					case <-s.ctx.Done():
+						return
+					case <-time.After(endWordWait):
+					}
+					why = unknownEnd
+				}
+				s.libraryEnded(why)
 				return
 			}
 			s.watch(now)
@@ -417,7 +442,9 @@ func (s *callSession) watch(now time.Time) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.phase != talking {
-			if now.Sub(s.rangAt) > ringWait {
+			if s.outgoing {
+				s.watchPlacedLocked(now)
+			} else if now.Sub(s.rangAt) > ringWait {
 				return "not_answered", ""
 			}
 			return "", ""
@@ -499,8 +526,9 @@ func (s *callSession) finish() {
 		case <-time.After(answerWait):
 		}
 		s.hangUp()
-	} else if !s.cli.IsConnected() {
-		s.hangUp() // nothing can be sent: this only frees the library's side
+	} else if s.outgoing || !s.cli.IsConnected() {
+		// A placed call left alone would go on ringing. Not connected: this only frees the library's side.
+		s.hangUp()
 	} else {
 		s.center.keepLoose(s) // let go while connected: freed when the connection goes (callCenter.wait)
 	}
@@ -514,13 +542,13 @@ func (s *callSession) finish() {
 	s.center.out.put(ev)
 }
 
-// forget frees the library's side of a call left ringing, once the client is off (see callCenter.wait).
+// forget frees the library's side of a call still unanswered after the wait (see callCenter.wait).
 func (s *callSession) forget() {
 	defer s.guard("closing a call")
 	s.mu.Lock()
 	unanswered := s.answered == nil
 	s.mu.Unlock()
-	if unanswered && !s.cli.IsConnected() {
+	if unanswered && (s.outgoing || !s.cli.IsConnected()) {
 		s.hangUp()
 	}
 }

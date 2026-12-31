@@ -59,8 +59,15 @@ function Said({ turns, person }: { turns: CallTurn[]; person: string }): ReactNo
   )
 }
 
-const titleOf = (state: Call['state']): string =>
-  state === 'live' ? L('ui.calls.live') : state === 'done' ? L('ui.calls.done') : state === 'missed' ? L('ui.calls.missed') : L('ui.calls.failed')
+// A call the agent placed names the person; one nobody picked up only carries a note when it was cancelled.
+const titleOf = (c: Call): string => {
+  if (c.state === 'ringing') return L('ui.calls.calling', { person: c.person })
+  if (c.state === 'live') return L('ui.calls.live')
+  if (c.state === 'done') return L('ui.calls.done')
+  if (c.state === 'failed') return L('ui.calls.failed')
+  if (c.direction !== 'out') return L('ui.calls.missed')
+  return c.note ? L('ui.calls.cancelled') : L('ui.calls.noAnswer', { person: c.person })
+}
 
 function Items({ title, items, icon }: { title: string; items: string[]; icon: 'check' | 'clock' }): ReactNode {
   if (!items.length) return null
@@ -81,6 +88,7 @@ function Items({ title, items, icon }: { title: string; items: string[]; icon: '
 
 export function CallMessage({ message }: { message: Message }): ReactNode {
   const c = message.call!
+  const ringing = c.state === 'ringing' // the agent's own call, not picked up yet
   const live = c.state === 'live'
   const done = c.state === 'done'
   const [ending, setEnding] = useState(false)
@@ -115,21 +123,42 @@ export function CallMessage({ message }: { message: Message }): ReactNode {
     }
   }
 
+  const hangButton = (label: string, busy: string): ReactNode => (
+    <>
+      <button type="button" className="btn btn--danger btn--sm wa-call__hang" disabled={ending} onClick={() => void hangUp()}>
+        {ending && <span className="spinner wa-inline-spinner" />}
+        {ending ? busy : label}
+      </button>
+      {error && <p className="note note--error" role="alert">{error}</p>}
+    </>
+  )
+  const reason = c.reason && <p className="muted small wa-call__note">{L('ui.calls.reason', { reason: c.reason })}</p>
+
   return (
     <div className="wa-call-row" data-id={message.id}>
-      <div className={`wa-call ${live ? 'wa-call--live' : ''}`}>
+      <div className={`wa-call ${live || ringing ? 'wa-call--live' : ''}`}>
         <div className="wa-call__head">
-          {live ? <span className="wa-call__live" aria-hidden /> : <Icon name="phone" size={15} />}
-          <strong role="status">{titleOf(c.state)}</strong>
+          {live ? <span className="wa-call__live" aria-hidden /> : ringing ? <span className="spinner wa-inline-spinner" aria-hidden /> : <Icon name="phone" size={15} />}
+          <strong role="status">{titleOf(c)}</strong>
           <span className="muted wa-call__person">
-            {c.person}
-            {live ? <> · <Clock since={c.startedAt} /></> : done && c.seconds ? ` · ${spoken(c.seconds)}` : ''}
-            {c.numberName && ` · ${c.numberName}`}
+            {ringing ? c.numberName : (
+              <>
+                {c.person}
+                {live ? <> · <Clock since={c.startedAt} /></> : done && c.seconds ? ` · ${spoken(c.seconds)}` : ''}
+                {c.numberName && ` · ${c.numberName}`}
+              </>
+            )}
           </span>
           <span className="muted small wa-call__at">{new Date(c.startedAt).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })}</span>
         </div>
-        {live ? (
+        {ringing ? (
           <div className="wa-call__body">
+            {reason}
+            {hangButton(L('ui.calls.cancel'), L('ui.calls.cancelling'))}
+          </div>
+        ) : live ? (
+          <div className="wa-call__body">
+            {reason}
             {c.speaking && (
               <p className="small wa-call__note">{L('ui.calls.speaking', { name: c.speaking === 'person' ? c.person : (agent ?? L('ui.calls.agent')) })}</p>
             )}
@@ -138,15 +167,12 @@ export function CallMessage({ message }: { message: Message }): ReactNode {
                 <Turns turns={turns.slice(-2)} person={c.person} />
               </div>
             )}
-            <button type="button" className="btn btn--danger btn--sm wa-call__hang" disabled={ending} onClick={() => void hangUp()}>
-              {ending && <span className="spinner wa-inline-spinner" />}
-              {ending ? L('ui.calls.hangingUp') : L('ui.calls.hangUp')}
-            </button>
-            {error && <p className="note note--error" role="alert">{error}</p>}
+            {hangButton(L('ui.calls.hangUp'), L('ui.calls.hangingUp'))}
           </div>
         ) : (
-          (c.summary || changed.length > 0 || toConfirm.length > 0 || agreed.length > 0 || c.note || waiting) && (
+          (c.reason || c.summary || changed.length > 0 || toConfirm.length > 0 || agreed.length > 0 || c.note || waiting) && (
             <div className="wa-call__body">
+              {reason}
               {c.summary && <p className="wa-call__summary">{c.summary}</p>}
               {waiting && (
                 <p className="muted small wa-call__note">
@@ -161,7 +187,7 @@ export function CallMessage({ message }: { message: Message }): ReactNode {
             </div>
           )
         )}
-        {!live && turns.length > 0 && <Said turns={turns} person={c.person} />}
+        {!live && !ringing && turns.length > 0 && <Said turns={turns} person={c.person} />}
       </div>
     </div>
   )

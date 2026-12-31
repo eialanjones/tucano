@@ -223,7 +223,7 @@ checked on a client that never connects. Should it still fail on a real connecti
 `calls_policy` again after each `ready`. `tucano-whatsapp -version` prints `calls` at the end of
 its line when the program was built with call support.
 
-A call this program doesn't answer is **left alone**: it is never rejected, and it keeps ringing on the
+An incoming call this program doesn't answer is **left alone**: it is never rejected, and it keeps ringing on the
 phone. Outside the policy nothing at all is sent. Inside it, the call library says it is ringing here
 too (`preaccept`) and may open the media path with silence, even if the core never answers; a call let
 go of unanswered keeps that until the phone's end of call arrives or the connection closes. If the
@@ -240,6 +240,15 @@ A call the policy allows while all of them are taken is left ringing like the ot
 once as `call_busy`. A new policy (fewer calls, off, a chat taken out) holds for the calls that ring
 from then on: the ones already on stay until something ends them.
 
+**Calls placed by this program** (`call_place`) are never left alone: however one ends, ringing
+included (`call_hangup`, 45 s without an accept, shutdown, the connection being let go), it is hung up
+on the person's phone. If the network is gone, the phone notices by itself. A placed call takes a slot
+from the moment it is being placed, and works whatever `calls_policy` says about who may be answered;
+only `maxCalls` applies. The core binds its `ref` to the call's id from `call_placed`, which comes
+before every other event of that call (the command's reply travels apart from the events). When the
+person picks up, `call_accepted` follows and the core sends `call_answer`, which connects the voice
+and starts the talk.
+
 The program connects to the voice service (ElevenLabs Agents) by itself, so a slow core never
 stutters the sound. Audio is never written to disk and never crosses this protocol. The person's sound
 reaches the voice service only once the greeting is playing: before that the voice hears silence.
@@ -249,26 +258,36 @@ reaches the voice service only once the greeting is playing: before that the voi
 | cmd | fields | result |
 | --- | --- | --- |
 | `calls_policy` | `on`, `all`, `chats[]`, `except[]`, `maxCalls?` | `{}`. Who may be answered from now on, and how many calls at once (`maxCalls`: missing or under 1 is 1, over 3 is 3). `all`: every one-to-one chat but `except`; else only `chats`. Ids as in `message`. Until the first one, nobody. |
-| `call_answer` | `call`, `url`, `init`, `maxSeconds` | `{}` once the call is answered. `url` is the voice service's signed `wss://` address and `init` the JSON object sent first on it (`conversation_initiation_client_data`). The call is answered only after the service is ready (5 s at most, else `voice_unavailable`, and it keeps ringing). |
-| `call_hangup` | `call` | `{}`. A call not answered yet keeps ringing on the phone; this side just lets go of it. |
+| `call_place` | `chat`, `ref` | `{}` once the offer has left. `chat` is a one-to-one chat id (a group is `bad_request`), `ref` the core's own name for the call, 1 to 100 characters. Placing has 15 s. Errors: `calls_off`, `not_connected`, `busy` (every slot taken), `bad_request`, `failed` (it couldn't be placed), `no_call` (cancelled before there was a call). |
+| `call_answer` | `call`, `url`, `init`, `maxSeconds` | On a placed call, only after `call_accepted` (before: `bad_request`); nothing is answered, the talk starts. Otherwise `{}` once the call is answered. `url` is the voice service's signed `wss://` address and `init` the JSON object sent first on it (`conversation_initiation_client_data`). The call is answered only after the service is ready (5 s at most, else `voice_unavailable`, and it keeps ringing). |
+| `call_hangup` | `call` or `ref` | `{}`. An incoming call not answered yet keeps ringing on the phone; this side just lets go of it. A placed call really ends, ringing included. `ref` cancels one still being placed (if it came into being, it has `call_placed` and `call_ended`; if not, `call_place` answers `no_call`), or finds the placed one; a `ref` not seen yet answers `no_call` and its `call_place` will too. |
 | `call_tool_result` | `call`, `tool`, `result`, `isError?` | `{}`. Answers a `call_tool`. After 15 s (120 s for the tool named `pedir_ajuda`) the voice is told there was no answer, and a late result is `bad_request`; for a call that is over it is `no_call`. |
 
-Errors of its own: `no_call` (it is over, or never was), `voice_unavailable`, `calls_off`.
+Errors of its own: `no_call` (it is over, or never was), `voice_unavailable`, `calls_off`, `busy`
+(every call slot is taken).
 
 ### Events
 
 | event | fields | when |
 | --- | --- | --- |
 | `call_ringing` | `call`, `chat`, `phone?`, `at` | A call inside the policy. The core answers it with `call_answer`, or does nothing. |
+| `call_placed` | `ref`, `call` | The library took a `call_place`: it is ringing. Before any other event of the call. |
+| `call_accepted` | `call` | The person picked up a placed call. Send `call_answer`. |
 | `call_busy` | `call`, `chat`, `phone?`, `at` | A call inside the policy with every slot taken: it keeps ringing, neither answered nor rejected. Once per call; `chat` and `phone` as in `call_ringing`. |
 | `call_skipped` | `reason` | `video`, `group`, `unknown_caller` or `policy`. No ids. |
 | `call_started` | `call`, `conversation?` | Answered. `conversation` is the voice service's id. |
 | `call_turn` | `call`, `who`, `text`, `fix?` | Something was said. `who`: `agent` or `person`. `fix: true` replaces the agent's last turn (it was cut off). |
 | `call_tool` | `call`, `tool`, `name`, `args` | The voice asks for something. `tool` is the request's id. |
-| `call_ended` | `call`, `reason`, `seconds`, `detail?`, `metrics` | Once per call that rang. `seconds` is 0 when it wasn't answered. |
+| `call_ended` | `call`, `reason`, `seconds`, `detail?`, `metrics` | Once per call that rang or was placed. `seconds` is 0 when the talk never started. |
 
-A call that rings for 100 s without an answer ends as `not_answered`, and so does one the person picks up
-on their phone itself. When the connection goes, an answered call is hung up and a ringing one is left
+A placed call ends as `not_answered` after 45 s without an accept, or when the person declines
+(`detail`: `declined`); as `failed` when WhatsApp refuses it (`detail` starts `server:`), when it ends
+before anything says why, or when the voice isn't ready within 10 s of the accept; as `hung_up` when
+the person hangs up after picking up, even before the talk. `seconds` and `metrics` count from the
+start of the talk, never the ringing.
+
+An incoming call that rings for 100 s without an answer ends as `not_answered`, and so does one the person picks up
+on their phone itself. When the connection goes, an answered or placed call is hung up and a ringing incoming one is left
 alone (`disconnected`); messages still arrive for up to 2.5 s while that hang-up runs. When the voice
 service closes normally, what it already said still plays, for up to 5 s. No sound from the person within
 12 s of answering: a recorded apology plays before hanging up. If the caller's phone never confirms the

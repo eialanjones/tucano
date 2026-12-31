@@ -692,7 +692,7 @@ const doneTitle = (agent: Agent, msg: Message | undefined): string => {
 }
 
 // emptyRetried: this reply already goes on from one that ended without writing anything (see `continue`).
-type ReplyOpts = { background?: string[]; lane?: string; routineCurrent?: () => boolean; study?: boolean; webhook?: boolean; askedIn?: string; depth: number; job?: string; autoContinued?: number; existing?: Message; again?: boolean; task?: string; work?: string; routine?: boolean; suggest?: boolean; routineAsk?: string; continues?: string; threadId?: string; trigger?: string; replyTo?: string; for?: string[]; own?: boolean; bring?: Bring; outside?: boolean; handed?: string; followed?: boolean; origin?: Origin; clarify?: string; whatsapp?: string; emptyRetried?: boolean; rev?: number } // again: it tries by itself after a failure that passes; rev: what the message it answers was when this was asked for (revision); for: person id(s) it's for, read fresh when it starts (an answer back or follow-up). clarify: the waiting question (its message) this quiet turn rewrites the context of
+type ReplyOpts = { background?: string[]; lane?: string; routineCurrent?: () => boolean; study?: boolean; webhook?: boolean; askedIn?: string; depth: number; job?: string; autoContinued?: number; existing?: Message; again?: boolean; task?: string; work?: string; routine?: boolean; suggest?: boolean; routineAsk?: string; continues?: string; threadId?: string; trigger?: string; replyTo?: string; for?: string[]; own?: boolean; bring?: Bring; outside?: boolean; handed?: string; followed?: boolean; origin?: Origin; clarify?: string; whatsapp?: string; guests?: true; emptyRetried?: boolean; rev?: number } // again: it tries by itself after a failure that passes; rev: what the message it answers was when this was asked for (revision); for: person id(s) it's for, read fresh when it starts (an answer back or follow-up). clarify: the waiting question (its message) this quiet turn rewrites the context of
 
 // A turn nobody asked for (src/core/stale.ts): what the agent comes with goes on `reach`, and nothing of the turn is
 // kept or shown until it has something to say (`speak`). `may`: asked right before that. `end`: how it ended, unsaid.
@@ -704,6 +704,7 @@ type Bring = { reach: Reach; may: () => boolean; id?: string; end?: 'quiet' | 'p
 const OWN_TOOLS = new Set<string>([ASK_USER.name, SEARCH_MEMORIES.name, SEARCH_THREADS.name, READ_THREAD.name, VIEW_IMAGE.name, READ_ATTACHMENT.name, READ_SKILL.name, SEARCH_WEB.name, READ_WEB_PAGE.name, ...WIKI_TOOL_NAMES, ...DOCS_TOOL_NAMES, ...WHATSAPP_TOOL_NAMES])
 OWN_TOOLS.delete('docs_save')
 OWN_TOOLS.delete('docs_move')
+OWN_TOOLS.delete('whatsapp_call') // calling never asks for a yes, so work nobody asked for can't do it
 
 // What a person wrote into a reply that was already running (`send` with mode 'steer'): the agent
 // reads it with its next tool result, and the reply's own chain carries it, in their words, from the
@@ -2381,7 +2382,7 @@ export class Runner {
       }
     this.post(conv.id, o.threadId, o.note)
     const team = o.act === 'team'
-    return this.startReply(agent, conv, { depth: 1, task: o.task, for: [o.personId], ...(team ? { origin: 'person' } : { outside: true }), ...(o.threadId ? { threadId: o.threadId } : {}), ...(o.readOnly ? { own: true } : {}), ...(o.suggest ? { suggest: true } : {}) }, { urgent: !!o.act || (!!o.readOnly && !o.suggest), parallel: true })
+    return this.startReply(agent, conv, { depth: 1, task: o.task, for: [o.personId], ...(team ? { origin: 'person' } : { outside: true }), ...(o.act === 'guests' ? { guests: true } : {}), ...(o.threadId ? { threadId: o.threadId } : {}), ...(o.readOnly ? { own: true } : {}), ...(o.suggest ? { suggest: true } : {}) }, { urgent: !!o.act || (!!o.readOnly && !o.suggest), parallel: true })
   }
 
   // A turn nobody asked for: the agent looks into `task` and comes with what it has ready, or with nothing at all.
@@ -4060,7 +4061,7 @@ ${note}`,
       ...(computers ? computerTools(agent).map((t) => withStage(withKeys(t.name === 'bash' ? withBackground(withRules(t)) : t))) : []),
       ...(browser ? browserTools().map(withStage) : []),
       ...(apps ? appTools(agent).map(withStage) : []),
-      ...(whatsapp?.has(agent.id) ? whatsapp.tools() : []),
+      ...(whatsapp?.has(agent.id) ? whatsapp.tools(agent.id) : []),
       ...(routines ? [SCHEDULE_ROUTINE, CANCEL_ROUTINE, VER_ROTINAS] : []),
       ...(suggests ? [SUGERIR_TAREFA] : []),
       ...(creates ? [CRIAR_TAREFA] : []),
@@ -5718,7 +5719,12 @@ ${note}`,
           }
           let out: Awaited<ReturnType<typeof whatsapp.call>>
           try {
-            out = await whatsapp.call({ id: agent.id, name: agent.name }, name, args, { file, hold })
+            // Only a person's own words here may have a call tried again after one that went unanswered, and only one
+            // made before they were written: the same words never ring twice.
+            const typed = opts.routine || routineAskId || handedId || opts.whatsapp || !typedBy(db, msg) ? undefined : db.message(msg.run!.replyTo!)
+            // A reply that outsiders started (a contact's message, or guests in a meeting) may only ring that conversation; guests, none.
+            const only = opts.guests ? '' : opts.whatsapp
+            out = await whatsapp.call({ id: agent.id, name: agent.name }, name, args, { file, hold, ...(typed ? { askedAt: typed.at } : {}), ...(only !== undefined ? { only } : {}) })
           } catch (e) {
             msg.run = { ...msg.run!, steps: andThink(close('error')) }
             stepStarted = Date.now()

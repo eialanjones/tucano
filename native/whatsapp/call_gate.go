@@ -155,7 +155,7 @@ func (g *callGate) allow(offer meowcaller.Offer) (ok bool) {
 	}
 	c := g.center
 	c.mu.Lock()
-	policy, held, full, closing := c.policy, c.active[offer.CallID] != nil, len(c.active) >= c.policy.slots(), c.closing
+	policy, held, full, closing := c.policy, c.active[offer.CallID] != nil, c.takenLocked() >= c.policy.slots(), c.closing
 	c.mu.Unlock()
 	// The same call offered again must not reach the library: it would replace the call already held.
 	if closing || held || c.recent.has(offer.CallID) {
