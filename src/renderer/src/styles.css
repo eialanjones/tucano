@@ -17031,6 +17031,18 @@ button.agent-card__now:hover {
   font-size: 13px;
   color: var(--text-2);
 }
+/* Outside a thread it keeps to the conversation's column, like the cards around it. */
+.messages > .board-ev {
+  width: calc(100% - 56px);
+  max-width: 804px;
+  margin-inline: auto;
+}
+.side-panel--thread .messages > .board-ev,
+.lv-chat .messages > .board-ev {
+  width: auto;
+  max-width: none;
+  margin-inline: 16px;
+}
 .board-ev button,
 .board-ev__line {
   display: flex;

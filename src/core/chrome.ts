@@ -935,6 +935,7 @@ export class ChromeBrowsers {
       // One sites needed goes on as it is, out of sight again: started over with no window, it would meet the same wall.
       if (t?.headed && this.wallHeaded.has(agentId)) {
         t.offscreen = true
+        await t.intercept(true) // the agent's again: a file dialog goes to it
         await this.placeWindow(t, OFF_SCREEN)
         this.onShown(agentId, false)
       } else if (t?.headed) this.handBack(agentId, t.url)
