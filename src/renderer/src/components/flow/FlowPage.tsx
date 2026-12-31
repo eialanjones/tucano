@@ -129,7 +129,7 @@ export function FlowPage(): ReactNode {
     if (at.failed || (failed && !view)) return <Failed what={L('ui.flow.board.couldntOpen')} retry={() => (at.failed ? at.retry() : retry())} />
     if (!view) return <Loading />
     if (road && project) return <ProjectPage key={project} projectId={project} view={view} onBack={() => go({ board: boardId, tab: 'epics' })} onOpenCard={openCard} onNewCard={(projectId) => setOver({ kind: 'card', projectId })} onSeeBoard={(id) => (setFilters({ ...NO_FILTERS, project: id }), go({ board: boardId }))} />
-    if (road) return <Roadmap view={view} q={filters.q} onOpen={(epic) => go({ board: boardId, epic })} onNew={(dates) => setOver({ kind: 'project', dates })} />
+    if (road) return <Roadmap key={view.board.id} view={view} q={filters.q} onOpen={(epic) => go({ board: boardId, epic })} onNew={(dates) => setOver({ kind: 'project', dates })} />
     return (
       <BoardView
         view={view} filters={filters} hits={hits} onFilters={setFilters} filtersOpen={filtersOpen || (filtersOn(filters) > 0 && size !== 'phone')} onFiltersOpen={setFiltersOpen}

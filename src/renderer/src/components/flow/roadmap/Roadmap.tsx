@@ -51,7 +51,10 @@ export function Roadmap({ view, q, onOpen, onNew }: RoadmapProps): ReactNode {
       /* it lasts while the page is open */
     }
   }
-  const mode = phone ? (prefs.phone ?? 'list') : (prefs.mode ?? 'time')
+  // With no dates at all the timeline is bare ground, and the projects seem to be gone: it opens on the list. Said once,
+  // on the way in, so giving a project its dates doesn't change the page under one's hands.
+  const [asked, setAsked] = useState<Mode | undefined>(() => (view.projects.some((p) => !p.doneAt && p.start && p.end) ? undefined : 'list'))
+  const mode = phone ? (prefs.phone ?? 'list') : (asked ?? prefs.mode ?? 'time')
   const by = prefs.by ?? 'none'
   const side = beside && (prefs.next ?? true)
 
@@ -127,7 +130,7 @@ export function Roadmap({ view, q, onOpen, onNew }: RoadmapProps): ReactNode {
           </div>
           <div className="fl-rm-tools">
             {!time && !phone && grouping}
-            <Seg label={L('ui.flow.road.howToSee')} value={mode} options={[['time', L('ui.flow.road.timeline')], ['list', L('ui.flow.road.list')]]} onChange={(m) => keep(phone ? { phone: m } : { mode: m })} />
+            <Seg label={L('ui.flow.road.howToSee')} value={mode} options={[['time', L('ui.flow.road.timeline')], ['list', L('ui.flow.road.list')]]} onChange={(m) => (setAsked(m), keep(phone ? { phone: m } : { mode: m }))} />
             <Btn kind={side ? 'plain' : 'quiet'} open={side || !!next} run={(el) => (beside ? keep({ next: !side }) : setNext(el))}>{L('ui.flow.road.upNext')}</Btn>
           </div>
         </div>
