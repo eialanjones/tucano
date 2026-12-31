@@ -1,6 +1,6 @@
 // The board's rules and the list of its cards, as an agent reads them. The guide and the stages' guides are written by who
 // runs the board: they are rules to follow, so they stay outside the data fence. Read-only.
-import { canSee, cardWaits, doneStage, inStage, isPaused, isSettled, leadOf, nextStage, openBefore, roleOn, sessionOf, stageOf, stepsOf, type FlowWorld } from '../../shared/flow/rules'
+import { callOrder, canSee, cardWaits, doneStage, inStage, isPaused, isSettled, leadOf, nextStage, openBefore, roleOn, sessionOf, stageOf, stepsOf, type FlowWorld } from '../../shared/flow/rules'
 import type { FieldKind, FlowCard, FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { isTeam } from '../../shared/types'
@@ -186,8 +186,8 @@ export function boardList(db: Db, who: Actor, w: FlowWorld, f: ListFilter = {}):
       continue
     }
     const room = Math.max(0, Math.min(stageId ? MAX_LISTED : MAX_PER_STAGE, MAX_LISTED - listed))
-    const urgentFirst = [...g.cards].sort((x, y) => Number(!!y.urgent) - Number(!!x.urgent) || x.position - y.position)
-    lines.push(...urgentFirst.slice(0, room).map((c) => cardLine(db, who, w, c)))
+    const inOrder = [...g.cards].sort((x, y) => callOrder(b, x, y))
+    lines.push(...inOrder.slice(0, room).map((c) => cardLine(db, who, w, c)))
     listed += Math.min(room, g.cards.length)
     if (g.cards.length > room) lines.push(L('core.flow.words.moreCards', { n: g.cards.length - room }))
   }

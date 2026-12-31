@@ -37,6 +37,7 @@ export function nextMoment(v: FlowBoardView, now: number): number | undefined {
   for (const t of v.tiles) {
     see(t.waits?.until)
     t.runs?.forEach((r) => see(r.at))
+    if (t.why && 'until' in t.why) see(t.why.until)
   }
   return first === Infinity ? undefined : first
 }

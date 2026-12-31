@@ -71,7 +71,11 @@ export function useBoardDrag(box: RefObject<HTMLElement | null>, on: boolean, on
       // The end is in order of date: what gets there goes on top, and nothing changes place in it.
       const top = list.getBoundingClientRect().top - list.scrollTop
       const next = !done ? all.find((n) => y < top + n.offsetTop + n.offsetHeight / 2) : drag.from === stage.dataset.stage ? (drag.node.nextElementSibling ?? undefined) : all[0]
-      const before = next ?? list.querySelector('.fl-nocards, .fl-first, .fl-more')
+      // Over the line that parts the waiting ones, the hole opens above that line.
+      let line = next?.previousElementSibling
+      while (line && (line === hole || line.hasAttribute('data-lifted'))) line = line.previousElementSibling
+      const above = line?.matches('.fl-waitline') && y < top + (line as HTMLElement).offsetTop + (line as HTMLElement).offsetHeight / 2 ? line : next
+      const before = above ?? list.querySelector('.fl-nocards, .fl-first, .fl-more')
       let cur = hole.nextElementSibling
       while (cur?.hasAttribute('data-lifted')) cur = cur.nextElementSibling
       for (const s of el.querySelectorAll('.is-over')) if (s !== stage) s.classList.remove('is-over')

@@ -173,6 +173,7 @@ export function tileOf(s: Seen, c: FlowCard): FlowTile {
   names.add(c.askedBy, c.suggestedBy, c.lead, ...c.people)
   for (const f of s.board.fields) if (f.kind === 'person') names.maybe(c.vals[f.id])
   if (!live || isSettled(w.board, c)) return tile
+  tile.turn = s.state.turn(c.id)
 
   const helpers = [...new Set(openHere(w, c).flatMap((x) => (x.who ? (doerOf(w, c, x) ?? []) : [])))].filter((id) => id !== c.lead)
   if (helpers.length) tile.helpers = helpers

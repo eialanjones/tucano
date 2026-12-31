@@ -1,13 +1,14 @@
 // The new board's engine: once a minute, and right after a change asks for it, it settles what each session did and hands
-// whole cards to the agents that are free. One message per agent per tick, in this order: sent back or answered, a wait
-// that ended, a reminder, a new card. Whether anything may be sent is whyNot's alone to say (shared/flow/rules.ts).
+// whole cards to the agents that are free. One message per agent per tick, about the first card in line for it: one to go
+// on with or a new one, whichever is higher on the board (callOrder). Whether anything may be sent is whyNot's alone to say (shared/flow/rules.ts).
 import { paceFor } from '../../shared/board-now'
 import { WAIT_MAX_ROUNDS } from '../../shared/board-work'
-import { isHalted, stageIndex, startable, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
+import { callOrder, isHalted, startable, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowSent, FlowWork } from '../../shared/flow/types'
 import { flowOn, inQuietHours } from '../../shared/types'
 import { boardRuns, workOfMessage, stillWanted } from './engine-live'
-import { answersSince, changed, markOf, MAX_ASKS, MAX_BACKS, MAX_BROKE, progressed, seenOf, sendCard, stopWorks, type EngineDeps } from './engine-send'
+import { answered, dueOf } from './engine-due'
+import { markOf, MAX_ASKS, MAX_BACKS, MAX_BROKE, progressed, seenOf, sendCard, stopWorks, type EngineDeps } from './engine-send'
 import { giveUp, keep, settleWork, tellStuck, tidyBoard } from './engine-settle'
 import { goOn, isIts } from './halt'
 import type { OpResult } from './ops-base'
@@ -18,38 +19,16 @@ export { canStartHere, openSession, type EngineDeps } from './engine-send'
 
 const MIN = 60_000
 
-// ---------- what is due ----------
-
-type Due = { rank: 0 | 1 | 2; kind: FlowSent['kind'] }
-const answered = (deps: EngineDeps, work: FlowWork): boolean => answersSince(deps.db, work.cardId, work.agentId, work.sent?.at ?? work.startedAt).length > 0
-
-// What an open session is owed, if anything; whether it may be sent now is whyNot's.
-export function dueOf(deps: EngineDeps, w: FlowWorld, c: FlowCard, work: FlowWork): Due | undefined {
-  if (work.state === 'going' || work.stuck || work.asked) return undefined
-  const { sent, seen } = work
-  // Its turn isn't settled yet: it waits on a colleague or on a command.
-  if (sent && (work.turnAt ?? 0) < sent.at) return undefined
-  const news = seenOf(w, c, work.agentId)
-  if (seen && changed(seen, news)) {
-    const waited = stepsOf(w, c.id).some((s) => news.ready.includes(s.id) && !seen.ready.includes(s.id) && s.wait)
-    return waited ? { rank: 1, kind: 'wait' } : { rank: 0, kind: answered(deps, work) ? 'answer' : 'again' }
-  }
-  if (work.state !== 'back') return undefined
-  if (!sent) return { rank: 2, kind: 'again' }
-  if (w.at - (work.turnAt ?? 0) < paceFor(w.now, work.agentId).speed.nudge * MIN) return undefined
-  // Moved on since it was last told: it gets the whole of it again, with that stage's rules.
-  return { rank: 2, kind: work.stageId === c.stageId ? 'nudge' : 'again' }
-}
+// ---------- what comes next ----------
 
 interface Pick {
   w: FlowWorld
   card: FlowCard
-  rank: number
   kind: FlowSent['kind']
   colleague?: boolean
+  early?: boolean // a new card before the pace's gap has passed
 }
-const better = (a: Pick, b: Pick): number =>
-  a.rank - b.rank || Number(!!b.card.urgent) - Number(!!a.card.urgent) || stageIndex(b.w.board, b.card.stageId) - stageIndex(a.w.board, a.card.stageId) || a.card.position - b.card.position
+const better = (a: Pick, b: Pick): number => callOrder(a.w.board, a.card, b.card, b.w.board)
 
 // Cards whose message to an agent couldn't be written: left alone until something happens on them, or for a while, so one
 // bad card doesn't take that agent's turn every time. Only in memory: a restart tries each once more.
@@ -64,10 +43,12 @@ function skipped(deps: EngineDeps, agentId: string, cardId: string, now: number)
   return !!f && now - f.at < BROKEN_REST && f.last === lastEvent(deps, cardId)
 }
 
-// The agent's next card on every board. `rested`: the pace's gap since its last turn has passed.
+// The agent's next card on every board, in the order people see. The pace's gap since its last turn holds only new cards,
+// and only while there is nothing else to do: with a card to go on with, it works now anyway, and on the first in line.
 function ownPick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTurn: number): { pick?: Pick; has: boolean } {
   const all: Pick[] = []
   let has = false
+  let goesOn = false // there is a card to go on with
   for (const w of worlds) {
     const open = new Set<string>()
     for (const work of w.works) {
@@ -75,41 +56,41 @@ function ownPick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTur
       open.add(work.cardId)
       const card = w.cards.find((c) => c.id === work.cardId)
       const due = card && dueOf(deps, w, card, work)
-      if (due && !skipped(deps, agentId, card.id, w.at) && !whyNot(w, card, agentId)) all.push({ w, card, ...due })
+      if (due && !skipped(deps, agentId, card.id, w.at) && !whyNot(w, card, agentId)) {
+        all.push({ w, card, kind: due })
+        goesOn = true
+      }
     }
     const rested = w.at - lastTurn >= paceFor(w.now, agentId).speed.next * MIN
     let fresh = false
     for (const card of startable(w, agentId)) {
       if (open.has(card.id) || skipped(deps, agentId, card.id, w.at)) continue
       has = true
-      // A card it already worked on that came back or was answered goes first, with no gap.
+      // A card it already worked on that came back or was answered is not a new one.
       const last = deps.db.flow.works(card.id).filter((x) => x.agentId === agentId).at(-1)
-      if (last && answered(deps, last)) all.push({ w, card, rank: 0, kind: 'back' })
-      else if (rested && !fresh) {
-        all.push({ w, card, rank: 3, kind: 'start' })
+      if (last && answered(deps, last)) {
+        all.push({ w, card, kind: 'back' })
+        goesOn = true
+      } else if (!fresh) {
+        all.push({ w, card, kind: 'start', early: !rested })
         fresh = true // startable is already best first
       }
     }
   }
-  return { pick: all.sort(better)[0], has }
+  return { pick: all.filter((p) => goesOn || !p.early).sort(better)[0], has }
 }
 
-// With nothing of its own: a card a colleague of the same job hasn't begun, from the one with the most waiting.
+// With nothing of its own: the first card in line that a colleague of the same job hasn't begun.
 function colleaguePick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTurn: number): Pick | undefined {
-  let best: { n: number; pick: Pick } | undefined
+  const all: Pick[] = []
   for (const w of worlds) {
     if (w.at - lastTurn < paceFor(w.now, agentId).speed.next * MIN) continue
-    const queues = new Map<string, FlowCard[]>()
-    const queue = (lead: string): FlowCard[] => queues.get(lead) ?? (queues.set(lead, startable(w, lead)), queues.get(lead)!)
     for (const card of w.cards) {
       if (!upForGrabs(w, card, agentId) || skipped(deps, agentId, card.id, w.at) || whyNot(w, card, agentId, { colleague: true })) continue
-      const theirs = queue(card.lead!)
-      // The one they'd reach last.
-      const n = theirs.length * 1000 + theirs.findIndex((c) => c.id === card.id)
-      if (!best || n > best.n) best = { n, pick: { w, card, rank: 3, kind: 'start', colleague: true } }
+      all.push({ w, card, kind: 'start', colleague: true })
     }
   }
-  return best?.pick
+  return all.sort(better)[0]
 }
 
 // True when a message went out. `read` leaves with the board as it now stands, or empty to read it again.

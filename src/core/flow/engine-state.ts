@@ -1,10 +1,11 @@
 // What the engine is doing, per card and per agent, for a screen: who is at work, waiting, resting or stuck, and what
 // comes next. Read-only.
 import { paceFor } from '../../shared/board-now'
-import { goingWork, isHalted, isSettled, leadOf, openHere, startable, whyNot, workStage, type FlowWorld } from '../../shared/flow/rules'
+import { goingWork, isHalted, isSettled, leadOf, openHere, startable, upForGrabs, whyNot, workStage, type FlowTurn, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowAgentState, FlowCard, FlowCardState, FlowState, FlowWork } from '../../shared/flow/types'
 import { inQuietHours, type Settings } from '../../shared/types'
 import type { Db } from '../db'
+import { dueOf } from './engine-due'
 import { isIts } from './halt'
 import { loadWorld } from './world'
 
@@ -15,6 +16,7 @@ const MIN = 60_000
 export interface BoardState extends FlowState {
   quiet: boolean
   ready: Map<string, string[]>
+  turn: (cardId: string) => FlowTurn // where the card stands in its stage
   nextAt: (agentId: string) => number
 }
 
@@ -59,14 +61,30 @@ export function stateOf(db: Db, settings: Settings, w: FlowWorld): BoardState {
       else if (rest > now) row('resting', { at: rest })
       else {
         const block = whyNot(w, c, agentId)
+        const due = work && !block ? dueOf({ db }, w, c, work) : undefined
         if (block) row(work ? 'waiting' : 'held', { why: block })
-        else if (quiet && (!work || work.state === 'back')) row('held', { why: { why: 'quiet' } })
+        else if (quiet && (!work || due || work.state === 'back')) row('held', { why: { why: 'quiet' } })
         else if (!work) row('next', { at: nextAt(agentId) })
+        else if (due) row('next', { at: now })
         else if (work.state === 'back') row('next', { at: Math.max(now, (work.turnAt ?? now) + paceFor(w.now, agentId).speed.nudge * MIN) })
         else row('waiting')
       }
     }
   }
+  // Its place doesn't hang on the pace nor on who is busy: those hold every card alike.
+  const working = new Set(cards.filter((x) => x.state === 'working').map((x) => x.cardId))
+  const inLine = new Set<string>()
+  for (const id of w.agents) {
+    if (!w.canWork(id)) continue
+    const own = startable(w, id, { inLine: true }).filter((c) => {
+      const work = sessions.get(c.id)?.filter((x) => x.agentId === id).at(-1)
+      return !work || work.state === 'back' || !!dueOf({ db }, w, c, work)
+    })
+    // With nothing of its own, it takes what a colleague hasn't begun.
+    const takes = own.length ? own : w.cards.filter((c) => upForGrabs(w, c, id) && !whyNot(w, c, id, { colleague: true, inLine: true }))
+    for (const c of takes) inLine.add(c.id)
+  }
+  const turn = (id: string): FlowTurn => (working.has(id) ? 'now' : inLine.has(id) ? 'next' : 'wait')
   const ready = new Map<string, string[]>()
   const can = new Map<string, FlowCard[]>()
   const longestIdle = w.agents.filter((id) => w.canWork(id)).sort((a, b) => (turns.get(a) ?? 0) - (turns.get(b) ?? 0))
@@ -89,7 +107,7 @@ export function stateOf(db: Db, settings: Settings, w: FlowWorld): BoardState {
       ...(next ? { nextCardId: next.id, ...(quiet ? {} : { nextAt: nextAt(agentId) }) } : {})
     }
   })
-  return { cards, agents, quiet, ready, nextAt }
+  return { cards, agents, quiet, ready, turn, nextAt }
 }
 
 export function flowState(db: Db, settings: Settings, boardId: string, now = Date.now()): FlowState {

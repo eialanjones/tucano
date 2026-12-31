@@ -84,7 +84,7 @@ function Quadro({ view, filters, hits, onFilters, filtersOpen, onFiltersOpen, on
     const t = v.tiles.find((y) => y.id === id)
     const stage = v.board.stages.find((s) => s.id === to)
     if (!t || !stage || (stage.done && t.stageId === to)) return false
-    const near = stage.done ? {} : neighbours(byStage(v).get(to) ?? [], id, over, under)
+    const near = stage.done ? {} : neighbours(byStage(v).get(to) ?? [], t, over, under)
     if (near === null && t.stageId === to) return false
     setActive(id)
     void card.move(v, t, to, near ?? {})
@@ -110,8 +110,8 @@ function Quadro({ view, filters, hits, onFilters, filtersOpen, onFiltersOpen, on
       }
       const list = now.current.shown.get(t.stageId) ?? []
       const i = list.findIndex((y) => y.id === id)
-      if (way === 'up' && i > 0) moveTo(id, t.stageId, list[i - 2]?.id, list[i - 1]!.id)
-      else if (way === 'down' && i < list.length - 1) moveTo(id, t.stageId, list[i + 1]!.id, list[i + 2]?.id)
+      const moved = way === 'up' ? i > 0 && moveTo(id, t.stageId, list[i - 2]?.id, list[i - 1]!.id) : i < list.length - 1 && moveTo(id, t.stageId, list[i + 1]!.id, list[i + 2]?.id)
+      if (!moved) said(id) // as far as it goes: said, so the key doesn't seem dead
     }
   }
   useBoardKeys(box, keys, view)

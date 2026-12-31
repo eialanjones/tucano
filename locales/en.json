@@ -7458,6 +7458,7 @@
   "ui.flow.board.board": "Board",
   "ui.flow.board.boardBack": "“{name}” is back.",
   "ui.flow.board.boards": "Boards",
+  "ui.flow.board.cantYet": "Can’t go on yet",
   "ui.flow.board.cardNotHere": "This card isn’t here anymore, or you don’t have access to its board.",
   "ui.flow.board.changeBoard": "Change board",
   "ui.flow.board.clearProject": "Clear the project filter",

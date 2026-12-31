@@ -1,4 +1,5 @@
 // Which cards the search and the filters leave on the board, and what a card made there starts with. Pure.
+import { inTurn } from '../../../../../shared/flow/rules'
 import type { FieldValue, FlowField } from '../../../../../shared/flow/types'
 import type { FlowBoardView, FlowHits, FlowTile } from '../../../../../shared/flow/view'
 import type { Filters } from '../../../store/flow'
@@ -40,23 +41,34 @@ export function matcher(v: FlowBoardView, f: Filters, hits: FlowHits | null, you
   }
 }
 
-// The board's own order; the end shows what finished last on top.
+// The order the board calls the cards in; the end shows what finished last on top.
 export function byStage(v: FlowBoardView): Map<string, FlowTile[]> {
   const out = new Map<string, FlowTile[]>(v.board.stages.map((s) => [s.id, []]))
   for (const t of v.tiles) out.get(t.stageId)?.push(t)
-  for (const s of v.board.stages) out.get(s.id)!.sort(s.done ? (a, b) => (b.doneAt ?? b.stageAt) - (a.doneAt ?? a.stageAt) : (a, b) => a.position - b.position)
+  for (const s of v.board.stages) out.get(s.id)!.sort(s.done ? (a, b) => (b.doneAt ?? b.stageAt) - (a.doneAt ?? a.stageAt) : inTurn)
   return out
 }
 
 // Where it was dropped among the cards that are drawn, said over the whole stage: some may be hidden by a filter or by
-// "show more". null: that is where it already is. `over`: the drawn card right above it; `under`: right below.
-export function neighbours(whole: FlowTile[], id: string, over: string | undefined, under: string | undefined): { above?: string; below?: string } | null {
-  const rest = whole.filter((t) => t.id !== id)
-  const at = over ? rest.findIndex((t) => t.id === over) + 1 : under ? rest.findIndex((t) => t.id === under) : rest.length
-  if (whole.findIndex((t) => t.id === id) === at) return null
-  const [above, below] = [rest[at - 1]?.id, rest[at]?.id]
-  return { ...(above ? { above } : {}), ...(below ? { below } : {}) }
+// "show more". A card changes places only with the ones that stand as it does (someone on it, in line, waiting; urgent or
+// not): dropped past them, it goes to that end of them. One neighbour is enough, and the core finds the other. null: that
+// is where it already is. `over`: the drawn card right above it; `under`: right below.
+export function neighbours(whole: FlowTile[], card: FlowTile, over: string | undefined, under: string | undefined): { above?: string; below?: string } | null {
+  // From another stage, how it will stand here isn't known yet: it goes by the card in line it was dropped by.
+  if (!whole.some((t) => t.id === card.id)) {
+    if (under && (!over || whole.find((t) => t.id === under)?.turn === 'next')) return { below: under }
+    return over ? { above: over } : {}
+  }
+  const rest = whole.filter((t) => t.id !== card.id)
+  const mine = rest.filter((t) => alike(t, card))
+  if (!mine.length) return null
+  const drop = over ? rest.findIndex((t) => t.id === over) + 1 : under ? rest.findIndex((t) => t.id === under) : rest.length
+  const first = rest.indexOf(mine[0]!)
+  const at = Math.max(0, Math.min(mine.length, drop - first))
+  if (whole.filter((t) => t.id === card.id || alike(t, card)).findIndex((t) => t.id === card.id) === at) return null
+  return at > 0 ? { above: mine[at - 1]!.id } : { below: mine[0]!.id }
 }
+const alike = (a: FlowTile, b: FlowTile): boolean => (a.turn ?? 'next') === (b.turn ?? 'next') && !!a.urgent === !!b.urgent
 
 export interface Inherited { lead?: string; projectId?: string; categoryId?: string; typeId?: string; fields: Record<string, FieldValue> }
 // A card made while a filter is on would vanish at once without what the filter asks for.

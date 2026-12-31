@@ -231,17 +231,18 @@ export const isHalted = (c: Pick<FlowCard, 'halt'>, agentId: string): boolean =>
 
 // Why this agent can't start this card now; undefined: it can. `byHand`: a person said to start it, which goes over the
 // pace, the hours and a person's stop (never over the pause of the whole app, a stage's, or who works where).
-// `colleague`: it would take a card whose lead hasn't started, from someone who does the same job.
-export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHand?: boolean; colleague?: boolean } = {}): Block | undefined {
+// `colleague`: it would take a card whose lead hasn't started, from someone who does the same job. `inLine`: whether it is
+// only a matter of its turn: the pace, the hours, a pause and the limits hold everyone, and change no card's place.
+export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHand?: boolean; colleague?: boolean; inLine?: boolean } = {}): Block | undefined {
   const { board: b, at } = w
   const from = stageOf(b, c.stageId)
   const stage = workStage(b, c)
   if (!from || !stage || isSettled(b, c)) return { why: 'done' }
   if (c.suggestedBy) return { why: 'suggested' }
   const paused = [from, stage].find((s) => isPaused(s, at))
-  if (paused) return { why: 'stage_paused', until: paused.paused!.until }
-  if (w.now.doing === 'paused') return { why: 'paused' }
-  if (!opts.byHand) {
+  if (paused && !opts.inLine) return { why: 'stage_paused', until: paused.paused!.until }
+  if (w.now.doing === 'paused' && !opts.inLine) return { why: 'paused' }
+  if (!opts.byHand && !opts.inLine) {
     if (w.now.doing === 'stop') return { why: 'stopped' }
     if (w.now.doing === 'off' && !(w.now.plan.urgent && c.urgent)) return { why: 'hours' }
   }
@@ -274,7 +275,7 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   if (!lead && other && !named) return { why: 'lead', who: other.agentId }
   if (stage.people.length && !stage.people.includes(agentId) && !named) return { why: 'not_here' }
   if (stage.other && workedOn(w, c).has(agentId)) return { why: 'did_it' }
-  if (stage.id !== from.id && stage.hold && isFull(w, stage)) return { why: 'full', stage: stage.id }
+  if (!opts.inLine && stage.id !== from.id && stage.hold && isFull(w, stage)) return { why: 'full', stage: stage.id }
   if (open.length) {
     const todo = stepsFor(w, takes ? { ...c, lead: agentId } : c, agentId)
     if (!todo.length) return { why: 'no_steps' }
@@ -282,6 +283,7 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   // What it was offered may be of the stage ahead, which its start moves the card to.
   const now = stepsNow(w, takes ? { ...c, lead: agentId } : c, agentId)
   if (now.length && now.every((s) => stepWaits(w, s))) return { why: 'waits' }
+  if (opts.inLine) return undefined
   const going = w.works.filter((x) => x.state === 'going' && x.cardId !== c.id)
   const has = going.filter((x) => x.agentId === agentId && index(w).card.get(x.cardId)?.stageId === stage.id).length
   if (stage.each && has >= stage.each) return { why: 'busy_here', has }
@@ -300,15 +302,27 @@ export function offered(w: FlowWorld, c: FlowCard): boolean {
   return (s.people.length ? s.people : w.agents).some((id) => w.canWork(id) && !did?.has(id))
 }
 
-// The cards an agent could start now, best first: urgent ones, then the stages nearest the end (finish before starting
-// more), then the board's order. Only its own: what it could take over is asked apart, card by card.
-export function startable(w: FlowWorld, agentId: string): FlowCard[] {
-  const stage = (c: FlowCard): number => stageIndex(w.board, c.stageId)
+// The order cards are called in, the only one there is: urgent ones, then the stages nearest the end (finish before
+// starting more), then the place each has in its stage. The screen draws a stage in this same order (inTurn).
+// `other`: the second card's board, when it is another one.
+export const callOrder = (b: FlowBoard, a: FlowCard, c: FlowCard, other = b): number =>
+  Number(!!c.urgent) - Number(!!a.urgent) || stageIndex(other, c.stageId) - stageIndex(b, a.stageId) || a.position - c.position
+
+// Where a card stands in its stage: someone is on it, its turn is coming, or it waits for something else.
+export type FlowTurn = 'now' | 'next' | 'wait'
+const TURNS: Record<FlowTurn, number> = { now: 0, next: 1, wait: 2 }
+type Turned = { turn?: FlowTurn; urgent?: true; position: number }
+export const inTurn = (a: Turned, b: Turned): number =>
+  TURNS[a.turn ?? 'next'] - TURNS[b.turn ?? 'next'] || Number(!!b.urgent) - Number(!!a.urgent) || a.position - b.position
+
+// The cards an agent could start now, best first; `inLine`: the ones it will, once its turn comes (whyNot). Only its own:
+// what it could take over is asked apart, card by card.
+export function startable(w: FlowWorld, agentId: string, opts: { inLine?: boolean } = {}): FlowCard[] {
   // A check with no people of its own is for any agent that didn't make the card.
   const openCheck = (c: FlowCard, s = workStage(w.board, c)): boolean => !!s?.other && !s.people.length && !leadOf(w, c)
   return w.cards
-    .filter((c) => (c.lead === agentId || !!workStage(w.board, c)?.people.includes(agentId) || openCheck(c) || openHere(w, c).some((s) => s.who === agentId)) && !whyNot(w, c, agentId))
-    .sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent) || stage(b) - stage(a) || a.position - b.position)
+    .filter((c) => (c.lead === agentId || !!workStage(w.board, c)?.people.includes(agentId) || openCheck(c) || openHere(w, c).some((s) => s.who === agentId)) && !whyNot(w, c, agentId, opts))
+    .sort((a, b) => callOrder(w.board, a, b))
 }
 
 // ---------- moving ----------

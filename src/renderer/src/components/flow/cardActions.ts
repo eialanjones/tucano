@@ -49,8 +49,10 @@ const working = (t: FlowTile): string[] => t.runs?.filter((r) => r.state === 'wo
 
 function placeOf(v: FlowBoardView, t: FlowTile, to: string, above?: string, below?: string): number {
   const all = inStage(v, to).filter((x) => x.id !== t.id)
-  const at = (id: string | undefined): number | undefined => all.find((x) => x.id === id)?.position
-  const [a, b] = [at(above), at(below)]
+  // With one neighbour only, the other is whoever is on its other side, as in the core.
+  const [i, j] = [all.findIndex((x) => x.id === above), all.findIndex((x) => x.id === below)]
+  const a = (i >= 0 ? all[i] : j >= 0 ? all[j - 1] : undefined)?.position
+  const b = (j >= 0 ? all[j] : i >= 0 ? all[i + 1] : undefined)?.position
   return a !== undefined && b !== undefined ? (a + b) / 2 : a !== undefined ? a + GAP : b !== undefined ? b - GAP : (all.at(-1)?.position ?? 0) + GAP
 }
 // `above`, `below`: the cards it was dropped between; without them it goes last. In its own stage it only changes places.

@@ -7458,6 +7458,7 @@
   "ui.flow.board.board": "Quadro",
   "ui.flow.board.boardBack": "“{name}” voltou.",
   "ui.flow.board.boards": "Quadros",
+  "ui.flow.board.cantYet": "Ainda não podem seguir",
   "ui.flow.board.cardNotHere": "Esse cartão não existe mais, ou você não tem acesso ao quadro dele.",
   "ui.flow.board.changeBoard": "Trocar de quadro",
   "ui.flow.board.clearProject": "Tirar o filtro do projeto",

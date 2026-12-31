@@ -20,9 +20,10 @@ const MINE = { ok: 'ui.flow.tile.needsOk', step_ok: 'ui.flow.tile.needsOk', ques
 // `first`: the title of the card this one comes after.
 export function badgeOf(t: FlowTile, who: (id: string) => Who, first: string | undefined): Badge | undefined {
   const runs = (state: string) => t.runs?.filter((r) => r.state === state) ?? []
-  if (t.mine) return { tone: t.mine === 'steps' ? 'you' : 'act', text: L(MINE[t.mine]) }
-  if (t.suggestedBy) return { tone: 'idea', text: L('ui.flow.tile.suggestion'), icon: 'spark', more: L('ui.flow.tile.suggestedBy', { name: who(t.suggestedBy).name }) }
   const working = runs('working')
+  // Its steps with the reader don't hide that someone is on it: that is why it is at the top.
+  if (t.mine && !(t.mine === 'steps' && working.length)) return { tone: t.mine === 'steps' ? 'you' : 'act', text: L(MINE[t.mine]) }
+  if (t.suggestedBy) return { tone: 'idea', text: L('ui.flow.tile.suggestion'), icon: 'spark', more: L('ui.flow.tile.suggestedBy', { name: who(t.suggestedBy).name }) }
   if (working.length > 1) return { tone: 'work', text: L('ui.flow.tile.manyWorking', { n: working.length }), more: working.map((r) => who(r.agentId).name).join(', ') }
   if (working[0]) return { tone: 'work', text: L('ui.flow.tile.working', { agent: who(working[0].agentId).name }), ...(working[0].at ? { since: working[0].at } : {}) }
   if (runs('stuck').length || (!t.runs?.length && t.why?.why === 'stuck')) return { tone: 'warn', text: L('ui.flow.tile.stuck') }

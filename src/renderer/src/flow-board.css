@@ -45,6 +45,8 @@
 .fl-guide b { display: block; font-size: 13px; font-weight: 600; color: var(--text-3); }
 
 /* nothing in it, more of it, one more */
+.fl-waitline { margin: 6px 4px 0 !important; display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 550; color: var(--text-3); }
+.fl-waitline::after { content: ''; flex: 1; height: 1px; background: var(--fl-line2); }
 .fl-nocards { margin: 0 !important; padding: 20px 14px; border: 1.5px dashed var(--fl-line2); border-radius: 12px; text-align: center; font-size: 13.5px; text-wrap: balance; color: var(--text-3); }
 .fl-hole ~ .fl-nocards { display: none; }
 .fl-first { min-height: 96px; display: grid; place-items: center; align-content: center; gap: 6px; border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 12px; font-weight: 600; color: var(--fl-accent); background: var(--panel); transition: var(--transition-ui); }

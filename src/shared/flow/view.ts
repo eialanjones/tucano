@@ -1,7 +1,7 @@
 // What the board's screens read. Built by the core for one person: what they may not see is not here.
 import type { BoardNow } from '../board-now'
 import type { PersonGuide } from '../person-guide'
-import type { Block } from './rules'
+import type { Block, FlowTurn } from './rules'
 import type { FieldValue, FlowAccess, FlowAgentState, FlowBoard, FlowEvent, FlowIcon, FlowProject, FlowRole, FlowRunState, FlowWait } from './types'
 
 export type FlowNames = Record<string, { name: string; agent?: true; gone?: true }> // everyone quoted in the answer
@@ -52,6 +52,7 @@ export interface FlowTile {
   you?: { who: string; what: string; for?: 'ok' | 'steps'; to?: string }
   mine?: 'ok' | 'step_ok' | 'question' | 'steps' // it is with the reader, and for what (first that applies, in this order)
   waits?: { text: string; until?: number } // all that is open waits: the wait that ends first
+  turn?: FlowTurn // where it stands in its stage; none once finished
   runs?: FlowRun[]
   why?: FlowWhy // no agent on it and none coming: why
   whyAgent?: string // the agent that `why` is about, when it is about one
