@@ -5664,7 +5664,7 @@
   "ui.calls.personConfirmTitle": "{name} é {person}?",
   "ui.calls.personConfirmBody": "O que for pedido por voz no WhatsApp de {name} será feito como {person}, com as permissões dessa pessoa, e ela poderá aprovar falando.",
   "ui.calls.out.title": "Ligar para as pessoas",
-  "ui.calls.out.text": "O agente liga para quem já escreveu para este número, no horário e nos minutos definidos abaixo, sem perguntar antes.",
+  "ui.calls.out.text": "O agente liga para quem já escreveu para este número, no horário e nos minutos definidos nesta tela, sem perguntar antes.",
   "ui.calls.out.risk": "Ligar é mais arriscado que atender: o WhatsApp pode bloquear o número.",
   "ui.calls.out.confirmTitle": "Deixar o agente ligar para as pessoas?",
   "ui.calls.out.confirmBody": "O agente vai poder ligar, sem pedir o seu OK, para quem já escreveu para este número. Ligações por QR code podem bloquear o número.",

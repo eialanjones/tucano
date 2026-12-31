@@ -139,8 +139,8 @@ export function CallsRows({ n, agents, calls, onAccess }: { n: WhatsAppNumber; a
       )}
       {(error || state?.problem) && !preparing && <p className="note note--error" role="alert">{error || state?.problem}</p>}
       {on && state?.paused && <p className="muted small">{L('ui.calls.teamPaused')}</p>}
-      {on && state && <CallsOut on={state.settings.outgoing} onChange={(outgoing) => calls.save({ outgoing, ...zoneOf(calls.current()) })} />}
       {on && state && <CallsBody n={n} agents={agents} calls={calls} s={state.settings} onAccess={onAccess} />}
+      {on && state && <CallsOut on={state.settings.outgoing} onChange={(outgoing) => calls.save({ outgoing, ...zoneOf(calls.current()) })} />}
     </div>
   )
 }

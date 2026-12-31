@@ -5664,7 +5664,7 @@
   "ui.calls.personConfirmTitle": "Is {name} {person}?",
   "ui.calls.personConfirmBody": "What is asked by voice on the WhatsApp of {name} will be done as {person}, with their permissions, and they can approve it out loud.",
   "ui.calls.out.title": "Call people",
-  "ui.calls.out.text": "The agent calls whoever has already written to this number, within the hours and minutes below, without asking first.",
+  "ui.calls.out.text": "The agent calls whoever has already written to this number, within the hours and minutes set on this screen, without asking first.",
   "ui.calls.out.risk": "Calling is riskier than answering: WhatsApp can block the number.",
   "ui.calls.out.confirmTitle": "Let the agent call people?",
   "ui.calls.out.confirmBody": "The agent will be able to call whoever has written to this number, without asking for your OK. Calls by QR code can get the number blocked.",

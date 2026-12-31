@@ -2434,7 +2434,7 @@
   "ui.calls.minutesSeconds": "{m} dk {s} sn",
   "ui.calls.voiceHint": "Bu ses WhatsApp aramalarını da yanıtlar.",
   "ui.calls.out.title": "İnsanları ara",
-  "ui.calls.out.text": "Ajan, bu numaraya daha önce yazmış kişileri aşağıdaki saat ve dakika sınırları içinde, önceden sormadan arar.",
+  "ui.calls.out.text": "Ajan, bu numaraya daha önce yazmış kişileri bu ekranda belirlenen saat ve dakika sınırları içinde, önceden sormadan arar.",
   "ui.calls.out.risk": "Aramak yanıtlamaktan daha risklidir: WhatsApp numarayı engelleyebilir.",
   "ui.calls.out.confirmTitle": "Ajan insanları arayabilsin mi?",
   "ui.calls.out.confirmBody": "Ajan, bu numaraya yazmış kişileri onayınızı istemeden arayabilecek. QR kodla yapılan aramalar numaranın engellenmesine yol açabilir.",
