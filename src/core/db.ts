@@ -90,6 +90,7 @@ import type { Priority } from '../shared/cards'
 import type { AttentionPrefs, Channel, DeviceAttention, Level, NoticeRow, NoticeType } from '../shared/attention'
 import { askOf, closeAsk, keepAsk, openAsks, openAskIn, type AskRow } from './db-asks'
 import type { Delivery, Epic, EpicNote, Goal, GoalState, Measure, Guard, Reading } from '../shared/goals'
+import type { RoutineEvent } from './runs'
 import type { ReachRow } from './reach'
 import type { Change, Match, Stretch, Waiting } from './stale'
 import { isWorkplace } from '../shared/workplace'
@@ -4037,14 +4038,14 @@ export class Db {
 
   // ---------- a webhook routine's calls from outside (src/core/hooks-outside.ts) ----------
 
-  enqueueRoutineEvent(id: string, event: { source: string; title: string; body: string }, at: number, limit: number): boolean {
+  enqueueRoutineEvent(id: string, event: RoutineEvent, at: number, limit: number): boolean {
     const count = Number(this.db.prepare('SELECT COUNT(*) AS n FROM routine_inbox WHERE routine_id = ?').get(id)?.['n'])
     if (count >= limit) return false
     this.db.prepare('INSERT INTO routine_inbox (routine_id, ask_id, at, event) VALUES (?, ?, ?, ?)').run(id, randomUUID(), at, JSON.stringify(event))
     return true
   }
 
-  nextRoutineEvent(id: string): { askId: string; scheduledAt: number; event: { source: string; title: string; body: string } } | undefined {
+  nextRoutineEvent(id: string): { askId: string; scheduledAt: number; event: RoutineEvent } | undefined {
     const row = this.db.prepare('SELECT * FROM routine_inbox WHERE routine_id = ? ORDER BY seq LIMIT 1').get(id)
     if (!row) return undefined
     return { askId: String(row['ask_id']), scheduledAt: Number(row['at']), event: JSON.parse(String(row['event'])) }
