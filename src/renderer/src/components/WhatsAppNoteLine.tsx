@@ -172,7 +172,7 @@ function RuleNote({ message }: { message: Message }): ReactNode {
         <span className="grow" />
         {admin && !note.undone && (
           <>
-            <button className="wa-ign-lnk" onClick={() => (setTab('settings', 'conexoes'), navigate({ kind: 'settings' }))}>{L('ui.whatsAppNoteLine.adjust')}</button>
+            <button className="wa-ign-lnk" onClick={() => (setTab('settings', 'whatsapp'), navigate({ kind: 'settings' }))}>{L('ui.whatsAppNoteLine.adjust')}</button>
             <button className="wa-ign-lnk" disabled={busy} onClick={() => void undo()}>{L('ui.whatsAppNoteLine.undo')}</button>
           </>
         )}

@@ -18,9 +18,12 @@ import { useForGood, useFreed, useHold } from '../hold'
 import { ROTINA_WEBHOOK } from '../../../../shared/vault'
 import { WebhookBody, WebhookRoutineLink } from '../WebhookApproval'
 import { ownValue } from '../../../../shared/own-value'
+import { ownClick } from '../../repeat-click'
 import { toolWords } from '../Conversation'
 import { BrowserCard } from '../Panel'
 import { message as errorText } from '../Invite'
+import { ServiceRequestCard } from '../ConnectorStore'
+import { serviceAsked } from '../../../../shared/types'
 import { asksAccount, asksKey, leveApp, leveArgs, leveWhat, noWayBack, verbOf } from './what'
 import { ConnectPage } from './Connect'
 import { KeyRequestCard } from '../Vault'
@@ -180,6 +183,12 @@ export function Decide({ id }: { id: string }): ReactNode {
   const hold = useHold({ id, live: approval?.state === 'pending' && !busy, onHeld: (which) => decide('approved', which === 'always') })
   // The person's own account on a service, asked for by a colleague: linked on its page, never allowed with a yes.
   if (approval && asksAccount(approval)) return <ConnectPage approval={approval} />
+  if (approval && serviceAsked(approval))
+    return (
+      <div className="lv-page lv-narrow">
+        <ServiceRequestCard approval={approval} />
+      </div>
+    )
   if (done) return <Done approval={done} name={name} freed={freedLine} />
   if (!approval || approval.state !== 'pending')
     return (
@@ -305,7 +314,7 @@ export function Decide({ id }: { id: string }): ReactNode {
                 <span>{L('ui.conversation.holdToApproveJustThis')}</span>
               </button>
             )}
-            <button className="lv-btn lv-btn--tall" disabled={busy} onClick={() => decide('refused')}>
+            <button className="lv-btn lv-btn--tall" disabled={busy} onClick={ownClick(() => decide('refused'))}>
               {no}
             </button>
             {holdAlways ? (
@@ -317,7 +326,7 @@ export function Decide({ id }: { id: string }): ReactNode {
                 <p className="approval__forgood-note">{L(admin ? 'ui.leve.decide.otherDeletionsStillAsk' : 'ui.leve.decide.otherDeletionsStillAskAdminUndoes', { name })}</p>
               </div>
             ) : (
-              <button className="lv-btn lv-btn--go lv-btn--tall lv-btn--yes" disabled={busy} onClick={() => decide('approved')}>
+              <button className="lv-btn lv-btn--go lv-btn--tall lv-btn--yes" disabled={busy} onClick={ownClick(() => decide('approved'))}>
                 {yes}
               </button>
             )}
@@ -361,7 +370,7 @@ export function Decide({ id }: { id: string }): ReactNode {
           </p>
         )}
         <div className="lv-decide__actions">
-          <button className="lv-btn lv-btn--go lv-btn--tall lv-btn--yes" disabled={busy} onClick={() => decide('approved')}>
+          <button className="lv-btn lv-btn--go lv-btn--tall lv-btn--yes" disabled={busy} onClick={ownClick(() => decide('approved'))}>
             {yes}
           </button>
           {askThem}
@@ -370,7 +379,7 @@ export function Decide({ id }: { id: string }): ReactNode {
               {L('ui.leve.decide.illDoItMyself')}
             </button>
           )}
-          <button className="lv-btn lv-btn--tall lv-btn--no" disabled={busy} onClick={() => decide('refused')}>
+          <button className="lv-btn lv-btn--tall lv-btn--no" disabled={busy} onClick={ownClick(() => decide('refused'))}>
             {no}
           </button>
         </div>

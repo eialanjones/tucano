@@ -314,6 +314,7 @@ export const COUNTED: Record<Method, boolean> = {
   harnessMcps: false,
   importHarnessMcp: true,
   updateTool: true,
+  updateTools: true,
   shareComputer: true,
   checkTrigger: true,
   refreshEngines: false,
@@ -528,6 +529,7 @@ export const USAGE_SETTINGS = [
   'wikiEdits',
   'wikiReview',
   'wikiDir',
+  'defaultModel',
   'defaultLimit',
   'approvalTtlHours',
   'questionDeadlineHours',
@@ -618,6 +620,8 @@ export const DOORS = ['sidebar', 'account_menu', 'notices', 'search', 'tabs', 'l
 export type Door = (typeof DOORS)[number]
 
 export const WINDOWS = [
+  'settings',
+  'agent',
   'panel',
   'looks',
   'news',
@@ -628,10 +632,10 @@ export const WINDOWS = [
   'routine',
   'routine_outside',
   'skill',
-  'connector',
+  'connectors',
+  'connector_who',
   'connector_setup',
   'connector_import',
-  'agent_connectors',
   'channel',
   'channel_people',
   'channel_agents',

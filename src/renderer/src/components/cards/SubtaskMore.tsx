@@ -6,6 +6,7 @@ import { onClock, onTrain, returnedWork, stuckWait } from '../../../../shared/bo
 import { taskPriority } from '../../../../shared/cards'
 import { MAX_TASK_NOTES, MAX_TASK_TITLE, type Task, type TaskInput } from '../../../../shared/types'
 import { taskKind } from '../../board'
+import { ownClick } from '../../repeat-click'
 import { call } from '../../rpc'
 import { useThread } from '../../opening-rest'
 import { navigate, openThread, stopRun, toast, useStore } from '../../store'
@@ -241,7 +242,7 @@ export function SubtaskMore({ b, v, t, data, onAddDoc, onOpenDoc, onDecide }: { 
             </>
           )}
           {mine && !person && !t.suggestedBy && kind === 'todo' && !blocker && (
-            <button className="cq-btn is-ink is-sm" onClick={() => void start(b, v, t, a?.name ?? '').then((r) => r === 'pick' && toast(L('ui.cards.pickWhoFirst')))}>
+            <button className="cq-btn is-ink is-sm" onClick={ownClick(() => void start(b, v, t, a?.name ?? '').then((r) => r === 'pick' && toast(L('ui.cards.pickWhoFirst'))))}>
               {returnedWork(t) ? L('ui.cards.continue') : L('ui.cards.startNow')}
             </button>
           )}

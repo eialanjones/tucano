@@ -1,4 +1,4 @@
-// Settings › Connections › Google Meet: whether the agents may join meetings, and how they behave in one. One box, a
+// Settings › Phone › Google Meet: whether the agents may join meetings, and how they behave in one. One box, a
 // line for each choice; what only matters with it on shows only then. Every change saves at once, and one that fails
 // goes back and says why.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'

@@ -5,6 +5,7 @@ import { L } from '../../../../shared/lang'
 import { canContinue } from '../../../../shared/run-progress'
 import type { Approval, Inbox } from '../../../../shared/types'
 import type { BoardCard } from '../../board'
+import { ownClick } from '../../repeat-click'
 import { continueRun, navigate, openThread, retryRun, sendMessage, stopRun, teamMode, toast, useStore } from '../../store'
 import { ApprovalCard, QuestionCard } from '../Conversation'
 import { Clamp } from './SubtaskMore'
@@ -57,9 +58,9 @@ export function AskBody({ card, approval, question: q, stuck, data }: { card?: B
         {stuckRun.error && <Clamp text={stuckRun.error} />}
         <div className="cq-acts">
           {card.state === 'paused' || canContinue(stuckRun) ? (
-            <button className="cq-btn is-ink" onClick={() => continueRun(last.id)}>{L('ui.cards.continue')}</button>
+            <button className="cq-btn is-ink" onClick={ownClick(() => continueRun(last.id))}>{L('ui.cards.continue')}</button>
           ) : (
-            RETRYABLE.has(stuckRun.status) && <button className="cq-btn is-ink" onClick={() => retryRun(last.id)}>{L('ui.cards.tryAgain')}</button>
+            RETRYABLE.has(stuckRun.status) && <button className="cq-btn is-ink" onClick={ownClick(() => retryRun(last.id))}>{L('ui.cards.tryAgain')}</button>
           )}
           {card.state === 'paused' && <button className="cq-btn is-ghost" onClick={() => stopRun(last.id)}>{L('ui.cards.stop')}</button>}
         </div>
