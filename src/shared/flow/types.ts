@@ -117,7 +117,11 @@ export interface FlowCard {
   stalled?: { n: number; since: number } // turns that only changed a wait; since the first of them
 }
 // When it is done, and what is already authorized (`by`: who said so, `ref`: where).
-export interface FlowReady { doneWhen: string; allowed: { what: string; by?: string; ref?: string }[]; at: number; by: string }
+export interface FlowReady { doneWhen: string; allowed: FlowAllowed[]; at: number; by: string }
+// `kind`: one of the five a person has to have said yes to; `ref`: the message where they did.
+export const SENSITIVE = ['delete', 'money', 'access', 'price', 'message'] as const
+export type FlowSensitive = (typeof SENSITIVE)[number]
+export interface FlowAllowed { what: string; kind?: FlowSensitive; by?: string; ref?: string }
 // Someone else put it with a person: only then are they told. Unset: they took it themselves, or an agent has it.
 // `by` 'app': it came to them by itself (who had it left the team, a stage changed hands); `from`: who had it, when they left.
 // `to`: on a step with no name, who led the card then: it is given to them only.

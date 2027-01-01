@@ -28,7 +28,7 @@ import type { VideoUpload, VideoStatus } from './video'
 import type { BoardPlan } from './board-hours'
 import type { BoardHold } from './board-now'
 import type { FieldKind, FieldValue, FlowAccess, FlowIcon, FlowRole } from './flow/types'
-import type { FlowAccessInput, FlowAway, FlowBoards, FlowBoardView, FlowCardView, FlowDocInput, FlowDone, FlowFound, FlowHits, FlowMilestoneInput, FlowProjectView, FlowStepInput, FlowWaitInput } from './flow/view'
+import type { FlowAccessInput, FlowAway, FlowBoards, FlowBoardView, FlowCardView, FlowDocInput, FlowDone, FlowFound, FlowHits, FlowMilestoneInput, FlowPlanView, FlowProjectView, FlowStepInput, FlowWaitInput } from './flow/view'
 import type { Epic, Goal, GoalsState, GoalState, Guard, Measure, Reading } from './goals'
 import type { DispatchState, TucaLeave, Schedule, Task, TaskInput, Os, Account, AccountEngine, AccountHold, ActivityEntry, Delegation, Device, Inbox, Agent, BrowserInput, BrowserSessions, Approval, Artifact, ImageUpload, FileUpload, BrowserView, ComputerInfo, Connector, ConnectorInput, ConnectorPatch, ConnectorScope, ConnectorTool, HarnessMcp, Conversation, EngineId, Invite, Memory, Person, PersonAccess, Role, MemoryScope, Message, Step, Routine, RoutineInput, Report, Settings, SetupState, LoginKey, LoginScreen, LocalSkill, Skill, SkillInput, SkillVersion, Trigger, UsageReport, LocalInfo, VoiceModelId, VoiceStatus, ProposalsResult, AgentApp } from './types'
 import type { WatchAnswerResult, WatchDecideResult, WatchReply, WatchSkillBody, WatchSkillDecideResult, WatchReplyPage, WatchSkillUndoResult, WatchSpeech, WatchState, WatchUsage } from './watch'
@@ -626,6 +626,14 @@ export interface Api {
   flowRemoveMilestone(p: { projectId: string; milestoneId: string }): FlowDone
   flowFinishProject(p: { projectId: string; done: boolean }): FlowDone
   flowDeleteProject(p: { projectId: string }): FlowDone
+  // The board's plan (core/flow/view-plan.ts). All but the first are for a person who runs the board.
+  flowPlan(p: { boardId: string }): FlowPlanView
+  flowApprovePlan(p: { boardId: string; planId: string }): FlowDone
+  flowUndoPlan(p: { boardId: string; planId: string }): FlowDone
+  flowSwapFront(p: { boardId: string; up: string; down?: string }): FlowDone
+  flowAskPlan(p: { boardId: string; text?: string }): FlowDone
+  flowCleanUp(p: { boardId: string; planId: string; cardIds: string[] }): FlowDone // ids: the cards it took off the board
+  flowSetFocus(p: { boardId: string; mode: 'off' | 'shadow' | 'on'; planner?: string; out?: string[]; first?: string[] }): FlowDone
 }
 
 // An event as a window hands it to the core (trackUsage): checked there, never trusted as it comes.

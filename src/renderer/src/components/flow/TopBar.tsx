@@ -1,4 +1,5 @@
-// The bar over the board and the roadmap: which board, which of the two, the search, and the one filled button.
+// The bar over the board, its plan and its roadmap: which board, which of them, the search, and the one filled button.
+// The plan has no search, filter or new card: its page has its own one action.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { canEdit } from '../../../../shared/flow/rules'
@@ -9,7 +10,7 @@ import { PaceButton } from './pace/PaceButton'
 import { BoardMark, FlIcon } from './symbols'
 import { Btn, Menu, menuFrom, type MenuAt } from './ui'
 
-export type Tab = 'board' | 'road'
+export type Tab = 'board' | 'road' | 'plan'
 export type Size = 'wide' | 'tight' | 'small' | 'phone' // of the page, not of the window
 export const sizeOf = (width: number): Size => (width < 760 ? 'phone' : width < 900 ? 'small' : width < 1100 ? 'tight' : 'wide')
 
@@ -41,10 +42,13 @@ export function TopBar({ view, none, name, tab, inProject, size, q, finding, fil
   const [boards, setBoards] = useState<Element | null>(null)
   const [more, setMore] = useState<MenuAt | null>(null)
   const phone = size === 'phone'
-  const finds = finding > 0 || !!q // where there is no room for the field, it opens from its icon
   const admin = view?.role === 'admin'
   const edits = !!view && canEdit(view.role)
   const road = tab === 'road'
+  const planning = tab === 'plan'
+  const finds = !planning && (finding > 0 || !!q) // where there is no room for the field, it opens from its icon
+  // Seen once the board has a plan switched on, or by who can switch it.
+  const planned = admin || (!!view?.board.focus && view.board.focus.mode !== 'off')
   useEffect(() => {
     if (finding) search.current?.focus()
   }, [finding])
@@ -65,7 +69,7 @@ export function TopBar({ view, none, name, tab, inProject, size, q, finding, fil
   )
   const tabs = (
     <nav className="fl-tabs" aria-label={L('ui.flow.board.views')}>
-      {([['board', L('ui.flow.board.board')], ['road', L('ui.flow.board.roadmap')]] as [Tab, string][]).map(([id, label]) => (
+      {([...(planned ? [['plan', L('ui.flow.plan.tab')]] : []), ['board', L('ui.flow.board.board')], ['road', L('ui.flow.board.roadmap')]] as [Tab, string][]).map(([id, label]) => (
         <button key={id} type="button" aria-current={tab === id ? 'page' : undefined} onClick={() => tab !== id && onTab(id)}>{label}</button>
       ))}
     </nav>
@@ -90,9 +94,9 @@ export function TopBar({ view, none, name, tab, inProject, size, q, finding, fil
           {phone && !none && (
             <>
               <span className="fl-gap" />
-              <Btn kind="quiet" icon={<Icon name="search" size={19} />} label={L('ui.flow.common.search')} disabled={!view} run={() => onFinding(true)} />
+              {!planning && <Btn kind="quiet" icon={<Icon name="search" size={19} />} label={L('ui.flow.common.search')} disabled={!view} run={() => onFinding(true)} />}
               <Btn kind="quiet" menu open={!!more} icon={<FlIcon name="dots" size={20} />} label={L('ui.flow.board.more')} disabled={!view} run={(el) => setMore(menuFrom(el, view?.board.name ?? '', [
-                ...(road ? [] : [{ key: 'filters', label: filterWords, icon: <FlIcon name="filter" />, run: onFilters }]),
+                ...(road || planning ? [] : [{ key: 'filters', label: filterWords, icon: <FlIcon name="filter" />, run: onFilters }]),
                 { key: 'pace', label: L('ui.flow.board.pace'), icon: <Icon name="clock" size={18} />, run: onPace },
                 ...(admin ? [{ key: 'edit', label: L('ui.flow.board.customize'), icon: <FlIcon name="brush" />, run: onEditing }] : [])
               ]))} />
@@ -103,11 +107,11 @@ export function TopBar({ view, none, name, tab, inProject, size, q, finding, fil
       {!none && !(size === 'small' && finds) && tabs}
       {!phone && !none && (
         <div className="fl-top-r">
-          {size === 'wide' || finds ? field : <Btn kind="quiet" icon={<Icon name="search" size={19} />} label={L('ui.flow.common.search')} disabled={!view} run={() => onFinding(true)} />}
+          {!planning && (size === 'wide' || finds ? field : <Btn kind="quiet" icon={<Icon name="search" size={19} />} label={L('ui.flow.common.search')} disabled={!view} run={() => onFinding(true)} />)}
           {view && <PaceButton key={view.board.id} view={view} />}
-          {!road && <span className="fl-top-f"><Btn kind={filtersOpen ? 'plain' : 'quiet'} icon={<FlIcon name="filter" />} label={filterWords} disabled={!view} run={onFilters}>{size === 'wide' && L('ui.flow.board.filter')}</Btn>{filters > 0 && <b aria-hidden="true">{filters}</b>}</span>}
+          {!road && !planning && <span className="fl-top-f"><Btn kind={filtersOpen ? 'plain' : 'quiet'} icon={<FlIcon name="filter" />} label={filterWords} disabled={!view} run={onFilters}>{size === 'wide' && L('ui.flow.board.filter')}</Btn>{filters > 0 && <b aria-hidden="true">{filters}</b>}</span>}
           {admin && <Btn kind={editing ? 'plain' : 'quiet'} icon={<FlIcon name={editing ? 'check' : 'brush'} />} label={editing ? L('ui.flow.common.done') : L('ui.flow.board.customize')} run={onEditing}>{size === 'wide' && (editing ? L('ui.flow.common.done') : L('ui.flow.board.customize'))}</Btn>}
-          {edits && <Btn kind="main" icon={<FlIcon name="plus" />} label={newWords} run={onNew}>{size !== 'small' && newWords}</Btn>}
+          {edits && !planning && <Btn kind="main" icon={<FlIcon name="plus" />} label={newWords} run={onNew}>{size !== 'small' && newWords}</Btn>}
         </div>
       )}
       {boards && <BoardSwitch from={boards} view={view} onPick={onPick} onNew={onNewBoard} onEdit={onEditBoard} onArchive={onArchive} onClose={() => setBoards(null)} />}

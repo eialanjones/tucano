@@ -12,10 +12,10 @@ const part = (s: string): string => encodeURIComponent(s)
 
 // A place in the new board (components/flow). Always made here: two views of the same place are the same text, which is
 // how the app knows a step from standing still.
-export const boardAt = (p: { board?: string; tab?: 'epics'; epic?: string; card?: string }): View => ({
+export const boardAt = (p: { board?: string; tab?: 'epics' | 'plan'; epic?: string; card?: string }): View => ({
   kind: 'board',
   ...(p.board ? { board: p.board } : {}),
-  ...(p.tab || p.epic ? { tab: 'epics' } : {}),
+  ...(p.epic ? { tab: 'epics' } : p.tab ? { tab: p.tab } : {}),
   ...(p.epic ? { epic: p.epic } : {}),
   ...(p.card ? { card: p.card } : {})
 })
@@ -42,7 +42,7 @@ export function viewToHash(view: View, flow = false): string | undefined {
     case 'board':
       if (flow && view.card) return `#/board/card/${part(view.card)}`
       if (view.epic) return `#/board/epics/${part(view.epic)}`
-      if (view.tab) return '#/board/epics'
+      if (view.tab) return view.tab === 'plan' ? '#/board/plan' : '#/board/epics'
       return flow && view.board ? `#/board/b/${part(view.board)}` : '#/board'
     case 'store':
       return view.item ? `#/store/item/${part(view.item)}` : view.tab === 'teams' ? '#/store/teams' : view.tab === 'mine' ? '#/store/mine' : '#/store'
@@ -80,6 +80,7 @@ export function hashToView(hash: string, flow = false): View | undefined {
     return { kind: 'wiki' }
   }
   if (kind === 'board' && a === 'epics') return rest[0] ? { kind: 'board', tab: 'epics', epic: rest[0] } : { kind: 'board', tab: 'epics' }
+  if (flow && kind === 'board' && a === 'plan' && !rest[0]) return boardAt({ tab: 'plan' })
   if (flow && kind === 'board' && rest[0] && !rest[1]) {
     if (a === 'b') return boardAt({ board: rest[0] })
     if (a === 'card') return boardAt({ card: rest[0] })

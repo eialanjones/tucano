@@ -8,7 +8,7 @@ export interface FlowFront { projectId: string; level: 'now' | 'next'; lead?: st
 export interface FlowCleanUp { kind: 'archive' | 'merge'; cardId: string; into?: string; why: string } // into: the card that stays
 export interface FlowPlanAsk { text: string; cardIds: string[]; answer?: string }
 // What the plan puts on a card when it is approved. `at`: placed by a later adjustment.
-export interface FlowPlanCard { ready?: FlowReady; projectId?: string; at?: number }
+export interface FlowPlanCard { ready?: FlowReady; projectId?: string; lead?: string; at?: number } // lead: chosen by the planner
 export interface FlowPlan {
   id: string
   boardId: string

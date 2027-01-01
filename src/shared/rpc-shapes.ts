@@ -507,7 +507,14 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   flowSaveMilestone: { projectId: 's', milestoneId: 's?', name: 's?', date: 's?', done: 'b?' },
   flowRemoveMilestone: { projectId: 's', milestoneId: 's' },
   flowFinishProject: { projectId: 's', done: 'b' },
-  flowDeleteProject: { projectId: 's' }
+  flowDeleteProject: { projectId: 's' },
+  flowPlan: { boardId: 's' },
+  flowApprovePlan: { boardId: 's', planId: 's' },
+  flowUndoPlan: { boardId: 's', planId: 's' },
+  flowSwapFront: { boardId: 's', up: 's', down: 's?' },
+  flowAskPlan: { boardId: 's', text: 's?' },
+  flowCleanUp: { boardId: 's', planId: 's', cardIds: 'S' },
+  flowSetFocus: { boardId: 's', mode: 's', planner: 's?', out: 'S?', first: 'S?' }
 }
 
 const fits = (v: unknown, t: string): boolean => {
@@ -654,7 +661,8 @@ export const LIMITS: Partial<Record<Method, Record<string, number>>> = {
   flowSaveField: { name: 300, hint: 20_000 },
   flowCreateProject: { name: 300, why: 20_000, doneWhen: 20_000, outOfScope: 20_000 },
   flowEditProject: { name: 300, why: 20_000, doneWhen: 20_000, outOfScope: 20_000 },
-  flowSaveMilestone: { name: 300 }
+  flowSaveMilestone: { name: 300 },
+  flowAskPlan: { text: 2_000 }
 }
 
 export function limitError(method: Method, params: unknown): string | undefined {

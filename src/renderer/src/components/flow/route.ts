@@ -27,13 +27,13 @@ export function rememberBoard(id: string): void {
 export interface Route {
   boardId: string | undefined // undefined: not known yet, or there is none
   none: boolean // no board for this person
-  tab: 'board' | 'road'
+  tab: 'board' | 'road' | 'plan'
   project?: string
   card?: string
   step?: string // the subtask an old link was about
   failed: boolean
   retry: () => void
-  go: (to: { board?: string; tab?: 'epics'; epic?: string; card?: string }) => void // a step: Back comes here again
+  go: (to: { board?: string; tab?: 'epics' | 'plan'; epic?: string; card?: string }) => void // a step: Back comes here again
   close: () => void // the card on top
 }
 
@@ -107,7 +107,7 @@ export function useRoute(): Route {
   return {
     boardId,
     none: !looking && !!boards && !boards.boards.length,
-    tab: asked?.tab === 'epics' ? 'road' : 'board',
+    tab: asked?.tab === 'epics' ? 'road' : asked?.tab === 'plan' ? 'plan' : 'board',
     ...(asked?.epic && !looking ? { project: asked.epic } : {}),
     ...(card ? { card } : {}),
     ...(card && step?.card === card ? { step: step.id } : {}),
