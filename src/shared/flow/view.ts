@@ -64,7 +64,7 @@ export interface FlowTile {
 }
 
 export type FlowBoardSeen = Omit<FlowBoard, 'access'> & { access?: FlowAccess } // access: only for who runs it
-export interface FlowProjectSum { done: number; total: number; cards: number; open: number; late: number; waiting: number; mine: number; working: number; tokens?: number }
+export interface FlowProjectSum { done: number; total: number; cards: number; open: number; late: number; waiting: number; mine: number; working: number; tokens?: number; today?: number } // `today`: of `done`, only in the plan
 export interface FlowProjectRow extends Omit<FlowProject, 'why' | 'doneWhen' | 'outOfScope'> { sum: FlowProjectSum }
 export interface FlowBoardView {
   at: number // the core's clock when it was read

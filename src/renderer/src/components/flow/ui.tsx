@@ -72,10 +72,11 @@ export function Seg<T extends string>({ label, value, options, onChange }: { lab
   )
 }
 
-export function Bar({ done, total, tone = 'ok' }: { done: number; total: number; tone?: 'ok' | 'warn' }): ReactNode {
+// `fresh`: how much of `done` is from today, marked at its end.
+export function Bar({ done, total, fresh = 0, tone = 'ok' }: { done: number; total: number; fresh?: number; tone?: 'ok' | 'warn' }): ReactNode {
   return (
     <span className={`fl-bar is-${tone}`} role="img" aria-label={L('ui.flow.common.doneOf', { done, total })}>
-      <i style={{ width: `${total ? Math.min(100, (done / total) * 100) : 0}%` }} />
+      <i style={{ width: `${total ? Math.min(100, (done / total) * 100) : 0}%` }}>{fresh > 0 && done > 0 && <em style={{ width: `${Math.min(100, (fresh / done) * 100)}%` }} />}</i>
     </span>
   )
 }

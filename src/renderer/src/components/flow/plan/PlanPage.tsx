@@ -18,6 +18,7 @@ import { Side } from './Side'
 import { Start } from './Start'
 
 const OLD_MS = 7 * 86_400_000
+const HOUR_MS = 3_600_000
 const NOTICES = 3
 
 interface Notice { key: string; warn?: true; busy?: true; text: string; action?: { label: string; run: () => unknown } }
@@ -49,9 +50,10 @@ export function PlanPage({ view, onOpenCard, onOpenProject }: { view: FlowBoardV
   const [asking, setAsking] = useState(false)
   const [loose, setLoose] = useState(false)
   // A planner that ends with no plan changes nothing on the board: asked again each minute while it is at it.
+  // And at each new hour: what was done today starts over at the board's midnight, in whatever time zone.
   const busy = data?.planner.state === 'working' || data?.planner.state === 'asking'
   useEffect(() => {
-    if (busy) retry()
+    if (busy || (data && Math.floor(now / HOUR_MS) > Math.floor(data.at / HOUR_MS))) retry()
   }, [now])
 
   if (!data) return failed ? <Failed what={L('ui.flow.plan.couldntOpen')} retry={retry} /> : <Loading />

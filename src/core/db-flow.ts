@@ -3,6 +3,7 @@
 // whole in `data`, so a new field needs no migration.
 import type { DatabaseSync } from 'node:sqlite'
 import type { FlowPlan } from '../shared/flow/plan'
+import { doneSince } from '../shared/flow/progress'
 import type { FlowBoard, FlowCard, FlowDocRow, FlowEvent, FlowNote, FlowPlace, FlowProject, FlowStep, FlowWork } from '../shared/flow/types'
 
 export const FLOW_DONE_KEEP_MS = 7 * 86_400_000 // a finished card stays on the board this long, then archives itself
@@ -147,11 +148,13 @@ export function flowStore(db: DatabaseSync) {
       all("SELECT c.data FROM flow_cards c JOIN flow_steps s ON s.card_id = c.id WHERE c.board_id = ? AND substr(replace(s.id, '-', ''), 1, ?) = ?", whole<FlowCard>, boardId, code.length, code),
     cardsOfProject: (projectId: string): FlowCard[] => all('SELECT data FROM flow_cards WHERE project_id = ? ORDER BY position', whole<FlowCard>, projectId),
     // What a project's progress takes of each of its cards, the ones the board no longer shows too.
-    projectCards: (boardId: string): { id: string; projectId: string; done: boolean; archived: boolean; steps: [number, number] }[] =>
+    // `today`: what was done of each card from `since` on, as the sum counts it.
+    projectCards: (boardId: string, since = Infinity): { id: string; projectId: string; done: boolean; archived: boolean; steps: [number, number]; today: number }[] =>
       all(
-        `SELECT c.id, c.project_id, c.done_at, c.archived_at, count(s.id) AS total, count(s.done_at) AS done
+        `SELECT c.id, c.project_id, c.done_at, c.archived_at, count(s.id) AS total, count(s.done_at) AS done, group_concat(s.done_at) AS moments
            FROM flow_cards c LEFT JOIN flow_steps s ON s.card_id = c.id WHERE c.board_id = ? AND c.project_id IS NOT NULL GROUP BY c.id`,
-        (r) => ({ id: String(r['id']), projectId: String(r['project_id']), done: r['done_at'] !== null, archived: r['archived_at'] !== null, steps: [Number(r['done']), Number(r['total'])] as [number, number] }), boardId
+        (r) => ({ id: String(r['id']), projectId: String(r['project_id']), done: r['done_at'] !== null, archived: r['archived_at'] !== null, steps: [Number(r['done']), Number(r['total'])] as [number, number],
+          today: doneSince(since, r['done_at'] === null ? undefined : Number(r['done_at']), Number(r['total']), r['moments'] ? String(r['moments']).split(',').map(Number) : []) }), boardId
       ),
     // Everything written on a board's cards, to search in: a card has several rows. `docId`: a document hung there,
     // whose name is the caller's to read, as far as whoever searches may. `vals`: the card's fields.

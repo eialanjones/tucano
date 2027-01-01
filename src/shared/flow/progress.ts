@@ -41,7 +41,13 @@ export function pushed<P extends Pick<FlowProject, 'id' | 'after' | 'doneAt' | '
 // ---------- what is done ----------
 
 // One card as the sum counts it. The caller says what holds it: that takes the board's rules.
-export interface SumCard { done: boolean; archived: boolean; steps: [done: number, total: number]; late?: boolean; waiting?: boolean; mine?: boolean; working?: boolean; tokens?: number }
+export interface SumCard { done: boolean; archived: boolean; steps: [done: number, total: number]; late?: boolean; waiting?: boolean; mine?: boolean; working?: boolean; tokens?: number; today?: number }
+
+// How much of a card was done from `since` on, in the units the sum counts: one finished then brings what was still open on it.
+export function doneSince(since: number, doneAt: number | undefined, total: number, steps: number[]): number {
+  if (doneAt === undefined) return steps.filter((at) => at >= since).length
+  return doneAt < since ? 0 : Math.max(1, total) - steps.filter((at) => at < since).length
+}
 
 // A card counts its subtasks, or one without them. A finished one counts whole, whatever was left open on it; one put
 // away unfinished doesn't count.
@@ -54,6 +60,7 @@ export function projectSum(cards: SumCard[]): FlowProjectSum {
     sum.cards++
     sum.total += total
     sum.done += c.done ? total : c.steps[1] ? c.steps[0] : 0
+    if (c.today) sum.today = (sum.today ?? 0) + c.today
     if (c.done) continue
     sum.open++
     for (const k of ['late', 'waiting', 'mine', 'working'] as const) if (c[k]) sum[k]++

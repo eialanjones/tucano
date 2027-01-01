@@ -13,6 +13,16 @@ import { SwapDialog } from './PlanDialogs'
 const NOW_MAX = 3
 const SHOWN = 3
 const percent = ({ sum }: FlowFrontSeen): number => (sum.total ? Math.round((sum.done / sum.total) * 100) : 0)
+// What was done today, as part of the whole front: the same scale as its percentage.
+function Today({ sum }: FlowFrontSeen): ReactNode {
+  const done = sum.today ?? 0
+  const n = sum.total ? Math.round((done / sum.total) * 100) : 0
+  return (
+    <small className={done ? 'is-up' : undefined} title={L('ui.flow.plan.todayDone', { done, total: sum.total })}>
+      {done ? (n ? L('ui.flow.plan.todayUp', { n }) : L('ui.flow.plan.todayUnder')) : L('ui.flow.plan.todayNone')}
+    </small>
+  )
+}
 const tint = (f: FlowFrontSeen): CSSProperties => ({ ['--c' as string]: f.color ?? 'var(--text-3)' })
 
 function Front({ x, f, n, onProject }: { x: Rows; f: FlowFrontSeen; n: number; onProject: (id: string) => void }): ReactNode {
@@ -26,7 +36,10 @@ function Front({ x, f, n, onProject }: { x: Rows; f: FlowFrontSeen; n: number; o
       </div>
       <h3><button type="button" onClick={() => onProject(f.projectId)}>{f.name}</button></h3>
       {f.doneWhen && <p className="fl-pl-done"><FlIcon name="flag" size={15} /><span>{f.doneWhen}</span></p>}
-      <Bar done={f.sum.done} total={f.sum.total} />
+      <div className="fl-pl-bar">
+        <Bar done={f.sum.done} total={f.sum.total} fresh={f.sum.today} />
+        <Today {...f} />
+      </div>
       <p className="fl-pl-nums">
         <b>{L('ui.flow.plan.percentDone', { n: percent(f) })}</b>
         <span>{L('ui.flow.common.doneOf', { done: f.sum.done, total: f.sum.total })}</span>

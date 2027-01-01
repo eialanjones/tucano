@@ -1,12 +1,13 @@
 // What the plan's tab reads of a board, for one person, in one answer: the plan shown, where each open card stands in
 // it, what waits for a person, and how the days are going. What this person may not see is not in it.
 import { placesOf, type FlowPlan } from '../../shared/flow/plan'
-import { projectSum, type SumCard } from '../../shared/flow/progress'
+import { doneSince, projectSum, type SumCard } from '../../shared/flow/progress'
 import { hasStarted, isSettled, laneOf, openHere, startable, stepWaits, worksIn, workStage, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowEvent } from '../../shared/flow/types'
 import type { FlowDayStats, FlowFrontSeen, FlowPlannerSeen, FlowPlanView } from '../../shared/flow/view'
 import type { Person } from '../../shared/types'
 import type { Db } from '../db'
+import { dayStart, wallClock } from '../due'
 import { frontLead } from './plan-check'
 import { plannerState } from './plan-wake'
 import { boardSeen, readBoard, tileOf, type FlowApp, type Seen } from './view-board'
@@ -89,7 +90,7 @@ function place(s: Seen, w: FlowWorld, plan: FlowPlan, out: FlowPlanView): void {
     if (waits) out.waiting.push(waits)
   }
   out.dated.sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity))
-  out.fronts = fronts(s, plan, inFront)
+  out.fronts = fronts(s, plan, inFront, out.at)
 
   const isOpen = new Set(open.map((c) => c.id))
   out.cleanUp = plan.cleanUp.filter((x) => isOpen.has(x.cardId) && (x.kind !== 'merge' || isOpen.has(x.into ?? '')))
@@ -106,17 +107,19 @@ function waitsFor(s: Seen, w: FlowWorld, c: FlowCard): FlowPlanView['waiting'][n
 }
 
 // A front counts every card of its project, and the ones the plan puts there before it is written on them.
-function fronts(s: Seen, plan: FlowPlan, inFront: Map<number, Set<string>>): FlowFrontSeen[] {
+function fronts(s: Seen, plan: FlowPlan, inFront: Map<number, Set<string>>, now: number): FlowFrontSeen[] {
   const { db } = s.app.deps
+  const wall = wallClock(now, s.board.pace.plan.tz)
+  const today = Math.floor(now / 1000) * 1000 - (wall - dayStart(wall)) // midnight where the board is
   const projects = new Map(db.flow.projects(s.board.id).map((p) => [p.id, p]))
-  const known = new Map(db.flow.projectCards(s.board.id).map((x) => [x.id, x]))
+  const known = new Map(db.flow.projectCards(s.board.id, today).map((x) => [x.id, x]))
   const sumCard = (id: string): SumCard | undefined => {
     let card: SumCard | undefined = known.get(id)
     if (!card) {
       const c = db.flow.card(id)
       if (!c) return undefined
       const steps = db.flow.steps(id)
-      card = { done: isSettled(s.board, { stageId: c.stageId }), archived: !!c.archivedAt, steps: [steps.filter((x) => x.doneAt).length, steps.length] }
+      card = { done: isSettled(s.board, { stageId: c.stageId }), archived: !!c.archivedAt, steps: [steps.filter((x) => x.doneAt).length, steps.length], today: doneSince(today, c.doneAt, steps.length, steps.flatMap((x) => x.doneAt ?? [])) }
     }
     const tokens = s.spent.get(id)
     return tokens ? { ...card, tokens } : card
