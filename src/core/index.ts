@@ -175,6 +175,7 @@ import { flowApi } from './flow/rpc'
 import { watchBoard } from './flow/watch-door'
 import { changesReader, sweepChanges } from './flow/changes'
 import { flowNeedsCache, onFlowEvent } from './flow/needs'
+import { backfillSpent } from './flow/spent'
 import { flowTick, noteGoOn, oldBoardCall, type EngineDeps } from './flow/runs-hook'
 import { extendWait, handOver } from './board-wait'
 import { CardDrafts } from './card-drafts'
@@ -2814,6 +2815,7 @@ void ready.then(async () => {
       console.error('[flow]', e)
     }
   }, 60_000).unref())
+  backfillSpent(db) // once, in small steps: what cards spent before their receipts said so
   // The notices: held and batched ones go out, then what waits on each person is told once, nudged, summed up.
   setInterval(() => {
     const now = Date.now()

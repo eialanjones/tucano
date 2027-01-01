@@ -11,6 +11,7 @@ import { FieldInput } from '../FieldInput'
 import { CategoryMenu, DateMenu, ProjectMenu, TypeMenu, WhoMenu, whoItems } from '../pickers'
 import { menuFrom, openMenu, type MenuAt } from '../Pop'
 import { FlIcon, Glyph } from '../symbols'
+import { spentWords } from '../spent'
 import { Btn } from '../ui'
 import { dayOf, dueOf, dueWords, isLate } from '../when'
 import { Fresh } from './bits'
@@ -74,7 +75,9 @@ export function CardSide({ x, brief }: { x: Cx; brief: boolean }): ReactNode {
   const listed = [...adds, ...more].filter((a) => !direct.includes(a))
   const list = (el: Element): void => openMenu(menuFrom(el, L('ui.flow.card.addFact'), listed.map((a) => ({ key: a.key, label: a.label, run: () => a.run(el) })), true))
   const filled = facts.filter((f) => f.value)
-  const asked = filled.length + 1 + rows.length // who asked is always there
+  const n = card?.tile.tokens ?? t.tokens
+  const spent = n ? spentWords(n, view.tokensSince, now) : undefined
+  const asked = filled.length + 1 + rows.length + (spent ? 1 : 0) // who asked is always there
   const fold = !whole && asked > FEW + 1
   const inSight = fold ? filled.slice(0, FEW) : filled
 
@@ -89,6 +92,7 @@ export function CardSide({ x, brief }: { x: Cx; brief: boolean }): ReactNode {
       <dl className="fl-cx-facts">
         {inSight.map((f) => <Fact key={f.key} label={f.label} words={f.words!} of={f.of} x={x} run={x.edits ? open(f.key) : undefined}>{f.value}</Fact>)}
         {!fold && <Fact label={L('ui.flow.card.asker')} words={who(t.askedBy).name} of={t.askedBy} x={x} run={x.edits && card?.can.askedBy ? open('askedBy') : undefined}><Face who={who(t.askedBy)} size={20} /><b>{who(t.askedBy).name}</b></Fact>}
+        {!fold && spent && <div><dt>{L('ui.flow.spent.label')}</dt><dd><span className="fl-cx-val"><b>{spent.total}</b></span><p className="fl-hint">{spent.note}</p></dd></div>}
       </dl>
       {(fold ? rows.some(missing) : rows.length > 0) && (
         <dl className="fl-cx-facts is-fields">

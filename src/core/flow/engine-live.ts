@@ -33,9 +33,10 @@ export function workOfMessage(db: Db, m: Message): FlowWork | undefined {
 }
 
 // Said by the board about a card to an agent with no session on it: the head of an area, asked to help.
-const aboutCard = (db: Db, m: Message): boolean => {
+export const aboutCard = (db: Db, m: Message): string | undefined => {
   const root = db.message(m.threadId ?? m.run?.replyTo ?? m.id)
-  return root?.origin === 'board' && !!root.board?.cardId && !!db.flow.card(root.board.cardId)
+  const id = root?.origin === 'board' ? root.board?.cardId : undefined
+  return id && db.flow.card(id) ? id : undefined
 }
 
 export interface BoardRun { message: Message; agentId: string; work?: FlowWork | undefined; later?: true }

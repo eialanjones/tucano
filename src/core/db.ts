@@ -1323,7 +1323,9 @@ const COLUMNS: [string, string, string][] = [
   ['epics', 'priority', 'INTEGER'],
   // A card note asked of an agent (CardNote, src/core/card-talk.ts): who, and the message that asked.
   ['card_notes', 'agent_id', 'TEXT'],
-  ['card_notes', 'message_id', 'TEXT']
+  ['card_notes', 'message_id', 'TEXT'],
+  // The board card a reply's spend belongs to (src/core/flow/spent.ts).
+  ['receipts', 'card_id', 'TEXT']
 ]
 
 const NOTHING_BEFORE = "NOT EXISTS (SELECT 1 FROM tasks b WHERE b.id = tasks.blocked_by AND (b.state IS NULL OR b.state <> 'done'))"
@@ -1338,7 +1340,9 @@ const INDEXES_AFTER_COLUMNS = [
   // The board's messages with no note yet (backfillBoardNotes): empty once they are marked, so the pass at each start costs nothing.
   'CREATE INDEX IF NOT EXISTS messages_board_unmarked ON messages (at) WHERE origin = \'board\' AND board_note IS NULL',
   // The few replies still open among every message ever sent (messagesWithRun, liveRuns): asked for many times a minute.
-  "CREATE INDEX IF NOT EXISTS messages_run_status ON messages (json_extract(run, '$.status'), at) WHERE run IS NOT NULL"
+  "CREATE INDEX IF NOT EXISTS messages_run_status ON messages (json_extract(run, '$.status'), at) WHERE run IS NOT NULL",
+  // What each card spent, added up on every board read without touching the receipts themselves.
+  'CREATE INDEX IF NOT EXISTS receipts_by_card ON receipts (card_id, input_tokens, cache_read_tokens, output_tokens) WHERE card_id IS NOT NULL'
 ]
 
 // A version of a message put away (message_versions): what the message itself said, and the rows of what followed it.
@@ -3328,13 +3332,13 @@ export class Db {
 
   // ---------- receipts ----------
 
-  addReceipt(r: Receipt & { messageId: string; agentId: string; engine: string; at: number; work?: string }): void {
+  addReceipt(r: Receipt & { messageId: string; agentId: string; engine: string; at: number; work?: string; cardId?: string | undefined }): void {
     this.db
       .prepare(
-        `INSERT INTO receipts (message_id, agent_id, engine, model, input_tokens, cache_read_tokens, output_tokens, ms, api_cost_usd, at, work)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO receipts (message_id, agent_id, engine, model, input_tokens, cache_read_tokens, output_tokens, ms, api_cost_usd, at, work, card_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(r.messageId, r.agentId, r.engine, r.model, r.inputTokens, r.cacheReadTokens, r.outputTokens, r.ms, r.apiCostUsd ?? null, r.at, r.work ?? null)
+      .run(r.messageId, r.agentId, r.engine, r.model, r.inputTokens, r.cacheReadTokens, r.outputTokens, r.ms, r.apiCostUsd ?? null, r.at, r.work ?? null, r.cardId ?? null)
     this.monthUse.delete(r.agentId)
   }
 

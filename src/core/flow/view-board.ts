@@ -34,6 +34,7 @@ export interface Seen {
   runs: Map<string, FlowRun[]>
   frees: Map<string, number>
   counts: Map<string, { notes: number; docs: number }>
+  spent: Map<string, number> // tokens, by card
 }
 
 // One that isn't there and one this person can't see are told the same way.
@@ -67,7 +68,7 @@ export function readBoard(app: FlowApp, person: Person, at: ReturnType<typeof bo
   const frees = new Map<string, number>()
   for (const c of w.cards) if (!isSettled(w.board, c)) for (const id of c.after) frees.set(id, (frees.get(id) ?? 0) + 1)
   const counts = new Map(db.flow.counts(at.board.id).map((x) => [x.cardId, x]))
-  return { app, person, ...at, w, names: new Names(db), asks, live: new Set(w.cards.map((c) => c.id)), state, runs, frees, counts }
+  return { app, person, ...at, w, names: new Names(db), asks, live: new Set(w.cards.map((c) => c.id)), state, runs, frees, counts, spent: db.flow.spent(at.board.id) }
 }
 
 // ---------- what an agent asked ----------
@@ -168,7 +169,8 @@ export function tileOf(s: Seen, c: FlowCard): FlowTile {
     ...(Object.keys(c.vals).length ? { vals: c.vals } : {}),
     ...(steps.length ? { steps: [steps.filter((x) => x.doneAt).length, steps.length] } : {}),
     ...(count?.notes ? { notes: count.notes } : {}),
-    ...(count?.docs ? { docs: count.docs } : {})
+    ...(count?.docs ? { docs: count.docs } : {}),
+    ...(s.spent.get(c.id) ? { tokens: s.spent.get(c.id)! } : {})
   }
   names.add(c.askedBy, c.suggestedBy, c.lead, ...c.people)
   for (const f of s.board.fields) if (f.kind === 'person') names.maybe(c.vals[f.id])
@@ -205,8 +207,10 @@ export function sumsOf(s: Seen): (projectId: string) => FlowProjectSum {
   const live = new Map(w.cards.map((c) => [c.id, c]))
   const cards = by(s.app.deps.db.flow.projectCards(s.board.id), (x) => x.projectId, (x): SumCard => {
     const c = live.get(x.id)
-    if (!c || x.done || x.archived) return x
-    return { ...x, late: !!c.dueAt && c.dueAt < w.at, waiting: cardWaits(w, c), mine: !!mineOf(w, c, s.person.id, s.asks.get(c.id)), working: !!s.runs.get(c.id)?.some((r) => r.state === 'working') }
+    const tokens = s.spent.get(x.id)
+    const card = tokens ? { ...x, tokens } : x
+    if (!c || x.done || x.archived) return card
+    return { ...card, late: !!c.dueAt && c.dueAt < w.at, waiting: cardWaits(w, c), mine: !!mineOf(w, c, s.person.id, s.asks.get(c.id)), working: !!s.runs.get(c.id)?.some((r) => r.state === 'working') }
   })
   return (id) => projectSum(cards.get(id) ?? [])
 }
@@ -225,6 +229,7 @@ export function boardView(app: FlowApp, person: Person, boardId: string, now = D
   const { db } = app.deps
   const { access, ...rules } = s.board
   const { w, names, role } = s
+  const since = db.flow.migratedAt()
   const tiles = w.cards.map((c) => tileOf(s, c))
   const workers = [...db.people().map((p) => p.id), ...w.agents].filter((id) => w.canWork(id))
   names.add(s.board.createdBy, ...workers, ...s.board.stages.flatMap((x) => x.people), ...(role === 'admin' ? [...Object.keys(access.people), ...Object.keys(access.agents)] : []))
@@ -239,6 +244,7 @@ export function boardView(app: FlowApp, person: Person, boardId: string, now = D
     ...(s.state.quiet ? { quiet: true as const } : {}),
     workers,
     away: db.flow.awayCount(s.board.id, now),
+    ...(since ? { tokensSince: since } : {}),
     names: names.all()
   }
 }

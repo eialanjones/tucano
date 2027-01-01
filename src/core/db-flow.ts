@@ -51,6 +51,8 @@ export const FLOW_TABLES = `
 `
 
 type Row = Record<string, unknown>
+// rawTokens (shared/types.ts), in SQL: every token, cache reads too, also when they came apart from the input.
+const RAW = '(CASE WHEN r.cache_read_tokens > r.input_tokens THEN r.input_tokens + r.cache_read_tokens ELSE r.input_tokens END) + r.output_tokens'
 const text = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
 const whole = <T>(r: Row): T => JSON.parse(String(r['data'])) as T
 // Boards saved before agents had a base like people's: 'all' of them edited, or only the ones listed took part.
@@ -94,6 +96,17 @@ export function flowStore(db: DatabaseSync) {
   return {
     // When the old board was brought over (src/core/flow/migrate.ts); unset: it never was.
     migratedAt: (): number | undefined => one("SELECT value FROM flow_meta WHERE key = 'migrated_at'", (r) => Number(r['value'])),
+
+    // ---------- what cards have spent (src/core/flow/spent.ts) ----------
+    // Of every card the board ever had: its raw tokens.
+    spent: (boardId: string): Map<string, number> =>
+      new Map(all(`SELECT r.card_id, sum(${RAW}) AS tokens FROM flow_cards c JOIN receipts r ON r.card_id = c.id WHERE c.board_id = ? GROUP BY r.card_id`, (r): [string, number] => [String(r['card_id']), Number(r['tokens'])], boardId)),
+    unmarkedReceipts: (since: number, after: number, limit: number): { id: number; messageId: string; agentId: string }[] =>
+      all('SELECT id, message_id, agent_id FROM receipts WHERE id > ? AND at >= ? AND card_id IS NULL ORDER BY id LIMIT ?', (r) => ({ id: Number(r['id']), messageId: String(r['message_id']), agentId: String(r['agent_id']) }), after, since, limit),
+    markReceipt: (id: number, cardId: string): void => run('UPDATE receipts SET card_id = ? WHERE id = ?', cardId, id),
+    // Which migration's receipts were gone over: one run again is filled again.
+    spentFilledSince: (): number | undefined => one("SELECT value FROM flow_meta WHERE key = 'spent_filled'", (r) => Number(r['value'])),
+    spentFilled: (since: number): void => run("INSERT OR REPLACE INTO flow_meta (key, value) VALUES ('spent_filled', ?)", String(since)),
 
     // ---------- boards ----------
     boards: (): FlowBoard[] => all('SELECT data FROM flow_boards WHERE archived_at IS NULL ORDER BY position', toBoard),

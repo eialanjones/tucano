@@ -9,6 +9,7 @@ import type { FlowBoardView, FlowProjectRow } from '../../../../../shared/flow/v
 import { Icon } from '../../ui'
 import { Face, type Who } from '../Face'
 import { CategoryMenu, DateMenu, WhoMenu } from '../pickers'
+import { spentWords } from '../spent'
 import { FlIcon } from '../symbols'
 import { Btn, Menu, menuFrom, Text, type MenuAt } from '../ui'
 import { dayOf } from '../when'
@@ -27,6 +28,7 @@ export function ProjectFacts({ view, p, who, now, edits }: { view: FlowBoardView
   const before = view.projects.filter((x) => p.after.includes(x.id))
   const next = view.projects.filter((x) => x.after.includes(p.id))
   const day = (d: string): string => dayText(d, now)
+  const spent = p.sum.tokens ? spentWords(p.sum.tokens, view.tokensSince, now) : undefined
   const base = open && { from: open.from, view, onClose: () => setOpen(null) }
 
   const pick = (what: 'lead' | 'category', value: ReactNode, none: string): ReactNode =>
@@ -97,6 +99,7 @@ export function ProjectFacts({ view, p, who, now, edits }: { view: FlowBoardView
           {edits && <NewMilestone view={view} p={p} now={now} />}
         </section>
       )}
+      {spent && <section><h2>{L('ui.flow.spent.label')}</h2><p className="fl-val">{spent.total}</p><p className="fl-hint">{spent.note}</p></section>}
       {base && open.what === 'lead' && <WhoMenu {...base} title={L('ui.flow.new.owner')} value={p.lead} none={L('ui.flow.common.nobody')} onPick={(id) => void edit(view, p, { lead: id })} />}
       {base && open.what === 'category' && <CategoryMenu {...base} title={L('ui.flow.filter.category')} value={p.categoryId} none={L('ui.flow.new.noCategory')} onPick={(id) => void edit(view, p, { categoryId: id })} />}
       {base && open.what === 'start' && <DateMenu from={open.from} title={L('ui.flow.project.start')} value={p.start} clear={L('ui.flow.common.clear')} onPick={begin} onClose={base.onClose} />}

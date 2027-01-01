@@ -70,6 +70,7 @@ import { inServedTeam, leadsServed, MUDAR_RITMO, paceName, rhythmFrom, type Rhyt
 import { trainLeftByAgent } from './train-prs'
 import { backToDoing } from './board-return'
 import { FLOW_TOOL_NAMES, flowReply, noteTurnEnd, noteTurnStart, sharedCard, type EngineDeps } from './flow/runs-hook'
+import { cardOfReply } from './flow/spent'
 import { isPause } from '../shared/board-work'
 import { ANDAMENTO_TAREFA, BOARD_WORK_TOOL_NAMES, reportProgress, resolveHandIn, startedBy, startNow, startWork } from './board-work'
 import { cardBriefing } from './board-batch'
@@ -6769,7 +6770,7 @@ ${note}`,
       : progress.tokens > 0
         ? { model: modelId, ms, inputTokens: progress.tokens, cacheReadTokens: progress.cacheRead, outputTokens: 0 } // partial: what the stream reported before it ended
         : undefined
-    if (receipt) db.addReceipt({ ...receipt, messageId: msg.id, agentId: agent.id, engine: engineId, at: Date.now(), work })
+    if (receipt) db.addReceipt({ ...receipt, messageId: msg.id, agentId: agent.id, engine: engineId, at: Date.now(), work, cardId: cardOfReply(db, msg) })
     const usedNow = db.usedThisMonth(agent.id)
     // Only an agent with a ceiling has a share of it to warn about.
     if (Number.isFinite(ceiling) && used < ceiling * USAGE_ALERT && usedNow >= ceiling * USAGE_ALERT && usedNow < ceiling) {

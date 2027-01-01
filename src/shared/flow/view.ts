@@ -49,6 +49,7 @@ export interface FlowTile {
   steps?: [done: number, total: number]
   notes?: number
   docs?: number
+  tokens?: number // raw tokens its replies took
   you?: { who: string; what: string; for?: 'ok' | 'steps'; to?: string }
   mine?: 'ok' | 'step_ok' | 'question' | 'steps' // it is with the reader, and for what (first that applies, in this order)
   waits?: { text: string; until?: number } // all that is open waits: the wait that ends first
@@ -59,7 +60,7 @@ export interface FlowTile {
 }
 
 export type FlowBoardSeen = Omit<FlowBoard, 'access'> & { access?: FlowAccess } // access: only for who runs it
-export interface FlowProjectSum { done: number; total: number; cards: number; open: number; late: number; waiting: number; mine: number; working: number }
+export interface FlowProjectSum { done: number; total: number; cards: number; open: number; late: number; waiting: number; mine: number; working: number; tokens?: number }
 export interface FlowProjectRow extends Omit<FlowProject, 'why' | 'doneWhen' | 'outOfScope'> { sum: FlowProjectSum }
 export interface FlowBoardView {
   at: number // the core's clock when it was read
@@ -72,6 +73,7 @@ export interface FlowBoardView {
   quiet?: true // the app's quiet hours are on
   workers: string[] // people and agents who may hold a card here
   away: number // cards in the archive
+  tokensSince?: number // from when cards' tokens are counted; none: from their start
   names: FlowNames
 }
 
