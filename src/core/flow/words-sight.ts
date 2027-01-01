@@ -194,6 +194,10 @@ export function blockWords(db: Db, who: Actor, w: FlowWorld, b: Block, c: FlowCa
       return L('core.flow.engine.blockAskerOut')
     case 'no_reach':
       return L('core.flow.engine.blockNoReach')
+    case 'shelf':
+      return L('core.flow.words.blockShelf')
+    case 'not_ready':
+      return L('core.flow.words.blockNotReady')
   }
 }
 

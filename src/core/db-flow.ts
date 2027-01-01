@@ -108,6 +108,14 @@ export function flowStore(db: DatabaseSync) {
     spentFilledSince: (): number | undefined => one("SELECT value FROM flow_meta WHERE key = 'spent_filled'", (r) => Number(r['value'])),
     spentFilled: (since: number): void => run("INSERT OR REPLACE INTO flow_meta (key, value) VALUES ('spent_filled', ?)", String(since)),
 
+    // Cards a session began on. A message sent and never heard didn't begin one.
+    startedCards: (boardId: string): Set<string> =>
+      new Set(all(
+        `SELECT DISTINCT w.card_id FROM flow_works w JOIN flow_cards c ON c.id = w.card_id
+          WHERE c.board_id = ? AND (w.state <> 'ended' OR json_extract(w.data, '$.sent') IS NULL OR json_extract(w.data, '$.sent.heard'))`,
+        (r) => String(r['card_id']), boardId
+      )),
+
     // ---------- boards ----------
     boards: (): FlowBoard[] => all('SELECT data FROM flow_boards WHERE archived_at IS NULL ORDER BY position', toBoard),
     archivedBoards: (): FlowBoard[] => all('SELECT data FROM flow_boards WHERE archived_at IS NOT NULL ORDER BY archived_at DESC', toBoard),

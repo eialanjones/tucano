@@ -9,6 +9,7 @@ import { endWork, GAP, lastPosition, MAX_REASON, moveBlockText, openCircles, ope
 import { writeNote } from './ops-talk'
 import { setLead } from './ops-card'
 import { closeReleased, dropLateWaits } from './ops-step'
+import { publishStep } from './scope'
 import { personRole, type Actor, type FlowDeps } from './world'
 
 export const UNDO_MS = 10 * 60_000 // how long a move can be undone; the notice that offers it is gone long before
@@ -79,6 +80,7 @@ export function moveInner(op: Op, cardId: string, to: FlowStage, place?: Place):
   if (back) dropLateWaits(op, cardId)
   const here = to.done ? [] : openHere(op.world(), moved)
   for (const work of openWorksOf(op, cardId)) if (to.done || (work.agentId !== next && !here.some((s) => s.who === work.agentId))) endWork(op, work)
+  publishStep(op, cardId, from, to)
   settle(op, cardId)
 }
 
@@ -189,7 +191,7 @@ export function moveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     moveInner(op, card.id, to, input)
     if (reason) writeNote(op, { cardId: card.id }, reason)
     op.out.card = card
-    op.event = { what: j < i ? 'sent_back' : 'moved', cardId: card.id, data: { from: card.stageId, to: to.id, ...(op.out.unlinked ? { unlinked: op.out.unlinked } : {}), ...(goes ? { was: before(card, waits) } : {}) } }
+    op.event = { what: j < i ? 'sent_back' : 'moved', cardId: card.id, data: { from: card.stageId, to: to.id, ...(op.out.unlinked ? { unlinked: op.out.unlinked } : {}), ...(goes ? { was: before(card, waits) } : {}), ...(op.published ? { published: op.published } : {}) } }
   })
 }
 
@@ -213,6 +215,12 @@ export function undoMove(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     // What it was asked since then is about a place the card never got to. One thread may hold several goes at it.
     for (const work of openWorksOf(op, card.id)) if ((work.sent?.at ?? work.startedAt) >= event.at) endWork(op, work)
     const { waits, ...facts } = was
+    // The publishing step the move made goes with it, unless someone used it.
+    const made = deps.db.flow.step(String(event.data!['published'] ?? ''))
+    if (made && !made.doneAt && !made.wait) {
+      deps.db.flow.dropStep(made.id)
+      op.touch()
+    }
     const next: FlowCard = { ...op.card(card.id) }
     for (const k of KEPT) delete (next as Partial<FlowCard>)[k]
     op.asWas = true

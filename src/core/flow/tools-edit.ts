@@ -1,13 +1,15 @@
 // criar_cartao and editar_cartao: names turned into ids, everything written or nothing.
+import { randomUUID } from 'node:crypto'
 import { UserError } from '../../shared/errors'
-import { isSettled, leadOf, stageOf, whyNot, workStage, type Block, type FlowWorld } from '../../shared/flow/rules'
+import { inPlan, isSettled, leadOf, stageOf, whyNot, workStage, type Block, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowBoard, FlowCard, FlowStep } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
+import { discover } from './discover'
 import { createCard, dropLead, editCard, giveCard, linkCards, takeCard, unlinkCards, type CardFields } from './ops-card'
 import { addSteps, editStep, removeSteps, setStepWho, type StepInput } from './ops-step'
 import { hangDoc, unhangDoc, type DocInput } from './ops-talk'
-import { boardFor, boolArg, cardFor, fail, listArg, needText, objectArg, onlyArgs, runTool, same, startedHere, textArg, textList, workerFor, worldOf, type Found, type ToolCtx, type ToolReply } from './tools-base'
+import { boardFor, boolArg, cardFor, fail, listArg, needText, objectArg, onlyArgs, planned, runTool, same, startedHere, textArg, textList, workerFor, worldOf, type Found, type ToolCtx, type ToolReply } from './tools-base'
 import { startText } from './words-card'
 import { readersOf } from './world'
 import { blockWords, cardLabel, cardRef, fence, nameOf, one, sightOf, stepRef } from './words-sight'
@@ -126,6 +128,15 @@ function before(ctx: ToolCtx, at: Where, args: Args): string[] | undefined {
   })
 }
 
+// With the plan on, an agent says why it marks urgent, and it is kept.
+function urgentReason(ctx: ToolCtx, board: FlowBoard, card: { lead?: string }, args: Args, marking: boolean): string | undefined {
+  if (!marking || ctx.actor.outside || !inPlan(board, card, ctx.actor.id)) return undefined
+  return textArg(args, 'motivo_urgente')?.trim() || fail(L('core.flow.scope.urgentWhy'))
+}
+function noteUrgent(ctx: ToolCtx, deps: ToolCtx['deps'], card: FlowCard, reason: string): void {
+  deps.db.flow.saveEvent({ id: randomUUID(), boardId: card.boardId, cardId: card.id, at: ctx.now, by: ctx.actor.id, what: 'urgent_by_agent', data: { reason: one(reason, 500) } })
+}
+
 const stepLines = (ctx: ToolCtx, cardId: string, steps: FlowStep[]): string => {
   const card = ctx.deps.db.flow.card(cardId)!
   const see = sightOf(ctx.deps.db, ctx.actor, worldOf(ctx, ctx.deps.db.flow.board(card.boardId)!)).card(card)
@@ -134,7 +145,7 @@ const stepLines = (ctx: ToolCtx, cardId: string, steps: FlowStep[]): string => {
 
 // Why the one who leads it doesn't begin now, for someone else than the agent asking.
 const laterWords = (b: Block): string | undefined =>
-  b.why === 'after' ? L('core.flow.tools.laterAfter') : b.why === 'hours' || b.why === 'stopped' || b.why === 'paused' || b.why === 'stage_paused' || b.why === 'full' ? L('core.flow.tools.laterBoard') : undefined
+  b.why === 'not_ready' ? L('core.flow.tools.laterNotReady') : b.why === 'shelf' ? L('core.flow.tools.laterShelf') : b.why === 'after' ? L('core.flow.tools.laterAfter') : b.why === 'hours' || b.why === 'stopped' || b.why === 'paused' || b.why === 'stage_paused' || b.why === 'full' ? L('core.flow.tools.laterBoard') : undefined
 
 // Who has the card now, and whether it starts by itself.
 function standsWith(ctx: ToolCtx, board: FlowBoard, w: FlowWorld, card: FlowCard): string {
@@ -145,6 +156,7 @@ function standsWith(ctx: ToolCtx, board: FlowBoard, w: FlowWorld, card: FlowCard
   if (!lead) {
     // Who works in its stage is offered it; one that can take it is told how; anyone else only why not, and how to give it.
     const stage = workStage(board, card)
+    if (card.lane?.k === 'shelf' && !card.urgent && inPlan(board, card, actor.id)) return blockWords(db, actor, w, { why: 'shelf' }, card)
     if (stage?.people.length || stage?.other) return L('core.flow.tools.noLeadForStage')
     const block = whyNot(w, card, actor.id, { byHand: actor.asked })
     return block ? `${L('core.flow.tools.noLeadBlocked', { card: ref })} ${blockWords(db, actor, w, block, card)}` : L('core.flow.tools.noLeadYet', { card: ref })
@@ -158,7 +170,7 @@ function standsWith(ctx: ToolCtx, board: FlowBoard, w: FlowWorld, card: FlowCard
 }
 
 export function createTool(ctx: ToolCtx, args: Args): ToolReply {
-  onlyArgs(args, [...SHARED, 'passos', 'quadro', 'etapa', 'comecar', 'diferente'])
+  onlyArgs(args, [...SHARED, 'passos', 'quadro', 'etapa', 'comecar', 'diferente', ...(planned(ctx) ? ['motivo_urgente'] : [])])
   return runTool(ctx, (deps, did) => {
     const { db } = deps
     const board = boardFor(ctx, args['quadro'])
@@ -180,11 +192,13 @@ export function createTool(ctx: ToolCtx, args: Args): ToolReply {
       ...(after ? { after } : {}),
       ...(links ? { docs: links.map((d) => docInput(ctx, d, ctx.docs)) } : {})
     }
+    const why = urgentReason(ctx, board, input, args, !!fields.urgent)
     const r = guardFields(ctx, at, !!fields.fields, () => createCard(deps, ctx.actor, input, ctx.docs, ctx.now))
     if (r.similar) return fail(L('core.flow.tools.similar', { card: cardLabel(db, ctx.actor, at.world, r.similar), ref: cardRef(r.similar) }))
     // Taking it, below, is what starts it: said once to the engine.
     did(r.started ? { ...r, started: undefined } : r)
     let card = r.card!
+    if (why && card.urgent) noteUrgent(ctx, deps, card, why)
     let w = worldOf(ctx, board)
     const out = [L(r.suggested ? 'core.flow.tools.suggested' : 'core.flow.tools.created', { card: cardLabel(db, ctx.actor, w, card) })]
     const made = db.flow.steps(card.id)
@@ -203,7 +217,7 @@ export function createTool(ctx: ToolCtx, args: Args): ToolReply {
 }
 
 export function editTool(ctx: ToolCtx, args: Args): ToolReply {
-  onlyArgs(args, ['cartao', ...SHARED, 'passos_novos', 'passos_editar', 'passos_tirar', 'passos_dar'])
+  onlyArgs(args, ['cartao', ...SHARED, 'passos_novos', 'passos_editar', 'passos_tirar', 'passos_dar', ...(planned(ctx) ? ['descobri', 'motivo_urgente'] : [])])
   return runTool(ctx, (deps, did) => {
     const { db } = deps
     const found = cardFor(ctx, args['cartao'])
@@ -241,6 +255,14 @@ export function editTool(ctx: ToolCtx, args: Args): ToolReply {
       return { stepId: stepOf(o['passo']).id, who: o['para'] === null || o['para'] === undefined ? null : workerFor(ctx, board, o['para']) }
     })
 
+    const noticed = listArg(args, 'descobri')?.map((v) => {
+      const o = objectArg(v, 'descobri')
+      onlyArgs(o, ['texto', 'impede'], 'descobri.')
+      return { text: needText(o, 'texto'), blocks: boolArg(o, 'impede') ?? fail(L('core.flow.tools.missing', { arg: 'descobri.impede' })) }
+    })
+    if (noticed?.length && !inPlan(board, card, ctx.actor.id)) fail(L('core.flow.scope.notHere'))
+    const why = urgentReason(ctx, board, card, args, !!fields.urgent && !card.urgent)
+
     // How the card stands, by the argument that changes each part: only what differs after is said to have changed.
     const stood = new Set(had.map((s) => s.id))
     const standing = (): Stand => ({ c: db.flow.card(cardId)!, steps: db.flow.steps(cardId), docs: db.flow.docs({ cardId }).map((d) => d.id).sort() })
@@ -272,6 +294,10 @@ export function editTool(ctx: ToolCtx, args: Args): ToolReply {
       else for (const d of links) did(hangDoc(deps, actor, { cardId, ...d }, ctx.docs, now))
       asked = true
     }
+    if (why) noteUrgent(ctx, deps, card, why)
+    // After a new description of the same call: what was found is added to it.
+    const noted = noticed?.length ? discover(ctx, deps, did, cardId, noticed, ctx.docs) : []
+    if (noted.length) asked = true
     let news: FlowStep[] = []
     if (added?.length) {
       did(addSteps(deps, actor, { cardId, steps: added }, now))
@@ -298,9 +324,10 @@ export function editTool(ctx: ToolCtx, args: Args): ToolReply {
     const still = new Set(last.steps.map((s) => s.id).filter((id) => stood.has(id)))
     const [was, is] = [parts(first, still), parts(last, still)]
     const changed = Object.keys(is).filter((k) => JSON.stringify(was[k]) !== JSON.stringify(is[k]))
-    if (!changed.length) return L('core.flow.tools.unchanged')
+    if (!changed.length) return noted.length ? noted.join('\n') : L('core.flow.tools.unchanged')
     const w = worldOf(ctx, board)
     const out = [L('core.flow.tools.changed', { card: cardLabel(db, actor, w, db.flow.card(cardId)!), what: changed.join(', ') })]
+    out.push(...noted)
     // On a finished card it changes only whose it was.
     if (changed.includes('responsavel') && !isSettled(board, last.c)) out.push(standsWith(ctx, board, w, last.c))
     if (news.length) out.push(`${L('core.flow.tools.newSteps')}\n${stepLines(ctx, cardId, news)}`)

@@ -47,6 +47,7 @@ export interface Op {
   saveCard: (c: FlowCard) => void
   saveStep: (s: FlowStep) => void
   touch: () => void // after any other write
+  published?: string // the publishing step a move made (scope.ts)
   asWas?: true // a card put back as it was (undoMove): who gave it is written as it comes, not worked out
 }
 

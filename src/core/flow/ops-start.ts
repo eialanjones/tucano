@@ -1,7 +1,7 @@
 // A person puts an agent to work on a card now, or stops the work on it. Both act on its sessions at once; the rest is
 // the engine's (engine.ts), which reaches the same result from what is saved here.
 import { UserError } from '../../shared/errors'
-import { isHalted, leadOf, whyNot, workStage, type Block, type FlowWorld } from '../../shared/flow/rules'
+import { focusOn, isHalted, leadOf, whyNot, workStage, type Block, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowWork } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { liveRepliesOf } from './engine-live'
@@ -9,6 +9,7 @@ import { sendCard, type EngineDeps } from './engine-send'
 import { giveUp } from './engine-settle'
 import { goOn, haltCard, isIts } from './halt'
 import { assertWorker, openWorksOf, runOp, type OpResult } from './ops-base'
+import { unshelve } from './scope'
 import { loadWorld, type Actor } from './world'
 
 export type StartBlock = Block | { why: 'no_lead' }
@@ -55,6 +56,7 @@ export function startByHand(deps: EngineDeps, actor: Actor, input: { cardId: str
     const held = db.flow.works(c.id).filter((x) => x.agentId === agentId && isHeld(x))
     for (const work of held) db.flow.saveWork(freed(work))
     if (held.length) op.touch()
+    if (focusOn(op.board)) unshelve(op, c.id) // started by hand, it goes on by itself after this
     block = whyNot(op.world(), c, agentId, { byHand: true })
     const its = isIts(op.world(), c, agentId)
     const stopped = (its || !!c.halt?.agents.includes(agentId)) && isHalted(c, agentId)

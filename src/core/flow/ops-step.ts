@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { MAX_CARD_TASKS, MAX_CARD_TEXT, MAX_CARD_TITLE } from '../../shared/cards'
 import { parseClock, WAIT_MAX_ROUNDS } from '../../shared/board-work'
 import { UserError } from '../../shared/errors'
-import { doerOf, isSettled, leadOf, leadsTo, openHere, stageIndex, stepsNow, stepsOf } from '../../shared/flow/rules'
+import { doerOf, hasStarted, inPlan, isSettled, leadOf, leadsTo, openHere, stageIndex, stepsNow, stepsOf } from '../../shared/flow/rules'
 import type { FlowCard, FlowStep, FlowWait } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { TrainPr } from '../../shared/types'
@@ -103,6 +103,8 @@ export function addSteps(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     if (!input.steps.length) throw new UserError(L('core.flow.ops.nameTheStep'))
     if (actor.kind === 'agent' && isSettled(op.board, card)) throw new UserError(L('core.flow.ops.blockDone'))
     assertNotAsked(op, card)
+    // The scope closes at the start. Its first checklist is still written: a card with no step can't even wait.
+    if (actor.kind === 'agent' && !actor.asked && inPlan(op.board, card, actor.id) && hasStarted(op.world(), card) && deps.db.flow.steps(card.id).length) throw new UserError(L('core.flow.scope.closed'))
     const steps = addStepsInner(op, card.id, input.steps)
     markShared(op, card)
     op.saveCard(card)

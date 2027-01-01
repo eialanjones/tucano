@@ -1,19 +1,20 @@
 // The tick's bookkeeping: what became of each session's turn, what the board's rules left for later, and who hears when
 // the app stops asking. Everything is read from the database, so a restart changes nothing.
 import { randomUUID } from 'node:crypto'
-import { canEdit, doerOf, goingWork, isHalted, isSettled, seesBoard, stageOf, type FlowWorld } from '../../shared/flow/rules'
-import type { FlowCard, FlowEvent, FlowWork } from '../../shared/flow/types'
+import { canEdit, doerOf, focusOn, goingWork, inPlan, isHalted, isSettled, seesBoard, stageOf, stepsFor, stepWaits, type FlowWorld } from '../../shared/flow/rules'
+import type { FlowCard, FlowWork } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { isNextSteps, questionsOf } from '../../shared/questions'
 import { isTeam, type Task } from '../../shared/types'
 import { areaHead } from '../delivery'
 import { dmWith } from '../goals'
-import { actorFor, BROKEN_RESTS, holds, lost, markOf, MAX_ASKS, MAX_BACKS, MAX_BROKE, progressed, seenOf, stopWorks, type EngineDeps } from './engine-send'
+import { actorFor, BROKEN_RESTS, holds, lost, markOf, MAX_ASKS, MAX_BACKS, MAX_BROKE, moveOn, seenOf, stopWorks, type EngineDeps } from './engine-send'
 import { look } from './engine-live'
 import { goOn, haltCard, isIts } from './halt'
 import { freeLostLead } from './ops-board'
 import { seatOwed } from './ops-move'
 import { cardLabel, sightOf } from './words-sight'
+import { countStall, meant, newsSince, STALL_MAX } from './stalled'
 import { agentRole, loadWorld, withSessions } from './world'
 
 const MIN = 60_000
@@ -47,7 +48,7 @@ function broken(deps: EngineDeps, work: FlowWork, card: FlowCard, now: number): 
 export function stuckReason(db: EngineDeps['db'], work: FlowWork): string {
   const agent = db.agent(work.agentId)?.name ?? L('core.flow.words.someone')
   const why = work.stuck?.why
-  return why === 'rounds' ? L('core.flow.engine.whyRounds', { agent }) : why === 'broke' ? L('core.flow.engine.whyBroke', { agent, n: MAX_BROKE }) : L('core.flow.engine.whyNothing', { agent })
+  return why === 'stalled' ? L('core.flow.engine.whyStalled', { agent }) : why === 'rounds' ? L('core.flow.engine.whyRounds', { agent }) : why === 'broke' ? L('core.flow.engine.whyBroke', { agent, n: MAX_BROKE }) : L('core.flow.engine.whyNothing', { agent })
 }
 
 // Left once to someone: the head of the agent's area, else the person who asked for the card, who only gets the mark here:
@@ -61,6 +62,8 @@ export function tellStuck(deps: EngineDeps, boards: Map<string, FlowWorld>, busy
     const w = card && boards.get(card.boardId)
     // One a person stopped stands still because they want it to.
     if (!card || !w || !stuck || isHalted(card, work.agentId)) continue
+    // Nobody is told of a stalled one: the planner reads it.
+    if (stuck.why === 'stalled' && focusOn(w.board)) continue
     try {
       const asker = card.askedBy
       const reason = stuckReason(db, work)
@@ -90,12 +93,14 @@ export function tellStuck(deps: EngineDeps, boards: Map<string, FlowWorld>, busy
 // a wait is progress on the card already. Stopped by a person, only being told to go on counts: who stopped it to fix the text
 // doesn't want it running halfway through. Pressing it or giving it the card lifts the stop right there (halt.ts), so
 // what is left to look for is a word written to it.
-const meant = (e: FlowEvent, agentId: string): boolean => (e.what === 'resumed' ? e.data?.['agentId'] === agentId : e.what === 'given' ? e.data?.['to'] === agentId : e.what !== 'taken')
 function movedOn(deps: EngineDeps, work: FlowWork, card: FlowCard): boolean {
   const { db } = deps
   const since = work.stuck!.at
   const stopped = work.stuck!.why === 'stopped'
-  if (!stopped && work.sent && progressed(work.sent.mark, markOf(db, card))) return true
+  const board = db.flow.board(card.boardId)!
+  if (!stopped && work.sent && moveOn(board, card, work.agentId)(work.sent.mark, markOf(db, card))) return true
+  // With the plan on a changed wait releases nothing: news of a change has to be looked for.
+  if (!stopped && inPlan(board, card, work.agentId) && newsSince(db, card.id, since)) return true
   if (!stopped && db.flow.events({ cardId: card.id }).some((e) => e.at > since && e.by !== 'app' && !db.agent(e.by) && meant(e, work.agentId))) return true
   const conversationId = db.messageConversation(work.messageId)
   return !!conversationId && db.lastWordOfPerson(conversationId, work.messageId) > since
@@ -108,7 +113,8 @@ const wentOn = (db: EngineDeps['db'], card: FlowCard, agentId: string, since: nu
 
 // ---------- one session ----------
 
-// `worlds`: boards already read in this pass; settling changes no card, except to undo a lost send or for a person's stop.
+// `worlds`: boards already read in this pass; settling changes no card, except to undo a lost send, for a person's stop and
+// to count a stalled one.
 export function settleWork(deps: EngineDeps, saved: FlowWork, now: number, worlds: Map<string, FlowWorld>): void {
   const { db } = deps
   let card = db.flow.card(saved.cardId)
@@ -126,6 +132,11 @@ export function settleWork(deps: EngineDeps, saved: FlowWork, now: number, world
       worlds.delete(board.id)
     }
     const { stuck: _s, broke: _b, restUntil: _r, ...free } = work
+    if (card.stalled) {
+      const { stalled: _n, ...clear } = card
+      db.flow.saveCard((card = clear))
+      worlds.delete(board.id)
+    }
     work = { ...free, state: 'back', backs: 0, asks: 0 }
   }
   const put = (next: FlowWork): void => keep(deps, saved, next, board.id)
@@ -183,16 +194,26 @@ export function settleWork(deps: EngineDeps, saved: FlowWork, now: number, world
   delete turn.broke
 
   const held = holds(w, card, work.agentId)
-  if (progressed(sent.mark, mark)) return put({ ...turn, state: held ? 'waiting' : 'back', asks: 0, backs: 0 })
-  if (held) return put(turn)
+  const planned = inPlan(board, card, work.agentId)
+  const stall = planned ? countStall(db, card, work, sent, mark, now) : undefined
+  if (stall?.changed) {
+    card = stall.card
+    worlds.delete(board.id)
+  }
+  // A ready step left behind: once in a session it is called again at once.
+  const again = (next: FlowWork): FlowWork => (focusOn(board) && !next.again && next.state === 'back' && stepsFor(w, card!, work.agentId).some((s) => !stepWaits(w, s)) ? { ...next, again: 'due' } : next)
+  if (moveOn(board, card, work.agentId)(sent.mark, mark) || stall?.dated) return put(again({ ...turn, state: held ? 'waiting' : 'back', asks: 0, backs: 0 }))
+  if (stall && (card.stalled?.n ?? 0) >= STALL_MAX && stall.counted) return put(giveUp(deps, turn, card, 'stalled', now))
+  const fresh: FlowWork = stall?.waited ? { ...turn, asks: 0, backs: 0 } : turn
+  if (held) return put(fresh)
   // A person talking to it in the thread isn't the app asking: an answer with no work done counts for nothing.
   const to = reply.run!.replyTo ? db.message(reply.run!.replyTo) : undefined
-  if (to?.author.kind === 'person' && to.origin !== 'board') return put({ ...turn, state: 'back' })
-  const next: FlowWork = { ...turn, state: 'back', backs: work.backs + 1 }
+  if (to?.author.kind === 'person' && to.origin !== 'board') return put({ ...fresh, state: 'back' })
+  const next: FlowWork = { ...fresh, state: 'back', backs: (stall?.waited ? 0 : work.backs) + 1 }
   if (next.stuck) return put(next)
   if (next.backs >= MAX_BACKS) return put(giveUp(deps, next, card, 'backs', now))
   if ((next.asks ?? 0) >= MAX_ASKS) return put(giveUp(deps, next, card, 'asks', now))
-  put(next)
+  put(again(next))
 }
 
 // ---------- what a board owes ----------

@@ -21,7 +21,7 @@ export interface FlowRun {
   why?: FlowWhy
   at?: number // working: since when; stuck: since when; resting: when it is tried again; next: the earliest it starts
   to?: string // asked: the person it waits for
-  stuck?: 'backs' | 'asks' | 'rounds' | 'broke' | 'stopped' // stuck: how it got there
+  stuck?: 'backs' | 'asks' | 'rounds' | 'broke' | 'stopped' | 'stalled' // stuck: how it got there
 }
 export interface FlowTile {
   id: string
@@ -105,7 +105,7 @@ export interface FlowWorkView {
   startedAt: number
   endedAt?: number
   said?: { text: string; at: number }
-  stuck?: 'backs' | 'asks' | 'rounds' | 'broke' | 'stopped'
+  stuck?: 'backs' | 'asks' | 'rounds' | 'broke' | 'stopped' | 'stalled'
   open?: { conversationId: string; messageId: string } // only for who may open that conversation
 }
 // A question an agent has open. `text` and `questionId` only for who it is for, or whose request it was working on.

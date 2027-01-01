@@ -2,8 +2,8 @@
 // before it goes, so a restart in between loses nothing and sends nothing twice.
 import { randomUUID } from 'node:crypto'
 import type { NoticeInput } from '../../shared/attention'
-import { isFull, leadOf, nextStage, openHere, stageOf, stepsFor, stepWaits, whyNotMove, workStage, type FlowWorld } from '../../shared/flow/rules'
-import type { FlowCard, FlowEvent, FlowMark, FlowSeen, FlowSent, FlowWork } from '../../shared/flow/types'
+import { inPlan, isFull, leadOf, nextStage, openHere, stageOf, stepsFor, stepWaits, whyNotMove, workStage, type FlowWorld } from '../../shared/flow/rules'
+import type { FlowBoard, FlowCard, FlowEvent, FlowMark, FlowSeen, FlowSent, FlowWork } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { CoreEvent } from '../../shared/rpc'
 import type { Db } from '../db'
@@ -56,8 +56,11 @@ export function markOf(db: Db, card: FlowCard): FlowMark {
     you: card.you && card.you.for !== 'steps' ? `${card.you.who}:${card.you.at}` : ''
   }
 }
-export const progressed = (before: FlowMark, after: FlowMark): boolean =>
-  before.stage !== after.stage || after.done.some((id) => !before.done.includes(id)) || after.waits.some((x) => !before.waits.includes(x)) || (!!after.you && after.you !== before.you)
+export const advanced = (before: FlowMark, after: FlowMark): boolean =>
+  before.stage !== after.stage || after.done.some((id) => !before.done.includes(id)) || (!!after.you && after.you !== before.you)
+export const progressed = (before: FlowMark, after: FlowMark): boolean => advanced(before, after) || after.waits.some((x) => !before.waits.includes(x))
+// With the plan on, a changed wait is no progress (stalled.ts).
+export const moveOn = (board: FlowBoard, card: FlowCard, agentId: string): typeof progressed => (inPlan(board, card, agentId) ? advanced : progressed)
 
 export function seenOf(w: FlowWorld, c: FlowCard, agentId: string): FlowSeen {
   const next = nextStage(w.board, c.stageId)
@@ -167,8 +170,8 @@ export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind
     const open = !!prev && prev.state !== 'ended'
     const was = before(card)
     // Read before the start moves the card: what changed since it was last asked.
-    const moved = !!prev?.sent && progressed(prev.sent.mark, markOf(db, card))
     const board = db.flow.board(card.boardId)!
+    const moved = !!prev?.sent && moveOn(board, card, agentId)(prev.sent.mark, markOf(db, card))
     if (!open || !card.lead || workStage(board, card)!.id !== card.stageId) stopped.push(...startCard(quiet, agentId, cardId, opts, now).stopped)
     const started = db.flow.card(cardId)!
     const w = read.world ?? loadWorld(db, board, deps.settings(), now)
@@ -191,6 +194,7 @@ export function sendCard(deps: EngineDeps, cardId: string, agentId: string, kind
       backs: moved ? 0 : (prev?.backs ?? 0),
       asks: moved ? 1 : (prev?.asks ?? 0) + 1,
       ...(prev?.broke ? { broke: prev.broke } : {}),
+      ...(reuse && prev?.again ? { again: 'used' as const } : {}),
       sent: { id, at: now, kind, mark, was, left: { stageId: started.stageId, lead: started.lead } },
       version: board.version
     }

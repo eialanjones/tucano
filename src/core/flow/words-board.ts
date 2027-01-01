@@ -1,6 +1,6 @@
 // The board's rules and the list of its cards, as an agent reads them. The guide and the stages' guides are written by who
 // runs the board: they are rules to follow, so they stay outside the data fence. Read-only.
-import { callOrder, canSee, cardWaits, doneStage, inStage, isPaused, isSettled, leadOf, nextStage, openBefore, roleOn, sessionOf, stageOf, stepsOf, type FlowWorld } from '../../shared/flow/rules'
+import { callOrder, canSee, cardWaits, doneStage, inPlan, inStage, isPaused, isSettled, leadOf, nextStage, openBefore, roleOn, sessionOf, stageOf, stepsOf, type FlowWorld } from '../../shared/flow/rules'
 import type { FieldKind, FlowCard, FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { isTeam } from '../../shared/types'
@@ -28,7 +28,7 @@ export function boardRules(db: Db, who: Actor, w: FlowWorld): string {
   const b = w.board
   const out = [`## ${L('core.flow.words.rulesTitle', { name: one(b.name, 60) })}`]
   if (b.guide.trim()) out.push(b.guide.trim())
-  out.push(L('core.flow.words.howItWorks'))
+  out.push(L(inPlan(b, {}, who.id) ? 'core.flow.words.howItWorksFocus' : 'core.flow.words.howItWorks'))
   out.push(L(b.multi ? 'core.flow.words.stepsShared' : 'core.flow.words.stepsOfLead'))
 
   out.push(`\n${L('core.flow.words.stagesTitle')}`)

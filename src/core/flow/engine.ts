@@ -3,14 +3,15 @@
 // on with or a new one, whichever is higher on the board (callOrder). Whether anything may be sent is whyNot's alone to say (shared/flow/rules.ts).
 import { paceFor } from '../../shared/board-now'
 import { WAIT_MAX_ROUNDS } from '../../shared/board-work'
-import { callOrder, isHalted, startable, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
+import { callOrder, focusOn, isHalted, startable, stepsFor, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowSent, FlowWork } from '../../shared/flow/types'
 import { flowOn, inQuietHours } from '../../shared/types'
 import { boardRuns, workOfMessage, stillWanted } from './engine-live'
 import { answered, dueOf } from './engine-due'
-import { markOf, MAX_ASKS, MAX_BACKS, MAX_BROKE, progressed, seenOf, sendCard, stopWorks, type EngineDeps } from './engine-send'
+import { markOf, MAX_ASKS, MAX_BACKS, MAX_BROKE, moveOn, seenOf, sendCard, stopWorks, type EngineDeps } from './engine-send'
 import { giveUp, keep, settleWork, tellStuck, tidyBoard } from './engine-settle'
 import { goOn, isIts } from './halt'
+import { holdReleases } from './changes'
 import type { OpResult } from './ops-base'
 import { BROKEN_REST, loadWorld, withSessions } from './world'
 
@@ -43,12 +44,25 @@ function skipped(deps: EngineDeps, agentId: string, cardId: string, now: number)
   return !!f && now - f.at < BROKEN_REST && f.last === lastEvent(deps, cardId)
 }
 
+// With the plan on, an agent that still has a ready step of its own on a card it may go on with takes no new one.
+function holdsWork(deps: EngineDeps, w: FlowWorld, agentId: string): boolean {
+  if (!focusOn(w.board)) return false
+  return w.works.some((work) => {
+    const card = work.agentId === agentId ? w.cards.find((c) => c.id === work.cardId) : undefined
+    // One that waits and is owed nothing would hold the agent for good.
+    return !!card && (work.state === 'back' || !!dueOf(deps, w, card, work)) && !skipped(deps, agentId, card.id, w.at) &&
+      stepsFor(w, card, agentId).some((s) => !stepWaits(w, s)) && !whyNot(w, card, agentId)
+  })
+}
+
 // The agent's next card on every board, in the order people see. The pace's gap since its last turn holds only new cards,
 // and only while there is nothing else to do: with a card to go on with, it works now anyway, and on the first in line.
 function ownPick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTurn: number): { pick?: Pick; has: boolean } {
   const all: Pick[] = []
   let has = false
   let goesOn = false // there is a card to go on with
+  const holds = worlds.some((w) => holdsWork(deps, w, agentId))
+  if (holds) has = true // nor a colleague's
   for (const w of worlds) {
     const open = new Set<string>()
     for (const work of w.works) {
@@ -71,7 +85,7 @@ function ownPick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTur
       if (last && answered(deps, last)) {
         all.push({ w, card, kind: 'back' })
         goesOn = true
-      } else if (!fresh) {
+      } else if (!fresh && (!holds || !focusOn(w.board) || card.urgent)) {
         all.push({ w, card, kind: 'start', early: !rested })
         fresh = true // startable is already best first
       }
@@ -101,7 +115,7 @@ function deliver(deps: EngineDeps, pick: Pick, agentId: string, now: number, rea
   if (prev) {
     // A wait that came back too often isn't sent again, and neither is a card asked about too often.
     const came = kind === 'wait' && stepsOf(w, card.id).some((s) => s.wait?.until !== undefined && s.wait.until <= now && !stepWaits(w, s) && (s.wait.rounds ?? 0) + 1 >= WAIT_MAX_ROUNDS)
-    const spent = ((prev.asks ?? 0) >= MAX_ASKS || prev.backs >= MAX_BACKS) && !(prev.sent && progressed(prev.sent.mark, markOf(db, card)))
+    const spent = ((prev.asks ?? 0) >= MAX_ASKS || prev.backs >= MAX_BACKS) && !(prev.sent && moveOn(w.board, card, agentId)(prev.sent.mark, markOf(db, card)))
     // Messages that never got out: the reply that would have said so doesn't exist.
     const failing = (prev.broke ?? 0) >= MAX_BROKE
     if (came || spent || failing) {
@@ -129,6 +143,8 @@ export function flowTick(deps: EngineDeps, now = Date.now()): void {
   }
   // A reply of a session someone else ended must not run again, however it came back.
   attempt('cut', () => stopWorks(deps, boardRuns(db, now).flatMap((r) => (r.work?.cut !== undefined && r.message.author.kind === 'agent' && r.message.at <= r.work.cut ? [r.work] : []))))
+  // Before any board is read: a wait that cites changes is decided by what was read of them, not by an agent.
+  attempt('releases', () => holdReleases(deps, now))
   const read = new Map<string, FlowWorld>()
   for (const work of db.flow.openWorks()) attempt(work.id, () => settleWork(deps, work, now, read))
   const boards = db.flow.boards()

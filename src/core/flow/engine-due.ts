@@ -1,7 +1,7 @@
 // What an agent's open session on a card is owed: an answer, the end of a wait, a reminder. Asked by the engine to send it
 // and by the screen to say whose turn it is.
 import { paceFor } from '../../shared/board-now'
-import { stepsOf, type FlowWorld } from '../../shared/flow/rules'
+import { focusOn, stepsOf, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowSent, FlowWork } from '../../shared/flow/types'
 import { answersSince, changed, seenOf, type EngineDeps } from './engine-send'
 
@@ -22,6 +22,7 @@ export function dueOf(deps: Pick<EngineDeps, 'db'>, w: FlowWorld, c: FlowCard, w
   }
   if (work.state !== 'back') return undefined
   if (!sent) return 'again'
+  if (work.again === 'due' && focusOn(w.board)) return work.stageId === c.stageId ? 'nudge' : 'again'
   if (w.at - (work.turnAt ?? 0) < paceFor(w.now, work.agentId).speed.nudge * MIN) return undefined
   // Moved on since it was last told: it gets the whole of it again, with that stage's rules.
   return work.stageId === c.stageId ? 'nudge' : 'again'

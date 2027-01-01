@@ -20,6 +20,7 @@ export interface FlowWorld {
   ownerId: string // the app's owner
   reaches?: (personId: string, agentId: string) => boolean // the person may call the agent; unset: all may
   rests?: Map<string, number> // by agent: until when nothing is sent to it, after a reply that broke
+  started?: Set<string> // cards a session already began on; read only with the board's plan on
 }
 
 // The world by card and by stage, made once: the board asks about every card for every agent.
@@ -86,6 +87,18 @@ export function workStage(b: FlowBoard, c: FlowCard): FlowStage | undefined {
   const at = stageOf(b, c.stageId)
   const next = nextStage(b, c.stageId)
   return at?.start && next && !next.done && !next.other && !at.ok && !missingFields(b, c, at).length ? next : at
+}
+
+// ---------- the plan (FlowBoard.focus) ----------
+
+export const focusOn = (b: Pick<FlowBoard, 'focus'>): boolean => b.focus?.mode === 'on'
+// Whether the plan's rules hold for this agent on this card: its lead decides, and with no lead the agent itself.
+export const inPlan = (b: Pick<FlowBoard, 'focus'>, c: Pick<FlowCard, 'lead'>, agentId: string): boolean => focusOn(b) && !b.focus!.out.includes(c.lead ?? agentId)
+export const hasStarted = (w: FlowWorld, c: FlowCard): boolean => !!w.started?.has(c.id) || !!c.did.length || !!c.maker || stepsOf(w, c.id).some((s) => s.doneAt)
+// Starts without being prepared. 2A adds the lanes that go ahead here.
+export function skipsReady(w: FlowWorld, c: FlowCard): boolean {
+  const check = w.board.stages.findIndex((s) => s.other)
+  return !!c.urgent || !!c.ordered || (check >= 0 && stageIndex(w.board, c.stageId) >= check)
 }
 
 // Who leads the card now. Someone who can't work here any more leads nothing: the card is free.
@@ -210,6 +223,8 @@ export type Block =
   | { why: 'stuck'; how?: 'stopped' } // the app stopped asking: someone has to change the card; 'stopped': a person did, and has to say go on
   | { why: 'asker_out' } // who asked for the card can't see this board any more
   | { why: 'no_reach' } // who asked for the card can't call this agent
+  | { why: 'shelf' } // the plan keeps it for later
+  | { why: 'not_ready' } // not started, and not yet said when it is done and what is authorized
 
 // Its session at work on the card right now. One that only waits doesn't count: the agent may go on with what is ready.
 export const goingWork = (w: FlowWorld, cardId: string, agentId?: string): FlowWork | undefined =>
@@ -275,6 +290,10 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   if (!lead && other && !named) return { why: 'lead', who: other.agentId }
   if (stage.people.length && !stage.people.includes(agentId) && !named) return { why: 'not_here' }
   if (stage.other && workedOn(w, c).has(agentId)) return { why: 'did_it' }
+  if (!opts.byHand && inPlan(b, c, agentId)) {
+    if (c.lane?.k === 'shelf' && !c.urgent) return { why: 'shelf' }
+    if (!c.ready && !skipsReady(w, c) && !hasStarted(w, c)) return { why: 'not_ready' }
+  }
   if (!opts.inLine && stage.id !== from.id && stage.hold && isFull(w, stage)) return { why: 'full', stage: stage.id }
   if (open.length) {
     const todo = stepsFor(w, takes ? { ...c, lead: agentId } : c, agentId)

@@ -55,7 +55,7 @@ function stepView(s: Seen, w: FlowWorld, c: FlowCard, x: FlowStep): FlowStepView
   names.maybe(x.wait?.about)
   const open = !x.doneAt && !isSettled(w.board, c) && !c.suggestedBy
   const waiting = stepWaits(w, x)
-  const { prs: _p, ...wait } = x.wait ?? ({} as Partial<FlowWait>) // which changes: for agents
+  const { prs: _p, news: _n, unread: _u, ...wait } = x.wait ?? ({} as Partial<FlowWait>) // which changes: for agents
   const named = x.wait?.kind === 'task' && x.wait.about ? (db.flow.card(x.wait.about) ?? db.flow.step(x.wait.about)) : undefined
   // Only one of this board: the reader may not see the others.
   const about = named && ('cardId' in named ? db.flow.card(named.cardId)?.boardId : named.boardId) === c.boardId ? named : undefined

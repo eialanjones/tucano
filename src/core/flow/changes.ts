@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { MAX_WAITING_ON, prLabel } from '../../shared/board-work'
-import { doerOf, isFor, isSettled, stageOf, stepsOf, stepWaits, worksIn, worksOn, type FlowWorld } from '../../shared/flow/rules'
+import { doerOf, focusOn, isFor, isSettled, stageOf, stepsOf, stepWaits, worksIn, worksOn, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowBoard, FlowCard, FlowStep, FlowWait } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { flowOn, type Settings, type TrainPr } from '../../shared/types'
@@ -26,7 +26,7 @@ const READS_PER_TICK = 10
 const MAX_LINES = 20
 const GITHUB_HOST = 'api.githubcopilot.com'
 
-interface Entry { readAt: number; pr?: PrState | undefined; parkedUntil?: number }
+interface Entry { readAt: number; pr?: PrState | undefined; parkedUntil?: number; okAt?: number } // okAt: when it was last really read
 interface Reads { cache: Map<string, Entry>; running: boolean; stoppedUntil: number }
 // By label, only in memory: a restart reads again.
 const memory = new WeakMap<Db, Reads>()
@@ -72,7 +72,7 @@ const allOf = (db: Db, b: FlowBoard, cardId: string, steps: FlowStep[]): TrainPr
 }
 
 // The card's own: what it sent up and what it waits to see released. What any other wait is about may be someone else's.
-function ownOf(db: Db, b: FlowBoard, cardId: string, steps: FlowStep[]): TrainPr[] {
+export function ownOf(db: Db, b: FlowBoard, cardId: string, steps: FlowStep[]): TrainPr[] {
   const given = givenTo(db, cardId)
   return unique([...given, ...steps.filter((s) => s.wait?.kind === 'train').flatMap((s) => aboutOf(db, b, s, given).prs)])
 }
@@ -138,7 +138,8 @@ async function readDue(deps: FlowDeps, read: ReadPr, now: number): Promise<void>
       cache.set(label, { ...cache.get(label), readAt: now, parkedUntil: now + 2 * BACK_OFF })
       return
     }
-    cache.set(label, r === 'bad' ? { readAt: now, parkedUntil: now + BACK_OFF } : { readAt: now, pr: r })
+    const okAt = cache.get(label)?.okAt
+    cache.set(label, r === 'bad' ? { readAt: now, parkedUntil: now + BACK_OFF, ...(okAt !== undefined ? { okAt } : {}) } : { readAt: now, pr: r, okAt: now })
   }
 }
 
@@ -227,7 +228,7 @@ function judge(w: FlowWorld, c: FlowCard, s: FlowStep, about: Cited, known: Map<
   const over = (kinds: Kind[], facts: string[]): Ended => {
     const e = ended([...new Set(kinds)], facts, w.at)
     // In plain words, for the screen shows it too: the agent reads which ones they are in the card.
-    e.step.wait = { ...e.step.wait!, text: e.kinds.map((k) => L(NEWS[k])).join(' '), rounds: 0 }
+    e.step.wait = { ...e.step.wait!, text: e.kinds.map((k) => L(NEWS[k])).join(' '), rounds: 0, ...(focusOn(w.board) ? { news: true as const } : {}) }
     return e
   }
   if (bad.length) {
@@ -330,6 +331,53 @@ function giveClock(deps: FlowDeps, w: FlowWorld, c: FlowCard): boolean {
   return open.length > 0
 }
 
+// ---------- waits the app keeps by itself (the plan on) ----------
+
+const FRESH_OK = 60 * MIN
+const UNREAD_MAX = 24 * 60 * MIN
+
+// A wait that cites changes doesn't call its agent when its time comes: while one of them can still bring news, the time
+// is put off. The agent is called for what judge() ends, for a change of its own card that is broken, and when they
+// couldn't be read for a day. No network: it runs before the engine looks, and in the sweep.
+export function holdReleases(deps: FlowDeps, now: number): void {
+  const { db } = deps
+  for (const board of db.flow.boards()) {
+    if (!focusOn(board)) continue
+    const late = db.flow.stepsOf(board.id, now).filter((s) => !s.doneAt && s.wait && !s.wait.news && s.wait.until !== undefined && s.wait.until <= now)
+    let put = false
+    for (const s of late) put = alone(s.cardId, false, () => holdOne(db, board, s, now)) || put
+    if (put) deps.emit({ type: 'flow', boardId: board.id })
+  }
+}
+
+function holdOne(db: Db, b: FlowBoard, s: FlowStep, now: number): boolean {
+  const card = db.flow.card(s.cardId)
+  if (!card || isSettled(b, card)) return false
+  const steps = db.flow.steps(card.id)
+  const about = aboutOf(db, b, s, givenTo(db, card.id))
+  if (!about.prs.length && !about.unresolved) return false
+  const live = livePrs(db, now)
+  const told = toldOf(loadSeen(db), card.id, steps)
+  const heard = new Set(toldOf(loadSeen(db), card.id, [s]))
+  const all = about.prs.map((p) => {
+    const k = knownOf(db, p, live, now)
+    return { k, state: stateOf(db, k, told) }
+  })
+  // One it knows was dropped holds nothing.
+  const left = all.filter((x) => !(x.state === 'closed' && heard.has(`${x.k.label}:closed`)))
+  const mine = new Set(ownOf(db, b, card.id, steps).map(prLabel))
+  if (left.some((x) => mine.has(x.k.label) && ['conflict', 'failed', 'closed'].includes(x.state))) return false
+  const forLive = (pr: TrainPr): boolean => (s.wait!.kind === 'train' ? !DIRECT_DEPLOY.has(pr.repo) : pr.repo === 'backend')
+  const pending = left.some((x) => x.state !== 'live' && (x.state !== 'merged' || forLive(x.k.pr)))
+  if (!pending && !about.unresolved) return false
+  const read = (x: (typeof left)[number]): boolean => x.state === 'merged' || x.state === 'live' || now - (readsOf(db).cache.get(x.k.label)?.okAt ?? -Infinity) < FRESH_OK
+  const { unread, ...wait } = s.wait!
+  const since = about.unresolved || !left.every(read) ? (unread ?? now) : undefined
+  if (since !== undefined && now - since >= UNREAD_MAX) return false
+  db.flow.saveStep({ ...s, wait: { ...wait, until: now + RELEASE_CHECK_MS, ...(since !== undefined ? { unread: since } : {}) } })
+  return true
+}
+
 // ---------- the sweep ----------
 
 // The team's GitHub connector; undefined when there is none.
@@ -355,6 +403,7 @@ export async function sweepChanges(deps: FlowDeps, read: ReadPr | undefined, set
     const each = (fn: (w: FlowWorld, c: FlowCard) => boolean): void => {
       for (const { w, c } of openCards(deps, now)) if (alone(c.id, false, () => fn(w, c))) boards.add(c.boardId)
     }
+    holdReleases(deps, now) // before what is told, which only looks at waits still holding
     each((w, c) => giveClock(deps, w, c))
     if (read) {
       forget(db, now)

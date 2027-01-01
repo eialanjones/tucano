@@ -15,8 +15,8 @@ import { takeCard } from './ops-card'
 import { moveCard } from './ops-move'
 import { doneSteps, undoneSteps, unwaitSteps, waitSteps, type WaitInput } from './ops-step'
 import { addComment } from './ops-talk'
-import { boardFor, boardsFor, boolArg, cardFor, fail, needText, objectArg, onlyArgs, runTool, same, startedHere, textArg, textList, worldOf, type Found, type ToolCtx, type ToolReply } from './tools-base'
-import { FLOW_CARD_TOOLS, withArchive } from './tools-defs'
+import { boardFor, boardsFor, boolArg, cardFor, fail, needText, objectArg, onlyArgs, planned, runTool, same, startedHere, textArg, textList, worldOf, type Found, type ToolCtx, type ToolReply } from './tools-base'
+import { FLOW_CARD_TOOLS, withArchive, withFocus } from './tools-defs'
 import { createTool, editTool } from './tools-edit'
 import { boardList, rulesUpdate, stageRules } from './words-board'
 import { cardBrief, moveLines, readySteps, startText, stepBrief } from './words-card'
@@ -43,7 +43,8 @@ export function cardToolsFor(ctx: ToolCtx): ToolDef[] {
   const roles = boards.map((b) => roleOf(db, b, who, here(b)))
   if (!roles.length) return []
   // Who only looks may still ask: what they create is a suggestion.
-  return roles.some(canEdit) ? (boards.some((b) => mayArchive(db, b, who, here(b))) ? withArchive(FLOW_CARD_TOOLS) : [...FLOW_CARD_TOOLS]) : only('ver_quadro', 'ver_cartao', 'criar_cartao')
+  const offered = roles.some(canEdit) ? (boards.some((b) => mayArchive(db, b, who, here(b))) ? withArchive(FLOW_CARD_TOOLS) : [...FLOW_CARD_TOOLS]) : only('ver_quadro', 'ver_cartao', 'criar_cartao')
+  return planned(ctx) ? withFocus(offered) : offered
 }
 
 // The board's rules again, once, for a session told an older version of them.

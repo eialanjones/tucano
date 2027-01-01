@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { MAX_CARD_TEXT, MAX_CARD_TITLE, similarOpenCard, type Card } from '../../shared/cards'
 import { UserError } from '../../shared/errors'
-import { canEdit, isSettled, leadOf, leadsTo, offered, stageOf, openHere, startStage, stageIndex, upForGrabs, whyNot, workedOn, workStage, worksIn } from '../../shared/flow/rules'
+import { canEdit, focusOn, inPlan, isSettled, leadOf, leadsTo, offered, stageOf, openHere, startStage, stageIndex, upForGrabs, whyNot, workedOn, workStage, worksIn } from '../../shared/flow/rules'
 import type { FieldValue, FlowCard, FlowField, FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
@@ -10,6 +10,7 @@ import { goOn, sendOn } from './halt'
 import { assertBase, assertNotAsked, assertWorker, behind, blockText, cardName, denied, endWork, fits, isAgentId, lastPosition, markShared, mayName, need, nameOf, oneLine, openCircles, openWorksOf, pick, runOp, settle, text, timeOf, listOf, waitGraph, type Op, type OpResult } from './ops-base'
 import { moveInner } from './ops-move'
 import { addStepsInner, type StepInput } from './ops-step'
+import { ordered, unshelve } from './scope'
 import { hang, MAX_LINK, type DocInput } from './ops-talk'
 import { agentRole, personRole, roleOf, type Actor, type FlowDeps, forRole } from './world'
 
@@ -131,7 +132,8 @@ function assignedIn(op: Op, stage: FlowStage): string | undefined {
   return here.length === 1 ? here[0] : undefined
 }
 
-export function createCard(deps: FlowDeps, actor: Actor, input: NewCard, docs?: Docs, now = Date.now()): OpResult {
+// `from`: the card it was found on the way of (discover.ts): asked by the same person, kept for later, with no one on it.
+export function createCard(deps: FlowDeps, actor: Actor, input: NewCard, docs?: Docs, now = Date.now(), from?: FlowCard): OpResult {
   return runOp(deps, actor, { boardId: input.boardId }, now, (op) => {
     const { db } = deps
     const agent = actor.kind === 'agent'
@@ -150,7 +152,7 @@ export function createCard(deps: FlowDeps, actor: Actor, input: NewCard, docs?: 
       const similar = similarOpenCard(title, open as unknown as Card[], w.steps)
       if (similar) return void (op.out.similar = open.find((c) => c.id === similar.id))
     }
-    const askedBy = !agent ? actor.id : suggestion ? db.ownerId() : (actor.for ?? db.ownerId())
+    const askedBy = !agent ? actor.id : suggestion ? db.ownerId() : (from?.askedBy ?? actor.for ?? db.ownerId())
     const card: FlowCard = {
       id: randomUUID(), boardId: op.board.id, stageId: stage.id, askedBy, title, people: [], vals: {}, did: [], after: [],
       position: lastPosition(op, stage.id), createdAt: op.now, stageAt: op.now,
@@ -165,14 +167,20 @@ export function createCard(deps: FlowDeps, actor: Actor, input: NewCard, docs?: 
       const who = actor.outside ? L('core.flow.ops.askedByOutsider') : L('core.flow.ops.askedByName', { name: db.person(behind(op))?.name ?? L('core.flow.ops.someone') })
       card.description = [card.description, who].filter(Boolean).join('\n\n')
     }
+    if (from?.shared) card.shared = true
     markShared(op, card)
     const given = trusted ? (input.lead ?? (input.comecar && agent && !suggestion ? actor.id : undefined)) : undefined
-    const lead = given ? assertWorker(op, given) : suggestion ? undefined : assignedIn(op, stage)
+    const lead = given ? assertWorker(op, given) : suggestion || from ? undefined : assignedIn(op, stage)
     if (lead) {
       card.lead = lead
       card.people = card.people.filter((id) => id !== lead)
       // A person's choice, by their hand or by an agent they asked: no colleague takes it from the queue.
       if (given && (!agent || actor.asked)) card.pinned = true
+    }
+    // With the plan on, what an agent makes by itself is kept for later; what a person told it to do now isn't prepared first.
+    if (agent && !suggestion && !stage.done && inPlan(op.board, card, actor.id)) {
+      if (actor.asked && input.comecar && !from) card.ordered = true
+      else if (from || (!actor.asked && !card.urgent)) card.lane = { k: 'shelf', at: op.now, by: actor.id }
     }
     op.saveCard(card)
     if (input.steps?.length) addStepsInner(op, card.id, trusted ? input.steps : input.steps.map((s) => ({ title: s.title, notes: s.notes })))
@@ -283,6 +291,7 @@ export function takeCard(deps: FlowDeps, actor: Actor, input: { cardId: string }
     if (leads && lead !== actor.id) setLead(op, c, actor.id, actor.kind === 'person' || !!actor.asked)
     if (leads && op.out.started) begin(op, c.id)
     if (actor.asked) tellOn(op, c.id, actor.id)
+    if (actor.asked && focusOn(op.board)) ordered(op, c.id)
     op.event = { what: 'taken', cardId: c.id }
   })
 }
@@ -368,6 +377,7 @@ export function giveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     setLead(op, c, to, actor.kind === 'person' || !!actor.asked || (!!c.pinned && c.lead === to))
     // Given to a person, no agent was told anything: it stays still for them.
     if ((actor.kind === 'person' || actor.asked) && isAgentId(op, to) && sendOn(deps.db, c.id, to)) op.touch()
+    if ((actor.kind === 'person' || actor.asked) && focusOn(op.board)) unshelve(op, c.id)
     op.event = { what: 'given', cardId: c.id, data: { to } }
   })
 }

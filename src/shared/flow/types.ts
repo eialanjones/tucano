@@ -45,6 +45,9 @@ export type FieldValue = string | number | boolean
 // The hours and the pace, the same model the settings had (board-hours.ts, board-now.ts), now one per board.
 export interface FlowPace { rhythm: Rhythm; plan: BoardPlan; hold: BoardHold | null }
 
+// The weekly plan's switch, per board. Only 'on' changes anything. `out`: agents outside the plan.
+export interface FlowFocus { mode: 'off' | 'shadow' | 'on'; planner?: string; out: string[]; autoFrom?: number }
+
 export interface FlowBoard {
   id: string
   name: string
@@ -57,6 +60,7 @@ export interface FlowBoard {
   multi?: true // steps may be split among agents; unset: the lead does them all, unless someone gives one away by hand
   access: FlowAccess
   pace: FlowPace
+  focus?: FlowFocus
   position: number
   createdAt: number
   createdBy: string
@@ -105,7 +109,13 @@ export interface FlowCard {
   took?: { at: number; noLead: 'new' | 'told' | 'back' } // the person who leads it took it while it had nobody; `noLead`: as it was then
   doneAt?: number
   archivedAt?: number
+  ready?: FlowReady // prepared: it may start. An agent never changes it
+  lane?: { k: 'now' | 'dated' | 'later' | 'shelf'; at: number; by: string; why?: string; until?: number }
+  ordered?: true // a person told an agent to do it: it doesn't wait to be prepared
+  stalled?: { n: number; since: number } // turns that only changed a wait; since the first of them
 }
+// When it is done, and what is already authorized (`by`: who said so, `ref`: where).
+export interface FlowReady { doneWhen: string; allowed: { what: string; by?: string; ref?: string }[]; at: number; by: string }
 // Someone else put it with a person: only then are they told. Unset: they took it themselves, or an agent has it.
 // `by` 'app': it came to them by itself (who had it left the team, a stage changed hands); `from`: who had it, when they left.
 // `to`: on a step with no name, who led the card then: it is given to them only.
@@ -120,6 +130,8 @@ export interface FlowWait {
   since: number
   rounds?: number // times it came back and went on waiting
   prs?: TrainPr[] // the changes it waits for: news of them ends it. For the core and the agents, never for a screen
+  news?: true // the app ended it for what it read of them: never extended by itself
+  unread?: number // since when they could not be read, while the app keeps extending it
 }
 export interface FlowStep {
   id: string
@@ -167,7 +179,8 @@ export interface FlowWork {
   asked?: true // a question or an approval of its is open with a person
   restUntil?: number // its last reply broke, the message was lost, or it is out of its plan: nothing is sent before this
   broke?: number // turns in a row that broke
-  stuck?: { at: number; told: string; why: 'backs' | 'asks' | 'rounds' | 'broke' | 'stopped' } // nothing more until the card changes
+  stuck?: { at: number; told: string; why: 'backs' | 'asks' | 'rounds' | 'broke' | 'stopped' | 'stalled' } // nothing more until the card changes
+  again?: 'due' | 'used' // a turn left ready steps: called once more at once, then at the normal pace
   cut?: number // someone else ended it then: a reply of before that must not run again
 }
 

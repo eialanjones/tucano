@@ -85,5 +85,17 @@ export const FLOW_CARD_TOOLS: ToolDef[] = [
   tool('comentar_cartao', () => L('core.flow.tools.comentarCartao'), () => ({ cartao: card(), texto: str(L('core.flow.tools.argComment')) }), ['cartao', 'texto'])
 ]
 
+// With the plan on: the scope closes at the start, and urgent takes a reason.
+const urgentWhy = (): Props => ({ motivo_urgente: str(L('core.flow.tools.argUrgentWhy')) })
+const FOCUS: Record<string, () => Props> = {
+  criar_cartao: urgentWhy,
+  editar_cartao: () => ({ ...urgentWhy(), passos_novos: list(L('core.flow.tools.argStepsNewFocus'), step), descobri: list(L('core.flow.tools.argFound'), { type: 'object' }) })
+}
+export const withFocus = (all: ToolDef[]): ToolDef[] =>
+  all.map((t) => {
+    const more = FOCUS[t.name]
+    return more ? tool(t.name, () => t.description, () => ({ ...(t.inputSchema.properties as Props), ...more() }), t.inputSchema.required as string[]) : t
+  })
+
 const MOVES_OR_ARCHIVES = move(true)
 export const withArchive = (all: ToolDef[]): ToolDef[] => all.map((t) => (t.name === MOVES_OR_ARCHIVES.name ? MOVES_OR_ARCHIVES : t))

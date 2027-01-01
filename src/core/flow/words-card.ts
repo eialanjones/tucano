@@ -1,6 +1,6 @@
 // One card as an agent reads it, and the message that starts its work: everything of the card and all its steps at once,
 // so no prompt has to teach the board. Read-only.
-import { cardBefore, doerOf, goesTo, isFor, isSettled, leadOf, missingFields, isFull, openHere, roleOn, sessionOf, stageIndex, stageOf, stepsFor, stepsOf, stepWaits, waitingFor, worksIn, type FlowWorld } from '../../shared/flow/rules'
+import { cardBefore, doerOf, goesTo, inPlan, isFor, isSettled, leadOf, missingFields, isFull, openHere, roleOn, sessionOf, stageIndex, stageOf, stepsFor, stepsOf, stepWaits, waitingFor, worksIn, type FlowWorld } from '../../shared/flow/rules'
 import type { FieldValue, FlowCard, FlowDocRow, FlowField, FlowStep } from '../../shared/flow/types'
 import { clockWords } from '../../shared/board-work'
 import type { Requester } from '../../shared/doc-access'
@@ -150,6 +150,13 @@ function written(db: Db, who: Actor, w: FlowWorld, c: FlowCard, opts: BriefOptio
   out.push(facts.join(' · '))
   if (c.people.length) out.push(L('core.flow.words.alsoTakePart', { who: c.people.map((id) => nameOf(db, who, id)).join(', ') }))
   if (c.shared) out.push(L('core.flow.words.sharedRequest'))
+  if (c.ready && inPlan(b, c, who.id)) {
+    out.push(`${L('core.flow.words.readyDoneWhen')} ${one(c.ready.doneWhen, 1000)}`)
+    if (c.ready.allowed.length) out.push(L('core.flow.words.readyAllowed'), ...c.ready.allowed.map((a) => {
+      const by = [a.by ? nameOf(db, who, a.by) : '', a.ref ? one(a.ref, 200) : ''].filter(Boolean).join(' · ')
+      return `- ${one(a.what, 300)}${by ? ` (${by})` : ''}`
+    }))
+  }
   if (c.suggestedBy) out.push(L('core.flow.words.suggestion'))
   if (c.you && c.you.for !== 'steps') out.push(L(c.you.for === 'ok' ? 'core.flow.words.waitsOkOf' : 'core.flow.words.waitsAnswerOf', { who: nameOf(db, who, c.you.who), what: one(c.you.what, 300) }))
 
@@ -261,7 +268,9 @@ function howToFinish(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string {
   const codes = (steps: FlowStep[]): string => steps.map((s) => `"${stepRef(s)}"`).join(', ')
   const say = (id: string, values: Record<string, string | number> = {}): void => void out.push(`- ${L(id, { ...values })}`)
 
-  if (ready.length) say('core.flow.words.doAll', { n: ready.length })
+  const planned = inPlan(b, c, who.id)
+  if (planned && c.ready?.allowed.length) say('core.flow.words.readyWins')
+  if (ready.length) say(planned ? 'core.flow.words.doAllFocus' : 'core.flow.words.doAll', { n: ready.length })
   else if (waiting.length) say('core.flow.words.allYoursWait')
   else if (!stepsOf(w, c.id).length) say('core.flow.words.noChecklist')
   else say('core.flow.words.noneOfYours')
@@ -272,9 +281,9 @@ function howToFinish(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string {
   if (ready.length) say('core.flow.words.markSteps', { card, steps: codes(ready) })
   else say('core.flow.words.sayProgress', { card })
   if (asksOk) say('core.flow.words.okSteps', { who: nameOf(db, who, c.askedBy) })
-  if (!onlyWaits) say('core.flow.words.ifBlocked', { card, now: clockWords(w.at) })
+  if (!onlyWaits) say(planned ? 'core.flow.words.ifBlockedFocus' : 'core.flow.words.ifBlocked', { card, now: clockWords(w.at) })
   say('core.flow.words.ifNeedsPerson')
-  say('core.flow.words.otherThings', { card })
+  say(planned ? 'core.flow.words.otherThingsFocus' : 'core.flow.words.otherThings', { card })
 
   out.push(...moveLines(db, who, w, c))
   say('core.flow.words.beforeEnding')

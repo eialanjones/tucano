@@ -61,6 +61,8 @@ export function whyWords(w: FlowWhy, x: { view: FlowBoardView; tile: FlowTile; w
       case 'asker_out': return L('ui.flow.why.askerOut', { asker: who(tile.askedBy).name })
       case 'no_reach': return L('ui.flow.why.noReach', { asker: who(tile.askedBy).name, agent })
       case 'no_lead': return L('ui.flow.why.noLead')
+      case 'shelf': return L('ui.flow.why.shelf')
+      case 'not_ready': return L('ui.flow.why.notReady')
       case 'no_agent': return L('ui.flow.why.noAgent')
       default: return L('ui.flow.why.unknown') // a reason newer than this page
     }
@@ -68,7 +70,7 @@ export function whyWords(w: FlowWhy, x: { view: FlowBoardView; tile: FlowTile; w
   return capital(say())
 }
 const stuckWords = (how: FlowRun['stuck'], agent: string): string =>
-  how === 'stopped' ? L('ui.flow.why.stuckStopped') : how === 'rounds' ? L('ui.flow.why.stuckRounds', { agent }) : how === 'broke' ? L('ui.flow.why.stuckBroke') : L('ui.flow.why.stuck', { agent })
+  how === 'stopped' ? L('ui.flow.why.stuckStopped') : how === 'rounds' ? L('ui.flow.why.stuckRounds', { agent }) : how === 'broke' ? L('ui.flow.why.stuckBroke') : how === 'stalled' ? L('ui.flow.why.stuckStalled', { agent }) : L('ui.flow.why.stuck', { agent })
 // Two titles at most, then how many more.
 function cardNames(v: FlowBoardView, ids: string[]): string {
   const names = ids.flatMap((id) => v.tiles.find((t) => t.id === id)?.title ?? []).map(quoted)
@@ -160,6 +162,8 @@ const PLAIN: Record<string, string> = {
   taken: 'ui.flow.event.taken',
   dropped: 'ui.flow.event.dropped',
   started: 'ui.flow.event.started',
+  discovered: 'ui.flow.event.discovered',
+  urgent_by_agent: 'ui.flow.event.urgentByAgent',
   stopped: 'ui.flow.event.stopped',
   resumed: 'ui.flow.event.resumed',
   move_undone: 'ui.flow.event.moveUndone',

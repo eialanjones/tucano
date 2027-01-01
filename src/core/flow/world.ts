@@ -1,6 +1,6 @@
 // The board as the rules read it (src/shared/flow/rules.ts), who is asking, and how far they go.
 import { boardNow, type NowSettings } from '../../shared/board-now'
-import { canEdit, roleOn, type FlowWorld } from '../../shared/flow/rules'
+import { canEdit, focusOn, roleOn, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowBoard, FlowCard, FlowEvent, FlowRole } from '../../shared/flow/types'
 import { isTeam, type Person, type Settings } from '../../shared/types'
 import type { CoreEvent } from '../../shared/rpc'
@@ -63,7 +63,7 @@ export function loadWorld(db: Db, board: FlowBoard, settings: Settings, now = Da
   return {
     board, cards, at: now,
     steps: db.flow.stepsOf(board.id, now),
-    ...sessions(db, here, now),
+    ...sessions(db, board, here, now),
     now: boardNow(pace, now),
     isAgent: (id) => agents.has(id),
     isPerson: (id) => people.has(id),
@@ -86,8 +86,9 @@ export function standing(all: FlowEvent[]): FlowEvent[] {
 }
 
 // The part of a world that changes with every message sent: the open sessions and who is resting.
-function sessions(db: Db, here: Set<string>, now: number): Pick<FlowWorld, 'works' | 'rests'> {
+function sessions(db: Db, board: FlowBoard, here: Set<string>, now: number): Pick<FlowWorld, 'works' | 'rests' | 'started'> {
   return {
+    ...(focusOn(board) ? { started: db.flow.startedCards(board.id) } : {}),
     works: db.flow.openWorks().filter((x) => here.has(x.cardId)),
     // The longest one wins (the map keeps the last). What keeps breaking on one card holds back the agent's others only
     // for the first rest: the longer ones are that card's.
@@ -95,7 +96,7 @@ function sessions(db: Db, here: Set<string>, now: number): Pick<FlowWorld, 'work
   }
 }
 // A new object, so the rules index it anew.
-export const withSessions = (db: Db, w: FlowWorld): FlowWorld => ({ ...w, ...sessions(db, new Set(w.cards.map((c) => c.id)), w.at) })
+export const withSessions = (db: Db, w: FlowWorld): FlowWorld => ({ ...w, ...sessions(db, w.board, new Set(w.cards.map((c) => c.id)), w.at) })
 
 const RANK: Record<FlowRole, number> = { none: 0, view: 1, edit: 2, admin: 3 }
 export const lower = (a: FlowRole, b: FlowRole): FlowRole => (RANK[a] <= RANK[b] ? a : b)
