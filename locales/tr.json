@@ -10277,6 +10277,7 @@
   "ui.connectorStore.iCouldntCopy": "Kopyalayamadım. Yukarıdaki adresi seç.",
   "core.flow.engine.whyStalled": "{agent} ilerlemeden yalnızca beklemeyi birkaç kez değiştirdi.",
   "core.flow.scope.closed": "Kart zaten başladı: kapsamı kapandı. Çıkanı editar_cartao descobri ile gönder (impede: true açıklamaya girer; false rafta ayrı bir kart olur).",
+  "core.flow.scope.keepOne": "Kart zaten başladı: son alt görev kaldırılamaz. Metnini passos_editar ile düzenle.",
   "core.flow.scope.notHere": "descobri bu panoda geçerli değil: passos_novos kullan.",
   "core.flow.scope.heading": "Yolda çıktı (bitirmeyi engelliyor):",
   "core.flow.scope.added": "Açıklamaya eklendi: bu kartta çöz.",

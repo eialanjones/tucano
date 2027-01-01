@@ -148,7 +148,8 @@ export function createCard(deps: FlowDeps, actor: Actor, input: NewCard, docs?: 
     const title = need(oneLine(input.title, MAX_CARD_TITLE), L('core.flow.ops.nameTheCard'))
     if (agent && !input.different && !actor.outside) {
       const w = op.world()
-      const open = w.cards.filter((c) => !isSettled(w.board, c))
+      // The card it was found on is not the same card: it is never the one this would be taken for.
+      const open = w.cards.filter((c) => !isSettled(w.board, c) && c.id !== from?.id)
       const similar = similarOpenCard(title, open as unknown as Card[], w.steps)
       if (similar) return void (op.out.similar = open.find((c) => c.id === similar.id))
     }
@@ -377,7 +378,11 @@ export function giveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     setLead(op, c, to, actor.kind === 'person' || !!actor.asked || (!!c.pinned && c.lead === to))
     // Given to a person, no agent was told anything: it stays still for them.
     if ((actor.kind === 'person' || actor.asked) && isAgentId(op, to) && sendOn(deps.db, c.id, to)) op.touch()
-    if ((actor.kind === 'person' || actor.asked) && focusOn(op.board)) unshelve(op, c.id)
+    // Given to an agent by a person (or an agent a person asked): it is ordered, so it doesn't wait on the shelf.
+    if ((actor.kind === 'person' || actor.asked) && focusOn(op.board)) {
+      if (isAgentId(op, to)) ordered(op, c.id)
+      else unshelve(op, c.id)
+    }
     op.event = { what: 'given', cardId: c.id, data: { to } }
   })
 }

@@ -16643,6 +16643,7 @@
   "core.flow.words.yourStepsNow": "Your steps now ({n}):",
   "core.flow.words.yourStepsWaiting": "Your steps that are waiting (skip them):",
   "core.flow.scope.closed": "The card already started: its scope is closed. Send what came up in editar_cartao descobri (impede: true goes into the description; false becomes another card, on the shelf).",
+  "core.flow.scope.keepOne": "The card already started: its last subtask can't be removed. Edit its text with passos_editar.",
   "core.flow.scope.notHere": "descobri doesn't apply on this board: use passos_novos.",
   "core.flow.scope.heading": "Came up on the way (blocks finishing):",
   "core.flow.scope.added": "Added to the description: solve it on this card.",

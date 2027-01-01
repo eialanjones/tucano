@@ -1,7 +1,7 @@
 // What the agents' board tools share: who calls, which board and card are meant, who is named, and running ops so that
 // one call either does all it says or nothing.
 import { UserError } from '../../shared/errors'
-import { canEdit, canSee, inPlan, type FlowWorld } from '../../shared/flow/rules'
+import { canEdit, canSee, focusOn, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowBoard, FlowCard } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { isTeam } from '../../shared/types'
@@ -62,8 +62,8 @@ export function boardsFor(ctx: ToolCtx): FlowBoard[] {
   return db.flow.boards().filter((b) => b.id === session || canSee(who.outside ? agentRole(db, b, who.id) : roleOf(db, b, who)))
 }
 
-// Whether the plan's rules hold for this agent somewhere: then it is offered what they take.
-export const planned = (ctx: ToolCtx): boolean => boardsFor(ctx).some((b) => inPlan(b, {}, ctx.actor.id))
+// Whether any of the agent's boards has the plan on: the arguments its guards ask for are then always taken.
+export const planned = (ctx: ToolCtx): boolean => boardsFor(ctx).some((b) => focusOn(b))
 
 export function boardFor(ctx: ToolCtx, named?: unknown): FlowBoard {
   const all = boardsFor(ctx)

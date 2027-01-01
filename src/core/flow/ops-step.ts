@@ -24,6 +24,10 @@ export interface StepInput {
 
 const stageId = (op: Op, id: string): string => pick(op.board.stages, id, (valid) => L('core.flow.ops.noSuchStage', { valid })).id
 
+// Asked by a person outside this card's own session: that is an order about its steps. Answering the agent's question in
+// the session of the card itself is not.
+const askedFor = (actor: Actor, card: FlowCard): boolean => !!actor.asked && actor.session !== card.id
+
 // Unless the board splits work, an agent keeps the steps: it gives one to a person, never to another agent.
 function stepOwner(op: Op, who: string): string {
   const id = assertWorker(op, who)
@@ -104,7 +108,7 @@ export function addSteps(deps: FlowDeps, actor: Actor, input: { cardId: string; 
     if (actor.kind === 'agent' && isSettled(op.board, card)) throw new UserError(L('core.flow.ops.blockDone'))
     assertNotAsked(op, card)
     // The scope closes at the start. Its first checklist is still written: a card with no step can't even wait.
-    if (actor.kind === 'agent' && !actor.asked && inPlan(op.board, card, actor.id) && hasStarted(op.world(), card) && deps.db.flow.steps(card.id).length) throw new UserError(L('core.flow.scope.closed'))
+    if (actor.kind === 'agent' && !askedFor(actor, card) && inPlan(op.board, card, actor.id) && hasStarted(op.world(), card) && deps.db.flow.steps(card.id).length) throw new UserError(L('core.flow.scope.closed'))
     const steps = addStepsInner(op, card.id, input.steps)
     markShared(op, card)
     op.saveCard(card)
@@ -162,6 +166,11 @@ export function removeSteps(deps: FlowDeps, actor: Actor, input: { stepIds: stri
   return onSteps(deps, actor, input.stepIds, now, 'steps_removed', (op, card, steps) => {
     assertMine(op, card, steps, false)
     if (actor.kind === 'agent' && steps.some(guarded)) throw new UserError(L('core.flow.ops.stepGuarded'))
+    // The scope of a started card in the plan stays: its last step can't go, or the work would be open again.
+    if (actor.kind === 'agent' && !askedFor(actor, card) && inPlan(op.board, card, actor.id) && hasStarted(op.world(), card)) {
+      const gone = new Set(steps.map((s) => s.id))
+      if (op.deps.db.flow.steps(card.id).every((s) => gone.has(s.id))) throw new UserError(L('core.flow.scope.keepOne'))
+    }
     assertNotAsked(op, card)
     credit(op, card, steps)
     for (const s of steps) op.deps.db.flow.dropStep(s.id)

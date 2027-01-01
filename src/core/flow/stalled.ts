@@ -41,11 +41,12 @@ export function countStall(db: Db, card: FlowCard, work: FlowWork, sent: FlowSen
   }
   if (advanced(sent.mark, mark) || stirred(db, card.id, work, work.turnAt ?? sent.at)) return clear()
   if (!steps.length) return { card }
+  // A wait on a task, or for a time a day or more after it was asked, is not a stall: the count is left as it is.
   const dated = steps.some((id) => {
     const wait = db.flow.step(id)?.wait
-    return wait?.kind === 'event' && (wait.until ?? 0) - now > DATED
+    return wait?.kind === 'task' || (wait?.until ?? 0) - sent.at > DATED
   })
-  if (dated) return clear({ dated: true })
+  if (dated) return { card, waited: true, dated: true }
   const next: FlowCard = { ...card, stalled: { n: (card.stalled?.n ?? 0) + 1, since: card.stalled?.since ?? now } }
   db.flow.saveCard(next)
   return { card: next, changed: true, counted: true, waited: true }

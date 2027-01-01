@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { MAX_WAITING_ON, prLabel } from '../../shared/board-work'
-import { doerOf, focusOn, isFor, isSettled, stageOf, stepsOf, stepWaits, worksIn, worksOn, type FlowWorld } from '../../shared/flow/rules'
+import { doerOf, focusOn, inPlan, isFor, isSettled, stageOf, stepsOf, stepWaits, worksIn, worksOn, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowBoard, FlowCard, FlowStep, FlowWait } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { flowOn, type Settings, type TrainPr } from '../../shared/types'
@@ -228,7 +228,7 @@ function judge(w: FlowWorld, c: FlowCard, s: FlowStep, about: Cited, known: Map<
   const over = (kinds: Kind[], facts: string[]): Ended => {
     const e = ended([...new Set(kinds)], facts, w.at)
     // In plain words, for the screen shows it too: the agent reads which ones they are in the card.
-    e.step.wait = { ...e.step.wait!, text: e.kinds.map((k) => L(NEWS[k])).join(' '), rounds: 0, ...(focusOn(w.board) ? { news: true as const } : {}) }
+    e.step.wait = { ...e.step.wait!, text: e.kinds.map((k) => L(NEWS[k])).join(' '), rounds: 0, ...(inPlan(w.board, c, doer ?? '') ? { news: true as const } : {}) }
     return e
   }
   if (bad.length) {
@@ -335,24 +335,32 @@ function giveClock(deps: FlowDeps, w: FlowWorld, c: FlowCard): boolean {
 
 const FRESH_OK = 60 * MIN
 const UNREAD_MAX = 24 * 60 * MIN
+const HELD_MAX = 72 * 60 * MIN // put off this long for the news, the agent is called once
 
 // A wait that cites changes doesn't call its agent when its time comes: while one of them can still bring news, the time
-// is put off. The agent is called for what judge() ends, for a change of its own card that is broken, and when they
-// couldn't be read for a day. No network: it runs before the engine looks, and in the sweep.
+// is put off. The agent is called for what judge() ends, for a change of its own card that is broken, when they
+// couldn't be read for a day, and when the wait has been put off for three days. No network: it runs before the engine
+// looks, and in the sweep.
 export function holdReleases(deps: FlowDeps, now: number): void {
   const { db } = deps
   for (const board of db.flow.boards()) {
     if (!focusOn(board)) continue
     const late = db.flow.stepsOf(board.id, now).filter((s) => !s.doneAt && s.wait && !s.wait.news && s.wait.until !== undefined && s.wait.until <= now)
+    if (!late.length) continue
+    const w = loadWorld(db, board, deps.settings(), now)
     let put = false
-    for (const s of late) put = alone(s.cardId, false, () => holdOne(db, board, s, now)) || put
+    for (const s of late) put = alone(s.cardId, false, () => holdOne(db, w, s, now)) || put
     if (put) deps.emit({ type: 'flow', boardId: board.id })
   }
 }
 
-function holdOne(db: Db, b: FlowBoard, s: FlowStep, now: number): boolean {
+function holdOne(db: Db, w: FlowWorld, s: FlowStep, now: number): boolean {
+  const b = w.board
   const card = db.flow.card(s.cardId)
   if (!card || isSettled(b, card)) return false
+  // Only an agent of the plan who does the step is put off: the rest are called as they always were.
+  const doer = doerOf(w, card, s)
+  if (!doer || !w.isAgent(doer) || !inPlan(b, card, doer)) return false
   const steps = db.flow.steps(card.id)
   const about = aboutOf(db, b, s, givenTo(db, card.id))
   if (!about.prs.length && !about.unresolved) return false
@@ -371,10 +379,11 @@ function holdOne(db: Db, b: FlowBoard, s: FlowStep, now: number): boolean {
   const pending = left.some((x) => x.state !== 'live' && (x.state !== 'merged' || forLive(x.k.pr)))
   if (!pending && !about.unresolved) return false
   const read = (x: (typeof left)[number]): boolean => x.state === 'merged' || x.state === 'live' || now - (readsOf(db).cache.get(x.k.label)?.okAt ?? -Infinity) < FRESH_OK
-  const { unread, ...wait } = s.wait!
+  const { unread, held, ...wait } = s.wait!
   const since = about.unresolved || !left.every(read) ? (unread ?? now) : undefined
   if (since !== undefined && now - since >= UNREAD_MAX) return false
-  db.flow.saveStep({ ...s, wait: { ...wait, until: now + RELEASE_CHECK_MS, ...(since !== undefined ? { unread: since } : {}) } })
+  if (held !== undefined && now - held >= HELD_MAX) return false
+  db.flow.saveStep({ ...s, wait: { ...wait, until: now + RELEASE_CHECK_MS, ...(since !== undefined ? { unread: since } : {}), held: held ?? now } })
   return true
 }
 

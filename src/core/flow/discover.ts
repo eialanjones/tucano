@@ -1,7 +1,7 @@
 // What an agent finds on the way of a card it started (editar_cartao descobri): what holds the card goes into its
 // description; the rest becomes a card of its own, kept for later.
 import { randomUUID } from 'node:crypto'
-import { MAX_CARD_TEXT, MAX_CARD_TITLE } from '../../shared/cards'
+import { MAX_CARD_NOTE, MAX_CARD_TEXT, MAX_CARD_TITLE } from '../../shared/cards'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
 import { text } from './ops-base'
@@ -20,14 +20,19 @@ export function discover(ctx: ToolCtx, deps: ToolCtx['deps'], did: Parameters<Pa
   return items.map((item) => {
     const from = db.flow.card(cardId)!
     const said = text(item.text, MAX_CARD_TEXT)
-    const note = (to: string, words: string): void => void did(addComment(deps, actor, { cardId: to, text: words }, now))
+    // A comment has its own limit, the heading line included: what is longer is cut, not refused.
+    const note = (to: string, words: string): void => void did(addComment(deps, actor, { cardId: to, text: words.slice(0, MAX_CARD_NOTE) }, now))
     let line: string
     if (item.blocks) {
       const heading = L('core.flow.scope.heading')
       const had = from.description ?? ''
       const next = `${had}${had.includes(heading) ? '\n' : `${had ? '\n\n' : ''}${heading}\n`}- ${said}`
       if (next.length <= MAX_CARD_TEXT) {
+        const draft = from.draft
         did(editCard(deps, actor, { cardId, description: next }, now))
+        // A finding is added to the text, it doesn't make the card an agent's draft: its mark stays as it was.
+        const saved = db.flow.card(cardId)!
+        if (saved.draft !== draft) db.flow.saveCard({ ...saved, draft })
         line = L('core.flow.scope.added')
       } else {
         note(cardId, said)

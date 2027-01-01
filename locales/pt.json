@@ -16643,6 +16643,7 @@
   "core.flow.words.yourStepsNow": "Suas subtarefas agora ({n}):",
   "core.flow.words.yourStepsWaiting": "Suas subtarefas que estão esperando (pule):",
   "core.flow.scope.closed": "O cartão já começou: o escopo está fechado. O que surgiu vai em editar_cartao descobri (impede: true entra na descrição; false vira outro cartão, no Guardado).",
+  "core.flow.scope.keepOne": "O cartão já começou: a última subtarefa não pode ser tirada. Edite o texto dela com passos_editar.",
   "core.flow.scope.notHere": "descobri não vale neste quadro: use passos_novos.",
   "core.flow.scope.heading": "Surgiu no caminho (impede terminar):",
   "core.flow.scope.added": "Anotado na descrição: resolva neste cartão.",

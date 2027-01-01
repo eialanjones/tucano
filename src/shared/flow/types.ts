@@ -132,6 +132,7 @@ export interface FlowWait {
   prs?: TrainPr[] // the changes it waits for: news of them ends it. For the core and the agents, never for a screen
   news?: true // the app ended it for what it read of them: never extended by itself
   unread?: number // since when they could not be read, while the app keeps extending it
+  held?: number // when the app first put its time off for the news: after a few days the agent is called
 }
 export interface FlowStep {
   id: string

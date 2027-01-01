@@ -201,7 +201,7 @@ export function settleWork(deps: EngineDeps, saved: FlowWork, now: number, world
     worlds.delete(board.id)
   }
   // A ready step left behind: once in a session it is called again at once.
-  const again = (next: FlowWork): FlowWork => (focusOn(board) && !next.again && next.state === 'back' && stepsFor(w, card!, work.agentId).some((s) => !stepWaits(w, s)) ? { ...next, again: 'due' } : next)
+  const again = (next: FlowWork): FlowWork => (inPlan(board, card!, work.agentId) && !next.again && next.state === 'back' && stepsFor(w, card!, work.agentId).some((s) => !stepWaits(w, s)) ? { ...next, again: 'due' } : next)
   if (moveOn(board, card, work.agentId)(sent.mark, mark) || stall?.dated) return put(again({ ...turn, state: held ? 'waiting' : 'back', asks: 0, backs: 0 }))
   if (stall && (card.stalled?.n ?? 0) >= STALL_MAX && stall.counted) return put(giveUp(deps, turn, card, 'stalled', now))
   const fresh: FlowWork = stall?.waited ? { ...turn, asks: 0, backs: 0 } : turn

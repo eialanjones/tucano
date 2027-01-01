@@ -9,7 +9,7 @@ import { sendCard, type EngineDeps } from './engine-send'
 import { giveUp } from './engine-settle'
 import { goOn, haltCard, isIts } from './halt'
 import { assertWorker, openWorksOf, runOp, type OpResult } from './ops-base'
-import { unshelve } from './scope'
+import { ordered } from './scope'
 import { loadWorld, type Actor } from './world'
 
 export type StartBlock = Block | { why: 'no_lead' }
@@ -56,7 +56,7 @@ export function startByHand(deps: EngineDeps, actor: Actor, input: { cardId: str
     const held = db.flow.works(c.id).filter((x) => x.agentId === agentId && isHeld(x))
     for (const work of held) db.flow.saveWork(freed(work))
     if (held.length) op.touch()
-    if (focusOn(op.board)) unshelve(op, c.id) // started by hand, it goes on by itself after this
+    if (focusOn(op.board)) ordered(op, c.id) // started by hand, it goes on by itself after this
     block = whyNot(op.world(), c, agentId, { byHand: true })
     const its = isIts(op.world(), c, agentId)
     const stopped = (its || !!c.halt?.agents.includes(agentId)) && isHalted(c, agentId)

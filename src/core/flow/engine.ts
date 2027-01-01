@@ -3,7 +3,7 @@
 // on with or a new one, whichever is higher on the board (callOrder). Whether anything may be sent is whyNot's alone to say (shared/flow/rules.ts).
 import { paceFor } from '../../shared/board-now'
 import { WAIT_MAX_ROUNDS } from '../../shared/board-work'
-import { callOrder, focusOn, isHalted, startable, stepsFor, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
+import { callOrder, focusOn, inPlan, isHalted, startable, stepsFor, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowSent, FlowWork } from '../../shared/flow/types'
 import { flowOn, inQuietHours } from '../../shared/types'
 import { boardRuns, workOfMessage, stillWanted } from './engine-live'
@@ -46,23 +46,22 @@ function skipped(deps: EngineDeps, agentId: string, cardId: string, now: number)
 
 // With the plan on, an agent that still has a ready step of its own on a card it may go on with takes no new one.
 function holdsWork(deps: EngineDeps, w: FlowWorld, agentId: string): boolean {
-  if (!focusOn(w.board)) return false
   return w.works.some((work) => {
     const card = work.agentId === agentId ? w.cards.find((c) => c.id === work.cardId) : undefined
     // One that waits and is owed nothing would hold the agent for good.
-    return !!card && (work.state === 'back' || !!dueOf(deps, w, card, work)) && !skipped(deps, agentId, card.id, w.at) &&
+    return !!card && inPlan(w.board, card, agentId) && (work.state === 'back' || !!dueOf(deps, w, card, work)) && !skipped(deps, agentId, card.id, w.at) &&
       stepsFor(w, card, agentId).some((s) => !stepWaits(w, s)) && !whyNot(w, card, agentId)
   })
 }
 
 // The agent's next card on every board, in the order people see. The pace's gap since its last turn holds only new cards,
 // and only while there is nothing else to do: with a card to go on with, it works now anyway, and on the first in line.
-function ownPick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTurn: number): { pick?: Pick; has: boolean } {
+// `holds`: a card of its own in the plan is still to go on with, so no colleague's is taken on a board of the plan.
+function ownPick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTurn: number): { pick?: Pick; has: boolean; holds: boolean } {
   const all: Pick[] = []
   let has = false
   let goesOn = false // there is a card to go on with
   const holds = worlds.some((w) => holdsWork(deps, w, agentId))
-  if (holds) has = true // nor a colleague's
   for (const w of worlds) {
     const open = new Set<string>()
     for (const work of w.works) {
@@ -85,19 +84,20 @@ function ownPick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTur
       if (last && answered(deps, last)) {
         all.push({ w, card, kind: 'back' })
         goesOn = true
-      } else if (!fresh && (!holds || !focusOn(w.board) || card.urgent)) {
+      } else if (!fresh && (!holds || !inPlan(w.board, card, agentId) || card.urgent)) {
         all.push({ w, card, kind: 'start', early: !rested })
         fresh = true // startable is already best first
       }
     }
   }
-  return { pick: all.filter((p) => goesOn || !p.early).sort(better)[0], has }
+  return { pick: all.filter((p) => goesOn || !p.early).sort(better)[0], has, holds }
 }
 
-// With nothing of its own: the first card in line that a colleague of the same job hasn't begun.
-function colleaguePick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTurn: number): Pick | undefined {
+// With nothing of its own: the first card in line that a colleague of the same job hasn't begun. `holds`: see ownPick.
+function colleaguePick(deps: EngineDeps, worlds: FlowWorld[], agentId: string, lastTurn: number, holds: boolean): Pick | undefined {
   const all: Pick[] = []
   for (const w of worlds) {
+    if (holds && focusOn(w.board)) continue
     if (w.at - lastTurn < paceFor(w.now, agentId).speed.next * MIN) continue
     for (const card of w.cards) {
       if (!upForGrabs(w, card, agentId) || skipped(deps, agentId, card.id, w.at) || whyNot(w, card, agentId, { colleague: true })) continue
@@ -179,20 +179,20 @@ export function flowTick(deps: EngineDeps, now = Date.now()): void {
     return written
   }
   // Everyone's own cards first: a colleague's is only taken when its lead could not start it just now.
-  const idle: string[] = []
+  const idle: { agentId: string; holds: boolean }[] = []
   for (const agentId of free) {
     attempt(agentId, () => {
       for (;;) {
-        const { pick, has } = ownPick(deps, [...worlds.values()], agentId, turns.get(agentId) ?? 0)
-        if (!pick && !has) idle.push(agentId)
+        const { pick, has, holds } = ownPick(deps, [...worlds.values()], agentId, turns.get(agentId) ?? 0)
+        if (!pick && !has) idle.push({ agentId, holds })
         if (!pick || send(pick, agentId)) return
       }
     })
   }
-  for (const agentId of idle)
+  for (const { agentId, holds } of idle)
     attempt(agentId, () => {
       for (;;) {
-        const pick = colleaguePick(deps, [...worlds.values()], agentId, turns.get(agentId) ?? 0)
+        const pick = colleaguePick(deps, [...worlds.values()], agentId, turns.get(agentId) ?? 0, holds)
         if (!pick || send(pick, agentId)) return
       }
     })

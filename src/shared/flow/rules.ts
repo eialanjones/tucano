@@ -95,10 +95,14 @@ export const focusOn = (b: Pick<FlowBoard, 'focus'>): boolean => b.focus?.mode =
 // Whether the plan's rules hold for this agent on this card: its lead decides, and with no lead the agent itself.
 export const inPlan = (b: Pick<FlowBoard, 'focus'>, c: Pick<FlowCard, 'lead'>, agentId: string): boolean => focusOn(b) && !b.focus!.out.includes(c.lead ?? agentId)
 export const hasStarted = (w: FlowWorld, c: FlowCard): boolean => !!w.started?.has(c.id) || !!c.did.length || !!c.maker || stepsOf(w, c.id).some((s) => s.doneAt)
+// At or past the board's first check: the work there is already prepared.
+const pastCheck = (b: FlowBoard, c: Pick<FlowCard, 'stageId'>): boolean => {
+  const check = b.stages.findIndex((s) => s.other)
+  return check >= 0 && stageIndex(b, c.stageId) >= check
+}
 // Starts without being prepared. 2A adds the lanes that go ahead here.
 export function skipsReady(w: FlowWorld, c: FlowCard): boolean {
-  const check = w.board.stages.findIndex((s) => s.other)
-  return !!c.urgent || !!c.ordered || (check >= 0 && stageIndex(w.board, c.stageId) >= check)
+  return !!c.urgent || !!c.ordered || pastCheck(w.board, c)
 }
 
 // Who leads the card now. Someone who can't work here any more leads nothing: the card is free.
@@ -291,7 +295,7 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   if (stage.people.length && !stage.people.includes(agentId) && !named) return { why: 'not_here' }
   if (stage.other && workedOn(w, c).has(agentId)) return { why: 'did_it' }
   if (!opts.byHand && inPlan(b, c, agentId)) {
-    if (c.lane?.k === 'shelf' && !c.urgent) return { why: 'shelf' }
+    if (c.lane?.k === 'shelf' && !c.urgent && !pastCheck(b, c)) return { why: 'shelf' }
     if (!c.ready && !skipsReady(w, c) && !hasStarted(w, c)) return { why: 'not_ready' }
   }
   if (!opts.inLine && stage.id !== from.id && stage.hold && isFull(w, stage)) return { why: 'full', stage: stage.id }
