@@ -64,6 +64,7 @@ export function loadWorld(db: Db, board: FlowBoard, settings: Settings, now = Da
     board, cards, at: now,
     steps: db.flow.stepsOf(board.id, now),
     ...sessions(db, board, here, now),
+    ...(board.focus && board.focus.mode !== 'off' ? { plan: db.flow.activePlan(board.id) } : {}),
     now: boardNow(pace, now),
     isAgent: (id) => agents.has(id),
     isPerson: (id) => people.has(id),

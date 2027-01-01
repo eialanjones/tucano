@@ -1,9 +1,9 @@
 // The new board's engine: once a minute, and right after a change asks for it, it settles what each session did and hands
 // whole cards to the agents that are free. One message per agent per tick, about the first card in line for it: one to go
-// on with or a new one, whichever is higher on the board (callOrder). Whether anything may be sent is whyNot's alone to say (shared/flow/rules.ts).
+// on with or a new one, whichever is higher on the board (planOrder). Whether anything may be sent is whyNot's alone to say (shared/flow/rules.ts).
 import { paceFor } from '../../shared/board-now'
 import { WAIT_MAX_ROUNDS } from '../../shared/board-work'
-import { callOrder, focusOn, inPlan, isHalted, startable, stepsFor, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
+import { focusOn, inPlan, isHalted, planOrder, startable, stepsFor, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowSent, FlowWork } from '../../shared/flow/types'
 import { flowOn, inQuietHours } from '../../shared/types'
 import { boardRuns, workOfMessage, stillWanted } from './engine-live'
@@ -29,7 +29,7 @@ interface Pick {
   colleague?: boolean
   early?: boolean // a new card before the pace's gap has passed
 }
-const better = (a: Pick, b: Pick): number => callOrder(a.w.board, a.card, b.card, b.w.board)
+const better = (a: Pick, b: Pick): number => planOrder(a.w, a.card, b.card, b.w)
 
 // Cards whose message to an agent couldn't be written: left alone until something happens on them, or for a while, so one
 // bad card doesn't take that agent's turn every time. Only in memory: a restart tries each once more.

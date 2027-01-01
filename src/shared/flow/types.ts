@@ -46,7 +46,8 @@ export type FieldValue = string | number | boolean
 export interface FlowPace { rhythm: Rhythm; plan: BoardPlan; hold: BoardHold | null }
 
 // The weekly plan's switch, per board. Only 'on' changes anything. `out`: agents outside the plan.
-export interface FlowFocus { mode: 'off' | 'shadow' | 'on'; planner?: string; out: string[]; autoFrom?: number }
+// `first`: stages whose cards go ahead of the plan (client service).
+export interface FlowFocus { mode: 'off' | 'shadow' | 'on'; planner?: string; out: string[]; autoFrom?: number; first?: string[] }
 
 export interface FlowBoard {
   id: string
@@ -85,6 +86,7 @@ export interface FlowCard {
   pinned?: true // a person chose the lead: no colleague takes it from the queue. One an agent chose isn't
   people: string[] // who else takes part, the lead left out
   urgent?: true
+  urgentAt?: number // since when it is urgent
   dueAt?: number
   vals: Record<string, FieldValue> // by field id
   // `for`: 'ok' the stage waits for it; 'steps' worked out from the steps, and gone with them; unset: someone asked them.

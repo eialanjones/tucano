@@ -1,7 +1,7 @@
 // What the plan (FlowBoard.focus) writes on a card by itself: a person's order lifts what holds it back, and the step a
 // publisher needs, which no agent may add once the card started.
 import { randomUUID } from 'node:crypto'
-import { focusOn, inPlan, openHere, stageIndex, stepsOf } from '../../shared/flow/rules'
+import { focusOn, inPlan, laneOf, openHere, stageIndex, stepsOf } from '../../shared/flow/rules'
 import type { FlowStage } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { DIRECT_DEPLOY } from '../train-prs'
@@ -9,8 +9,12 @@ import { ownOf } from './changes'
 import type { Op } from './ops-base'
 
 export function unshelve(op: Op, cardId: string): void {
-  const { lane, ...card } = op.card(cardId)
-  if (lane?.k === 'shelf') op.saveCard(card)
+  const saved = op.card(cardId)
+  const { lane, ...card } = saved
+  // A plan that parks it would keep it there: what is written after it wins (rules.ts, laneOf).
+  const w = focusOn(op.board) ? op.world() : undefined
+  if (w?.plan && ['shelf', 'dated'].includes(laneOf(w, saved))) op.saveCard({ ...card, lane: { k: 'later', at: op.now, by: op.actor.id } })
+  else if (lane?.k === 'shelf') op.saveCard(card)
 }
 
 // A person told an agent to do it: it doesn't wait to be prepared, also when the app starts it elsewhere.

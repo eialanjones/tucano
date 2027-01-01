@@ -2,6 +2,7 @@
 // `whyNot` is the only place that decides whether an agent may start a card. It answers with a reason, never with words:
 // the screen and the agents' texts say it each in their own way.
 import { type BoardNow, paceFor } from '../board-now'
+import { byLane, placesOf, type FlowLane, type FlowPlan, type FlowSpot } from './plan'
 import type { FlowBoard, FlowCard, FlowRole, FlowStage, FlowStep, FlowWork } from './types'
 
 export interface FlowWorld {
@@ -21,6 +22,7 @@ export interface FlowWorld {
   reaches?: (personId: string, agentId: string) => boolean // the person may call the agent; unset: all may
   rests?: Map<string, number> // by agent: until when nothing is sent to it, after a reply that broke
   started?: Set<string> // cards a session already began on; read only with the board's plan on
+  plan?: FlowPlan | undefined // the active one; read also in shadow, where it changes nothing
 }
 
 // The world by card and by stage, made once: the board asks about every card for every agent.
@@ -95,14 +97,32 @@ export const focusOn = (b: Pick<FlowBoard, 'focus'>): boolean => b.focus?.mode =
 // Whether the plan's rules hold for this agent on this card: its lead decides, and with no lead the agent itself.
 export const inPlan = (b: Pick<FlowBoard, 'focus'>, c: Pick<FlowCard, 'lead'>, agentId: string): boolean => focusOn(b) && !b.focus!.out.includes(c.lead ?? agentId)
 export const hasStarted = (w: FlowWorld, c: FlowCard): boolean => !!w.started?.has(c.id) || !!c.did.length || !!c.maker || stepsOf(w, c.id).some((s) => s.doneAt)
-// At or past the board's first check: the work there is already prepared.
-const pastCheck = (b: FlowBoard, c: Pick<FlowCard, 'stageId'>): boolean => {
+// Where the card stands in the plan. What goes ahead of it: urgent since it was approved, client service, and what is
+// already at or past the first check. A card the plan doesn't name is for later. A person's order is never for later.
+export function laneOf(w: Pick<FlowWorld, 'board' | 'plan' | 'at'>, c: FlowCard): FlowLane {
+  const { board: b, plan } = w
+  if (c.lead && b.focus?.out.includes(c.lead)) return 'out'
+  const since = plan ? (plan.approvedAt ?? plan.createdAt) : -1
   const check = b.stages.findIndex((s) => s.other)
-  return check >= 0 && stageIndex(b, c.stageId) >= check
+  if ((c.urgent && (c.urgentAt ?? 0) > since) || (check >= 0 && stageIndex(b, c.stageId) >= check) || b.focus?.first?.includes(c.stageId)) return 'first'
+  const place = plan && placesOf(plan).get(c.id)
+  // What was written on the card after the plan placed it wins; one it doesn't name stays on the shelf it was put on.
+  const own = c.lane && (place ? c.lane.at > (plan!.cards[c.id]?.at ?? since) : c.lane.k === 'shelf') ? c.lane : undefined
+  const lane = own?.k ?? place?.lane ?? 'later'
+  const until = own ? own.until : place?.until
+  if (lane === 'dated' && until !== undefined && until <= w.at) return 'now' // its day came
+  return c.ordered ? 'now' : lane
 }
-// Starts without being prepared. 2A adds the lanes that go ahead here.
+// The card's place in the order, on a board that has the plan on and one approved.
+export function spotOf(w: FlowWorld, c: FlowCard): FlowSpot | undefined {
+  if (!focusOn(w.board) || !w.plan) return undefined
+  const lane = laneOf(w, c)
+  const place = lane === 'now' || lane === 'later' ? placesOf(w.plan).get(c.id) : undefined
+  return { lane, ...(place?.front === undefined ? {} : { front: place.front, spot: place.spot! }) }
+}
+// Starts without being prepared.
 export function skipsReady(w: FlowWorld, c: FlowCard): boolean {
-  return !!c.urgent || !!c.ordered || pastCheck(w.board, c)
+  return !!c.urgent || !!c.ordered || laneOf(w, c) === 'first'
 }
 
 // Who leads the card now. Someone who can't work here any more leads nothing: the card is free.
@@ -228,6 +248,7 @@ export type Block =
   | { why: 'asker_out' } // who asked for the card can't see this board any more
   | { why: 'no_reach' } // who asked for the card can't call this agent
   | { why: 'shelf' } // the plan keeps it for later
+  | { why: 'later'; until?: number } // the plan has something else for this agent now, or (`until`) a day for this card
   | { why: 'not_ready' } // not started, and not yet said when it is done and what is authorized
 
 // Its session at work on the card right now. One that only waits doesn't count: the agent may go on with what is ready.
@@ -295,8 +316,14 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
   if (stage.people.length && !stage.people.includes(agentId) && !named) return { why: 'not_here' }
   if (stage.other && workedOn(w, c).has(agentId)) return { why: 'did_it' }
   if (!opts.byHand && inPlan(b, c, agentId)) {
-    if (c.lane?.k === 'shelf' && !c.urgent && !pastCheck(b, c)) return { why: 'shelf' }
+    const lane = laneOf(w, c)
+    if (lane === 'shelf') return { why: 'shelf' }
+    if (lane === 'dated') {
+      const until = (w.plan && placesOf(w.plan).get(c.id)?.until) ?? c.lane?.until
+      return { why: 'later', ...(until === undefined ? {} : { until }) }
+    }
     if (!c.ready && !skipsReady(w, c) && !hasStarted(w, c)) return { why: 'not_ready' }
+    if (lane === 'later' && w.plan && !hasStarted(w, c) && busyNow(w, agentId, !!opts.inLine)) return { why: 'later' }
   }
   if (!opts.inLine && stage.id !== from.id && stage.hold && isFull(w, stage)) return { why: 'full', stage: stage.id }
   if (open.length) {
@@ -331,21 +358,51 @@ export function offered(w: FlowWorld, c: FlowCard): boolean {
 export const callOrder = (b: FlowBoard, a: FlowCard, c: FlowCard, other = b): number =>
   Number(!!c.urgent) - Number(!!a.urgent) || stageIndex(other, c.stageId) - stageIndex(b, a.stageId) || a.position - c.position
 
+// The order with the board's plan first: its lane, its front, its place there. With none on, it is callOrder.
+export function planOrder(w: FlowWorld, a: FlowCard, c: FlowCard, other = w): number {
+  // Beside a board with the plan on, an urgent card of one without it still goes ahead.
+  const spot = (x: FlowWorld, card: FlowCard): FlowSpot => spotOf(x, card) ?? { lane: card.urgent ? 'first' : 'now' }
+  return byLane(spot(w, a), spot(other, c)) || callOrder(w.board, a, c, other.board)
+}
+
 // Where a card stands in its stage: someone is on it, its turn is coming, or it waits for something else.
 export type FlowTurn = 'now' | 'next' | 'wait'
 const TURNS: Record<FlowTurn, number> = { now: 0, next: 1, wait: 2 }
-type Turned = { turn?: FlowTurn; urgent?: true; position: number }
+type Turned = FlowSpot & { turn?: FlowTurn; urgent?: true; position: number }
 export const inTurn = (a: Turned, b: Turned): number =>
-  TURNS[a.turn ?? 'next'] - TURNS[b.turn ?? 'next'] || Number(!!b.urgent) - Number(!!a.urgent) || a.position - b.position
+  byLane(a, b) || TURNS[a.turn ?? 'next'] - TURNS[b.turn ?? 'next'] || Number(!!b.urgent) - Number(!!a.urgent) || a.position - b.position
 
 // The cards an agent could start now, best first; `inLine`: the ones it will, once its turn comes (whyNot). Only its own:
 // what it could take over is asked apart, card by card.
 export function startable(w: FlowWorld, agentId: string, opts: { inLine?: boolean } = {}): FlowCard[] {
-  // A check with no people of its own is for any agent that didn't make the card.
-  const openCheck = (c: FlowCard, s = workStage(w.board, c)): boolean => !!s?.other && !s.people.length && !leadOf(w, c)
-  return w.cards
-    .filter((c) => (c.lead === agentId || !!workStage(w.board, c)?.people.includes(agentId) || openCheck(c) || openHere(w, c).some((s) => s.who === agentId)) && !whyNot(w, c, agentId, opts))
-    .sort((a, b) => callOrder(w.board, a, b))
+  return w.cards.filter((c) => isOwn(w, c, agentId) && !whyNot(w, c, agentId, opts)).sort((a, b) => planOrder(w, a, b))
+}
+// A check with no people of its own is for any agent that didn't make the card.
+function isOwn(w: FlowWorld, c: FlowCard, agentId: string): boolean {
+  const s = workStage(w.board, c)
+  return c.lead === agentId || !!s?.people.includes(agentId) || (!!s?.other && !s.people.length && !leadOf(w, c)) || openHere(w, c).some((x) => x.who === agentId)
+}
+
+// Whether the agent has a card that goes ahead, or of now's, to start or go on with: what is for later waits for it. Asked
+// only about cards of later, and it asks whyNot only about the others, so it never comes back here. Worked out once each.
+const busy = new WeakMap<FlowWorld, Map<string, boolean>>()
+function busyNow(w: FlowWorld, agentId: string, inLine: boolean): boolean {
+  const all = busy.get(w) ?? new Map<string, boolean>()
+  busy.set(w, all)
+  const key = `${agentId} ${inLine}`
+  let known = all.get(key)
+  if (known === undefined) {
+    all.set(key, (known = w.cards.some((c) => {
+      const lane = laneOf(w, c)
+      if ((lane !== 'first' && lane !== 'now') || !isOwn(w, c, agentId)) return false
+      // A session that waits counts only with a step its last turn didn't have ready: else it would hold the agent for good.
+      const work = sessionOf(w, c.id, agentId)
+      if (work?.state === 'waiting' && !stepsFor(w, c, agentId).some((s) => !stepWaits(w, s) && !work.seen?.ready.includes(s.id))) return false
+      const block = whyNot(w, c, agentId, { inLine })
+      return !block || block.why === 'running' || block.why === 'awaiting_answer'
+    })))
+  }
+  return known
 }
 
 // ---------- moving ----------

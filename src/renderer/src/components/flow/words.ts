@@ -63,6 +63,7 @@ export function whyWords(w: FlowWhy, x: { view: FlowBoardView; tile: FlowTile; w
       case 'no_lead': return L('ui.flow.why.noLead')
       case 'shelf': return L('ui.flow.why.shelf')
       case 'not_ready': return L('ui.flow.why.notReady')
+      case 'later': return why.until === undefined ? L('ui.flow.why.later') : L('ui.flow.why.dated', { when: atWords(why.until, now) })
       case 'no_agent': return L('ui.flow.why.noAgent')
       default: return L('ui.flow.why.unknown') // a reason newer than this page
     }

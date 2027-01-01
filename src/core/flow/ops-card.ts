@@ -90,7 +90,10 @@ function apply(op: Op, c: FlowCard, input: CardFields): boolean {
     if (input.projectId && project?.boardId !== b.id) throw new UserError(L('core.flow.ops.noSuchProject'))
     c.projectId = project?.id
   }
-  if (input.urgent !== undefined) c.urgent = input.urgent ? true : undefined
+  if (input.urgent !== undefined) {
+    c.urgentAt = !input.urgent ? undefined : c.urgent ? c.urgentAt : op.now
+    c.urgent = input.urgent ? true : undefined
+  }
   if (input.dueAt !== undefined) c.dueAt = timeOf(input.dueAt)
   if (input.fields) {
     const vals = { ...c.vals }

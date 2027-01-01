@@ -1,7 +1,7 @@
 // criar_cartao and editar_cartao: names turned into ids, everything written or nothing.
 import { randomUUID } from 'node:crypto'
 import { UserError } from '../../shared/errors'
-import { inPlan, isSettled, leadOf, stageOf, whyNot, workStage, type Block, type FlowWorld } from '../../shared/flow/rules'
+import { inPlan, isSettled, laneOf, leadOf, stageOf, whyNot, workStage, type Block, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowBoard, FlowCard, FlowStep } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import type { Docs } from '../docs'
@@ -145,7 +145,7 @@ const stepLines = (ctx: ToolCtx, cardId: string, steps: FlowStep[]): string => {
 
 // Why the one who leads it doesn't begin now, for someone else than the agent asking.
 const laterWords = (b: Block): string | undefined =>
-  b.why === 'not_ready' ? L('core.flow.tools.laterNotReady') : b.why === 'shelf' ? L('core.flow.tools.laterShelf') : b.why === 'after' ? L('core.flow.tools.laterAfter') : b.why === 'hours' || b.why === 'stopped' || b.why === 'paused' || b.why === 'stage_paused' || b.why === 'full' ? L('core.flow.tools.laterBoard') : undefined
+  b.why === 'not_ready' ? L('core.flow.tools.laterNotReady') : b.why === 'shelf' ? L('core.flow.tools.laterShelf') : b.why === 'later' ? L('core.flow.tools.laterPlan') : b.why === 'after' ? L('core.flow.tools.laterAfter') : b.why === 'hours' || b.why === 'stopped' || b.why === 'paused' || b.why === 'stage_paused' || b.why === 'full' ? L('core.flow.tools.laterBoard') : undefined
 
 // Who has the card now, and whether it starts by itself.
 function standsWith(ctx: ToolCtx, board: FlowBoard, w: FlowWorld, card: FlowCard): string {
@@ -156,7 +156,7 @@ function standsWith(ctx: ToolCtx, board: FlowBoard, w: FlowWorld, card: FlowCard
   if (!lead) {
     // Who works in its stage is offered it; one that can take it is told how; anyone else only why not, and how to give it.
     const stage = workStage(board, card)
-    if (card.lane?.k === 'shelf' && !card.urgent && inPlan(board, card, actor.id)) return blockWords(db, actor, w, { why: 'shelf' }, card)
+    if (inPlan(board, card, actor.id) && laneOf(w, card) === 'shelf') return blockWords(db, actor, w, { why: 'shelf' }, card)
     if (stage?.people.length || stage?.other) return L('core.flow.tools.noLeadForStage')
     const block = whyNot(w, card, actor.id, { byHand: actor.asked })
     return block ? `${L('core.flow.tools.noLeadBlocked', { card: ref })} ${blockWords(db, actor, w, block, card)}` : L('core.flow.tools.noLeadYet', { card: ref })

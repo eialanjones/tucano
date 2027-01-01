@@ -1,7 +1,7 @@
 // What a screen reads of a board, for one person: the boards there are, one of them with every card on it, and why each
 // card stands where it does. One read of the board for each answer. What this person may not see is not in it.
 import { UserError } from '../../shared/errors'
-import { canSee, cardWaits, doerOf, isPaused, isSettled, leadOf, openBefore, openHere, stageOf, stepsOf, stepWaits, whyNot, withPerson, workedOn, workStage, type FlowWorld } from '../../shared/flow/rules'
+import { canSee, cardWaits, doerOf, isPaused, isSettled, leadOf, openBefore, openHere, spotOf, stageOf, stepsOf, stepWaits, whyNot, withPerson, workedOn, workStage, type FlowWorld } from '../../shared/flow/rules'
 import { projectSum, type SumCard } from '../../shared/flow/progress'
 import type { FlowBoard, FlowCard, FlowRole, FlowStep, FlowWork } from '../../shared/flow/types'
 import type { FlowAsk, FlowBoards, FlowBoardView, FlowProjectRow, FlowProjectSum, FlowRun, FlowTile, FlowWhy } from '../../shared/flow/view'
@@ -176,6 +176,7 @@ export function tileOf(s: Seen, c: FlowCard): FlowTile {
   for (const f of s.board.fields) if (f.kind === 'person') names.maybe(c.vals[f.id])
   if (!live || isSettled(w.board, c)) return tile
   tile.turn = s.state.turn(c.id)
+  Object.assign(tile, spotOf(w, c))
 
   const helpers = [...new Set(openHere(w, c).flatMap((x) => (x.who ? (doerOf(w, c, x) ?? []) : [])))].filter((id) => id !== c.lead)
   if (helpers.length) tile.helpers = helpers

@@ -1,6 +1,7 @@
 // What the board's screens read. Built by the core for one person: what they may not see is not here.
 import type { BoardNow } from '../board-now'
 import type { PersonGuide } from '../person-guide'
+import type { FlowLane } from './plan'
 import type { Block, FlowTurn } from './rules'
 import type { FieldValue, FlowAccess, FlowAgentState, FlowBoard, FlowEvent, FlowIcon, FlowProject, FlowRole, FlowRunState, FlowWait } from './types'
 
@@ -54,6 +55,9 @@ export interface FlowTile {
   mine?: 'ok' | 'step_ok' | 'question' | 'steps' // it is with the reader, and for what (first that applies, in this order)
   waits?: { text: string; until?: number } // all that is open waits: the wait that ends first
   turn?: FlowTurn // where it stands in its stage; none once finished
+  lane?: FlowLane // with the plan on: its lane, its front's place and its own in it
+  front?: number
+  spot?: number
   runs?: FlowRun[]
   why?: FlowWhy // no agent on it and none coming: why
   whyAgent?: string // the agent that `why` is about, when it is about one
