@@ -25,9 +25,9 @@ export const SESSION_TTL_MS = 55 * 60_000 // the prompt cache lasts an hour: pas
 export const SESSION_KEEP_MS = 7 * 24 * 60 * 60_000
 export const SESSION_MAX_CONTEXT = 60_000 // tokens; past it, a session its engine can't compact starts over from the summary and the window
 // Tokens; past it, a session its engine can compact is. Each reply reads the session again on every
-// model call (often 20 of them), so it is kept well under the window; and each compaction loses some
-// detail, so not much lower either (Claude Code itself compacts on its own no lower than 100k).
-export const SESSION_COMPACT_AT = 150_000
+// model call (often 20 of them), so it is kept under the window; and each compaction loses some
+// detail, so not much lower either. A long reply goes past it: it is only looked at between replies.
+export const SESSION_COMPACT_AT = 300_000
 export const MAX_SESSIONS = 100
 
 // A message as the transcript shows it: its id and its block.
