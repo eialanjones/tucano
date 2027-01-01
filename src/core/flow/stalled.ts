@@ -16,8 +16,9 @@ export const newsSince = (db: Db, cardId: string, since: number): boolean => db.
 function stirred(db: Db, cardId: string, work: FlowWork, since: number): boolean {
   if (work.asked || newsSince(db, cardId, since)) return true
   if (db.flow.events({ cardId }).some((e) => e.at > since && e.by !== 'app' && !db.agent(e.by) && meant(e, work.agentId))) return true
+  // The board's own messages and a colleague's answer are saved in a person's name: neither is their word.
   const conversationId = db.messageConversation(work.messageId)
-  return !!conversationId && db.lastWordOfPerson(conversationId, work.messageId) > since
+  return !!conversationId && db.recentMessages(conversationId, 100, work.messageId).some((m) => m.at > since && m.author.kind === 'person' && m.origin !== 'board' && !m.run?.delegation)
 }
 
 // The waits the agent itself wrote in this turn: the app moves their times too, and that counts against nobody.
