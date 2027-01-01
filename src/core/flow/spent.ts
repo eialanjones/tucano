@@ -44,7 +44,8 @@ export function cardOfReply(db: Db, m: Message): string | undefined {
 }
 
 const BATCH = 50
-const PAUSE = 50 // ms between batches, so the app goes on answering
+const SLICE = 15 // ms of work at a time: on a slow disk a single message may take that long to read
+const PAUSE = 100 // ms between slices, so the app goes on answering
 
 // Once: the receipts saved since the board came over, before they carried their card. Only the agent's own reply, as the
 // runner marks them. A start over marks the same again.
@@ -55,14 +56,16 @@ export function backfillSpent(db: Db): void {
     try {
       const rows = db.flow.unmarkedReceipts(since!, after, BATCH)
       if (!rows.length) return db.flow.spentFilled(since!)
+      const until = Date.now() + SLICE
       db.tx(() => {
         for (const r of rows) {
+          if (Date.now() > until) break
+          after = r.id
           const m = db.message(r.messageId)
           const card = m?.run && m.author.kind === 'agent' && m.author.id === r.agentId ? cardOfReply(db, m) : undefined
           if (card) db.flow.markReceipt(r.id, card)
         }
       })
-      after = rows.at(-1)!.id
       setTimeout(step, PAUSE).unref()
     } catch (e) {
       console.error('[flow] spent backfill', e) // not marked done: the next start goes over it again
