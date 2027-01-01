@@ -26,8 +26,9 @@ export const SESSION_KEEP_MS = 7 * 24 * 60 * 60_000
 export const SESSION_MAX_CONTEXT = 60_000 // tokens; past it, a session its engine can't compact starts over from the summary and the window
 // Tokens; past it, a session its engine can compact is. Each reply reads the session again on every
 // model call (often 20 of them), so it is kept under the window; and each compaction loses some
-// detail, so not much lower either. A long reply goes past it: it is only looked at between replies.
-export const SESSION_COMPACT_AT = 300_000
+// detail, so not much lower either. It is only looked at between replies; within a
+// long one, Claude Code compacts on its own at the same size (claudeEnv).
+export const SESSION_COMPACT_AT = 400_000
 export const MAX_SESSIONS = 100
 
 // A message as the transcript shows it: its id and its block.

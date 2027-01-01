@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { lastLines, LiveCli, num, parseJson, runCli, type Parser } from './cli'
 import { lastCostState } from './claude-cost'
 import type { Engine, EngineEvent, Turn, TurnShape } from './types'
+import { SESSION_COMPACT_AT } from '../sessions'
 import { L } from '../../shared/lang'
 import { wholeText } from '../../shared/whole-characters'
 
@@ -265,9 +266,12 @@ function tokensOf(usage: unknown, session?: SessionCost): SessionTokens | undefi
 // Its helpers run in the foreground: left in the background, as Claude Code does by default, the turn ends
 // before they do, and what they found would come after the reply, with no one reading.
 // The gateway's address goes in the environment, not the arguments (see claudeArgs).
+// Claude Code compacts on its own 33k before the window it is given; the one it picks by itself had it do so
+// before SESSION_COMPACT_AT. A model with a smaller window keeps its own.
+const AUTO_COMPACT_WINDOW = String(SESSION_COMPACT_AT + 33_000)
 export function claudeEnv(p: Provider, account?: string, mcpUrl?: string): NodeJS.ProcessEnv {
   const base = p.apiKeyOnly ? pick(process.env, API_KEY_TURN_ENV) : process.env
-  return { ...base, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...p.env, ...(account ? { CLAUDE_CONFIG_DIR: account } : {}), ...(mcpUrl ? { [GATEWAY_ENV]: mcpUrl, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' } : {}), MCP_TOOL_TIMEOUT: '900000' }
+  return { ...base, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: AUTO_COMPACT_WINDOW, ...p.env, ...(account ? { CLAUDE_CONFIG_DIR: account } : {}), ...(mcpUrl ? { [GATEWAY_ENV]: mcpUrl, CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1' } : {}), MCP_TOOL_TIMEOUT: '900000' }
 }
 
 // What an API key turn gets of this process's environment: what Claude Code needs to run at all. Nothing else,
