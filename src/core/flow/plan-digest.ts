@@ -85,7 +85,7 @@ export function wordsOf(db: Db, board: FlowBoard, reader: string, where: { conve
     .filter((m) => m.at > since && isPersonsWord(db, board, m))
     .sort((a, b) => a.at - b.at)
     .slice(-limit)
-    .map((m) => `- ref ${m.id} | ${dayWords(m.at)} | ${one(db.person(m.author.id)!.name, 30)}: ${one(m.text, 160)}`)
+    .map((m) => `- ref ${m.id} | ${dayWords(m.at)} | ${one(db.person((m.author as { id: string }).id)!.name, 30)}: ${one(m.text, 160)}`)
 }
 export const plannerTalks = (db: Db, board: FlowBoard): { conversationId: string }[] =>
   db.conversations().filter((c) => c.kind === 'dm' && c.name === board.focus?.planner).map((c) => ({ conversationId: c.id }))
