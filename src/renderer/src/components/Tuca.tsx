@@ -44,6 +44,7 @@ import {
   windowless,
   type UndoInfo
 } from '../store'
+import { ownClick } from '../repeat-click'
 import { AgentAvatar, Icon, monthlyLimitText } from './ui'
 import { instructionLengthNote } from '../../../shared/instructions'
 import { FELT_LOOK } from '../../../shared/felt'
@@ -628,10 +629,10 @@ function ProposalCardFull({ message, index, proposal: p }: { message: Message; i
           <span className="muted small">{sent}</span>
         ) : (
           <>
-            <button className="btn btn--primary btn--sm" disabled={busy || (p.kind === 'board' && skip.length >= p.items.length)} onClick={() => void apply()}>
+            <button className="btn btn--primary btn--sm" disabled={busy || (p.kind === 'board' && skip.length >= p.items.length)} onClick={ownClick(() => void apply())}>
               {forAdmin ? L('ui.tuca.askAnAdmin') : applyLabel || (p.kind === 'team' ? L('ui.tuca.createTeam') : L('ui.tuca.apply'))}
             </button>
-            <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => dismissProposal(message.id, index)}>
+            <button className="btn btn--ghost btn--sm" disabled={busy} onClick={ownClick(() => dismissProposal(message.id, index))}>
               {L('ui.tuca.discard')}
             </button>
           </>
@@ -846,7 +847,7 @@ function ProposalGroup({ message, withDraft }: { message: Message; withDraft: bo
           <p className="hint">{L('ui.tuca.ifOneDoesntWorkTheOthers')}</p>
           {error && <p className="note note--error">{error}</p>}
           <div className="draft-card__actions">
-            <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => void applyAll()}>
+            <button className="btn btn--primary btn--sm" disabled={busy} onClick={ownClick(() => void applyAll())}>
               {busy ? L('ui.tuca.applying') : L('ui.tuca.confirm')}
             </button>
             <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => setConfirming(false)}>

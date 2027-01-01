@@ -41,6 +41,7 @@ import {
   type HarnessMcp,
   type Settings
 } from '../store'
+import { ownClick } from '../repeat-click'
 import { Icon } from './ui'
 import { primaryAccountOf } from '../../../shared/primary-login'
 import { EngineProblem } from './EngineProblem'
@@ -599,7 +600,7 @@ export function HarnessMcps({ onAdded }: { onAdded: (id: string) => void }): Rea
 
   if (!found && failed) return <p className="hint hint--warn">{L('ui.harness.couldntLookForMcpServers')}</p>
   if (!found) return <p className="muted">{L('ui.harness.lookingForMcpServers')}</p>
-  if (!found.length) return <p className="muted">{L('ui.harness.noMcpServersFound', { button: L('ui.pages.addCustom') })}</p>
+  if (!found.length) return <p className="muted">{L('ui.harness.noMcpServersFound', { button: L('ui.connectors.yourOwn') })}</p>
   const left = found.filter((m) => !m.added).length
   return (
     <section className="card from-harness">
@@ -772,7 +773,7 @@ export function AccountsCard(): ReactNode {
                   {L('ui.harness.rename')}
                 </button>
                 {removing === a.id ? (
-                  <button className="btn btn--sm btn--danger" onClick={() => void removeAccount(a.id).then(() => setRemoving(null))}>
+                  <button className="btn btn--sm btn--danger" onClick={ownClick(() => void removeAccount(a.id).then(() => setRemoving(null)))}>
                     {L('ui.harness.removeIt')}
                   </button>
                 ) : (

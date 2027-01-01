@@ -1,4 +1,5 @@
 // Which cards the search and the filters leave on the board, and what a card made there starts with. Pure.
+import { byLane } from '../../../../../shared/flow/plan'
 import { inTurn } from '../../../../../shared/flow/rules'
 import type { FieldValue, FlowField } from '../../../../../shared/flow/types'
 import type { FlowBoardView, FlowHits, FlowTile } from '../../../../../shared/flow/view'
@@ -68,7 +69,7 @@ export function neighbours(whole: FlowTile[], card: FlowTile, over: string | und
   if (whole.filter((t) => t.id === card.id || alike(t, card)).findIndex((t) => t.id === card.id) === at) return null
   return at > 0 ? { above: mine[at - 1]!.id } : { below: mine[0]!.id }
 }
-const alike = (a: FlowTile, b: FlowTile): boolean => (a.turn ?? 'next') === (b.turn ?? 'next') && !!a.urgent === !!b.urgent
+const alike = (a: FlowTile, b: FlowTile): boolean => (a.turn ?? 'next') === (b.turn ?? 'next') && !!a.urgent === !!b.urgent && !byLane(a, b)
 
 export interface Inherited { lead?: string; projectId?: string; categoryId?: string; typeId?: string; fields: Record<string, FieldValue> }
 // A card made while a filter is on would vanish at once without what the filter asks for.

@@ -198,6 +198,8 @@ export function blockWords(db: Db, who: Actor, w: FlowWorld, b: Block, c: FlowCa
       return L('core.flow.words.blockShelf')
     case 'not_ready':
       return L('core.flow.words.blockNotReady')
+    case 'later':
+      return b.until === undefined ? L('core.flow.words.blockLater') : L('core.flow.words.blockDated', { until: timeWords(b.until) })
   }
 }
 

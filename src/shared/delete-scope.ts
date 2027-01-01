@@ -5,7 +5,7 @@
 // Only for the agent's own isolated computer with nothing lent to it (shared/always.ts decides that).
 // It reads only the text of the command: it cannot see symlinks already there, the shell profile, the
 // repository's own settings and hooks, or what a script or program deletes from inside.
-import { base, commandKinds, gitSub, shellActions, simpleCommands, SHELLS, WRAPPERS } from './actions'
+import { base, commandKinds, gitSub, shellActions, simpleCommands, SHELLS, PLAIN_WRAPPERS as WRAPPERS } from './actions'
 import { staysHere } from './delete-local'
 import { climbs, findScopes, ghScopes, gitScopes, link, MAX_WORDS, mktemp, pushScopes, reach, resolve, rmScopes, type Run, type State, type Var } from './delete-places'
 import { deletes, HIDDEN_DELETE, plain, raw, text, tokenize, unsure, type Part, type Token, type Word } from './shell-words'

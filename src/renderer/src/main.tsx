@@ -40,7 +40,10 @@ import './flow-card.css'
 import './flow-rules.css'
 import './flow-pace.css'
 import './flow-roadmap.css'
+import './flow-plan.css'
 import './flow-project.css'
+import './connectors.css'
+import './settings.css'
 
 paintOmarchyEarly()
 void start()

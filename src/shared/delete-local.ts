@@ -2,7 +2,7 @@
 // which folder they fall. It asks less than that reading does, and only refuses: another machine, a remote ref,
 // infrastructure, or a whole (the disk, the work folder, a home folder). Anything doubtful is false.
 // Like that reading it sees only the text: not what a script deletes from inside, nor what xargs is fed.
-import { base, commandKinds, gitSub, simpleCommands, SHELLS, WRAPPERS } from './actions'
+import { base, commandKinds, gitSub, simpleCommands, SHELLS, PLAIN_WRAPPERS as WRAPPERS } from './actions'
 import { HIDDEN_DELETE } from './shell-words'
 
 const MAX_LENGTH = 20_000

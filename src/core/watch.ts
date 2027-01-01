@@ -4,7 +4,7 @@
 // there, a high-risk command needs a deliberate hold. Every answer is a value, never an error text.
 import type { AttentionItem } from '../shared/attention'
 import { L } from '../shared/lang'
-import { ACCESS_REQUEST, CONNECT_ACCOUNT, type Agent, type Approval, type Person } from '../shared/types'
+import { ACCESS_REQUEST, CONNECT_ACCOUNT, CONNECT_SERVICE, type Agent, type Approval, type Person } from '../shared/types'
 import { toolLabel } from '../shared/errors'
 import { COFRE, COFRE_CHAVE, COFRE_LOGIN, ROTINA_WEBHOOK } from '../shared/vault'
 import type { WatchAgent, WatchAnswerResult, WatchApprovalKind, WatchDecideResult, WatchNeed, WatchPending, WatchReply, WatchSpeech, WatchState } from '../shared/watch'
@@ -40,7 +40,8 @@ export function approvalKind(a: Pick<Approval, 'connectorId' | 'tool' | 'highRis
   if (a.connectorId === COFRE) return 'paste'
   if (a.connectorId === COFRE_CHAVE) return 'risk' // a team key needs a hold until a person decides
   if (a.connectorId === ROTINA_WEBHOOK) return 'risk' // so does an address from outside
-  if (a.tool === CONNECT_ACCOUNT) return 'account'
+  // A service is connected in its card too: a yes said on the watch or out loud connects nothing.
+  if (a.tool === CONNECT_ACCOUNT || a.tool === CONNECT_SERVICE) return 'account'
   return a.highRisk ? 'risk' : 'normal'
 }
 
@@ -58,7 +59,7 @@ export function approvalTitle(a: Pick<Approval, 'connectorId' | 'connectorName' 
     return L('core.watch.wantsToKeepAKeyInTheVault', { nome: typeof a.args['nome'] === 'string' ? a.args['nome'] : '', hasCom: com.length > 0, com: com.join(', ') })
   }
   if (a.tool === CONNECT_ACCOUNT) return L('core.watch.asksYouToConnectYourConnectorname', { connectorName: a.connectorName })
-  if (a.tool === ACCESS_REQUEST) return L('core.watch.asksForAccessToConnectorname', { connectorName: a.connectorName })
+  if (a.tool === ACCESS_REQUEST || a.tool === CONNECT_SERVICE) return L('core.watch.asksForAccessToConnectorname', { connectorName: a.connectorName })
   if (BASH_TOOLS.has(a.tool)) return L('core.watch.runACommandOnTheComputer')
   if (a.tool === 'browser_click') return L('core.watch.clickInTheBrowser')
   return `${a.connectorName} · ${toolLabel(a.tool)}`

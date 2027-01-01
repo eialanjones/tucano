@@ -4,6 +4,7 @@ import { L, locale } from '../../../../shared/lang'
 import { MAX_BATCH, taskPriority } from '../../../../shared/cards'
 import { returnedWork } from '../../../../shared/board-work'
 import { liveStep } from '../../board'
+import { ownClick } from '../../repeat-click'
 import { useStore } from '../../store'
 import { claim, start } from './actions'
 import { dueOf, dueSoon, dueWords, fold, free, holderOf, whyText } from './model'
@@ -43,9 +44,9 @@ function LotRow({ lot, member, kind, b, data, onOpen }: { lot: Lot; member: Memb
       {kind === 'queue' && agent && (
         <span className="cq-tm-a">
           {ready.length ? (
-            <button className="cq-btn is-sm" onClick={() => void claim(v, [[member.id, ready]], data.first)}>{L('ui.cards.startN', { n: ready.length })}</button>
+            <button className="cq-btn is-sm" onClick={ownClick(() => void claim(v, [[member.id, ready]], data.first))}>{L('ui.cards.startN', { n: ready.length })}</button>
           ) : back ? (
-            <button className="cq-btn is-sm" onClick={() => void start(b, v, back, data.first(member.id))}>{L('ui.cards.continue')}</button>
+            <button className="cq-btn is-sm" onClick={ownClick(() => void start(b, v, back, data.first(member.id)))}>{L('ui.cards.continue')}</button>
           ) : (
             <span className="cq-lockt"><CqIcon name="lock" size={14} />{L('ui.cards.locked')}</span>
           )}

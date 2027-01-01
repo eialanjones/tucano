@@ -2,6 +2,7 @@
 // is checked by the caller (src/core/flow/). What is looked up has a column of its own; the rest of each thing is kept
 // whole in `data`, so a new field needs no migration.
 import type { DatabaseSync } from 'node:sqlite'
+import type { FlowPlan } from '../shared/flow/plan'
 import type { FlowBoard, FlowCard, FlowDocRow, FlowEvent, FlowNote, FlowPlace, FlowProject, FlowStep, FlowWork } from '../shared/flow/types'
 
 export const FLOW_DONE_KEEP_MS = 7 * 86_400_000 // a finished card stays on the board this long, then archives itself
@@ -44,6 +45,9 @@ export const FLOW_TABLES = `
   CREATE INDEX IF NOT EXISTS flow_events_by_board ON flow_events (board_id, at);
   CREATE INDEX IF NOT EXISTS flow_events_by_card ON flow_events (card_id, at) WHERE card_id IS NOT NULL;
   CREATE INDEX IF NOT EXISTS flow_events_by_project ON flow_events (project_id, at) WHERE project_id IS NOT NULL;
+  -- The board's plan, one row per version (src/shared/flow/plan.ts).
+  CREATE TABLE IF NOT EXISTS flow_plans (id TEXT PRIMARY KEY, board_id TEXT NOT NULL, state TEXT NOT NULL, created_at INTEGER NOT NULL, data TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS flow_plans_by_board ON flow_plans (board_id, state, created_at);
   -- The migration from the old board (src/core/flow/migrate.ts): when it ran, and each row as it wrote it, so the way back
   -- touches only what changed since.
   CREATE TABLE IF NOT EXISTS flow_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -301,6 +305,15 @@ export function flowStore(db: DatabaseSync) {
       for (const t of ['flow_notes', 'flow_docs', 'flow_events']) run(`DELETE FROM ${t} WHERE project_id = ?`, id)
       run('DELETE FROM flow_projects WHERE id = ?', id)
     },
+
+    // ---------- the plan ----------
+    plan: (id: string): FlowPlan | undefined => one('SELECT data FROM flow_plans WHERE id = ?', whole<FlowPlan>, id),
+    // There is one of each at most.
+    activePlan: (boardId: string): FlowPlan | undefined => one("SELECT data FROM flow_plans WHERE board_id = ? AND state = 'active'", whole<FlowPlan>, boardId),
+    proposedPlan: (boardId: string): FlowPlan | undefined => one("SELECT data FROM flow_plans WHERE board_id = ? AND state = 'proposed'", whole<FlowPlan>, boardId),
+    // Newest first.
+    plans: (boardId: string, limit: number): FlowPlan[] => all('SELECT data FROM flow_plans WHERE board_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?', whole<FlowPlan>, boardId, limit),
+    savePlan: (p: FlowPlan): void => run('INSERT OR REPLACE INTO flow_plans (id, board_id, state, created_at, data) VALUES (?, ?, ?, ?, ?)', p.id, p.boardId, p.state, p.createdAt, JSON.stringify(p)),
 
     // ---------- notes, documents and what happened ----------
     notes: (p: { cardId: string } | { projectId: string }): FlowNote[] =>

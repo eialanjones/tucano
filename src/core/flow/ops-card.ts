@@ -90,7 +90,10 @@ function apply(op: Op, c: FlowCard, input: CardFields): boolean {
     if (input.projectId && project?.boardId !== b.id) throw new UserError(L('core.flow.ops.noSuchProject'))
     c.projectId = project?.id
   }
-  if (input.urgent !== undefined) c.urgent = input.urgent ? true : undefined
+  if (input.urgent !== undefined) {
+    c.urgentAt = !input.urgent ? undefined : c.urgent ? c.urgentAt : op.now
+    c.urgent = input.urgent ? true : undefined
+  }
   if (input.dueAt !== undefined) c.dueAt = timeOf(input.dueAt)
   if (input.fields) {
     const vals = { ...c.vals }
@@ -390,9 +393,10 @@ export function giveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
 // ---------- putting away ----------
 // An agent's way of doing it is ops-archive.ts.
 
-export function archiveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; archived: boolean }, now = Date.now()): OpResult {
+// `leave`: people let this agent archive (FlowFocus.free), asked by who calls.
+export function archiveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; archived: boolean }, now = Date.now(), leave = false): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
-    personOnly(actor)
+    if (!leave) personOnly(actor)
     const c = op.card(input.cardId)
     // There already: nothing is done nor written.
     if (input.archived ? !!c.archivedAt : op.world().cards.some((x) => x.id === c.id)) return void (op.out.card = c)

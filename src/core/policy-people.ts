@@ -282,6 +282,13 @@ export const NEEDS: Record<Method, Need> = {
   flowRemoveMilestone: 'anyone',
   flowFinishProject: 'anyone',
   flowDeleteProject: 'anyone',
+  flowPlan: 'anyone',
+  flowApprovePlan: 'anyone',
+  flowUndoPlan: 'anyone',
+  flowSwapFront: 'anyone',
+  flowAskPlan: 'anyone',
+  flowCleanUp: 'anyone',
+  flowSetFocus: 'anyone',
   updateSettings: 'target', // personal preferences, anyone; the rest, admins
   // The Cofre: each person has their own keys; the team's are checked inside (src/core/vault.ts: only an admin changes them).
   vaultKeys: 'anyone',
@@ -465,6 +472,7 @@ export const NEEDS: Record<Method, Need> = {
   harnessMcps: 'admin',
   importHarnessMcp: 'admin',
   updateTool: 'admin',
+  updateTools: 'admin',
   shareComputer: 'target', // a lent computer's person, or an admin (checked in the core)
   checkTrigger: 'admin',
   refreshEngines: 'admin',

@@ -1,9 +1,9 @@
 // The new board's engine: once a minute, and right after a change asks for it, it settles what each session did and hands
 // whole cards to the agents that are free. One message per agent per tick, about the first card in line for it: one to go
-// on with or a new one, whichever is higher on the board (callOrder). Whether anything may be sent is whyNot's alone to say (shared/flow/rules.ts).
+// on with or a new one, whichever is higher on the board (planOrder). Whether anything may be sent is whyNot's alone to say (shared/flow/rules.ts).
 import { paceFor } from '../../shared/board-now'
 import { WAIT_MAX_ROUNDS } from '../../shared/board-work'
-import { callOrder, focusOn, inPlan, isHalted, startable, stepsFor, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
+import { focusOn, inPlan, isHalted, planOrder, startable, stepsFor, stepsOf, stepWaits, upForGrabs, whyNot, type FlowWorld } from '../../shared/flow/rules'
 import type { FlowCard, FlowSent, FlowWork } from '../../shared/flow/types'
 import { flowOn, inQuietHours } from '../../shared/types'
 import { boardRuns, workOfMessage, stillWanted } from './engine-live'
@@ -13,6 +13,7 @@ import { giveUp, keep, settleWork, tellStuck, tidyBoard } from './engine-settle'
 import { goOn, isIts } from './halt'
 import { holdReleases } from './changes'
 import type { OpResult } from './ops-base'
+import { wakePlanner } from './plan-wake'
 import { BROKEN_REST, loadWorld, withSessions } from './world'
 
 export { flowState } from './engine-state'
@@ -29,7 +30,7 @@ interface Pick {
   colleague?: boolean
   early?: boolean // a new card before the pace's gap has passed
 }
-const better = (a: Pick, b: Pick): number => callOrder(a.w.board, a.card, b.card, b.w.board)
+const better = (a: Pick, b: Pick): number => planOrder(a.w, a.card, b.card, b.w)
 
 // Cards whose message to an agent couldn't be written: left alone until something happens on them, or for a while, so one
 // bad card doesn't take that agent's turn every time. Only in memory: a restart tries each once more.
@@ -155,8 +156,8 @@ export function flowTick(deps: EngineDeps, now = Date.now()): void {
   // One read of each board for the whole tick, patched as messages go out.
   const worlds = new Map(boards.map((b) => [b.id, read.has(b.id) ? withSessions(db, read.get(b.id)!) : loadWorld(db, b, settings, now)]))
   const team = [...new Set([...worlds.values()].flatMap((w) => w.agents))]
-  // Busy: a reply to board work running or in line, or a message of ours not yet settled.
-  const busy = new Set([...boardRuns(db, now).filter((r) => !r.later).map((r) => r.agentId), ...db.flow.openWorks().filter((x) => x.state === 'going').map((x) => x.agentId)])
+  // Busy: a reply to board work running or in line, a message of ours not yet settled, or a planner at its plan.
+  const busy = new Set([...boardRuns(db, now).filter((r) => !r.later).map((r) => r.agentId), ...db.flow.openWorks().filter((x) => x.state === 'going').map((x) => x.agentId), ...wakePlanner(deps, now)])
   const turns = db.flow.turns()
   // Heads of cards the app stopped asking about first: it takes their turn in this tick.
   attempt('tell', () => tellStuck(deps, worlds, busy))

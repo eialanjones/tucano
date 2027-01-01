@@ -5,7 +5,7 @@ import { neverAllowedForGood, runnerRules } from './classify'
 import { isRunner } from './composio'
 import { readDeletions, type DeleteScope } from './delete-scope'
 import { L } from './lang'
-import { ACCESS_REQUEST, CONNECT_ACCOUNT, type Agent, type Approval, type ConnectorTool, type Settings } from './types'
+import { ACCESS_REQUEST, CONNECT_ACCOUNT, CONNECT_SERVICE, type Agent, type Approval, type ConnectorTool, type Settings } from './types'
 import { COFRE, COFRE_CHAVE, COFRE_LOGIN, REQUEST_WEBHOOK } from './vault'
 
 type Asked = Pick<Approval, 'connectorId' | 'tool' | 'args' | 'highRisk' | 'account'>
@@ -89,7 +89,7 @@ export function forGoodLabel(rules: readonly string[], name: string): string {
 
 // What asks each time by design: the browser and the apps (each click is its own), a key, an access, an account.
 const EACH_TIME_IN = new Set(['navegador', 'apps', COFRE, COFRE_LOGIN, COFRE_CHAVE, 'github', 'whatsapp']) // WhatsApp's is the number's: whatsappAlways
-const EACH_TIME = new Set([ACCESS_REQUEST, CONNECT_ACCOUNT, REQUEST_WEBHOOK, 'open_pr'])
+const EACH_TIME = new Set([ACCESS_REQUEST, CONNECT_ACCOUNT, CONNECT_SERVICE, REQUEST_WEBHOOK, 'open_pr'])
 
 // The rules "always allow" saves on the agent; none when this can't be allowed for good. A high-risk one can
 // only when it is a command whose deletions all fall in places that may be allowed. `agent`: who asked.

@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { lastLines, LiveCli, num, parseJson, runCli, type Parser } from './cli'
 import { lastCostState } from './claude-cost'
+import { PromptFiles } from './prompt-file'
 import type { Engine, EngineEvent, Turn, TurnShape } from './types'
 import { SESSION_COMPACT_AT } from '../sessions'
 import { L } from '../../shared/lang'
@@ -340,6 +341,8 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
   const costs = new Map<string, SessionCost>() // session id → what it has reported so far
   const spares = new Map<string, { cli: LiveCli; timer: NodeJS.Timeout; at: number }>() // by flags and provider
 
+  const prompts = new PromptFiles() // claudeArgs keeps the text, which tells one process from another; it goes to a file as one starts
+
   const removing = new Set<Promise<void>>() // session files waiting for their process to exit
   const leaving = new Map<string, Promise<void>>() // session id → its closed process, until it exits (it still writes to the file on its way out)
   const close = (id: string): void => {
@@ -468,7 +471,7 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
           }
           return
         }
-        yield* runCli({ bin: path, args: claudeArgs(turn, p.apiKeyHelper), stdin: claudeInput(turn), cwd: turn.cwd, signal: turn.signal, parser: claudeParser(), env })
+        yield* runCli({ bin: path, args: prompts.args(claudeArgs(turn, p.apiKeyHelper)), stdin: claudeInput(turn), cwd: turn.cwd, signal: turn.signal, parser: claudeParser(), env })
         return
       }
 
@@ -494,7 +497,7 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
           total = await startCount(session.id, session.resume)
         }
         if (turn.signal.aborted) return // stopped while it waited
-        k = { cli: new LiveCli({ bin: path, args: claudeArgs(turn, p.apiKeyHelper), cwd: turn.cwd, env }), key, usedAt: Date.now(), total }
+        k = { cli: new LiveCli({ bin: path, args: prompts.args(claudeArgs(turn, p.apiKeyHelper)), cwd: turn.cwd, env }), key, usedAt: Date.now(), total }
         kept.set(session.id, k)
       }
       const current = k
@@ -550,7 +553,7 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
       if (!k) {
         const total = await startCount(id, true)
         if (kept.has(id) || !shapes.has(id)) return undefined // a turn got there during the wait (it compacts first instead), or the session went
-        k = { cli: new LiveCli({ bin: path, args: claudeArgs({ ...shape, session: { id, resume: true } }, p.apiKeyHelper), cwd: shape.cwd, env: claudeEnv(p, shape.account, shape.mcpUrl) }), key, usedAt: Date.now(), total }
+        k = { cli: new LiveCli({ bin: path, args: prompts.args(claudeArgs({ ...shape, session: { id, resume: true } }, p.apiKeyHelper)), cwd: shape.cwd, env: claudeEnv(p, shape.account, shape.mcpUrl) }), key, usedAt: Date.now(), total }
         kept.set(id, k)
       }
       const current = k
@@ -581,7 +584,7 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
           return
         }
         if (had) dropSpare(key)
-        const cli = new LiveCli({ bin: path, args, cwd: turn.cwd, env: claudeEnv(p, turn.account, turn.mcpUrl) })
+        const cli = new LiveCli({ bin: path, args: prompts.args(args), cwd: turn.cwd, env: claudeEnv(p, turn.account, turn.mcpUrl) })
         const spare = { cli, at: Date.now(), timer: setTimeout(() => spares.get(key)?.cli === cli && dropSpare(key), SPARE_MS) }
         spare.timer.unref()
         spares.set(key, spare)
@@ -602,7 +605,7 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
         const p = forTurn(found, shape)
         const total = await startCount(id, true)
         if (kept.has(id) || !shapes.has(id)) return // a turn or a release got there first
-        const k: Kept = { cli: new LiveCli({ bin: path, args: claudeArgs({ ...shape, session: { id, resume: true } }, p.apiKeyHelper), cwd: shape.cwd, env: claudeEnv(p, shape.account, shape.mcpUrl) }), key: keptKey(path, shape, id, p), usedAt: Date.now(), total }
+        const k: Kept = { cli: new LiveCli({ bin: path, args: prompts.args(claudeArgs({ ...shape, session: { id, resume: true } }, p.apiKeyHelper)), cwd: shape.cwd, env: claudeEnv(p, shape.account, shape.mcpUrl) }), key: keptKey(path, shape, id, p), usedAt: Date.now(), total }
         kept.set(id, k)
         park(id, k)
       })
@@ -667,6 +670,7 @@ export function claudeEngine(bin: () => string | undefined, provider: () => Prom
       for (const [, s] of spares) s.cli.killNow()
       kept.clear()
       spares.clear()
+      prompts.dispose()
     }
   }
 }

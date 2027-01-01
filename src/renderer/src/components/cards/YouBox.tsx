@@ -2,6 +2,7 @@
 import type { ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
 import { gaveUp, stuckWait } from '../../../../shared/board-work'
+import { ownClick } from '../../repeat-click'
 import type { Task } from '../../../../shared/types'
 import { WorkActions, WorkStatus } from '../epics/WorkStatus'
 import { PersonActions } from '../PersonTask'
@@ -63,7 +64,7 @@ export function YouBox({ b, v, data, onDecide, shown, onShow }: { b: Board; v: C
         <>
           {(t.delivery?.text ?? t.result) && <Clamp text={t.delivery?.text ?? t.result ?? ''} />}
           <div className="cq-acts">
-            <button className="cq-btn is-ink" onClick={() => approve(t, b.now, L('ui.cards.approved'))}>{L('ui.cards.approve')}</button>
+            <button className="cq-btn is-ink" onClick={ownClick(() => approve(t, b.now, L('ui.cards.approved')))}>{L('ui.cards.approve')}</button>
             <button className="cq-btn" onClick={() => onDecide(t)}>{L('ui.cards.seeAndAskForChange')}</button>
           </div>
         </>

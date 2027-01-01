@@ -15,6 +15,7 @@ import type { BoardResult } from './ops-board'
 import type { ProjectResult } from './ops-project'
 import type { StartResult } from './ops-start'
 import { cardMethods } from './rpc-cards'
+import { planMethods } from './rpc-plan'
 import { readMethods } from './rpc-read'
 import { ruleMethods } from './rpc-rules'
 import type { FlowApp } from './view-board'
@@ -111,7 +112,7 @@ function done(out: Out, made?: string): FlowDone {
 
 export function flowApi(door: FlowDoor): FlowHandlers {
   const deps: EngineDeps = door.deps
-  const all = { ...readMethods, ...cardMethods, ...ruleMethods } as Record<FlowMethod, (p: unknown, x: Call) => unknown>
+  const all = { ...readMethods, ...cardMethods, ...ruleMethods, ...planMethods } as Record<FlowMethod, (p: unknown, x: Call) => unknown>
   const gated = Object.entries(all).map(([name, fn]) => {
     const method = name as FlowMethod
     return [method, (given: unknown, ctx: { person: Person }): unknown => {

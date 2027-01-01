@@ -1,5 +1,5 @@
 # Avisos
-> Quando o Tucano chama você, quando só deixa quieto na lista, e como ajustar tudo em Configurações › Avisos.
+> Quando o Tucano chama você, quando só deixa quieto na lista, e como ajustar tudo em Configurações › Geral › Avisos.
 
 ## A regra
 Trabalho automático não chama você. O Tucano só chama quando há algo para você fazer: aprovar, responder, revisar uma entrega, decidir.
@@ -10,7 +10,7 @@ Trabalho automático não chama você. O Tucano só chama quando há algo para v
 - **Desligado**: não avisa nada.
 
 ## Três pacotes
-Em **Configurações › Avisos** escolha um pacote e ajuste o que quiser por cima:
+Em **Configurações › Geral › Avisos** escolha um pacote e ajuste o que quiser por cima:
 - **Só o que precisa de mim** (o padrão): chama para aprovações, perguntas, entregas e quando um agente pede você. O resto fica quieto ou desligado.
 - **Tudo**: chama para todo tipo de aviso.
 - **Foco**: chama só para risco, pergunta e agente que levantou a mão.
@@ -31,7 +31,7 @@ Se você está lendo a conversa no computador, o celular e o relógio esperam un
 Em **Precisa de você** ficam, em ordem, todas as coisas que esperam por você. Cada uma sai da lista quando você resolve. Se uma ficar parada por muito tempo, o Tucano avisa de novo uma vez, e pode avisar quem cobre você.
 
 ## Por que recebi isto?
-Em **Configurações › Avisos › Avisos recentes** e na **Caixa de entrada**, toque em **Por que recebi isto?** em qualquer aviso para ver, em palavras simples, qual regra o fez chegar. Em **Configurações › Avisos** você também vê quantos avisos chegaram e simula o que mudaria com outro ajuste.
+Em **Configurações › Geral › Avisos › Avisos recentes** e na **Caixa de entrada**, toque em **Por que recebi isto?** em qualquer aviso para ver, em palavras simples, qual regra o fez chegar. Em **Configurações › Geral › Avisos** você também vê quantos avisos chegaram e simula o que mudaria com outro ajuste.
 
 ## Agente chamando você
 Um agente pode **chamar você** quando precisa de uma decisão que só você toma, até 3 vezes por dia por agente. Se for urgente, ele diz, e o aviso é mais forte.

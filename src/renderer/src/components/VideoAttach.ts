@@ -5,7 +5,6 @@ import { MAX_FILE_BYTES } from '../../../shared/types'
 import { MAX_VIDEO_GEMINI, MAX_VIDEO_LOCAL, type VideoUpload } from '../../../shared/video'
 import { navigate, setTab } from '../store'
 import { dataUrlOf } from './Attachments'
-import { glideTo } from './SettingsLayout'
 
 // The chip a video leaves in the composer while it goes up: `upload` is filled once the core has
 // something to read; `pct` is how far the upload is (a server only).
@@ -64,16 +63,8 @@ export async function prepareVideo(file: File, ctx: VideoContext): Promise<Prepa
   }
 }
 
-// Takes the person to a subject of Settings > General, parked the way the page's own jump row does it.
-// The page draws after the navigation, so it waits (a second at most) for the subject to exist.
+// Takes the person to a subject of Settings > General: the window opens at it (settingsTabAliases).
 export function openSettingsAt(section: 'app-video' | 'app-dictation'): void {
-  setTab('settings', 'geral')
+  setTab('settings', section === 'app-video' ? 'video' : 'ditado')
   navigate({ kind: 'settings' })
-  let tries = 0
-  const go = (): void => {
-    const scroller = document.querySelector<HTMLElement>(`[data-settings-section="${section}"]`)?.closest<HTMLElement>('.page__scroll')
-    if (scroller) return glideTo(scroller, section, false, { current: null })
-    if (++tries < 60) requestAnimationFrame(go)
-  }
-  requestAnimationFrame(go)
 }

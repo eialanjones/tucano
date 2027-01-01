@@ -13,6 +13,7 @@ import { boardsFor, cardFor, type ToolCtx } from './tools-base'
 import { cardToolsFor, runCardTool } from './tools'
 import { FLOW_CARD_TOOLS } from './tools-defs'
 import { FLOW_BOARD_TOOLS, runBoardTool } from './tools-board'
+import { PLAN_TOOL, plannedBy, runPlanTool } from './tools-plan'
 import { cardBrief } from './words-card'
 import { sharedCard } from './shared-card'
 import { cardLabel } from './words-sight'
@@ -22,11 +23,11 @@ export { noteGoOn, noteTurnEnd, noteTurnStart, flowTick, type EngineDeps } from 
 export { sharedCard } from './shared-card'
 
 // Their names are taken while the board is on: no connector's tool answers to one.
-export const FLOW_TOOL_NAMES = [...FLOW_CARD_TOOLS, ...FLOW_BOARD_TOOLS].map((t) => t.name)
+export const FLOW_TOOL_NAMES = [...FLOW_CARD_TOOLS, ...FLOW_BOARD_TOOLS, PLAN_TOOL].map((t) => t.name)
 // All that work nobody asked for may do with the board.
 const READS = new Set(['ver_quadro', 'ver_cartao', 'projeto'])
 // `projeto` reads and writes: which one is in its action.
-const looks = (name: string, args: Record<string, unknown>): boolean => READS.has(name) && (name !== 'projeto' || args['acao'] === 'ver')
+const looks = (name: string, args: Record<string, unknown>): boolean => (name === 'plano' && args['acao'] === 'ver') || (READS.has(name) && (name !== 'projeto' || args['acao'] === 'ver'))
 const LABELS: Record<string, () => string> = {
   ver_quadro: () => L('core.flow.run.lookedAtBoard'),
   ver_cartao: () => L('core.flow.run.lookedAtCard'),
@@ -37,6 +38,7 @@ const LABELS: Record<string, () => string> = {
   mover_cartao: () => L('core.flow.run.movedCard'),
   comentar_cartao: () => L('core.flow.run.commented'),
   projeto: () => L('core.flow.run.project'),
+  plano: () => L('core.flow.planner.usedPlan'),
   configurar_quadro: () => L('core.flow.run.boardRules')
 }
 
@@ -103,6 +105,7 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
     const roles = boardsFor(start).map((b) => roleOf(db, b, start.actor))
     offered.push(...FLOW_BOARD_TOOLS.filter((t) => (t.name === 'projeto' ? roles.some((r) => r !== 'none') : !start.actor.session && roles.includes('admin'))))
   }
+  if (plannedBy(start).length) offered.push(PLAN_TOOL)
   const tools = own ? offered.filter((t) => READS.has(t.name)) : offered
   const names = new Set(tools.map((t) => t.name))
 
@@ -132,7 +135,7 @@ export function flowReply(deps: EngineDeps, facts: FlowFacts): FlowReply | undef
       const look = looks(name, args)
       const label = name === 'projeto' && look ? L('core.flow.run.readProject') : (LABELS[name]?.() ?? name)
       if (!names.has(name) || (own && !looks(name, args))) return { reply: L('core.runs.notInWorkNobodyAskedFor', { me: deps.settings().workspaceName }), error: true, step: { label, detail: '', status: 'error' } }
-      const out = name === 'projeto' || name === 'configurar_quadro' ? runBoardTool(ctx, name, args) : runCardTool(ctx, name, args)
+      const out = name === 'plano' ? runPlanTool(ctx, args, deps.notice) : name === 'projeto' || name === 'configurar_quadro' ? runBoardTool(ctx, name, args) : runCardTool(ctx, name, args)
       const away = out.effects.some((r) => r.event?.what === 'archived')
       // Before the engine hears of it: it would otherwise start the card somewhere else.
       for (const r of out.effects) {

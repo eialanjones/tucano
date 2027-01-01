@@ -1,4 +1,4 @@
-// The board's page: which board, the Quadro or the Roadmap, and what is open over it. Every screen inside gets the same
+// The board's page: which board, the Plano, the Quadro or the Roadmap, and what is open over it. Every screen inside gets the same
 // answer of the core and says what it wants; this is who opens and closes them.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { L } from '../../../../shared/lang'
@@ -12,6 +12,7 @@ import { BoardView } from './board/BoardView'
 import { NewCard } from './board/NewCard'
 import { CardWindow } from './card/CardWindow'
 import { PaceDialog } from './pace/PaceDialog'
+import { PlanPage } from './plan/PlanPage'
 import { NewProject } from './roadmap/NewProject'
 import { ProjectPage } from './roadmap/ProjectPage'
 import { Roadmap } from './roadmap/Roadmap'
@@ -107,14 +108,17 @@ export function FlowPage(): ReactNode {
   }, [project, shown.gone, go, boardId])
 
   const road = at.tab === 'road'
+  // A board with no plan, and a person who can't start one: the board itself.
+  const planning = at.tab === 'plan' && (!view || view.role === 'admin' || (!!view.board.focus && view.board.focus.mode !== 'off'))
+  const tab = road ? 'road' : planning ? 'plan' : 'board'
   const make = (): void => setOver(road && !project ? { kind: 'project' } : { kind: 'card', ...(project ? { projectId: project } : {}) })
-  const openCard = (id: string, ask = false): void => (setAsking(ask ? id : undefined), go({ board: boardId, ...(road ? { tab: 'epics', epic: project } : {}), card: id }))
+  const openCard = (id: string, ask = false): void => (setAsking(ask ? id : undefined), go({ board: boardId, ...(road ? { tab: 'epics', epic: project } : planning ? { tab: 'plan' } : {}), card: id }))
   const keys = useRef<(e: KeyboardEvent) => void>(() => {})
   keys.current = (e) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !view) return
     if ((e.target as Element).closest?.('input, textarea, select, [contenteditable="true"]') || document.querySelector('[aria-modal="true"], .fl-pop')) return
-    if (e.key === '/') (e.preventDefault(), setFinding((n) => n + 1))
-    else if (e.key === 'n' && edits) (e.preventDefault(), make())
+    if (e.key === '/' && !planning) (e.preventDefault(), setFinding((n) => n + 1))
+    else if (e.key === 'n' && edits && !planning) (e.preventDefault(), make())
     else if (e.key === 'Escape' && editing) (stageId ? setStageId(undefined) : setEditing(false))
   }
   useEffect(() => {
@@ -129,6 +133,7 @@ export function FlowPage(): ReactNode {
     if (at.failed || (failed && !view)) return <Failed what={L('ui.flow.board.couldntOpen')} retry={() => (at.failed ? at.retry() : retry())} />
     if (!view) return <Loading />
     if (road && project) return <ProjectPage key={project} projectId={project} view={view} onBack={() => go({ board: boardId, tab: 'epics' })} onOpenCard={openCard} onNewCard={(projectId) => setOver({ kind: 'card', projectId })} onSeeBoard={(id) => (setFilters({ ...NO_FILTERS, project: id }), go({ board: boardId }))} />
+    if (planning) return <PlanPage key={view.board.id} view={view} onOpenCard={openCard} onOpenProject={(epic) => go({ board: boardId, epic })} />
     if (road) return <Roadmap key={view.board.id} view={view} q={filters.q} onOpen={(epic) => go({ board: boardId, epic })} onNew={(dates) => setOver({ kind: 'project', dates })} />
     return (
       <BoardView
@@ -143,20 +148,20 @@ export function FlowPage(): ReactNode {
   return (
     <div className="fl fl-page" ref={page} data-size={size}>
       <TopBar
-        view={view} none={at.none} name={boards?.boards.find((b) => b.id === boardId)?.name ?? L('ui.flow.board.board')} tab={at.tab} inProject={!!project} size={size}
+        view={view} none={at.none} name={boards?.boards.find((b) => b.id === boardId)?.name ?? L('ui.flow.board.board')} tab={tab} inProject={!!project} size={size}
         q={filters.q} finding={finding} onFinding={(on) => setFinding((n) => (on ? n + 1 : 0))} filters={filtersOn(filters)} filtersOpen={filtersOpen} editing={editing}
-        onTab={(t) => go({ board: boardId, ...(t === 'road' ? { tab: 'epics' } : {}) })} onQ={(q) => setFilters({ ...filters, q })}
+        onTab={(t) => go({ board: boardId, ...(t === 'road' ? { tab: 'epics' } : t === 'plan' ? { tab: 'plan' } : {}) })} onQ={(q) => setFilters({ ...filters, q })}
         onFilters={() => setFiltersOpen(!filtersOpen)} onEditing={() => (setEditing(!editing), setStageId(undefined))} onNew={make}
-        onPick={(id) => go({ board: id, ...(road ? { tab: 'epics' } : {}) })} onNewBoard={() => setOver({ kind: 'board', edit: false })} onEditBoard={() => setOver({ kind: 'board', edit: true })}
+        onPick={(id) => go({ board: id, ...(road ? { tab: 'epics' } : planning ? { tab: 'plan' } : {}) })} onNewBoard={() => setOver({ kind: 'board', edit: false })} onEditBoard={() => setOver({ kind: 'board', edit: true })}
         onArchive={() => setOver({ kind: 'archive' })} onPace={() => setOver({ kind: 'pace' })}
       />
       {strip && <p className="fl-strip is-warn" role="status">{strip}</p>}
       {view?.role === 'view' && <p className="fl-strip">{L('ui.flow.board.onlyView')}</p>}
       <div className="fl-main">
-        <div className="fl-view" key={road ? 'road' : 'board'}>{body()}</div>
+        <div className="fl-view" key={tab}>{body()}</div>
         {editing && view && <RulesPanel key={of} view={view} stageId={stageId} onStage={setStageId} onClose={() => (setEditing(false), setStageId(undefined))} />}
       </div>
-      {size === 'phone' && edits && !editing && <button type="button" className="fl-fab" aria-label={road && !project ? L('ui.flow.board.newProject') : L('ui.flow.board.newCard')} onClick={make}><FlIcon name="plus" size={24} /></button>}
+      {size === 'phone' && edits && !editing && !planning && <button type="button" className="fl-fab" aria-label={road && !project ? L('ui.flow.board.newProject') : L('ui.flow.board.newCard')} onClick={make}><FlIcon name="plus" size={24} /></button>}
       {view && over?.kind === 'archive' && <Archive key={of} boardId={view.board.id} view={view} q={over.q} onOpen={openCard} onClose={shut} />}
       {card && <CardWindow key={card} cardId={card} view={view} stepId={at.step} asking={asking === card} onClose={close} onOpen={(id) => openCard(id)} />}
       {view && over?.kind === 'card' && <NewCard key={of} view={view} from={over.projectId ? NO_FILTERS : filters} stageId={over.stageId} projectId={over.projectId} onClose={shut} onDone={(id, open) => (shut(), open && openCard(id))} />}
