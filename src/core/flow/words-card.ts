@@ -329,8 +329,8 @@ export function moveLines(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string
       after()
     }
   } else if (holding.length) say('core.flow.words.dontMoveOthers', { steps: refs(holding) })
-  else if (waiting.length) say('core.flow.words.dontMoveWaiting')
   else if (lead && lead !== who.id) say('core.flow.words.dontMoveNotLead')
+  else if (waiting.length) say('core.flow.words.dontMoveWaiting')
   else if (!asksOk && next) {
     fill()
     if (to === from + 1) say('core.flow.words.moveNext', { card })
@@ -340,10 +340,17 @@ export function moveLines(db: Db, who: Actor, w: FlowWorld, c: FlowCard): string
   return out
 }
 
-// Sent back, by a check or by the person who had to say ok, and not passed on since.
+// Sent back, by a check or by the person who had to say ok, and not passed on since. Its own lead taking it to another
+// stage and back, as to the one for stopped cards, changes nothing of that.
 function cameBack(db: Db, w: FlowWorld, c: FlowCard, agentId: string): boolean {
   if (leadOf(w, c) !== agentId) return false
-  const last = standing(db.flow.events({ cardId: c.id })).filter((e) => ['moved', 'sent_back', 'ok_given', 'ok_refused'].includes(e.what)).at(-1)
+  const moves = standing(db.flow.events({ cardId: c.id })).filter((e) => ['moved', 'sent_back', 'ok_given', 'ok_refused'].includes(e.what))
+  const own = (what: string): boolean => moves.at(-1)?.what === what && moves.at(-1)?.by === agentId
+  while (own('sent_back')) {
+    moves.pop()
+    if (own('moved')) moves.pop()
+  }
+  const last = moves.at(-1)
   return last?.what === 'sent_back' || last?.what === 'ok_refused'
 }
 
