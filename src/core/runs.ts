@@ -6681,8 +6681,8 @@ ${note}`,
         const outMidway = balancing && !app && !result && !!error && !control.reason && acted && outOfQuota(error)
         // The login's sign-in ran out before it did anything: it is marked (a person signs in again) and the same reply
         // goes on to the next login, as when it runs out. Only on a login of the app's, never on an agent's own API key.
-        const signedOutNow = out === 'signed_out' && hasQuota(engineId)
-        if (signedOutNow) this.deps.onSignedOut?.(engineId, account?.id)
+        const signedOutNow = out === 'signed_out'
+        if (signedOutNow && hasQuota(engineId)) this.deps.onSignedOut?.(engineId, account?.id)
         if ((outNow || outMidway) && settings.accountHolds?.[checkKey(engineId, account?.id ?? USUAL_LOGIN)] === 'focus') this.deps.onFocusOut?.(engineId, account?.id)
         if ((outNow || signedOutNow) && chain && !onReserve) {
           // It sits out until its plan resets, when its windows say when; otherwise a while (SPENT_MS). One that is

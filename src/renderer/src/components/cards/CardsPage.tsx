@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { L } from '../../../../shared/lang'
 import type { Task } from '../../../../shared/types'
 import { navigate, toast, useStore } from '../../store'
+import { isPageBehind } from '../../window-over'
 import { DeliveryPanel } from '../epics/DeliveryPanel'
 import { AgentsView } from './AgentsView'
 import { BoardView, type Filters } from './BoardView'
@@ -75,7 +76,7 @@ export function CardsPage(): ReactNode {
 
   useEffect(() => {
     const keys = (e: KeyboardEvent): void => {
-      if (e.metaKey || e.ctrlKey || e.altKey || current || creating || (e.target as Element).closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
+      if (e.metaKey || e.ctrlKey || e.altKey || current || creating || isPageBehind() || (e.target as Element).closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return
       if (e.key === 'n') (e.preventDefault(), setCreating({ project: filters.project }))
       else if (e.key === '/') (e.preventDefault(), search.current?.focus())
     }

@@ -1,7 +1,7 @@
 // Where in the board the page is: the board, the roadmap or a project of it, and the card open on top. It lives in the
 // app's address, so Back closes a card and a reload brings it back. Old links name only a card, a task or a project:
 // the core says on which board it is.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { L } from '../../../../shared/lang'
 import { boardAt } from '../../address'
 import { call, RpcRejection } from '../../rpc'
@@ -38,7 +38,12 @@ export interface Route {
 }
 
 export function useRoute(): Route {
-  const asked = useStore((s) => (s.view?.kind === 'board' ? s.view : undefined))
+  // Settings, Connectors and an agent's page open over this one, which stays where it was under them (App.tsx).
+  const view = useStore((s) => s.view)
+  const held = useRef<Extract<typeof view, { kind: 'board' }>>(undefined)
+  if (view?.kind === 'board') held.current = view
+  else if (view && !['settings', 'connectors', 'agent'].includes(view.kind)) held.current = undefined
+  const asked = held.current
   const { boards, failed, retry } = useBoards()
   const gone = useFlow((s) => s.gone)
   const [step, setStep] = useState<{ card: string; id: string } | null>(null)
