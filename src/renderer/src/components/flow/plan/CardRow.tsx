@@ -28,8 +28,8 @@ export function CardRow({ x, id, note }: { x: Rows; id: string; note?: string })
   const now = useNow()
   const t = x.tiles.get(id)
   if (!t) return null
+  const state = note ?? stateWords(x, t, now)
   const facts = [
-    note ?? stateWords(x, t, now),
     t.steps && L('ui.flow.common.doneOf', { done: t.steps[0], total: t.steps[1] }),
     t.tokens && L('ui.flow.plan.tokens', { tokens: tokens(t.tokens) })
   ].filter(Boolean).join(' · ')
@@ -38,6 +38,7 @@ export function CardRow({ x, id, note }: { x: Rows; id: string; note?: string })
       <button type="button" className="fl-pl-card" onClick={() => x.onOpen(id)}>
         <span>
           <b>{t.title}</b>
+          {state && <small>{state}</small>}
           {facts && <small>{facts}</small>}
         </span>
         {t.lead && <Face who={x.who(t.lead)} size={24} />}
