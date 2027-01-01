@@ -113,7 +113,7 @@ export type View =
   | { kind: 'documents'; folder?: string; doc?: string; q?: string } // Documentos: the home, a folder, or a document (components/docs)
   | { kind: 'report' }
   | { kind: 'org' } // who answers to whom (src/shared/org.ts)
-  | { kind: 'board'; board?: string; tab?: 'epics'; epic?: string; task?: string; card?: string } // board: which one, in the new board (components/flow), where `card` is the card open on it. card: opens that card on its conversation. task: opens that task's panel on arrival; every agent's work as cards (components/Board.tsx); the Épicos tab, or one epic's page (components/epics)
+  | { kind: 'board'; board?: string; tab?: 'epics' | 'plan'; epic?: string; task?: string; card?: string } // board: which one, in the new board (components/flow), where `card` is the card open on it. card: opens that card on its conversation. task: opens that task's panel on arrival; every agent's work as cards (components/Board.tsx); the Épicos tab, or one epic's page (components/epics)
   | { kind: 'settings' }
   | { kind: 'missions' } // what to try next, each bringing a part of the sidebar on a new install
   | { kind: 'store'; item?: string; tab?: 'agents' | 'teams' | 'mine' } // the Loja (components/store): its home on one kind (agents when unset), the person's own publications, or an item's page

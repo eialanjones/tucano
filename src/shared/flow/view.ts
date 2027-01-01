@@ -1,9 +1,9 @@
 // What the board's screens read. Built by the core for one person: what they may not see is not here.
 import type { BoardNow } from '../board-now'
 import type { PersonGuide } from '../person-guide'
-import type { FlowLane } from './plan'
+import type { FlowLane, FlowPlanAsk } from './plan'
 import type { Block, FlowTurn } from './rules'
-import type { FieldValue, FlowAccess, FlowAgentState, FlowBoard, FlowEvent, FlowIcon, FlowProject, FlowRole, FlowRunState, FlowWait } from './types'
+import type { FieldValue, FlowAccess, FlowAgentState, FlowBoard, FlowEvent, FlowFocus, FlowIcon, FlowProject, FlowRole, FlowRunState, FlowWait } from './types'
 
 export type FlowNames = Record<string, { name: string; agent?: true; gone?: true }> // everyone quoted in the answer
 // Why a card isn't moving. The Block's own reasons, plus what only a screen needs.
@@ -153,6 +153,58 @@ export interface FlowProjectView {
 export interface FlowAway { tiles: FlowTile[]; more?: number; names: FlowNames } // more: pass it as `before` for the next page
 export type FlowFound = { boardId: string; cardId: string; stepId?: string } | { boardId: string; projectId: string } | null
 export interface FlowHits { cards: string[]; away: number } // away: how many more match in the archive
+
+// ---------- the plan's tab ----------
+
+export interface FlowPlannerSeen {
+  state: 'none' | 'idle' | 'working' | 'asking' | 'failed'
+  id?: string // the board's planner
+  at?: number
+  why?: string
+  conversationId?: string // only for who may open it
+}
+export interface FlowFrontSeen {
+  projectId: string
+  name: string
+  color?: string
+  level: 'now' | 'next'
+  lead?: string
+  why: string
+  doneWhen?: string
+  sum: FlowProjectSum // every card of the front, the finished ones too
+  cardIds: string[] // open ones, in the plan's order
+}
+export interface FlowPlanVersion { id: string; at: number; by: string; why: string; state: 'proposed' | 'active' | 'old'; small?: true; undo?: true }
+// One day of the board, against the days before the plan was turned on. `added`: new subtasks and things found on the way,
+// per 100 subtasks done; `agents`: the median of agents on each card finished.
+export interface FlowDayStats { day: string; finished: number; agents?: number; added?: number }
+export interface FlowPlanView {
+  at: number
+  boardId: string
+  role: Exclude<FlowRole, 'none'>
+  mode: FlowFocus['mode']
+  planner: FlowPlannerSeen
+  // The one shown: a proposal waiting for a yes, else the one followed. `holds`: an earlier one is followed meanwhile.
+  plan?: { id: string; proposed?: true; holds?: true; by: string; why: string; since: number }
+  fronts: FlowFrontSeen[]
+  loose: string[] // open cards for later that no front names
+  shelf: { cardId: string; why?: string }[]
+  dated: { cardId: string; until?: number; why?: string }[]
+  ahead: string[] // go before the plan's order
+  waiting: { cardId: string; who?: string; what?: string }[]
+  outside: number // cards of agents the plan leaves out
+  cleanUp: { kind: 'archive' | 'merge'; cardId: string; into?: string; why: string }[]
+  asks: FlowPlanAsk[]
+  versions: FlowPlanVersion[]
+  tokens: number
+  tokensSince?: number
+  shadow: { agentId: string; today?: string; planned?: string }[] // observing: each agent's first card, now and by the plan
+  days: FlowDayStats[] // newest first; the first is today
+  base?: Omit<FlowDayStats, 'day'>
+  fell?: true // fewer cards finished two days in a row
+  tiles: FlowTile[] // every card named above
+  names: FlowNames
+}
 
 // The answer of every write. Never the core's own OpResult: that one carries whole sessions.
 export interface FlowDone {

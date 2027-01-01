@@ -3,7 +3,7 @@
 // last answer, until an answer that already has it comes.
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { L } from '../../../shared/lang'
-import type { FlowBoards, FlowBoardView, FlowCardView, FlowDone, FlowProjectView, FlowTile } from '../../../shared/flow/view'
+import type { FlowBoards, FlowBoardView, FlowCardView, FlowDone, FlowPlanView, FlowProjectView, FlowTile } from '../../../shared/flow/view'
 import type { FieldValue } from '../../../shared/flow/types'
 import { callWithTimeout, RpcRejection } from '../rpc'
 import { getState, onFlow, shallowEqual, subscribe as onApp, toast } from '../store'
@@ -26,7 +26,7 @@ export interface Filters {
 }
 export const NO_FILTERS: Filters = { q: '', fields: {} }
 
-interface Kinds { boards: FlowBoards; board: FlowBoardView; card: FlowCardView; project: FlowProjectView }
+interface Kinds { boards: FlowBoards; board: FlowBoardView; card: FlowCardView; project: FlowProjectView; plan: FlowPlanView }
 type Kind = keyof Kinds
 export interface Seen<T> { value: T | null; failed: string | null; gone: boolean }
 export interface FlowUi {
@@ -115,7 +115,8 @@ const READ: { [K in Kind]: (id: string) => Promise<Kinds[K]> } = {
   boards: () => callWithTimeout(READ_MS, 'flowBoards'),
   board: (boardId) => callWithTimeout(READ_MS, 'flowBoard', { boardId }),
   card: (cardId) => callWithTimeout(READ_MS, 'flowCard', { cardId }),
-  project: (projectId) => callWithTimeout(READ_MS, 'flowProject', { projectId })
+  project: (projectId) => callWithTimeout(READ_MS, 'flowProject', { projectId }),
+  plan: (boardId) => callWithTimeout(READ_MS, 'flowPlan', { boardId })
 }
 const keyOf = (kind: Kind, id: string): string => `${kind}:${id}`
 function slotOf(kind: Kind, id: string): Slot {
@@ -160,7 +161,8 @@ const said = (e: unknown): string => (e instanceof Error ? e.message : '')
 // from any other refusal.
 async function isGone(s: Slot): Promise<boolean> {
   try {
-    if (s.kind === 'boards') return false
+    // A board that is gone is said by its own read.
+    if (s.kind === 'boards' || s.kind === 'plan') return false
     if (s.kind !== 'board') return (await callWithTimeout(READ_MS, 'flowFind', { id: s.id })) === null
     const list = await READ.boards('')
     accept(slotOf('boards', ''), list)
@@ -300,6 +302,12 @@ export function useCard(id: string): { card: FlowCardView | null; failed: string
 export function useProject(id: string): { project: FlowProjectView | null; failed: string | null; gone: boolean; retry: () => void } {
   const { value, failed, gone, retry } = useSlot('project', id || undefined)
   return { project: value, failed, gone, retry }
+}
+
+// `boardId` unset: not asked for.
+export function usePlan(boardId: string | undefined): { plan: FlowPlanView | null; failed: string | null; retry: () => void } {
+  const { value, failed, retry } = useSlot('plan', boardId)
+  return { plan: value, failed, retry }
 }
 
 // A drag is on: what arrives is kept, and shown when it ends. A drop calls act() first and then lets go, so an answer

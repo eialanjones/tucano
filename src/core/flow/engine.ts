@@ -13,6 +13,7 @@ import { giveUp, keep, settleWork, tellStuck, tidyBoard } from './engine-settle'
 import { goOn, isIts } from './halt'
 import { holdReleases } from './changes'
 import type { OpResult } from './ops-base'
+import { wakePlanner } from './plan-wake'
 import { BROKEN_REST, loadWorld, withSessions } from './world'
 
 export { flowState } from './engine-state'
@@ -155,8 +156,8 @@ export function flowTick(deps: EngineDeps, now = Date.now()): void {
   // One read of each board for the whole tick, patched as messages go out.
   const worlds = new Map(boards.map((b) => [b.id, read.has(b.id) ? withSessions(db, read.get(b.id)!) : loadWorld(db, b, settings, now)]))
   const team = [...new Set([...worlds.values()].flatMap((w) => w.agents))]
-  // Busy: a reply to board work running or in line, or a message of ours not yet settled.
-  const busy = new Set([...boardRuns(db, now).filter((r) => !r.later).map((r) => r.agentId), ...db.flow.openWorks().filter((x) => x.state === 'going').map((x) => x.agentId)])
+  // Busy: a reply to board work running or in line, a message of ours not yet settled, or a planner at its plan.
+  const busy = new Set([...boardRuns(db, now).filter((r) => !r.later).map((r) => r.agentId), ...db.flow.openWorks().filter((x) => x.state === 'going').map((x) => x.agentId), ...wakePlanner(deps, now)])
   const turns = db.flow.turns()
   // Heads of cards the app stopped asking about first: it takes their turn in this tick.
   attempt('tell', () => tellStuck(deps, worlds, busy))
