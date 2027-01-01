@@ -1,0 +1,310 @@
+/* Uso e limites, the Claude accounts: the forecast card and one compact line per account. */
+.usage-claude {
+  container-type: inline-size;
+}
+.usage-forecast {
+  margin-bottom: 10px;
+  padding: 14px 18px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.usage-forecast.is-measuring {
+  padding-bottom: 14px;
+}
+.usage-forecast__row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 20px;
+}
+.usage-forecast__row > :first-child {
+  min-width: 0;
+}
+.usage-forecast__title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.usage-forecast__title::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 9px;
+  vertical-align: 2px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.usage-forecast.is-stop .usage-forecast__title::before {
+  background: var(--danger);
+}
+.usage-forecast__sub {
+  margin: 2px 0 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.usage-forecast__act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+/* A long account name cuts short inside the button. */
+.usage-forecast__act .btn {
+  min-width: 0;
+  max-width: 100%;
+}
+.usage-forecast__act .btn > span:not(.spinner) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usage-forecast__chart {
+  margin-top: 8px;
+}
+.usage-forecast__chart svg {
+  display: block;
+  width: 100%;
+  height: 92px;
+}
+.usage-forecast__chart text {
+  fill: var(--text-3);
+  font-size: 11px;
+  font-family: var(--font);
+}
+.usage-forecast__chart .usage-forecast__stopped {
+  fill: var(--danger);
+  font-weight: 600;
+}
+.usage-forecast__day {
+  stroke: var(--border);
+}
+.usage-forecast__area {
+  fill: var(--accent-soft);
+}
+.usage-forecast__line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.usage-forecast__band {
+  fill: var(--danger);
+}
+
+.usage-claude .usage-accounts {
+  gap: 6px;
+}
+.usage-cols,
+.usage-account.usage-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px 148px 148px 152px;
+  gap: 0 14px;
+}
+.usage-cols {
+  padding: 4px 13px 5px 17px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.usage-account.usage-row {
+  align-items: center;
+  min-height: 46px;
+  padding: 7px 12px 7px 16px;
+}
+.usage-row .usage-account__head {
+  gap: 2px 8px;
+}
+.usage-row .usage-account__name {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.usage-row .usage-account__chip {
+  padding: 1px 8px;
+  font-size: 11px;
+}
+.usage-account__chip.is-looks {
+  color: var(--text);
+  border-color: var(--warn);
+  background: transparent;
+  font-family: inherit;
+}
+button.usage-account__chip.is-looks {
+  cursor: pointer;
+}
+button.usage-account__chip.is-looks:hover:not(:disabled) {
+  background: var(--hover);
+}
+button.usage-account__chip.is-looks:focus-visible,
+.usage-type:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.usage-type {
+  width: 104px;
+  padding: 4px 24px 4px 11px;
+  appearance: none;
+  font: 500 12px var(--font);
+  color: var(--text-2);
+  background: transparent var(--select-caret) no-repeat right 7px center / 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.usage-type:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.usage-type:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.usage-mini {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.usage-mini b {
+  display: block;
+  font-size: 13px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.usage-mini svg {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  transform: rotate(-90deg);
+}
+.usage-mini circle {
+  fill: none;
+  stroke-width: 4;
+}
+.usage-mini__track {
+  stroke: var(--border);
+}
+.usage-mini__fill {
+  stroke: var(--accent);
+  stroke-linecap: round;
+}
+.usage-mini.is-warn .usage-mini__fill {
+  stroke: var(--warn);
+}
+.usage-mini.is-danger .usage-mini__fill {
+  stroke: var(--danger);
+}
+/* The column's heading says which window it is; the label is for screen readers until the columns go. */
+.usage-mini__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.usage-mini-none {
+  color: var(--text-3);
+}
+.usage-account.is-frozen .usage-mini {
+  opacity: 0.55;
+}
+.usage-account.is-relogin .usage-mini {
+  opacity: 0.45;
+}
+.usage-row__nodata {
+  grid-column: span 2;
+  min-width: 0;
+}
+.usage-row__nodata > p {
+  margin: 0;
+}
+.usage-row__actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.usage-row__actions .usage-account__hold {
+  flex-wrap: nowrap;
+  gap: 0;
+}
+.usage-row__actions .usage-account__hold .btn--ghost:first-child {
+  margin-left: 0;
+}
+.usage-row__relogin {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* A held account's reason: read aloud only on wide rows (the tooltip shows it too), a visible line on narrow ones. */
+.usage-row__hold-note {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+@container (max-width: 720px) {
+  .usage-row__actions .usage-account__hold {
+    flex-wrap: wrap;
+  }
+  .usage-row__hold-note {
+    position: static;
+    flex-basis: 100%;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
+    white-space: normal;
+    font-size: 12px;
+  }
+  .usage-cols {
+    display: none;
+  }
+  .usage-account.usage-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 9px 12px;
+    padding: 11px 14px;
+  }
+  .usage-row__type {
+    justify-self: end;
+  }
+  .usage-mini__label {
+    position: static;
+    display: block;
+    width: auto;
+    height: auto;
+    clip: auto;
+  }
+  .usage-row__nodata,
+  .usage-row__actions {
+    grid-column: 1 / -1;
+  }
+  .usage-row__actions {
+    justify-content: flex-start;
+  }
+  .usage-row__actions .usage-account__hold .btn--ghost:first-child {
+    margin-left: -10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .usage-type,
+  .usage-forecast .btn,
+  .usage-row .btn {
+    transition: none;
+  }
+}

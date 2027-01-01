@@ -8,7 +8,7 @@
 // so no login is filled to its limit while another has room.
 // A session lives in its login's folder: changing login sends the whole conversation again. So the
 // login in use is kept until it is forecast to run out, another is clearly more urgent, or it is nearly out.
-import type { Account, AccountHold, AccountLoad, CodexQuota, EngineId, Quota, Settings } from './types'
+import type { Account, AccountHold, AccountLoad, AccountType, CodexQuota, EngineId, Quota, Settings } from './types'
 
 export interface QuotaWindow {
   minutes: number
@@ -24,6 +24,7 @@ export interface Login {
   at?: number // when the windows were read
   hold?: AccountHold // the admin's hold on it (settings.accountHolds); unset: none
   load?: AccountLoad // what it is doing now (settings.accountLoad); unset: nothing known, as if idle
+  type?: AccountType // Claude only: the admin's word (settings.accountTypes), else the sign-in's, else Premium
   relogin?: true // its sign-in ran out: a person has to sign in again (settings.accountRelogin, src/shared/relogin.ts)
 }
 
@@ -99,7 +100,7 @@ export type QuotaEngine = (typeof QUOTA_ENGINES)[number]
 export const hasQuota = (engine: EngineId): engine is QuotaEngine => (QUOTA_ENGINES as readonly EngineId[]).includes(engine)
 
 // A frozen login stays in the list: the usage screen shows it; pickLogin and the others leave it out.
-export function loginsOf(settings: Pick<Settings, 'engines' | 'accounts' | 'quota' | 'codexQuota' | 'accountQuota' | 'accountHolds' | 'accountLoad'> & Partial<Pick<Settings, 'accountRelogin'>>, engine: EngineId): Login[] {
+export function loginsOf(settings: Pick<Settings, 'engines' | 'accounts' | 'quota' | 'codexQuota' | 'accountQuota' | 'accountHolds' | 'accountLoad'> & Partial<Pick<Settings, 'accountRelogin' | 'accountTypes' | 'accountPlanTypes'>>, engine: EngineId): Login[] {
   if (!hasQuota(engine)) return []
   const usualQuota = engine === 'claude' ? settings.quota : settings.codexQuota
   const hold = (id: string): { hold?: AccountHold } => {
@@ -111,12 +112,13 @@ export function loginsOf(settings: Pick<Settings, 'engines' | 'accounts' | 'quot
     return l ? { load: l } : {}
   }
   const relogin = (id: string): { relogin?: true } => (settings.accountRelogin?.[checkKey(engine, id)] !== undefined ? { relogin: true } : {})
-  const usual = { windows: quotaWindows(usualQuota), at: usualQuota?.at, ...hold(USUAL_LOGIN), ...load(USUAL_LOGIN), ...relogin(USUAL_LOGIN) }
+  const type = (id: string): { type?: AccountType } => (engine === 'claude' ? { type: settings.accountTypes?.[checkKey(engine, id)] ?? settings.accountPlanTypes?.[checkKey(engine, id)] ?? 'premium' } : {})
+  const usual = { windows: quotaWindows(usualQuota), at: usualQuota?.at, ...type(USUAL_LOGIN), ...hold(USUAL_LOGIN), ...load(USUAL_LOGIN), ...relogin(USUAL_LOGIN) }
   return [
     ...(settings.engines[engine]?.loggedIn ? [{ id: USUAL_LOGIN, ...usual }] : []),
     ...(settings.accounts ?? [])
       .filter((a) => a.engine === engine && a.loggedIn)
-      .map((a) => ({ id: a.id, account: a, windows: quotaWindows(settings.accountQuota?.[a.id]), at: settings.accountQuota?.[a.id]?.at, ...hold(a.id), ...load(a.id), ...relogin(a.id) }))
+      .map((a) => ({ id: a.id, account: a, windows: quotaWindows(settings.accountQuota?.[a.id]), at: settings.accountQuota?.[a.id]?.at, ...type(a.id), ...hold(a.id), ...load(a.id), ...relogin(a.id) }))
   ]
 }
 

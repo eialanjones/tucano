@@ -30,7 +30,7 @@ import type { BoardHold } from './board-now'
 import type { FieldKind, FieldValue, FlowAccess, FlowIcon, FlowRole } from './flow/types'
 import type { FlowAccessInput, FlowAway, FlowBoards, FlowBoardView, FlowCardView, FlowDocInput, FlowDone, FlowFound, FlowHits, FlowMilestoneInput, FlowProjectView, FlowStepInput, FlowWaitInput } from './flow/view'
 import type { Epic, Goal, GoalsState, GoalState, Guard, Measure, Reading } from './goals'
-import type { DispatchState, TucaLeave, Schedule, Task, TaskInput, Os, Account, AccountEngine, AccountHold, ActivityEntry, Delegation, Device, Inbox, Agent, BrowserInput, BrowserSessions, Approval, Artifact, ImageUpload, FileUpload, BrowserView, ComputerInfo, Connector, ConnectorInput, ConnectorPatch, ConnectorScope, ConnectorTool, HarnessMcp, Conversation, EngineId, Invite, Memory, Person, PersonAccess, Role, MemoryScope, Message, Step, Routine, RoutineInput, Report, Settings, SetupState, LoginKey, LoginScreen, LocalSkill, Skill, SkillInput, SkillVersion, Trigger, UsageReport, LocalInfo, VoiceModelId, VoiceStatus, ProposalsResult, AgentApp } from './types'
+import type { DispatchState, TucaLeave, Schedule, Task, TaskInput, Os, Account, AccountEngine, AccountHold, AccountType, ActivityEntry, Delegation, Device, Inbox, Agent, BrowserInput, BrowserSessions, Approval, Artifact, ImageUpload, FileUpload, BrowserView, ComputerInfo, Connector, ConnectorInput, ConnectorPatch, ConnectorScope, ConnectorTool, HarnessMcp, Conversation, EngineId, Invite, Memory, Person, PersonAccess, Role, MemoryScope, Message, Step, Routine, RoutineInput, Report, Settings, SetupState, LoginKey, LoginScreen, LocalSkill, Skill, SkillInput, SkillVersion, Trigger, UsageReport, LocalInfo, VoiceModelId, VoiceStatus, ProposalsResult, AgentApp } from './types'
 import type { WatchAnswerResult, WatchDecideResult, WatchReply, WatchSkillBody, WatchSkillDecideResult, WatchReplyPage, WatchSkillUndoResult, WatchSpeech, WatchState, WatchUsage } from './watch'
 import type { AccountState } from './account'
 import type { SocialLinks } from './social'
@@ -229,6 +229,8 @@ export interface Api {
   checkAccount(p: { id: string; engine: AccountEngine }): void // reads that login's windows now ('' is the usual one)
   // Freezes a login (nothing the app does on its own uses it), puts it in focus (every reply of the harness goes to it while it has anything left) or, with null, releases it. The only unfrozen login can't be frozen.
   setAccountHold(p: { engine: AccountEngine; id: string; hold: AccountHold | null }): void
+  // Says a Claude login is a Premium or a Standard one (null: what its sign-in says). Only the forecast weighs it.
+  setAccountType(p: { engine: AccountEngine; id: string; type: AccountType | null }): void
   installEngine(p: { engine: EngineId }): { opened: boolean; command: string; needsNode?: boolean } // needsNode: an npm install with no npm here
   setupEngine(p: { engine: EngineId }): SetupState // Codex or Claude Code with no terminal: downloaded, then the CLI's own sign-in in the browser
   engineSetupState(): SetupState | null

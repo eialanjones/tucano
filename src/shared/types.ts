@@ -1107,6 +1107,12 @@ export interface Settings {
   // Logins whose sign-in ran out (the CLI can't renew it), by checkKey: since when. Set and cleared only by the core
   // (src/core/relogin.ts); the screens tag them "needs reconnecting" and the work treats them as frozen (src/shared/relogin.ts).
   accountRelogin?: Record<string, number>
+  // Premium or Standard as the admin said, by checkKey. Written only by the setAccountType RPC; wins over accountPlanTypes.
+  accountTypes?: Record<string, AccountType>
+  // Computed, by checkKey: the type each Claude login's own sign-in names (core/account-forecast-state.ts). Never stored.
+  accountPlanTypes?: Record<string, AccountType>
+  // Computed: how fast the team spends its Claude weeks, from the readings kept (shared/account-forecast.ts). Never stored.
+  accountPace?: SpendRate
   primaryAccounts?: Partial<Record<AccountEngine, string>> // the primary login of a harness with accounts (its id, or unset: the usual login); the reply goes there first
   surveys?: boolean // the owner sees the small surveys in the sidebar's foot (core/feedback.ts); unset: on
   // Anonymous usage data to the people who make Tucano (core/usage-telemetry.ts, docs/telemetry.md): the
@@ -1126,6 +1132,10 @@ export interface AccountLoad {
 }
 export type AccountUse = 'order' | 'balance'
 export type AccountHold = 'frozen' | 'focus'
+export type AccountType = 'premium' | 'standard' // the plan's size (sizeOf in shared/account-forecast.ts)
+// In Premium accounts (whole weeks) per day: `day` over the 24h ending at `until`, `avg` a day over the (up to)
+// 3 days ending there, counted from `since`.
+export interface SpendRate { day: number; avg: number; since: number; until: number }
 
 // Which chirp a notification plays: a knock when an agent needs me, two notes when the work
 // is done, none when I turned the sounds off. The system's own notification is always silent,

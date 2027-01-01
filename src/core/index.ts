@@ -203,6 +203,7 @@ import { SearchGate, searchMessages as searchMessagesFor } from './message-searc
 import { workspacePorts } from './ports'
 import { BALANCE_STALE_MS, canFreeze, checkKey, hasQuota, leftOf, loginsOf, quotaWindows, spentQuota, STALE_MS, USUAL_LOGIN } from '../shared/accounts'
 import { AccountLoads } from './account-load'
+import { AccountForecastState } from './account-forecast-state'
 import { readQuota } from './account-check'
 import { outOfQuota } from './engines/cli'
 import { isTheme, workspaceLabel, workspaceParts } from '../shared/workspaces'
@@ -555,6 +556,8 @@ const accountChecks = new Map<string, { state: 'checking' | 'failed'; at: number
 const lastCheck = new Map<string, number>()
 // What each login is doing now (replies running, how fast they spend): the balancing pick reads it through settings.accountLoad.
 const loads = new AccountLoads()
+// The readings kept, each Claude login's plan type and the team's pace (settings.accountPlanTypes, accountPace).
+const usageForecast = new AccountForecastState({ db, dataDir, accounts: () => savedAccounts(), changed: () => emit({ type: 'settings', settings: settings() }) })
 // A reply starting or ending changes the load: shown at most every 2 seconds, the last change always.
 let loadEmitted = 0
 let loadTimer: NodeJS.Timeout | undefined
@@ -620,6 +623,7 @@ const settings = (): Settings => {
     accounts: (s.accounts ?? []).map((a) => ({ ...a, ...accountLogins.get(a.id) })),
     ...(accountChecks.size ? { accountChecks: Object.fromEntries(accountChecks) } : {}),
     ...(s.accountUse === 'balance' ? accountLoadView() : {}),
+    ...usageForecast.view(),
     ...telemetryView(s)
   }
   // A login that has to be signed into again is held like a frozen one while another can answer (src/shared/relogin.ts).
@@ -643,8 +647,13 @@ const accountLogins = new Map<string, { loggedIn: boolean; detail?: string }>(Ob
 const savedAccounts = (): Account[] => (db.getSettings(DEFAULTS).accounts ?? []).map(({ id, engine, name }) => ({ id, engine, name }))
 // Logins whose sign-in ran out: marked when a reply, a side job or a check fails on it, cleared when it answers again.
 const relogin = new Relogin({ stored: () => db.getSettings(DEFAULTS), usualIsLogin: (engine) => { const r = engines[engine]?.route; return !r || r === 'plan' }, save: (accountRelogin) => db.setSettings({ accountRelogin }), accounts: savedAccounts, changed: () => emit({ type: 'settings', settings: settings() }) })
+const readAccountTypes = (now = false): void => void (fake || usageForecast.readTypes(now).catch((e: unknown) => console.error('[accounts] types', e)))
+readAccountTypes()
+setInterval(() => readAccountTypes(true), 5 * 60_000).unref()
 // `only`: that account; `engine`: that harness's accounts.
 async function checkAccounts(only?: string, engine?: EngineId): Promise<void> {
+  const signedIn = (): number => [...accountLogins.values()].filter((l) => l.loggedIn).length
+  const before = signedIn()
   await Promise.all(
     savedAccounts()
       .filter((a) => (!only || a.id === only) && (!engine || a.engine === engine))
@@ -654,6 +663,7 @@ async function checkAccounts(only?: string, engine?: EngineId): Promise<void> {
         else accountLogins.set(a.id, bin ? await accountStatus(a.engine, bin, accountDir(dataDir, a.id)) : { loggedIn: false })
       })
   )
+  readAccountTypes(signedIn() > before) // a new sign-in is read at once; the sign-in watch asks every 4 seconds
   if (settings().accountUse === 'balance') checkLogins() // a login just seen signed in gets its check
 }
 let watchingAccount: NodeJS.Timeout | null = null
@@ -720,6 +730,7 @@ function storeQuota(accountId: string | undefined, quota: Quota | CodexQuota): v
   if (engine) relogin.clear(engine, accountId) // it answered: signed in
   if (!accountId) db.setSettings('windows' in quota ? { codexQuota: quota } : { quota })
   else if (savedAccounts().some((a) => a.id === accountId)) db.setSettings({ accountQuota: { ...(settings().accountQuota ?? {}), [accountId]: quota } })
+  if (engine === 'claude' && !('windows' in quota)) usageForecast.record(accountId, quota, settings().accountTypes) // real readings only: storeSpent's 100% is a guess
   emit({ type: 'settings', settings: settings() })
 }
 function storeSpent(accountId?: string): void {
@@ -796,7 +807,10 @@ function checkLogin(engine: 'claude' | 'codex', id: string): Promise<void> {
       }, 90_000)
     })]).finally(() => clearTimeout(timer))
   }
-  const run = checkChain.then(bounded).finally(() => emit({ type: 'settings', settings: settings() }))
+  const run = checkChain.then(bounded).finally(() => {
+    readAccountTypes(true)
+    emit({ type: 'settings', settings: settings() })
+  })
   checkChain = run.catch(() => {})
   return run
 }
@@ -6785,6 +6799,18 @@ const api: Handlers = {
     }
     if (!hold && prev === 'frozen' && settings().accountUse === 'balance') checkLogins() // an unfrozen login gets its check
   },
+  // Premium or Standard, as the admin says; null: back to what the sign-in says.
+  setAccountType: ({ engine, id, type }) => {
+    if (engine !== 'claude') throw new Error('Invalid engine')
+    const key = checkKey(engine, id)
+    const types = { ...(db.getSettings(DEFAULTS).accountTypes ?? {}) }
+    // A login that signed out can still have its type cleared.
+    if (!loginsOf(settings(), engine).some((l) => l.id === id) && !(type === null && types[key])) throw new Error('Invalid account')
+    if (type) types[key] = type
+    else delete types[key]
+    db.setSettings({ accountTypes: types })
+    emit({ type: 'settings', settings: settings() })
+  },
   renameAccount: ({ id, name }) => {
     const nextName = name.trim()
     if (!nextName) return
@@ -6801,7 +6827,9 @@ const api: Handlers = {
     const { [id]: _gone, ...planQuotas } = db.getSettings(DEFAULTS).accountQuotas ?? {}
     const { [id]: _hold, ...holds } = db.getSettings(DEFAULTS).accountHolds ?? {}
     const { [id]: _relogin, ...marked } = db.getSettings(DEFAULTS).accountRelogin ?? {}
-    db.setSettings({ accounts: savedAccounts().filter((a) => a.id !== id), accountQuota: quotas, accountQuotas: planQuotas, accountHolds: holds, accountRelogin: marked })
+    const { [id]: _type, ...types } = db.getSettings(DEFAULTS).accountTypes ?? {}
+    db.setSettings({ accounts: savedAccounts().filter((a) => a.id !== id), accountQuota: quotas, accountQuotas: planQuotas, accountHolds: holds, accountRelogin: marked, accountTypes: types })
+    usageForecast.forget(id)
     accountLogins.delete(id)
     accountChecks.delete(id)
     lastCheck.delete(id)

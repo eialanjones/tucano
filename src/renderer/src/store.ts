@@ -22,6 +22,7 @@ import {
   type Account,
   type AccountEngine,
   type AccountHold,
+  type AccountType,
   MAX_AGENT_ROUTINES,
   MODELS,
   modelInfo,
@@ -1504,6 +1505,8 @@ export const removeAccount = (id: string): Promise<void> => call('removeAccount'
 export const checkAccount = (id: string, engine: AccountEngine): Promise<void> => call('checkAccount', { id, engine })
 // Freezes an account, focuses the team on it, or takes either off (null).
 export const setAccountHold = (engine: AccountEngine, id: string, hold: AccountHold | null): Promise<void> => fire(L('ui.store.iCouldntChangeTheAccount'), 'setAccountHold', { engine, id, hold })
+// Marks a Claude account Premium or Standard; null goes back to what its sign-in says.
+export const setAccountType = (engine: AccountEngine, id: string, type: AccountType | null): Promise<void> => fire(L('ui.store.iCouldntChangeTheAccount'), 'setAccountType', { engine, id, type })
 export const installEngine = (engine: keyof Settings['engines']): Promise<{ opened: boolean; command: string; needsNode?: boolean }> => call('installEngine', { engine })
 // Codex or Claude Code with no terminal (the introduction): the CLI downloaded, then its own sign-in in the browser.
 export const setupEngine = (engine: SetupEngine): Promise<SetupState> => call('setupEngine', { engine })

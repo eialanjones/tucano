@@ -2,6 +2,7 @@
 // logins. Counted the way the desktop's Uso e limites does (src/core/usage.ts). Wire shapes: src/shared/watch.ts.
 import { L } from '../shared/lang'
 import { PACE_MIN_USED, PACE_OVER, budgetOf, loginsOf, paceOf, urgencyOf, usedOf, type Login, type QuotaWindow } from '../shared/accounts'
+import { allOut, forecast, takesPart } from '../shared/account-forecast'
 import { countedTokens, type Person, type Settings } from '../shared/types'
 import type { WatchUsage, WatchUsageLogin, WatchUsageWindow } from '../shared/watch'
 import { agentsFor } from './access-policy'
@@ -11,6 +12,7 @@ import { agentHex, avatarOf } from './watch'
 const DAY = 86_400_000
 const SPARE_MIN = 0.15 // a login has this much of its budget left to be worth naming
 const SPARE_WITHIN = DAY // and its budget resets within this
+const STOP_WITHIN = 2 * DAY // a forecast stop this close is over the pace
 
 const familyOf = (model: string): string => {
   const m = model.toLowerCase()
@@ -70,10 +72,20 @@ export function watchUsage(db: Db, person: Person, settings: Settings, now: numb
     const resets = logins.filter((l) => l.hold !== 'frozen').flatMap((l) => (l.windows ?? []).filter((w) => w.minutes === p.minutes && w.resetsAt > now).map((w) => w.resetsAt))
     return { ...p, firstResetAt: resets.length ? Math.min(...resets) : 0 }
   })
-  const over = paces.some((p) => {
-    const usedPct = Math.round(p.used * 100)
-    return usedPct >= PACE_MIN_USED && -(Math.round(p.pace * 100) - usedPct) > PACE_OVER
-  })
+  // Over: every login taking part is used up, or (with the 3-day pace measured) a forecast stop is close by;
+  // without the pace, the accounts added up against an even pace.
+  const taking = logins.filter((l) => takesPart(l))
+  const perDay = settings.accountPace?.avg
+  const stop = perDay !== undefined && perDay > 0 && taking.length ? forecast(logins, perDay, now).stop : undefined
+  const spentOut = allOut(logins, now)
+  const over =
+    spentOut ||
+    (stop !== undefined
+      ? stop !== null && stop - now <= STOP_WITHIN
+      : paces.some((p) => {
+          const usedPct = Math.round(p.used * 100)
+          return usedPct >= PACE_MIN_USED && -(Math.round(p.pace * 100) - usedPct) > PACE_OVER
+        }))
   const name = (l: Login): string => l.account?.name ?? L('core.watchUsage.usualOne')
   const reported: WatchUsageLogin[] = logins.map((l) => {
     const budget = budgetOf(l)

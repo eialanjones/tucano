@@ -84,6 +84,7 @@ import { inboxRows, inboxSummary, keepReply, markAllRepliesRead, markReplyRead, 
 import * as att from './db-attention'
 import { CARD_DRAFTS_TABLE, cardDraftStore } from './db-card-drafts'
 import { FLOW_TABLES, flowStore } from './db-flow'
+import { QUOTA_READINGS_TABLE, quotaStore } from './db-quota'
 import { settleBoards } from './flow/with-you'
 import { BOARD_TASKS_SQL, cardStore, DONE_KEEP_MS } from './db-cards'
 import type { Priority } from '../shared/cards'
@@ -1389,6 +1390,7 @@ export function freshSchema(): Shape {
     // Additive tables: no numbered migration, whose place in the list may differ between builds.
     mem.exec(CARD_DRAFTS_TABLE)
     mem.exec(FLOW_TABLES)
+    mem.exec(QUOTA_READINGS_TABLE)
     for (const [table, column, type] of COLUMNS)
       if (!(mem.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some((c) => c.name === column)) mem.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
     for (const sql of INDEXES_AFTER_COLUMNS) mem.exec(sql)
@@ -1700,6 +1702,7 @@ export class Db {
           DELETE FROM card_docs;
           DELETE FROM card_notes;
           DELETE FROM card_drafts;
+          DELETE FROM quota_readings;
           DELETE FROM cards;
           DELETE FROM board_targets;
           DELETE FROM epics;
@@ -1878,6 +1881,7 @@ export class Db {
           DELETE FROM removed_keys;
           DELETE FROM invites;
           DELETE FROM settings WHERE key IN ('quota', 'codexQuota', 'opencodeQuota', 'accountQuotas', 'telegram', 'accounts', 'wikiDir', 'harnesses');
+          DELETE FROM quota_readings;
           ${NO_NODE_DEVICE}
           UPDATE agents SET account = NULL, fallback_account = NULL, more_reserves = ${RESERVES_NO_ACCOUNT}, apps = '[]', folders = '[]', computer = CASE WHEN computer_kind = 'mac' THEN 0 ELSE computer END;
           UPDATE routines SET enabled = 0;
@@ -5057,6 +5061,9 @@ export class Db {
   }
   get board(): ReturnType<typeof cardStore> {
     return cardStore(this.db)
+  }
+  get quotaReadings(): ReturnType<typeof quotaStore> {
+    return quotaStore(this.db)
   }
   get cardDrafts(): ReturnType<typeof cardDraftStore> {
     return cardDraftStore(this.db)

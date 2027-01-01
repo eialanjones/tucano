@@ -458,6 +458,7 @@ export const COUNTED: Record<Method, boolean> = {
   videoRetry: true,
   checkAccount: true,
   setAccountHold: true,
+  setAccountType: true,
   whatsappIgnoreAdd: true,
   whatsappIgnoreSet: true,
   whatsappIgnoreRemove: true,

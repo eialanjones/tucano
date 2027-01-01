@@ -144,6 +144,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   removeAccount: { id: 's' },
   checkAccount: { id: 's', engine: '[claude,codex]' },
   setAccountHold: { engine: '[claude,codex]', id: 's', hold: '[frozen,focus]|null' },
+  setAccountType: { engine: '[claude,codex]', id: 's', type: '[premium,standard]|null' },
   installEngine: { engine: 's' },
   setupEngine: { engine: 's' },
   engineSetupState: {},

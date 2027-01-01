@@ -52,11 +52,11 @@ it('lists the usual login first, then each account, with rings or the empty line
   const rows = [...document.querySelectorAll('.usage-account')]
   expect(rows).toHaveLength(3)
   expect(rows[0]!.textContent).toContain('A de sempre')
-  expect(rows[0]!.querySelectorAll('.ring')).toHaveLength(1)
+  expect(rows[0]!.querySelectorAll('.usage-mini')).toHaveLength(1)
   expect(rows[1]!.textContent).toContain('Trabalho')
   expect(rows[2]!.textContent).toContain('Reserva')
   expect(rows[2]!.textContent).toContain('Ainda sem dados')
-  expect(rows[2]!.querySelectorAll('.ring')).toHaveLength(0)
+  expect(rows[2]!.querySelectorAll('.usage-mini')).toHaveLength(0)
   expect(text()).toContain('cada agente na conta dele')
 })
 it('marks a login at 100% as out for now', async () => {
@@ -106,7 +106,7 @@ it('shows the checking and failed states of a login', async () => {
   await mount(<AccountsQuota engine="claude" />)
   let row = document.querySelector('[data-login="a2"]')!
   expect(row.textContent).toContain('Testando a conta…')
-  expect(row.querySelector('button')).toBeNull()
+  expect(row.querySelector('.usage-account__check button')).toBeNull()
   fake = base({ accountChecks: { a2: { state: 'failed', at: Date.now() } } })
   await mount(<AccountsQuota engine="claude" />)
   row = document.querySelector('[data-login="a2"]')!
