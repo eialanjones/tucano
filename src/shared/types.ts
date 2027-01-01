@@ -938,6 +938,7 @@ export interface Message {
 export type BoardKind = 'start' | 'again' | 'review' | 'nudge' | 'clock' | 'train' | 'adjust' | 'free' | 'passed' | 'ask' | 'question' | 'draft' | 'other' // 'question': a person asked it on a card (`cardId`); 'draft': written while putting one together
 export interface BoardNote {
   kind: BoardKind
+  planner?: true // the board calling its planner
   taskId?: string
   cardId?: string // 'question': the card it was asked on; `title` is the card's
   title?: string // the task's title

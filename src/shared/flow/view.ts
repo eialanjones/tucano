@@ -3,7 +3,7 @@ import type { BoardNow } from '../board-now'
 import type { PersonGuide } from '../person-guide'
 import type { FlowLane, FlowPlanAsk } from './plan'
 import type { Block, FlowTurn } from './rules'
-import type { FieldValue, FlowAccess, FlowAgentState, FlowBoard, FlowEvent, FlowFocus, FlowIcon, FlowProject, FlowRole, FlowRunState, FlowWait } from './types'
+import type { FieldValue, FlowAccess, FlowAgentState, FlowBoard, FlowEvent, FlowFocus, FlowIcon, FlowProject, FlowRole, FlowRunState, FlowWait, FlowFree } from './types'
 
 export type FlowNames = Record<string, { name: string; agent?: true; gone?: true }> // everyone quoted in the answer
 // Why a card isn't moving. The Block's own reasons, plus what only a screen needs.
@@ -195,6 +195,8 @@ export interface FlowPlanView {
   outside: number // cards of agents the plan leaves out
   cleanUp: { kind: 'archive' | 'merge'; cardId: string; into?: string; why: string }[]
   asks: FlowPlanAsk[]
+  free: FlowFree[] // what the planner decides alone
+  allowed: { cardId: string; what: string; by?: string }[] // may be done without asking again; `by`: who said yes to it
   versions: FlowPlanVersion[]
   tokens: number
   tokensSince?: number

@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { weekMinute } from '../../shared/board-hours'
 import { boardNow } from '../../shared/board-now'
 import { placesOf } from '../../shared/flow/plan'
-import { isSettled } from '../../shared/flow/rules'
+import { focusOn, hasStarted, isSettled } from '../../shared/flow/rules'
 import type { FlowBoard } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { flowOn } from '../../shared/types'
@@ -35,7 +35,7 @@ interface Memo {
   approved?: number // the plan in force when last looked
   autos: number[]
   // `keys`, `weekly`: what it told, given back if the message never got written.
-  last?: { id: string; at: number; hash: string; why: string; conversationId: string; keys?: string[]; weekly?: true }
+  last?: { id: string; agentId?: string; at: number; hash: string; why: string; conversationId: string; keys?: string[]; weekly?: true }
   refusals?: number
   failed?: number
 }
@@ -64,7 +64,7 @@ const dayIn = (at: number, tz: string): string => new Intl.DateTimeFormat('en-CA
 // ---------- how the last call went ----------
 
 function lastCall(db: Db, agentId: string, memo: Memo, now: number): Exclude<PlannerState, 'none'> {
-  const last = memo.last
+  const last = memo.last?.agentId && memo.last.agentId !== agentId ? undefined : memo.last // another planner's call
   // Refused twice is said once its reply is over: until then it is still at work.
   const failed = memo.failed !== undefined && memo.failed >= (last?.at ?? 0)
   if (!last) return failed ? 'failed' : 'idle'
@@ -119,7 +119,7 @@ function call(deps: EngineDeps, board: FlowBoard, agentId: string, memo: Memo, r
   const conversationId = dmWith({ db, emit: deps.emit } as Parameters<typeof dmWith>[0], agentId, person)
   const id = randomUUID()
   const weekly = reasons.some((r) => r.key.startsWith('weekly:'))
-  memo.last = { id, at: now, hash: digest.hash, why, conversationId, keys: reasons.map((r) => r.key), ...(weekly ? { weekly: true as const } : {}) }
+  memo.last = { id, agentId, at: now, hash: digest.hash, why, conversationId, keys: reasons.map((r) => r.key), ...(weekly ? { weekly: true as const } : {}) }
   memo.served = [...new Set([...memo.served, ...reasons.map((r) => r.key)])]
   memo.pending = []
   delete memo.since
@@ -127,7 +127,7 @@ function call(deps: EngineDeps, board: FlowBoard, agentId: string, memo: Memo, r
   delete memo.failed
   save(db, board, memo) // before it goes: a restart in between sends nothing twice
   const text = [L('core.flow.planner.wake', { why }), L('core.flow.planner.rules'), digest.text].join('\n\n')
-  deps.send(conversationId, text, undefined, person, { id, fresh: true, origin: 'board', board: { kind: 'other', title: L('core.flow.planner.title'), by: 'board', body: L('core.flow.planner.body', { why }) } })
+  deps.send(conversationId, text, undefined, person, { id, fresh: true, origin: 'board', board: { kind: 'other', planner: true, title: L('core.flow.planner.title'), by: 'board', body: L('core.flow.planner.body', { why }) } })
   deps.emit({ type: 'flow', boardId: board.id })
 }
 
@@ -163,8 +163,9 @@ function reasonsOf(deps: EngineDeps, board: FlowBoard, memo: Memo, now: number):
     ...s.stopped.map((x) => ({ key: `stopped:${x.projectId}:${x.since}`, text: L('core.flow.planner.reasonStopped', { name: front(x.projectId), day: dayWords(x.since) }) })),
     ...s.ranOut.map((id) => ({ key: `ranout:${id}:${plan}`, text: L('core.flow.planner.reasonRanOut', { who: one(db.agent(id)?.name ?? '', 40) }) })),
     ...w.cards.filter((c) => c.urgent && !isSettled(board, c) && !unplaced(w, c) && (c.urgentAt ?? 0) > memo.urgentSince).map((c) => ({ key: `urgent:${c.id}:${c.urgentAt}`, text: L('core.flow.planner.reasonUrgent', { card: cardRef(c) }) })),
-    // A person's new card is for later until the plan places it.
-    ...w.cards.filter((c) => plan && !c.createdBy && c.createdAt > plan && !c.urgent && !isSettled(board, c) && !unplaced(w, c) && !placesOf(w.plan!).has(c.id)).map((c) => ({ key: `new:${c.id}`, text: L('core.flow.planner.reasonNew', { card: cardRef(c) }) }))
+    // An open card the plan doesn't name, and that nothing else starts, is for later until the plan places it. In shadow
+    // an agent's own is no news: nothing holds it.
+    ...w.cards.filter((c) => plan && (focusOn(board) || !c.createdBy) && !c.urgent && !c.ordered && !c.ready && c.lane?.k !== 'shelf' && !isSettled(board, c) && !unplaced(w, c) && !placesOf(w.plan!).has(c.id) && !hasStarted(w, c)).map((c) => ({ key: `new:${c.id}`, text: L('core.flow.planner.reasonNew', { card: cardRef(c) }) }))
   ]
 }
 

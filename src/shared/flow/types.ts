@@ -47,7 +47,7 @@ export interface FlowPace { rhythm: Rhythm; plan: BoardPlan; hold: BoardHold | n
 
 // The weekly plan's switch, per board. Only 'on' changes anything. `out`: agents outside the plan.
 // `first`: stages whose cards go ahead of the plan (client service).
-export interface FlowFocus { mode: 'off' | 'shadow' | 'on'; planner?: string; out: string[]; autoFrom?: number; first?: string[] }
+export interface FlowFocus { mode: 'off' | 'shadow' | 'on'; planner?: string; out: string[]; autoFrom?: number; first?: string[]; free?: FlowFree[] } // free: what a person let the planner decide by itself
 
 export interface FlowBoard {
   id: string
@@ -118,9 +118,13 @@ export interface FlowCard {
 }
 // When it is done, and what is already authorized (`by`: who said so, `ref`: where).
 export interface FlowReady { doneWhen: string; allowed: FlowAllowed[]; at: number; by: string }
-// `kind`: one of the five a person has to have said yes to; `ref`: the message where they did.
+// `kind`: one of the five a person has to have said yes to, unless the board lets the planner decide it (FlowFocus.free); `ref`: the message where they did.
 export const SENSITIVE = ['delete', 'money', 'access', 'price', 'message'] as const
 export type FlowSensitive = (typeof SENSITIVE)[number]
+// What needs a person's yes until one of them lets the planner decide it: nothing here has to stay that way. 'plan': a new
+// plan holds at once; 'clean': the cards it says to archive or join go at once.
+export const FREE = ['plan', 'clean', ...SENSITIVE] as const
+export type FlowFree = (typeof FREE)[number]
 export interface FlowAllowed { what: string; kind?: FlowSensitive; by?: string; ref?: string }
 // Someone else put it with a person: only then are they told. Unset: they took it themselves, or an agent has it.
 // `by` 'app': it came to them by itself (who had it left the team, a stage changed hands); `from`: who had it, when they left.

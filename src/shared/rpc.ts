@@ -633,7 +633,7 @@ export interface Api {
   flowSwapFront(p: { boardId: string; up: string; down?: string }): FlowDone
   flowAskPlan(p: { boardId: string; text?: string }): FlowDone
   flowCleanUp(p: { boardId: string; planId: string; cardIds: string[] }): FlowDone // ids: the cards it took off the board
-  flowSetFocus(p: { boardId: string; mode: 'off' | 'shadow' | 'on'; planner?: string; out?: string[]; first?: string[] }): FlowDone
+  flowSetFocus(p: { boardId: string; mode: 'off' | 'shadow' | 'on'; planner?: string; out?: string[]; first?: string[]; free?: string[] }): FlowDone
 }
 
 // An event as a window hands it to the core (trackUsage): checked there, never trusted as it comes.

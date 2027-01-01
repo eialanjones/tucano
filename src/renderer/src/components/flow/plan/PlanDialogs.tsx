@@ -2,9 +2,10 @@
 import { useId, useState, type ReactNode } from 'react'
 import { L } from '../../../../../shared/lang'
 import type { FlowFrontSeen, FlowPlanView } from '../../../../../shared/flow/view'
-import { Btn, Dialog } from '../ui'
+import { FREE, type FlowFree } from '../../../../../shared/flow/types'
+import { Btn, Dialog, Toggle } from '../ui'
 import type { Rows } from './CardRow'
-import { askPlan, cleanUp } from './planActions'
+import { askPlan, cleanUp, setFree } from './planActions'
 
 export function AskDialog({ boardId, onClose }: { boardId: string; onClose: () => void }): ReactNode {
   const [text, setText] = useState('')
@@ -35,6 +36,36 @@ export function ListDialog({ title, note, onClose, children }: { title: string; 
     <Dialog usage="flow_plan" title={title} onClose={onClose}>
       {note && <p className="fl-hint">{note}</p>}
       {children}
+    </Dialog>
+  )
+}
+
+const KINDS: Record<FlowFree, () => string> = {
+  plan: () => L('ui.flow.plan.free_plan'),
+  clean: () => L('ui.flow.plan.free_clean'),
+  delete: () => L('ui.flow.plan.free_delete'),
+  money: () => L('ui.flow.plan.free_money'),
+  access: () => L('ui.flow.plan.free_access'),
+  price: () => L('ui.flow.plan.free_price'),
+  message: () => L('ui.flow.plan.free_message')
+}
+// What the planner may decide without asking anyone.
+export function FreeDialog({ data, onClose }: { data: FlowPlanView; onClose: () => void }): ReactNode {
+  const [free, setHere] = useState(data.free)
+  const [busy, setBusy] = useState(false)
+  const turn = async (next: FlowFree[]): Promise<void> => {
+    setBusy(true)
+    if (await setFree(data.boardId, data.mode, next)) setHere(next)
+    setBusy(false)
+  }
+  return (
+    <Dialog usage="flow_plan" title={L('ui.flow.plan.freeTitle')} onClose={onClose}>
+      <p className="fl-hint">{L('ui.flow.plan.freeNote')}</p>
+      <Toggle on={free.length === FREE.length} label={L('ui.flow.plan.freeAll')} disabled={busy} onChange={(on) => void turn(on ? [...FREE] : [])} />
+      <div className="fl-pl-free">
+        {FREE.map((k) => <Toggle key={k} on={free.includes(k)} label={KINDS[k]()} disabled={busy} onChange={(on) => void turn(on ? [...free, k] : free.filter((x) => x !== k))} />)}
+      </div>
+      <p className="fl-hint">{L('ui.flow.plan.freeStill')}</p>
     </Dialog>
   )
 }

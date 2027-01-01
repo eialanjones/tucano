@@ -393,9 +393,10 @@ export function giveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; 
 // ---------- putting away ----------
 // An agent's way of doing it is ops-archive.ts.
 
-export function archiveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; archived: boolean }, now = Date.now()): OpResult {
+// `leave`: people let this agent archive (FlowFocus.free), asked by who calls.
+export function archiveCard(deps: FlowDeps, actor: Actor, input: { cardId: string; archived: boolean }, now = Date.now(), leave = false): OpResult {
   return runOp(deps, actor, { cardId: input.cardId }, now, (op) => {
-    personOnly(actor)
+    if (!leave) personOnly(actor)
     const c = op.card(input.cardId)
     // There already: nothing is done nor written.
     if (input.archived ? !!c.archivedAt : op.world().cards.some((x) => x.id === c.id)) return void (op.out.card = c)

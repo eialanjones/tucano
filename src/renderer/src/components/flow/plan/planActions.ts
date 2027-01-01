@@ -29,6 +29,9 @@ export const cleanUp = (boardId: string, planId: string, cardId: string): Promis
 export const setFocus = (boardId: string, mode: FlowFocus['mode'], planner?: string, say?: string): Promise<unknown> =>
   act(() => call('flowSetFocus', { boardId, mode, ...(planner ? { planner } : {}) }), { board: boardId, ...(say ? { say } : {}) })
 
+export const setFree = (boardId: string, mode: FlowFocus['mode'], free: string[]): Promise<unknown> =>
+  act(() => call('flowSetFocus', { boardId, mode, free }), { board: boardId })
+
 export async function startFollowing(boardId: string): Promise<void> {
   if (await confirmDialog({ title: L('ui.flow.plan.followTitle'), body: L('ui.flow.plan.followText'), confirm: L('ui.flow.plan.follow') })) await setFocus(boardId, 'on', undefined, L('ui.flow.plan.following'))
 }

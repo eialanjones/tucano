@@ -95,3 +95,5 @@
 .fl-page[data-size='phone'] .fl-pl-go .fl-btn { flex: 1; }
 .fl-page[data-size='phone'] .fl-pl-later li { flex-wrap: wrap; }
 .fl-page[data-size='phone'] .fl-pl-later .fl-btn { width: 100%; }
+
+.fl-pl-free { margin: 4px 0 12px; padding-top: 4px; border-top: 1px solid var(--fl-line); }

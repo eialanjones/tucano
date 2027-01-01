@@ -97,12 +97,12 @@ export const focusOn = (b: Pick<FlowBoard, 'focus'>): boolean => b.focus?.mode =
 // Whether the plan's rules hold for this agent on this card: its lead decides, and with no lead the agent itself.
 export const inPlan = (b: Pick<FlowBoard, 'focus'>, c: Pick<FlowCard, 'lead'>, agentId: string): boolean => focusOn(b) && !b.focus!.out.includes(c.lead ?? agentId)
 export const hasStarted = (w: FlowWorld, c: FlowCard): boolean => !!w.started?.has(c.id) || !!c.did.length || !!c.maker || stepsOf(w, c.id).some((s) => s.doneAt)
-// Where the card stands in the plan. What goes ahead of it: urgent since it was approved, client service, and what is
+// Where the card stands in the plan. What goes ahead of it: urgent since the planner read the board, client service, and what is
 // already at or past the first check. A card the plan doesn't name is for later. A person's order is never for later.
 export function laneOf(w: Pick<FlowWorld, 'board' | 'plan' | 'at'>, c: FlowCard): FlowLane {
   const { board: b, plan } = w
   if (c.lead && b.focus?.out.includes(c.lead)) return 'out'
-  const since = plan ? (plan.approvedAt ?? plan.createdAt) : -1
+  const since = plan ? (plan.seenAt ?? plan.approvedAt ?? plan.createdAt) : -1
   const check = b.stages.findIndex((s) => s.other)
   if ((c.urgent && (c.urgentAt ?? 0) > since) || (check >= 0 && stageIndex(b, c.stageId) >= check) || b.focus?.first?.includes(c.stageId)) return 'first'
   const place = plan && placesOf(plan).get(c.id)
@@ -322,7 +322,7 @@ export function whyNot(w: FlowWorld, c: FlowCard, agentId: string, opts: { byHan
       const until = (w.plan && placesOf(w.plan).get(c.id)?.until) ?? c.lane?.until
       return { why: 'later', ...(until === undefined ? {} : { until }) }
     }
-    if (!c.ready && !skipsReady(w, c) && !hasStarted(w, c)) return { why: 'not_ready' }
+    if (w.plan && !c.ready && !skipsReady(w, c) && !hasStarted(w, c)) return { why: 'not_ready' }
     if (lane === 'later' && w.plan && !hasStarted(w, c) && busyNow(w, agentId, !!opts.inLine)) return { why: 'later' }
   }
   if (!opts.inLine && stage.id !== from.id && stage.hold && isFull(w, stage)) return { why: 'full', stage: stage.id }

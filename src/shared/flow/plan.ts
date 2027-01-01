@@ -28,6 +28,8 @@ export interface FlowPlan {
   was?: { plan?: string; cards: Record<string, Record<string, [unknown, unknown]>> }
   applied?: true // written on the cards: turning the board off leaves them, so turning on again writes nothing
   small?: true // an adjustment of the version before
+  seenAt?: number // when the planner read the board for it: what a person did since counts over it. Kept by adjustments
+  saw?: Record<string, string | null> // the project of each placed card then
 }
 
 export interface FlowPlanPlace { lane: 'now' | 'dated' | 'later' | 'shelf'; front?: number; spot?: number; projectId?: string; why?: string; until?: number }

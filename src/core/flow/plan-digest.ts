@@ -46,11 +46,12 @@ export function signals(db: Db, w: FlowWorld): Signals {
   const had = new Set<string>() // agents that worked on the fronts' cards: past a check, its lead isn't one of them
   const idle = new Set<string>() // front leads with a card still to be taken
   const check = w.board.stages.findIndex((s) => s.other)
+  const canStart = (c: FlowCard): boolean => !!(c.ready ?? plan.cards[c.id]?.ready) || skipsReady(w, c) || hasStarted(w, c)
   for (const f of plan.fronts) {
     const cards = f.cardIds.flatMap((id) => db.flow.card(id) ?? [])
     const open = cards.filter((c) => !isSettled(w.board, c))
     const lead = frontLead(db, w.board.id, f)
-    if (lead && open.some((c) => !c.lead && !c.maker && !c.did.length)) idle.add(lead)
+    if (lead && open.some((c) => !c.lead && !c.maker && !c.did.length && canStart(c))) idle.add(lead)
     for (const c of cards) {
       const working = check < 0 || stageIndex(w.board, c.stageId) < check
       for (const id of [c.maker, ...c.did, working ? c.lead : undefined]) if (id && w.isAgent(id)) had.add(id)
@@ -66,7 +67,7 @@ export function signals(db: Db, w: FlowWorld): Signals {
     const lead = leadOf(w, c)
     if (!lead) continue
     const lane = laneOf(w, c)
-    if (lane === 'first' || lane === 'now' || (lane === 'later' && (!!c.ready || skipsReady(w, c) || hasStarted(w, c)))) flows.add(lead)
+    if (lane === 'first' || ((lane === 'now' || lane === 'later') && canStart(c))) flows.add(lead)
   }
   out.ranOut = [...had].filter((id) => !flows.has(id) && id !== w.board.focus?.planner && !w.board.focus?.out.includes(id))
   return out
@@ -202,6 +203,7 @@ export function planDigest(deps: FlowDeps, board: FlowBoard, now: number, reader
 
   const head = [
     L('core.flow.planner.head', { board: one(board.name, 40), day: dayWords(now), mode: board.focus?.mode ?? 'off' }),
+    board.focus?.free?.length ? L('core.flow.planner.free', { kinds: board.focus.free.map((k) => L(`core.flow.planner.kind_${k}`)).join(', ') }) : '',
     plan ? L('core.flow.planner.planSince', { day: dayWords(since) }) : L('core.flow.planner.noPlan'),
     db.flow.proposedPlan(board.id) ? L('core.flow.planner.proposedWaiting') : '',
     used === undefined ? '' : L('core.flow.planner.quota', { pct: Math.round(used) })

@@ -5,13 +5,14 @@ import { MAX_CARD_NOTE, MAX_CARD_TITLE } from '../../shared/cards'
 import { UserError } from '../../shared/errors'
 import { placesOf, planProblem, type FlowCleanUp, type FlowFront, type FlowPlan, type FlowPlanAsk, type FlowPlanCard } from '../../shared/flow/plan'
 import { canEdit, focusOn, hasStarted, isSettled, worksIn, workStage } from '../../shared/flow/rules'
-import type { FlowBoard, FlowCard, FlowFocus, FlowReady } from '../../shared/flow/types'
+import { FREE, type FlowBoard, type FlowCard, type FlowFocus, type FlowReady } from '../../shared/flow/types'
 import { L } from '../../shared/lang'
 import { isTeam } from '../../shared/types'
 import { denied, MAX_REASON, need, oneLine, runOp, text, type Op, type OpResult } from './ops-base'
 import { archiveCard, setLead } from './ops-card'
 import { addComment } from './ops-talk'
 import { checkPlan, frontLead, PlanRefused } from './plan-check'
+import { cardRef } from './words-sight'
 import { agentRole, personRole, type Actor, type FlowDeps } from './world'
 
 export interface PlanResult extends OpResult { plan?: FlowPlan }
@@ -76,7 +77,8 @@ const readyOf = (op: Op, r: ReadyInput): FlowReady => ({ doneWhen: judged(op) ? 
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 const FIELDS = ['projectId', 'ready', 'lane'] as const
-type Field = (typeof FIELDS)[number] | 'ordered' | 'lead' // a person's parking takes their own order off
+const LED = ['lead', 'noLead', 'people', 'did'] as const // what a new lead changes on the card
+type Field = (typeof FIELDS)[number] | 'ordered' | (typeof LED)[number] // a person's parking takes their own order off
 const put = (card: FlowCard, k: Field, v: unknown): void => {
   if (v === null || v === undefined) delete card[k]
   else Object.assign(card, { [k]: v })
@@ -92,9 +94,21 @@ function leadFor(op: Op, plan: FlowPlan, card: FlowCard, front: number | undefin
   return free && lead && lead !== card.lead && stage && op.world().isAgent(lead) && op.world().canWork(lead) && worksIn(stage, lead) && !op.board.focus?.out.includes(lead) ? lead : undefined
 }
 
+// Whether someone moved the card to another project since a version wrote it there, or since the planner read the board.
+function movedSince(op: Op, plan: FlowPlan, card: FlowCard): boolean {
+  let v: FlowPlan | undefined = plan
+  for (let hops = 0; v && hops < 100; hops++) {
+    const wrote = v.was?.cards[card.id]?.['projectId']
+    if (wrote) return !same(card.projectId, wrote[1])
+    if (!v.small) return !!v.saw && card.id in v.saw && !same(card.projectId, v.saw[card.id])
+    v = v.was?.plan ? op.deps.db.flow.plan(v.was.plan) : undefined
+  }
+  return false
+}
+
 // Lead, project, preparation and lane of these cards, as the plan says. What was changed is kept on the plan, for undoing; a
-// field someone changed after the plan wrote it is left as they put it.
-function write(op: Op, plan: FlowPlan, ids: Iterable<string>): void {
+// field someone changed after the plan wrote it is left as they put it. `moved`: put in another front right now.
+function write(op: Op, plan: FlowPlan, ids: Iterable<string>, moved?: Set<string>): void {
   const { db } = op.deps
   const places = placesOf(plan)
   const projects = projectIds(op)
@@ -107,15 +121,19 @@ function write(op: Op, plan: FlowPlan, ids: Iterable<string>): void {
     const lead = leadFor(op, plan, card, place?.front)
     const led = was.cards[id]?.['lead']
     if (lead && !(led && !same(card.lead, led[1]))) {
-      ;(was.cards[id] ??= {})['lead'] = [led ? led[0] : (card.lead ?? null), lead]
+      const before = structuredClone(card)
       setLead(op, card, lead, false, true)
       card = db.flow.card(id)!
+      for (const k of LED) {
+        const had = was.cards[id]?.[k]
+        if (had || !same(before[k], card[k])) (was.cards[id] ??= {})[k] = [had ? had[0] : (before[k] ?? null), structuredClone(card[k] ?? null)]
+      }
     }
     const projectId = place?.projectId ?? entry?.projectId
     const want: Partial<Record<Field, unknown>> = {
-      ...(projectId && projects.has(projectId) ? { projectId } : {}),
+      ...(projectId && projects.has(projectId) && (moved?.has(id) || !movedSince(op, plan, card)) ? { projectId } : {}),
       ...(entry?.ready ? { ready: entry.ready } : {}),
-      ...(place && !card.ordered ? { lane: { k: place.lane, at: entry?.at ?? plan.approvedAt!, by: plan.by, ...(place.why ? { why: place.why } : {}), ...(place.until ? { until: place.until } : {}) } } : {})
+      ...(place && !card.ordered && !parkedSince(op, plan, card, entry) ? { lane: { k: place.lane, at: entry?.at ?? plan.approvedAt!, by: plan.by, ...(place.why ? { why: place.why } : {}), ...(place.until ? { until: place.until } : {}) } } : {})
     }
     let changed = false
     for (const k of FIELDS) {
@@ -129,6 +147,9 @@ function write(op: Op, plan: FlowPlan, ids: Iterable<string>): void {
     if (changed) op.saveCard(card)
   }
 }
+// A person parked it, or brought it back, after the planner read the board: theirs holds.
+const parkedSince = (op: Op, plan: FlowPlan, card: FlowCard, entry: FlowPlanCard | undefined): boolean =>
+  !!card.lane && !!op.deps.db.person(card.lane.by) && card.lane.at > (entry?.at ?? plan.seenAt ?? Infinity)
 const named = (plan: FlowPlan): string[] => [...placesOf(plan).keys(), ...Object.keys(plan.cards)]
 
 // The active plan put on the cards: for a board that has just turned on.
@@ -142,7 +163,7 @@ export function applyActive(op: Op): void {
 }
 
 // This version is the board's from now on. `ids`: the cards it changes.
-function activate(op: Op, plan: FlowPlan, ids: Iterable<string>): void {
+function activate(op: Op, plan: FlowPlan, ids: Iterable<string>, moved?: Set<string>): void {
   const { db } = op.deps
   const former = db.flow.activePlan(op.board.id)
   if (former) db.flow.savePlan({ ...former, state: 'old' })
@@ -150,7 +171,7 @@ function activate(op: Op, plan: FlowPlan, ids: Iterable<string>): void {
   plan.was = { ...(former ? { plan: former.id } : {}), cards: {} }
   delete plan.applied
   if (focusOn(op.board)) {
-    write(op, plan, ids)
+    write(op, plan, ids, moved)
     plan.applied = true
   }
   db.flow.savePlan(plan)
@@ -171,8 +192,10 @@ export function proposePlan(deps: FlowDeps, actor: Actor, input: PlanInput, now 
       shelf: (input.shelf ?? []).map((x) => ({ cardId: x.cardId, why: why(x.why) })),
       dated: (input.dated ?? []).map((x) => ({ cardId: x.cardId, until: x.until, why: why(x.why) })),
       cleanUp: input.cleanUp ?? [],
-      asks: input.asks ?? []
+      asks: input.asks ?? [],
+      seenAt: op.now
     }
+    plan.saw = Object.fromEntries([...placesOf(plan).keys()].map((id) => [id, deps.db.flow.card(id)?.projectId ?? null]))
     // In shadow nothing is written on the cards: what the active plan prepared is kept by carrying it.
     const active = deps.db.flow.activePlan(op.board.id)
     for (const id of placesOf(plan).keys()) {
@@ -187,8 +210,9 @@ export function proposePlan(deps: FlowDeps, actor: Actor, input: PlanInput, now 
     if (pending) deps.db.flow.savePlan({ ...pending, state: 'old' })
     deps.db.flow.savePlan(plan)
     op.event = { what: 'plan_proposed', data: { planId: plan.id } }
-    // Past the approval period a valid proposal needs no one: recorded and undone like any other.
-    if (op.board.focus!.autoFrom && op.now >= op.board.focus!.autoFrom) {
+    // Past the approval period, or with people's leave, a valid proposal needs no one: recorded and undone like any other.
+    const { free, autoFrom } = op.board.focus!
+    if (judged(op) && (free?.includes('plan') || (focusOn(op.board) && autoFrom && op.now >= autoFrom))) {
       approve(op, plan, 'app')
       op.event = { what: 'plan_approved', data: { planId: plan.id, auto: true } }
     }
@@ -227,10 +251,11 @@ export function undoPlan(deps: FlowDeps, actor: Actor, input: { boardId: string;
       const card = db.flow.card(id)
       if (!card) continue
       let changed = false
+      // A lead who has begun on it since keeps it, and so does one chosen after.
+      const led = fields['lead']?.[1]
+      const keeps = led !== undefined && (!same(card.lead, led) || db.flow.works(id).some((x) => x.agentId === led && x.startedAt >= Math.max(plan.createdAt, plan.approvedAt ?? 0)))
       for (const [k, [before, after]] of Object.entries(fields) as [Field, [unknown, unknown]][]) {
-        // A lead who has begun on it since keeps it.
-        const begun = k === 'lead' && db.flow.works(id).some((x) => x.agentId === after && x.startedAt >= Math.max(plan.createdAt, plan.approvedAt ?? 0))
-        if (!same(card[k], after) || begun) continue
+        if (!same(card[k], after) || (keeps && (LED as readonly string[]).includes(k))) continue
         put(card, k, before)
         changed = true
       }
@@ -255,7 +280,7 @@ export function undoPlan(deps: FlowDeps, actor: Actor, input: { boardId: string;
 function nextOf(op: Op, reason: string): FlowPlan {
   const active = op.deps.db.flow.activePlan(op.board.id)
   if (!active) throw new UserError(L('core.flow.plan.gone'))
-  const { was: _w, ...rest } = structuredClone(active)
+  const { was: _w, saw: _s, ...rest } = structuredClone(active)
   return { ...rest, id: randomUUID(), createdAt: op.now, by: op.actor.id, why: why(reason), small: true }
 }
 const placedNow = (plan: FlowPlan, id: string, now: number, more: FlowPlanCard = {}): void => void (plan.cards[id] = { ...plan.cards[id], ...more, at: now })
@@ -297,6 +322,16 @@ export function adjustPlan(deps: FlowDeps, actor: Actor, input: PlanAdjust, now 
     const ordered = focusOn(op.board) ? (input.park ?? []).map((x) => op.card(x.cardId)).filter((c) => c.ordered) : []
     if (ordered.length && !runs(deps, op.board, actor)) throw new UserError(L('core.flow.plan.ordered', { id: ordered[0]!.id }))
     for (const { ordered: _o, ...card } of ordered) op.saveCard(card)
+    // What an agent made urgent the planner may take back; a person's urgent still goes ahead, and can't be parked by it.
+    if (judged(op) && focusOn(op.board))
+      for (const x of input.park ?? []) {
+        const card = op.card(x.cardId)
+        if (!card.urgent) continue
+        const by = deps.db.flow.events({ cardId: card.id, limit: 200 }).find((e) => e.what === 'urgent_by_agent')
+        if (!by || by.at < (card.urgentAt ?? 0)) throw new PlanRefused([L('core.flow.planner.isUrgent', { card: cardRef(card) })])
+        const { urgent: _u, urgentAt: _a, ...calm } = card
+        op.saveCard(calm)
+      }
     for (const x of input.bring ?? []) {
       takeOut(plan, x.cardId)
       frontOf(plan, x.projectId).cardIds.push(x.cardId)
@@ -315,7 +350,7 @@ export function adjustPlan(deps: FlowDeps, actor: Actor, input: PlanAdjust, now 
     }
     const problems = judged(op) ? checkPlan(deps, op.world(), plan, new Set(touched)) : []
     if (problems.length) throw new PlanRefused(problems)
-    activate(op, plan, touched)
+    activate(op, plan, touched, new Set((input.bring ?? []).map((x) => x.cardId)))
     for (const { id } of ordered) (plan.was!.cards[id] ??= {})['ordered'] = [true, null]
     if (ordered.length) deps.db.flow.savePlan(plan)
     for (const id of [...touched, ...(input.free ?? [])]) unstall(op, id)
@@ -351,7 +386,7 @@ export function swapFronts(deps: FlowDeps, actor: Actor, input: { boardId: strin
 
 const YES_FOR = 14 * 86_400_000
 // The board's rules version goes up only when what agents are told changes: turning on, off, or a change while on.
-export function setFocus(deps: FlowDeps, actor: Actor, input: { boardId: string; mode: FlowFocus['mode']; planner?: string | null; out?: string[]; first?: string[] }, now = Date.now()): OpResult {
+export function setFocus(deps: FlowDeps, actor: Actor, input: { boardId: string; mode: FlowFocus['mode']; planner?: string | null; out?: string[]; first?: string[]; free?: string[] }, now = Date.now()): OpResult {
   return runOp(deps, actor, { boardId: input.boardId }, now, (op) => {
     onlyAdmin(op)
     const b = op.board
@@ -360,8 +395,10 @@ export function setFocus(deps: FlowDeps, actor: Actor, input: { boardId: string;
     if (input.planner && !(agent && isTeam(agent))) throw new UserError(L('core.flow.plan.notYours'))
     const first = input.first?.filter((id) => b.stages.some((s) => s.id === id)) ?? b.focus?.first
     const focus: FlowFocus = { ...b.focus, mode: input.mode, out: input.out ?? b.focus?.out ?? [], ...(first ? { first } : {}) }
+    if (input.free) focus.free = FREE.filter((k) => input.free!.includes(k))
     // A person says yes to each plan of the first two weeks; after that a valid one holds by itself.
     if (focus.mode === 'on') focus.autoFrom ??= op.now + YES_FOR
+    else if (focus.mode === 'off') delete focus.autoFrom
     if (planner) focus.planner = planner
     else delete focus.planner
     if (same(b.focus, focus)) return
@@ -381,22 +418,24 @@ export function setFocus(deps: FlowDeps, actor: Actor, input: { boardId: string;
 function merged(deps: FlowDeps, card: FlowCard): string[] {
   const { db } = deps
   const all = [
-    L('core.flow.plan.merged', { card: oneLine(card.title, MAX_CARD_TITLE) }),
+    L('core.flow.plan.merged', { card: oneLine(card.title, MAX_CARD_TITLE), ref: cardRef(card) }),
     card.description ?? '',
     ...db.flow.notes({ cardId: card.id }).map((n) => n.text),
-    ...db.flow.steps(card.id).filter((s) => !s.doneAt).map((s) => `- ${s.title}`)
+    ...db.flow.steps(card.id).map((s) => `- [${s.doneAt ? 'x' : ' '}] ${[s.title, s.notes, s.result].filter(Boolean).join(': ')}`)
   ].filter(Boolean).join('\n\n')
   const out: string[] = []
   for (let i = 0; i < all.length; i += MAX_CARD_NOTE) out.push(all.slice(i, i + MAX_CARD_NOTE))
   return out.filter((x) => x.trim())
 }
 
-// A person's yes to what the plan suggests archiving or joining. Brought back with unarchive.
+// What the plan suggests archiving or joining, on a person's yes, or by the planner where they let it. Brought back with
+// unarchive.
 export function cleanUp(deps: FlowDeps, actor: Actor, input: { boardId: string; planId: string; cardIds: string[] }, now = Date.now()): OpResult[] {
   const board = deps.db.flow.board(input.boardId)
   const plan = deps.db.flow.plan(input.planId)
   if (!board || !plan || plan.boardId !== board.id || plan.state === 'old') throw new UserError(L('core.flow.plan.gone'))
-  if (!runs(deps, board, actor)) throw denied(personRole(deps.db, board, actor.id), actor)
+  const alone = actor.kind === 'agent' && board.focus?.planner === actor.id && !!board.focus.free?.includes('clean') && plan.state === 'active'
+  if (!alone && !runs(deps, board, actor)) throw denied(personRole(deps.db, board, actor.id), actor)
   const open = (id: string | undefined): FlowCard | undefined => {
     const c = id ? deps.db.flow.card(id) : undefined
     return c && c.boardId === board.id && !c.archivedAt ? c : undefined
@@ -407,8 +446,10 @@ export function cleanUp(deps: FlowDeps, actor: Actor, input: { boardId: string; 
     // Nothing to join it to: it stays.
     if (!card || (item.kind === 'merge' && !open(item.into))) continue
     deps.db.tx(() => {
-      if (item.kind === 'merge') for (const said of merged(deps, card)) out.push(addComment(deps, actor, { cardId: item.into!, text: said }, now))
-      out.push(archiveCard(deps, actor, { cardId: card.id, archived: true }, now))
+      // Joined before and brought back: what it says is already there.
+      const there = item.kind === 'merge' && deps.db.flow.notes({ cardId: item.into! }).some((n) => n.text.startsWith(merged(deps, card)[0]!.split('\n')[0]!))
+      if (item.kind === 'merge' && !there) for (const said of merged(deps, card)) out.push(addComment(deps, actor, { cardId: item.into!, text: said }, now))
+      out.push(archiveCard(deps, actor, { cardId: card.id, archived: true }, now, alone))
     })
   }
   return out

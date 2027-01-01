@@ -28,7 +28,7 @@ export function planView(app: FlowApp, person: Person, boardId: string, now = Da
   const since = db.flow.migratedAt()
   const out: FlowPlanView = {
     at: now, boardId: board.id, role, mode, planner: plannerSeen(s, now),
-    fronts: [], loose: [], shelf: [], dated: [], ahead: [], waiting: [], outside: 0, cleanUp: [], asks: [], versions: [],
+    fronts: [], loose: [], shelf: [], dated: [], ahead: [], waiting: [], outside: 0, cleanUp: [], asks: [], free: board.focus?.free ?? [], allowed: [], versions: [],
     tokens: [...s.spent.values()].reduce((n, x) => n + x, 0),
     ...(since ? { tokensSince: since } : {}),
     shadow: [], days: [], tiles: [], names: {}
@@ -38,6 +38,7 @@ export function planView(app: FlowApp, person: Person, boardId: string, now = Da
     out.plan = { id: plan.id, ...(proposed ? { proposed: true as const, ...(active ? { holds: true as const } : {}) } : {}), by: plan.by, why: plan.why, since: plan.approvedAt ?? plan.createdAt }
     place(s, { ...s.w, plan }, plan, out)
     out.asks = plan.asks
+    for (const [cardId, c] of Object.entries(plan.cards)) for (const a of c.ready?.allowed ?? []) (names.add(a.by), out.allowed.push({ cardId, what: a.what, ...(a.by ? { by: a.by } : {}) }))
     if (mode === 'shadow') out.shadow = compared(s, plan)
     out.versions = db.flow.plans(board.id, VERSIONS).map((p) => {
       names.add(p.by)
@@ -60,11 +61,12 @@ export function planView(app: FlowApp, person: Person, boardId: string, now = Da
 
 function plannerSeen(s: Seen, now: number): FlowPlannerSeen {
   const { db } = s.app.deps
-  const { conversationId, ...planner } = plannerState(db, s.board, now)
+  const { conversationId, why, ...planner } = plannerState(db, s.board, now)
   const id = s.board.focus?.planner
   s.names.add(id)
   const opens = !!conversationId && s.app.people.canSeeConversation(s.person, db.conversationOwner(conversationId))
-  return { ...planner, ...(id ? { id } : {}), ...(opens ? { conversationId } : {}) }
+  // Why it was called may be what someone who runs the board asked of it: only they read it.
+  return { ...planner, ...(why && s.role === 'admin' ? { why } : {}), ...(id ? { id } : {}), ...(opens ? { conversationId } : {}) }
 }
 
 // `w`: the board read with the plan shown, which may not be written on the cards yet.

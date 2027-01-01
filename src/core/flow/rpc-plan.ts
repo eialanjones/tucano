@@ -18,7 +18,15 @@ export const planMethods: Has<PlanMethod> = {
   flowPlan: ({ boardId }, x) => x.deps.db.reading(() => planView(x, x.person, boardId)),
   flowApprovePlan: (p, x) => x.ran(approvePlan(x.deps, x.me, p), 'planId'),
   flowUndoPlan: (p, x) => x.ran(undoPlan(x.deps, x.me, p), 'planId'),
-  flowSwapFront: (p, x) => x.ran(swapFronts(x.deps, x.me, p), 'planId'),
+  // What it brings may have been left unprepared: nothing of it starts until the planner sees to it.
+  flowSwapFront: (p, x) => {
+    const done = x.ran(swapFronts(x.deps, x.me, p), 'planId')
+    const { db } = x.deps
+    const plan = db.flow.activePlan(p.boardId)
+    const bare = plan?.fronts.find((f) => f.projectId === p.up)?.cardIds.some((id) => !db.flow.card(id)?.ready && !plan.cards[id]?.ready)
+    if (bare) call(x, p.boardId, L('core.flow.plan.prepare', { name: db.flow.project(p.up)?.name ?? '' }))
+    return done
+  },
   flowAskPlan: ({ boardId, text }, x) => {
     const board = x.deps.db.flow.board(boardId)!
     const role = personRole(x.deps.db, board, x.person.id)

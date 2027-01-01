@@ -514,7 +514,7 @@ export const SHAPES: Record<Method, Record<string, string>> = {
   flowSwapFront: { boardId: 's', up: 's', down: 's?' },
   flowAskPlan: { boardId: 's', text: 's?' },
   flowCleanUp: { boardId: 's', planId: 's', cardIds: 'S' },
-  flowSetFocus: { boardId: 's', mode: 's', planner: 's?', out: 'S?', first: 'S?' }
+  flowSetFocus: { boardId: 's', mode: 's', planner: 's?', out: 'S?', first: 'S?', free: 'S?' }
 }
 
 const fits = (v: unknown, t: string): boolean => {

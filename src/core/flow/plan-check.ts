@@ -1,5 +1,6 @@
 // What a plan has to hold to before it is saved, said in sentences the planner can act on. An authorization of one of the
-// five sensitive kinds has to point at a person's own message: who said it is read from there, never taken from the planner.
+// five sensitive kinds has to point at a person's own message (who said it is read from there, never taken from the planner),
+// unless who runs the board let the planner decide that kind alone (FlowFocus.free).
 import { UserError } from '../../shared/errors'
 import { placesOf, type FlowPlan } from '../../shared/flow/plan'
 import { canEdit, hasStarted, roleOn, skipsReady, type FlowWorld } from '../../shared/flow/rules'
@@ -7,7 +8,7 @@ import { SENSITIVE, type FlowAllowed, type FlowBoard, type FlowCard, type FlowSe
 import { L } from '../../shared/lang'
 import type { Message } from '../../shared/types'
 import type { Db } from '../db'
-import { openCardsOf, unplaced } from './plan-digest'
+import { openCardsOf, plannerTalks, unplaced } from './plan-digest'
 import { cardRef, one } from './words-sight'
 import { personRole, type FlowDeps } from './world'
 
@@ -24,27 +25,32 @@ export const isPersonsWord = (db: Db, board: FlowBoard, m: Message): m is Messag
 
 // Words that put an authorization in one of the five, read without accents.
 const WORDS: Record<FlowSensitive, RegExp> = {
-  delete: /\b(apagar|excluir|deletar|delete|deleting|drop table|purge|wipe)\b/,
-  money: /\b(dinheiro|pagar|pagamento|cobrar|cobranca|reembols\w*|estorn\w*|money|payment|pay|refund|payout|charge)\b/,
-  access: /\b(acesso|permissao|permissoes|access|permission|permissions|revoke|revogar)\b/,
-  price: /\b(preco|precos|contrato|desconto|price|prices|pricing|contract|discount)\b/,
+  delete: /\b(apag\w*|exclu\w*|delet\w*|remov\w*|limpar|limpeza|zerar|drop|truncat\w*|purge|wipe|erase)\b/,
+  money: /\b(dinheiro|pag(ar|ue|a|amentos?)|cobr\w*|reembols\w*|estorn\w*|transfer\w*|pix|saque|sacar|boletos?|money|payments?|pay|refunds?|payouts?|charges?|withdraw\w*)\b|r\$|us\$/,
+  access: /\b(acessos?|permiss\w*|senhas?|convid\w*|bloque\w*|access|permissions?|revo[kg]\w*|passwords?|grant\w*|invit\w*)\b/,
+  price: /\b(precos?|valores|contratos?|descontos?|prices?|pricing|contracts?|discounts?)\b/,
   message: /\b(mensagem|mensagens|e-?mail|whatsapp|message|messages|sms)\b.*\b(cliente|clientes|client|clients|customer|customers|lead|leads)\b|\b(enviar|mandar|send)\b.*\b(cliente|clientes|client|customer|customers)\b/
 }
 const plain = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-export const sensitiveWords = (what: string): FlowSensitive | undefined => SENSITIVE.find((k) => WORDS[k].test(plain(what)))
 
 // `by` of each item comes from the message `ref` names, when there is one.
-function authorize(db: Db, board: FlowBoard, code: string, items: FlowAllowed[]): string[] {
+// That person has to be able to change the board, and to have said it to the planner or on this very card.
+function authorize(db: Db, board: FlowBoard, card: FlowCard, items: FlowAllowed[]): string[] {
   const out: string[] = []
+  const code = cardRef(card)
+  const free = board.focus?.free ?? [] // what people let it decide alone
+  const talks = new Set(plannerTalks(db, board).map((x) => x.conversationId))
+  const threads = new Set(db.flow.works(card.id).map((x) => x.messageId))
+  const here = (m: Message): boolean => talks.has(db.messageConversation(m.id) ?? '') || threads.has(m.threadId ?? m.id)
   for (const item of items) {
     delete item.by
     const at = { card: code, what: one(item.what ?? '', 80) }
     if (item.kind && !SENSITIVE.includes(item.kind)) out.push(L('core.flow.planner.badKind', at))
     const m = item.ref ? db.message(item.ref) : undefined
-    const said = m && isPersonsWord(db, board, m) ? m.author.id : undefined
+    const said = m && isPersonsWord(db, board, m) && canEdit(personRole(db, board, m.author.id)) && here(m) ? m.author.id : undefined
     if (said) item.by = said
-    if (item.kind && !said) out.push(L('core.flow.planner.needRef', at))
-    else if (!item.kind && sensitiveWords(item.what ?? '')) out.push(L('core.flow.planner.needKind', at))
+    if (item.kind && !said && !free.includes(item.kind)) out.push(L('core.flow.planner.needRef', at))
+    else if (!item.kind && SENSITIVE.some((k) => !free.includes(k) && WORDS[k].test(plain(item.what ?? '')))) out.push(L('core.flow.planner.needKind', at))
   }
   return out
 }
@@ -109,6 +115,9 @@ export function checkPlan(deps: FlowDeps, world: FlowWorld, plan: FlowPlan, only
     const leads = now.map((f) => frontLead(db, board.id, f))
     if (leads.some((id, i) => !id || !worker(id) || leads.indexOf(id) !== i)) out.push(L('core.flow.planner.leads'))
     for (const c of Object.values(plan.cards)) if (c.projectId && !projects.some((p) => p.id === c.projectId)) out.push(L('core.flow.planner.badFront', { name: one(c.projectId, 60) }))
+    // A front may be a person's, but a card of it with no lead would be offered to nobody.
+    const alone = plan.fronts.filter((f) => !agent(frontLead(db, board.id, f) ?? '')).flatMap((f) => (f.level === 'now' || frontLead(db, board.id, f) ? f.cardIds : [])).filter((id) => byId.get(id) && !byId.get(id)!.lead && !plan.cards[id]?.lead)
+    if (alone.length) out.push(L('core.flow.planner.noLead', { cards: list(alone) }))
     const where = new Set(placed)
     const missing = open.filter((c) => !where.has(c.id) && !unplaced(w, c)).map((c) => c.id)
     if (missing.length) out.push(L('core.flow.planner.missing', { n: missing.length, cards: list(missing) }))
@@ -116,7 +125,8 @@ export function checkPlan(deps: FlowDeps, world: FlowWorld, plan: FlowPlan, only
 
   // Prepared: what is worked now and in the next front has to say when it is done.
   const next = plan.fronts.find((f) => f.level === 'next')
-  const soon = [...plan.fronts.filter((f) => f.level === 'now'), ...(next ? [next] : [])].flatMap((f) => f.cardIds)
+  // So has one that comes back on a day: nobody prepares it then.
+  const soon = [...[...plan.fronts.filter((f) => f.level === 'now'), ...(next ? [next] : [])].flatMap((f) => f.cardIds), ...plan.dated.map((x) => x.cardId)]
   const bare = soon.filter((id) => {
     const c = byId.get(id)
     return !!c && judged(id) && !plan.cards[id]?.ready && !c.ready && !skipsReady(w, c) && !hasStarted(w, c)
@@ -144,7 +154,7 @@ export function checkPlan(deps: FlowDeps, world: FlowWorld, plan: FlowPlan, only
     }
     if (!entry.ready || entry.ready.at !== plan.createdAt) continue
     if (!entry.ready.doneWhen) out.push(L('core.flow.planner.cardDone', { card: cardRef(c) }))
-    out.push(...authorize(db, board, cardRef(c), entry.ready.allowed))
+    out.push(...authorize(db, board, c, entry.ready.allowed))
   }
   return [...new Set(out)]
 }

@@ -698,8 +698,7 @@ export class Memories {
 
   // What the board writes about a card goes out in a person's name, with what others wrote on it: not their own words.
   private fromBoard(m: Message): boolean {
-    // With neither card nor task it is the board's planner being called.
-    return m.origin === 'board' && (m.board?.cardId ? !!this.deps.db.flow.card(m.board.cardId) : m.board?.kind === 'other' && !m.board.taskId)
+    return m.origin === 'board' && (!!m.board?.planner || (!!m.board?.cardId && !!this.deps.db.flow.card(m.board.cardId)))
   }
 
   // `counts`: which messages of the chunk may back a memory (the rest is only read for context).

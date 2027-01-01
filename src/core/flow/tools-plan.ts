@@ -7,7 +7,7 @@ import type { FlowAllowed, FlowBoard, FlowSensitive } from '../../shared/flow/ty
 import { L } from '../../shared/lang'
 import type { ToolDef } from '../gateway'
 import type { EngineDeps } from './engine-send'
-import { adjustPlan, proposePlan, type PlanAdjust, type PlanInput, type ReadyInput } from './ops-plan'
+import { adjustPlan, cleanUp, proposePlan, type PlanAdjust, type PlanInput, type ReadyInput } from './ops-plan'
 import { addComment } from './ops-talk'
 import { PlanRefused } from './plan-check'
 import { isStalled, openCardsOf, planDigest, planWorld, plannerTalks, wordsOf } from './plan-digest'
@@ -189,7 +189,9 @@ export function runPlanTool(ctx: ToolCtx, args: Args, notice: EngineDeps['notice
       // Nothing of it holds until someone says yes: they are called.
       if (plan.state === 'proposed')
         notice?.({ type: 'task_for_me', origin: 'board', title: L('core.flow.planner.noticeProposedTitle'), body: L('core.flow.planner.noticeProposed', { why: one(plan.why, 140) }), key: `plan:${plan.id}`, to: admins(ctx, board) })
-      return done([L(plan.state === 'active' ? 'core.flow.planner.approved' : 'core.flow.planner.waiting'), plan.asks.length ? L('core.flow.planner.askNow', { n: plan.asks.length }) : ''].filter(Boolean).join(' '), [out])
+      else told(plan.why)
+      const cleaned = plan.state === 'active' && plan.cleanUp.length && board.focus?.free?.includes('clean') ? cleanUp(ctx.deps, ctx.actor, { boardId: board.id, planId: plan.id, cardIds: plan.cleanUp.map((x) => x.cardId) }, ctx.now) : []
+      return done([L(plan.state === 'active' ? 'core.flow.planner.approved' : 'core.flow.planner.waiting'), plan.asks.length ? L('core.flow.planner.askNow', { n: plan.asks.length }) : ''].filter(Boolean).join(' '), [out, ...cleaned])
     }
     if (action === 'ajustar') {
       const input = adjustInput(ctx, board, args)
